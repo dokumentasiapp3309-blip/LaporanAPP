@@ -1,0 +1,272 @@
+import { NextResponse } from "next/server";
+import { getAkunAktif, hitungHakKegiatan, periksaRujukanKegiatan, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID, cleanSearchTerm, validateKegiatanInput } from "@/lib/validators";
+
+/**
+ * P3.1 — Daftar & tambah kegiatan.
+ * GET  ?tab=aktif|arsip&q=&tahun=&page=&pageSize=  -> {items[], total, page, pageSize, tahun_aktif, kegiatan_aktif}
+ * POST body form kegiatan                          -> 201 {item: {kegiatan_id, kode_kegiatan}}
+ * Scoping ketat: ADMIN semua; lainnya hanya kegiatan miliknya / terdaftar / ditugaskan.
+ * (Tanpa `export const dynamic`: lihat catatan cacheComponents, Bagian 10.)
+ */
+
+function galatAuth(e: unknown): NextResponse | null {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Anda wajib mengganti password dulu." }, { status: 403 });
+  if (m === "FORBIDDEN") return NextResponse.json({ error: "Akses ditolak." }, { status: 403 });
+  return null;
+}
+
+async function ambilTahunAktif(): Promise<number> {
+  const { data } = await getSupabaseAdmin().from("pengaturan_instansi").select("tahun_aktif").eq("id", 1).maybeSingle();
+  const t = Number(data?.tahun_aktif);
+  if (Number.isInteger(t) && t >= 2000 && t <= 2100) return t;
+  return Number(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric" }).format(new Date()));
+}
+
+const KOLOM =
+  "kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, ketua_tim_id, created_by, anggaran_id, tgl_mulai, tgl_selesai, lokasi_pelatihan, wajib_foto_sampel, status_kegiatan, archived_at, created_at";
+
+export async function GET(req: Request) {
+  try {
+    const s = await requireSession();
+    const akun = await getAkunAktif(s.userId);
+    if (!akun) return NextResponse.json({ error: "Akun tidak aktif." }, { status: 401 });
+    if (!RE_UUID.test(s.userId)) return NextResponse.json({ error: "Sesi tidak valid." }, { status: 401 });
+
+    const db = getSupabaseAdmin();
+    const sp = new URL(req.url).searchParams;
+    const tab = sp.get("tab") === "arsip" ? "arsip" : "aktif";
+    const q = cleanSearchTerm(sp.get("q") ?? "");
+    const tahunQ = Number(sp.get("tahun"));
+    const page = Math.max(1, parseInt(sp.get("page") ?? "1", 10) || 1);
+    const pageSize = Math.min(50, Math.max(1, parseInt(sp.get("pageSize") ?? "20", 10) || 20));
+    const tahunAktif = await ambilTahunAktif();
+
+    // Cakupan kegiatan non-Admin: milik sendiri + terdaftar di kegiatan_role + punya penugasan.
+    let scope: string | null = null;
+    if (!akun.isAdmin) {
+      const [r1, r2, r3] = await Promise.all([
+        db.from("kegiatan_role").select("kegiatan_id").eq("user_id", s.userId),
+        db.from("penugasan_petugas").select("kegiatan_id").eq("user_id", s.userId),
+        db.from("penugasan_petugas").select("kegiatan_id").eq("pengawas_id", s.userId),
+      ]);
+      const ids = Array.from(
+        new Set([...(r1.data ?? []), ...(r2.data ?? []), ...(r3.data ?? [])].map((r) => String(r.kegiatan_id)))
+      ).filter((id) => RE_UUID.test(id));
+      scope = `created_by.eq.${s.userId},ketua_tim_id.eq.${s.userId}` + (ids.length ? `,kegiatan_id.in.(${ids.join(",")})` : "");
+    }
+
+    const dasar = (select: string, opts?: { count: "exact"; head?: boolean }) => {
+      let qy = db.from("kegiatan").select(select, opts);
+      if (scope) qy = qy.or(scope);
+      if (tab === "aktif") qy = qy.eq("tahun_anggaran", tahunAktif).neq("status_kegiatan", "ARSIP");
+      else {
+        qy = qy.eq("status_kegiatan", "ARSIP");
+        if (Number.isInteger(tahunQ) && tahunQ >= 2000 && tahunQ <= 2100) qy = qy.eq("tahun_anggaran", tahunQ);
+      }
+      return qy;
+    };
+
+    let qy = dasar(KOLOM, { count: "exact" });
+    if (q) qy = qy.or(`nama_kegiatan.ilike.%${q}%,kode_kegiatan.ilike.%${q}%`);
+    const from = (page - 1) * pageSize;
+    const { data: rows, count, error } = await qy
+      .order("tgl_mulai", { ascending: false })
+      .order("created_at", { ascending: false })
+      .range(from, from + pageSize - 1);
+    if (error) {
+      console.error("[GET /api/kegiatan]", error);
+      return NextResponse.json({ error: "Gagal memuat daftar kegiatan." }, { status: 500 });
+    }
+
+    const list = (rows ?? []) as unknown as Record<string, unknown>[];
+    const kegIds = list.map((r) => String(r.kegiatan_id));
+
+    // Data pelengkap halaman ini (tanpa embed relasi).
+    const roles = kegIds.length
+      ? (await db.from("kegiatan_role").select("kegiatan_id, user_id, peran").in("kegiatan_id", kegIds)).data ?? []
+      : [];
+    const tPetugas = kegIds.length
+      ? (await db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("user_id", s.userId)).data ?? []
+      : [];
+    const tPengawas = kegIds.length
+      ? (await db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("pengawas_id", s.userId)).data ?? []
+      : [];
+
+    const userIds = Array.from(
+      new Set([
+        ...list.map((r) => String(r.ketua_tim_id ?? "")).filter(Boolean),
+        ...roles.filter((r) => r.peran === "OPERATOR").map((r) => String(r.user_id)),
+      ])
+    );
+    const anggIds = Array.from(new Set(list.map((r) => String(r.anggaran_id ?? "")).filter(Boolean)));
+    const namaUser = new Map<string, string>();
+    if (userIds.length) {
+      const { data } = await db.from("users").select("user_id, nama_lengkap").in("user_id", userIds);
+      for (const u of data ?? []) namaUser.set(String(u.user_id), String(u.nama_lengkap));
+    }
+    const labelAng = new Map<string, string>();
+    if (anggIds.length) {
+      const { data } = await db.from("master_anggaran").select("anggaran_id, label_ringkas").in("anggaran_id", anggIds);
+      for (const a of data ?? []) labelAng.set(String(a.anggaran_id), String(a.label_ringkas));
+    }
+    const setPetugas = new Set(tPetugas.map((t) => String(t.kegiatan_id)));
+    const setPengawas = new Set(tPengawas.map((t) => String(t.kegiatan_id)));
+
+    const items = list.map((r) => {
+      const id = String(r.kegiatan_id);
+      const roleItem = roles.filter((x) => String(x.kegiatan_id) === id);
+      const hak = hitungHakKegiatan({
+        isAdmin: akun.isAdmin,
+        userId: s.userId,
+        kegiatan: {
+          created_by: (r.created_by as string | null) ?? null,
+          ketua_tim_id: (r.ketua_tim_id as string | null) ?? null,
+          status_kegiatan: String(r.status_kegiatan),
+        },
+        peranRole: roleItem.filter((x) => String(x.user_id) === s.userId).map((x) => String(x.peran)),
+        adaTugasSebagaiPetugas: setPetugas.has(id),
+        adaTugasSebagaiPengawas: setPengawas.has(id),
+      });
+      const operators = roleItem
+        .filter((x) => x.peran === "OPERATOR")
+        .map((x) => ({ user_id: String(x.user_id), nama: namaUser.get(String(x.user_id)) ?? "-" }));
+      return {
+        ...r,
+        ketua_tim_nama: r.ketua_tim_id ? namaUser.get(String(r.ketua_tim_id)) ?? "-" : null,
+        anggaran_label: r.anggaran_id ? labelAng.get(String(r.anggaran_id)) ?? null : null,
+        operators,
+        operator_ids: operators.map((o) => o.user_id),
+        peran_saya: hak.peranSaya,
+        hak: { bisaUbah: hak.bisaUbah, bisaKelolaTim: hak.bisaKelolaTim, bisaArsip: hak.bisaArsip, bisaHapus: hak.bisaHapus },
+      };
+    });
+
+    // Kartu statistik "Kegiatan Aktif" (status AKTIF pada Tahun Aktif, sesuai cakupan user).
+    let kegiatanAktif: number | null = null;
+    if (tab === "aktif") {
+      const { count: c } = await dasar("kegiatan_id", { count: "exact", head: true }).eq("status_kegiatan", "AKTIF");
+      kegiatanAktif = c ?? 0;
+    }
+
+    return NextResponse.json({
+      items,
+      total: count ?? 0,
+      page,
+      pageSize,
+      tahun_aktif: tahunAktif,
+      kegiatan_aktif: kegiatanAktif,
+    });
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[GET /api/kegiatan]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}
+
+function prefixKode(tipe: string): string {
+  return tipe === "LAPANGAN" ? "LP" : "RR";
+}
+
+async function buatKodeOtomatis(tipe: string, tahun: number): Promise<string> {
+  const awal = `${prefixKode(tipe)}-${tahun}-`;
+  const { data } = await getSupabaseAdmin().from("kegiatan").select("kode_kegiatan").like("kode_kegiatan", `${awal}%`);
+  let maks = 0;
+  for (const r of data ?? []) {
+    const n = parseInt(String(r.kode_kegiatan).slice(awal.length), 10);
+    if (Number.isInteger(n) && n > maks) maks = n;
+  }
+  return `${awal}${String(maks + 1).padStart(3, "0")}`;
+}
+
+export async function POST(req: Request) {
+  try {
+    const s = await requireSession();
+    const akun = await getAkunAktif(s.userId);
+    if (!akun) return NextResponse.json({ error: "Akun tidak aktif." }, { status: 401 });
+
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Body harus JSON." }, { status: 400 });
+    }
+    const v = validateKegiatanInput(body);
+    if (!v.ok) return NextResponse.json({ error: v.errors[0], errors: v.errors }, { status: 422 });
+    const d = v.data;
+
+    // Non-Admin selalu menjadi Ketua Tim kegiatan yang dibuatnya; Admin wajib memilih.
+    const ketuaId = akun.isAdmin ? d.ketua_tim_id : s.userId;
+    if (!ketuaId) return NextResponse.json({ error: "Ketua Tim wajib dipilih." }, { status: 422 });
+    if (d.operator_ids.includes(ketuaId)) {
+      return NextResponse.json({ error: "Ketua Tim tidak perlu dipilih lagi sebagai Operator." }, { status: 422 });
+    }
+
+    const galatRujukan = await periksaRujukanKegiatan({ ketuaId, operatorIds: d.operator_ids, anggaranId: d.anggaran_id });
+    if (galatRujukan.length) return NextResponse.json({ error: galatRujukan[0], errors: galatRujukan }, { status: 422 });
+
+    const db = getSupabaseAdmin();
+    const tahun = await ambilTahunAktif();
+
+    if (d.kode_kegiatan) {
+      const { data: ada } = await db.from("kegiatan").select("kegiatan_id").eq("kode_kegiatan", d.kode_kegiatan).limit(1);
+      if (ada && ada.length) return NextResponse.json({ error: "Kode kegiatan sudah dipakai." }, { status: 409 });
+    }
+
+    let baru: { kegiatan_id: string; kode_kegiatan: string } | null = null;
+    for (let percobaan = 0; percobaan < 3 && !baru; percobaan++) {
+      const kode = d.kode_kegiatan ?? (await buatKodeOtomatis(d.tipe_kegiatan, tahun));
+      const { data, error } = await db
+        .from("kegiatan")
+        .insert({
+          kode_kegiatan: kode,
+          nama_kegiatan: d.nama_kegiatan,
+          tahun_anggaran: tahun,
+          tipe_kegiatan: d.tipe_kegiatan,
+          ketua_tim_id: ketuaId,
+          created_by: s.userId,
+          anggaran_id: d.anggaran_id,
+          tgl_mulai: d.tgl_mulai,
+          tgl_selesai: d.tgl_selesai,
+          lokasi_pelatihan: d.lokasi_pelatihan,
+          wajib_foto_sampel: d.wajib_foto_sampel,
+          status_kegiatan: d.status_kegiatan,
+        })
+        .select("kegiatan_id, kode_kegiatan")
+        .single();
+      if (!error && data) {
+        baru = { kegiatan_id: String(data.kegiatan_id), kode_kegiatan: String(data.kode_kegiatan) };
+        break;
+      }
+      if (error?.code === "23505") {
+        if (d.kode_kegiatan) return NextResponse.json({ error: "Kode kegiatan sudah dipakai." }, { status: 409 });
+        continue; // kode otomatis bentrok: hitung ulang
+      }
+      console.error("[POST /api/kegiatan] insert", error);
+      return NextResponse.json({ error: "Gagal menyimpan kegiatan." }, { status: 500 });
+    }
+    if (!baru) return NextResponse.json({ error: "Gagal membuat kode kegiatan otomatis. Coba lagi." }, { status: 409 });
+
+    if (d.operator_ids.length) {
+      const { error: errRole } = await db
+        .from("kegiatan_role")
+        .insert(d.operator_ids.map((uid) => ({ kegiatan_id: baru!.kegiatan_id, user_id: uid, peran: "OPERATOR" })));
+      if (errRole) {
+        console.error("[POST /api/kegiatan] role", errRole);
+        await db.from("kegiatan").delete().eq("kegiatan_id", baru.kegiatan_id); // batalkan agar tidak setengah jadi
+        return NextResponse.json({ error: "Gagal menyimpan Operator kegiatan. Coba lagi." }, { status: 500 });
+      }
+    }
+
+    return NextResponse.json({ item: baru }, { status: 201 });
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[POST /api/kegiatan]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}

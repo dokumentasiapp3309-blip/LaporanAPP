@@ -36,7 +36,7 @@ const NAV: NavGroup[] = [
     title: "Utama",
     items: [
       { label: "Dashboard", href: "/dashboard", icon: ICON.home },
-      { label: "Kegiatan", href: "/kegiatan", icon: ICON.calendar, soon: true },
+      { label: "Kegiatan", href: "/kegiatan", icon: ICON.calendar },
     ],
   },
   {

@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { verifySession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import DashboardClient from "./DashboardClient";
 
 const TAHAP = [
   { no: 1, judul: "Pelatihan / Rapat", ket: "Dokumen & daftar hadir" },
@@ -10,14 +12,8 @@ const TAHAP = [
   { no: 5, judul: "Penilaian", ket: "Supervisi & skor 1–10" },
 ];
 
-const STAT = [
-  { label: "Kegiatan Aktif", ket: "Tahun berjalan" },
-  { label: "Sampel Selesai", ket: "Persentase sudah / belum" },
-  { label: "Perjadin Menunggu", ket: "Perlu verifikasi" },
-  { label: "Rata-rata Nilai", ket: "Skala 1–10" },
-];
-
-export default async function DashboardPage() {
+/** Data dinamis (cookie + DB) dibaca di sini, di dalam <Suspense> (cacheComponents, Bagian 10). */
+async function Isi() {
   const s = await verifySession();
   const isAdmin = s?.role === "ADMIN";
 
@@ -32,7 +28,7 @@ export default async function DashboardPage() {
     tahunAktif = (data?.tahun_aktif as number | undefined) ?? null;
     namaInstansi = (data?.nama_instansi as string | undefined) ?? null;
   } catch {
-    /* tampilan kerangka tetap jalan tanpa pengaturan */
+    /* dashboard tetap tampil tanpa pengaturan instansi */
   }
 
   return (
@@ -45,44 +41,7 @@ export default async function DashboardPage() {
         </p>
       </header>
 
-      <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-        Ini tampilan kerangka. Angka dan daftar kegiatan terisi setelah modul Kegiatan selesai.
-      </div>
-
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {STAT.map((x) => (
-          <div key={x.label} className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-            <p className="text-xs text-gray-500">{x.label}</p>
-            <p className="mt-1 text-2xl font-semibold text-gray-300">—</p>
-            <p className="mt-1 text-xs text-gray-400">{x.ket}</p>
-          </div>
-        ))}
-      </section>
-
-      <section className="rounded-lg border border-gray-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
-          <div className="flex gap-1 text-sm">
-            <span className="rounded-md bg-blue-50 px-3 py-1.5 font-medium text-blue-700">Kegiatan {tahunAktif ?? ""}</span>
-            <span className="rounded-md px-3 py-1.5 text-gray-500">Arsip</span>
-          </div>
-          <button disabled className="cursor-not-allowed rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white opacity-50">
-            + Kegiatan Baru
-          </button>
-        </div>
-        <div className="divide-y divide-gray-100">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="flex items-center gap-4 px-4 py-4">
-              <div className="h-10 w-10 shrink-0 rounded-lg bg-gray-100" />
-              <div className="flex-1 space-y-2">
-                <div className="h-3 w-2/3 rounded bg-gray-100" />
-                <div className="h-3 w-1/3 rounded bg-gray-100" />
-              </div>
-              <div className="hidden h-6 w-20 rounded-full bg-gray-100 sm:block" />
-            </div>
-          ))}
-        </div>
-        <p className="border-t border-gray-100 px-4 py-3 text-center text-sm text-gray-500">Belum ada kegiatan ditampilkan.</p>
-      </section>
+      <DashboardClient tahunAktif={tahunAktif} />
 
       <section>
         <h2 className="mb-3 text-sm font-semibold text-gray-700">Alur setiap kegiatan</h2>
@@ -113,5 +72,20 @@ export default async function DashboardPage() {
         </section>
       )}
     </main>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
+          <div className="h-12 w-1/3 animate-pulse rounded bg-gray-100" />
+          <div className="h-64 animate-pulse rounded-lg bg-gray-100" />
+        </main>
+      }
+    >
+      <Isi />
+    </Suspense>
   );
 }

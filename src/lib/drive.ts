@@ -7,6 +7,8 @@ import { google, type drive_v3 } from "googleapis";
  * Hanya boleh dipakai di Route Handler / Server Action / Server Component.
  * JANGAN pernah import file ini dari Client Component.
  *
+ * P3.2: + subfolderKeyByTahap, trashDriveFile.
+ *
  * Env: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN,
  *      GOOGLE_DRIVE_ROOT_FOLDER_ID
  */
@@ -23,6 +25,12 @@ export const KEGIATAN_SUBFOLDERS = {
 } as const;
 
 export type KegiatanSubfolderKey = keyof typeof KEGIATAN_SUBFOLDERS;
+
+/** Tahap kegiatan (1-5, sama dengan master_jenis_upload.tahap) -> kunci sub-folder. null bila di luar 1-5. */
+export function subfolderKeyByTahap(tahap: number): KegiatanSubfolderKey | null {
+  const urut: KegiatanSubfolderKey[] = ["pelatihan", "persiapan", "lapangan", "perjadin", "penilaian"];
+  return Number.isInteger(tahap) && tahap >= 1 && tahap <= urut.length ? urut[tahap - 1] : null;
+}
 
 export interface FolderMap {
   rootFolderId: string;
@@ -251,4 +259,23 @@ export async function uploadFileToDrive(
       created.data.webViewLink ??
       `https://drive.google.com/file/d/${fileId}/view`,
   };
+}
+
+/**
+ * Pindahkan file Drive ke Sampah (bisa dipulihkan dari Drive; bukan hapus permanen).
+ * File yang sudah tidak ada (404) dianggap berhasil. Galat lain dilempar.
+ */
+export async function trashDriveFile(fileId: string): Promise<void> {
+  const id = String(fileId ?? "").trim();
+  if (!id) return;
+  const drive = getDriveClient();
+  try {
+    await withRetry(() =>
+      drive.files.update({ fileId: id, requestBody: { trashed: true }, fields: "id" })
+    );
+  } catch (err) {
+    const e = err as { code?: number | string; status?: number };
+    if (Number(e?.code ?? e?.status) === 404) return;
+    throw err;
+  }
 }

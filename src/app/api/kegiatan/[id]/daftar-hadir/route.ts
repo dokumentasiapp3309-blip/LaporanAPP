@@ -1,0 +1,282 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { ensureDriveFolderTree } from "@/lib/drive";
+import { renderDocFromTemplate } from "@/lib/docgen";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
+import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
+
+/**
+ * P3.3 — Daftar Hadir (template Google Docs kode DAFTAR_HADIR).
+ *  GET  -> data untuk panel: kegiatan, hak, template_siap, users (nama+jabatan saja), default_peserta_ids
+ *  POST -> { mode: "KOSONG", jumlah_baris? } | { mode: "TERISI", peserta_ids[] }  => { ok, pdf_url, docx_url, ... }
+ * Hasil disimpan di sub-folder Drive "1 - Pelatihan" (tidak dicatat di DB).
+ */
+
+const KODE_TEMPLATE = "DAFTAR_HADIR";
+const BARIS_KOSONG_DEFAULT = 30;
+const BARIS_KOSONG_MAKS = 100;
+const PESERTA_MAKS = 300;
+const USERS_MAKS = 3000;
+
+interface KegRow {
+  kegiatan_id: string;
+  kode_kegiatan: string;
+  nama_kegiatan: string;
+  tahun_anggaran: number;
+  tgl_mulai: string;
+  tgl_selesai: string;
+  lokasi_pelatihan: string;
+  ketua_tim_id: string | null;
+  status_kegiatan: string;
+  folder_drive_id: string | null;
+}
+
+async function sesiAtauGalat(): Promise<{ userId: string } | NextResponse> {
+  try {
+    const sesi = await requireSession();
+    const userId = idPengguna(sesi);
+    if (!userId) return NextResponse.json({ ok: false, error: "Sesi tidak valid." }, { status: 401 });
+    return { userId };
+  } catch (e) {
+    const pesan = e instanceof Error ? e.message : "";
+    if (pesan === "MUST_CHANGE_PASSWORD") {
+      return NextResponse.json({ ok: false, error: "Anda harus mengganti password terlebih dahulu." }, { status: 403 });
+    }
+    return NextResponse.json({ ok: false, error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  }
+}
+
+async function bacaKegiatan(id: string): Promise<KegRow | null> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan")
+    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tgl_mulai, tgl_selesai, lokasi_pelatihan, ketua_tim_id, status_kegiatan, folder_drive_id")
+    .eq("kegiatan_id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as KegRow | null) ?? null;
+}
+
+async function idTemplate(): Promise<string | null> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("master_template_doc")
+    .select("google_doc_id")
+    .eq("kode_template", KODE_TEMPLATE)
+    .eq("is_aktif", true)
+    .limit(1);
+  if (error) throw new Error(error.message);
+  const id = (data as { google_doc_id: string }[] | null)?.[0]?.google_doc_id;
+  return id ? String(id) : null;
+}
+
+export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+
+  try {
+    const hak = await getKegiatanHak(s.userId, id);
+    if (!hak) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    const keg = await bacaKegiatan(id);
+    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+
+    const sb = getSupabaseAdmin();
+    const bisaUbah = !!hak.hak.bisaUbah && keg.status_kegiatan !== "ARSIP";
+
+    let users: { user_id: string; nama_lengkap: string; jabatan: string; status_pegawai: string }[] = [];
+    let defaultIds: string[] = [];
+    if (bisaUbah) {
+      users = await ambilSemua((a, b) =>
+        sb.from("users").select("user_id, nama_lengkap, jabatan, status_pegawai").eq("is_aktif", true).order("nama_lengkap").order("user_id").range(a, b),
+      );
+      users = users.slice(0, USERS_MAKS);
+
+      const roles = await ambilSemua<{ user_id: string }>((a, b) =>
+        sb.from("kegiatan_role").select("user_id").eq("kegiatan_id", id).order("id").range(a, b),
+      );
+      const tugas = await ambilSemua<{ user_id: string; pengawas_id: string | null }>((a, b) =>
+        sb.from("penugasan_petugas").select("user_id, pengawas_id").eq("kegiatan_id", id).order("tugas_id").range(a, b),
+      );
+      const tim = new Set<string>();
+      if (keg.ketua_tim_id) tim.add(keg.ketua_tim_id);
+      for (const r of roles) tim.add(r.user_id);
+      for (const t of tugas) {
+        tim.add(t.user_id);
+        if (t.pengawas_id) tim.add(t.pengawas_id);
+      }
+      const aktif = new Set(users.map((u) => u.user_id));
+      defaultIds = Array.from(tim).filter((x) => aktif.has(x));
+    }
+
+    const templ = await idTemplate();
+    return NextResponse.json({
+      kegiatan: {
+        kegiatan_id: keg.kegiatan_id,
+        kode_kegiatan: keg.kode_kegiatan,
+        nama_kegiatan: keg.nama_kegiatan,
+        status_kegiatan: keg.status_kegiatan,
+      },
+      hak: { bisaUbah },
+      template_siap: !!templ,
+      maks_peserta: PESERTA_MAKS,
+      baris_kosong: { default: BARIS_KOSONG_DEFAULT, maks: BARIS_KOSONG_MAKS },
+      users,
+      default_peserta_ids: defaultIds,
+    });
+  } catch (e) {
+    console.error("[daftar-hadir GET]", e);
+    return NextResponse.json({ ok: false, error: "Gagal memuat data daftar hadir." }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let body: any = null;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Body harus berupa JSON." }, { status: 422 });
+  }
+  const mode = body?.mode;
+  if (mode !== "KOSONG" && mode !== "TERISI") {
+    return NextResponse.json({ ok: false, error: "Mode harus KOSONG atau TERISI." }, { status: 422 });
+  }
+
+  let jumlahBaris = BARIS_KOSONG_DEFAULT;
+  let pesertaIds: string[] = [];
+  if (mode === "KOSONG") {
+    if (body.jumlah_baris !== undefined && body.jumlah_baris !== null && body.jumlah_baris !== "") {
+      const n = Number(body.jumlah_baris);
+      if (!Number.isInteger(n) || n < 1 || n > BARIS_KOSONG_MAKS) {
+        return NextResponse.json({ ok: false, error: `Jumlah baris harus bilangan bulat 1–${BARIS_KOSONG_MAKS}.` }, { status: 422 });
+      }
+      jumlahBaris = n;
+    }
+  } else {
+    const arr = Array.isArray(body.peserta_ids) ? (body.peserta_ids as unknown[]) : [];
+    pesertaIds = Array.from(new Set(arr.map((x) => String(x))));
+    if (pesertaIds.length === 0) return NextResponse.json({ ok: false, error: "Pilih minimal 1 peserta." }, { status: 422 });
+    if (pesertaIds.length > PESERTA_MAKS) {
+      return NextResponse.json({ ok: false, error: `Maksimal ${PESERTA_MAKS} peserta per daftar hadir.` }, { status: 422 });
+    }
+    if (pesertaIds.some((x) => !RE_UUID.test(x))) {
+      return NextResponse.json({ ok: false, error: "Ada id peserta yang tidak valid." }, { status: 422 });
+    }
+  }
+
+  try {
+    const hak = await getKegiatanHak(s.userId, id);
+    if (!hak) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    const keg = await bacaKegiatan(id);
+    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    if (keg.status_kegiatan === "ARSIP") {
+      return NextResponse.json({ ok: false, error: "Kegiatan sudah diarsipkan (hanya-lihat)." }, { status: 409 });
+    }
+    if (!hak.hak.bisaUbah) {
+      return NextResponse.json({ ok: false, error: "Anda tidak berhak membuat daftar hadir kegiatan ini." }, { status: 403 });
+    }
+
+    const templateId = await idTemplate();
+    if (!templateId) {
+      return NextResponse.json(
+        { ok: false, error: `Template ${KODE_TEMPLATE} belum diisi Admin (menu Template & Upload).` },
+        { status: 409 },
+      );
+    }
+
+    // Baris tabel: kosong = baris bernomor tanpa isi; terisi = peserta urut nama.
+    let rows: Record<string, string>[] = [];
+    if (mode === "KOSONG") {
+      rows = Array.from({ length: jumlahBaris }, () => ({ nama: "", nip_id: "", jabatan: "", status_pegawai: "" }));
+    } else {
+      const sb = getSupabaseAdmin();
+      const ditemukan: { user_id: string; id_pegawai: string; nama_lengkap: string; jabatan: string; status_pegawai: string }[] = [];
+      for (const bagian of potong(pesertaIds, 100)) {
+        const { data, error } = await sb
+          .from("users")
+          .select("user_id, id_pegawai, nama_lengkap, jabatan, status_pegawai")
+          .in("user_id", bagian);
+        if (error) throw new Error(error.message);
+        ditemukan.push(...((data ?? []) as typeof ditemukan));
+      }
+      if (ditemukan.length !== pesertaIds.length) {
+        return NextResponse.json({ ok: false, error: "Sebagian peserta tidak ditemukan. Muat ulang halaman lalu coba lagi." }, { status: 422 });
+      }
+      ditemukan.sort((p, q) => p.nama_lengkap.localeCompare(q.nama_lengkap, "id"));
+      rows = ditemukan.map((u) => ({
+        nama: u.nama_lengkap,
+        nip_id: u.id_pegawai,
+        jabatan: u.jabatan,
+        status_pegawai: u.status_pegawai,
+      }));
+    }
+
+    // Folder Drive kegiatan (dibuat bila belum ada, lalu disimpan).
+    let folderId: string;
+    try {
+      const peta = await ensureDriveFolderTree({
+        tahunAnggaran: keg.tahun_anggaran,
+        kodeKegiatan: keg.kode_kegiatan,
+        namaKegiatan: keg.nama_kegiatan,
+        kegiatanFolderId: keg.folder_drive_id ?? undefined,
+      });
+      folderId = peta.subfolders.pelatihan;
+      if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
+        await getSupabaseAdmin().from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
+      }
+    } catch (e) {
+      console.error("[daftar-hadir] drive", e);
+      return NextResponse.json({ ok: false, error: "Gagal menyiapkan folder Google Drive." }, { status: 502 });
+    }
+
+    const namaBerkas = bersihkanNamaFile(`Daftar Hadir ${mode === "KOSONG" ? "Kosong" : "Terisi"} - ${keg.kode_kegiatan}`, "Daftar Hadir");
+    let hasil;
+    try {
+      hasil = await renderDocFromTemplate({
+        templateId,
+        outName: namaBerkas,
+        folderId,
+        dataMap: {
+          nama_kegiatan: keg.nama_kegiatan,
+          tgl_kegiatan: formatTanggalKegiatan(keg.tgl_mulai, keg.tgl_selesai),
+          lokasi_pelatihan: keg.lokasi_pelatihan,
+        },
+        tables: [{ marker: "nama", rows }],
+      });
+    } catch (e) {
+      console.error("[daftar-hadir] docgen", e);
+      return NextResponse.json(
+        { ok: false, error: "Gagal membuat dokumen dari template. Pastikan ID template benar dan dapat diakses akun Drive penyimpan." },
+        { status: 502 },
+      );
+    }
+
+    const peringatan: string[] = [];
+    if (hasil.tabelTidakDitemukan?.length) {
+      peringatan.push("Tabel peserta tidak ditemukan di template (baris template harus memuat {{nama}}). Periksa template DAFTAR_HADIR.");
+    }
+    if (hasil.placeholderTidakDitemukan?.length) {
+      peringatan.push(`Placeholder tidak ditemukan di template: ${hasil.placeholderTidakDitemukan.join(", ")}.`);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      mode,
+      jumlah_baris: rows.length,
+      nama_berkas: namaBerkas,
+      pdf_url: hasil.pdfUrl,
+      docx_url: hasil.docxUrl,
+      peringatan,
+    });
+  } catch (e) {
+    console.error("[daftar-hadir POST]", e);
+    return NextResponse.json({ ok: false, error: "Gagal membuat daftar hadir." }, { status: 500 });
+  }
+}

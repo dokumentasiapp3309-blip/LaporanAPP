@@ -287,3 +287,165 @@ export async function requireAdmin(): Promise<SessionUser> {
   if (!user || !user.is_aktif || user.role_global !== "ADMIN") throw new Error("FORBIDDEN");
   return s;
 }
+/* ======================================================================
+ * P3.1 — Hak akses per kegiatan (dipakai api/kegiatan, api/kegiatan/[id])
+ * checkKegiatanAccess() di atas TIDAK diubah.
+ * ====================================================================== */
+
+export interface HakKegiatan {
+  bisaLihat: boolean;
+  /** Ubah data kegiatan: Admin, pembuat, Ketua Tim, Operator (tidak bila ARSIP). */
+  bisaUbah: boolean;
+  /** Ubah Ketua Tim / Operator / status: Admin, pembuat, Ketua Tim (tidak bila ARSIP). */
+  bisaKelolaTim: boolean;
+  /** Arsipkan: sama dengan bisaKelolaTim. */
+  bisaArsip: boolean;
+  /** Hapus permanen: hanya ADMIN. */
+  bisaHapus: boolean;
+  /** Label peran pengguna di kegiatan ini: Admin, Ketua Tim, Pembuat, Operator, Pengawas, Petugas. */
+  peranSaya: string[];
+}
+
+export interface HitungHakInput {
+  isAdmin: boolean;
+  userId: string;
+  kegiatan: { created_by: string | null; ketua_tim_id: string | null; status_kegiatan: string };
+  /** Peran user di tabel kegiatan_role untuk kegiatan ini. */
+  peranRole: string[];
+  adaTugasSebagaiPetugas: boolean;
+  adaTugasSebagaiPengawas: boolean;
+}
+
+/** Murni (tanpa DB): aturan hak akses kegiatan, satu sumber kebenaran untuk daftar & detail. */
+export function hitungHakKegiatan(i: HitungHakInput): HakKegiatan {
+  const arsip = i.kegiatan.status_kegiatan === "ARSIP";
+  const ketuaLevel =
+    i.kegiatan.created_by === i.userId ||
+    i.kegiatan.ketua_tim_id === i.userId ||
+    i.peranRole.includes("KETUA_TIM");
+  const operator = i.peranRole.includes("OPERATOR");
+
+  const bisaLihat =
+    i.isAdmin || ketuaLevel || operator || i.peranRole.length > 0 || i.adaTugasSebagaiPetugas || i.adaTugasSebagaiPengawas;
+  const bisaKelolaTim = !arsip && (i.isAdmin || ketuaLevel);
+  const bisaUbah = !arsip && (i.isAdmin || ketuaLevel || operator);
+
+  const peranSaya: string[] = [];
+  if (i.isAdmin) peranSaya.push("Admin");
+  if (i.kegiatan.ketua_tim_id === i.userId || i.peranRole.includes("KETUA_TIM")) peranSaya.push("Ketua Tim");
+  else if (i.kegiatan.created_by === i.userId) peranSaya.push("Pembuat");
+  if (operator) peranSaya.push("Operator");
+  if (i.adaTugasSebagaiPengawas || i.peranRole.includes("PENGAWAS")) peranSaya.push("Pengawas");
+  if (i.adaTugasSebagaiPetugas || i.peranRole.includes("PETUGAS")) peranSaya.push("Petugas");
+
+  return {
+    bisaLihat,
+    bisaUbah,
+    bisaKelolaTim,
+    bisaArsip: bisaKelolaTim,
+    bisaHapus: i.isAdmin,
+    peranSaya,
+  };
+}
+
+/** Akun aktif menurut DB (bukan cookie): `{isAdmin}` atau null bila tidak ada / nonaktif. */
+export async function getAkunAktif(userId: string): Promise<{ isAdmin: boolean } | null> {
+  const { data: user } = await getSupabaseAdmin()
+    .from("users")
+    .select("role_global, is_aktif")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!user || !user.is_aktif) return null;
+  return { isAdmin: user.role_global === "ADMIN" };
+}
+
+/**
+ * Ambil baris kegiatan + hak user. null bila kegiatan tidak ada, akun nonaktif,
+ * ATAU user tidak berhak melihat (route memetakan ke 404 agar keberadaan kegiatan tidak bocor).
+ */
+export async function getKegiatanHak(
+  userId: string,
+  kegiatanId: string
+): Promise<{ kegiatan: Record<string, unknown>; hak: HakKegiatan; isAdmin: boolean } | null> {
+  const akun = await getAkunAktif(userId);
+  if (!akun) return null;
+
+  const db = getSupabaseAdmin();
+  const { data: kg } = await db.from("kegiatan").select("*").eq("kegiatan_id", kegiatanId).maybeSingle();
+  if (!kg) return null;
+
+  const { data: roles } = await db
+    .from("kegiatan_role")
+    .select("peran")
+    .eq("kegiatan_id", kegiatanId)
+    .eq("user_id", userId);
+  const { data: tugasPetugas } = await db
+    .from("penugasan_petugas")
+    .select("tugas_id")
+    .eq("kegiatan_id", kegiatanId)
+    .eq("user_id", userId)
+    .limit(1);
+  const { data: tugasPengawas } = await db
+    .from("penugasan_petugas")
+    .select("tugas_id")
+    .eq("kegiatan_id", kegiatanId)
+    .eq("pengawas_id", userId)
+    .limit(1);
+
+  const hak = hitungHakKegiatan({
+    isAdmin: akun.isAdmin,
+    userId,
+    kegiatan: {
+      created_by: (kg.created_by as string | null) ?? null,
+      ketua_tim_id: (kg.ketua_tim_id as string | null) ?? null,
+      status_kegiatan: String(kg.status_kegiatan ?? ""),
+    },
+    peranRole: (roles ?? []).map((r) => String(r.peran)),
+    adaTugasSebagaiPetugas: (tugasPetugas?.length ?? 0) > 0,
+    adaTugasSebagaiPengawas: (tugasPengawas?.length ?? 0) > 0,
+  });
+  if (!hak.bisaLihat) return null;
+  return { kegiatan: kg as Record<string, unknown>, hak, isAdmin: akun.isAdmin };
+}
+
+/**
+ * Periksa rujukan form kegiatan: Ketua Tim & Operator harus petugas yang ada dan aktif,
+ * anggaran harus ada dan aktif. Id yang SUDAH tercatat di kegiatan (daftar `tetapBoleh`)
+ * tetap diterima walau kini nonaktif agar kegiatan lama masih bisa disimpan.
+ * Mengembalikan daftar pesan galat (kosong = lolos).
+ */
+export async function periksaRujukanKegiatan(i: {
+  ketuaId: string | null;
+  operatorIds: string[];
+  anggaranId: string | null;
+  tetapBoleh?: string[];
+}): Promise<string[]> {
+  const db = getSupabaseAdmin();
+  const errors: string[] = [];
+  const boleh = new Set(i.tetapBoleh ?? []);
+
+  const userIds = Array.from(new Set([...(i.ketuaId ? [i.ketuaId] : []), ...i.operatorIds]));
+  if (userIds.length) {
+    const { data, error } = await db.from("users").select("user_id, is_aktif").in("user_id", userIds);
+    if (error) throw new Error("Gagal memeriksa data petugas.");
+    const peta = new Map((data ?? []).map((u) => [String(u.user_id), u.is_aktif === true]));
+    const cek = (id: string, label: string) => {
+      if (!peta.has(id)) errors.push(`${label} tidak ditemukan.`);
+      else if (!peta.get(id) && !boleh.has(id)) errors.push(`${label} berstatus nonaktif.`);
+    };
+    if (i.ketuaId) cek(i.ketuaId, "Ketua Tim");
+    for (const o of i.operatorIds) cek(o, "Operator");
+  }
+
+  if (i.anggaranId) {
+    const { data, error } = await db
+      .from("master_anggaran")
+      .select("anggaran_id, is_aktif")
+      .eq("anggaran_id", i.anggaranId)
+      .maybeSingle();
+    if (error) throw new Error("Gagal memeriksa data anggaran.");
+    if (!data) errors.push("Anggaran tidak ditemukan.");
+    else if (!data.is_aktif && !boleh.has(i.anggaranId)) errors.push("Anggaran berstatus nonaktif.");
+  }
+  return errors;
+}

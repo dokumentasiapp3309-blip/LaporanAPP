@@ -2,9 +2,6 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { exportTemplateExcel, getExcelTemplateFileName, EXCEL_MIME_TYPE } from "@/lib/excel";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 /** GET: unduh template Excel import petugas (.xlsx). */
 export async function GET() {
   try {

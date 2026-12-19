@@ -5,8 +5,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { parseExcelFile, EXCEL_MAX_FILE_BYTES, type ExcelRowError } from "@/lib/excel";
 import { RE_ID_PEGAWAI } from "@/lib/validators";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
+
 export const maxDuration = 60;
 
 const MAX_ERRORS_DIKIRIM = 200;

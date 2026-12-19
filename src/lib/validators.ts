@@ -1,6 +1,7 @@
 /**
  * validators.ts — Helper validasi murni (tanpa dependensi, aman di server & client).
  * Dibuat pertama kali di P2.2 (validasi input petugas / users). P2.5: jenis upload, template Docs, indikator.
+ * P3.1: kegiatan. P3.2: aturan upload dokumen kegiatan (ukuran, ekstensi, nama file).
  */
 
 export const STATUS_PEGAWAI = ["ASN", "MITRA"] as const;
@@ -405,4 +406,200 @@ export function validateIndikatorInput(raw: unknown): ValidationResult<Indikator
       is_aktif: bool(b.is_aktif, true),
     },
   };
+}
+
+/* ======================================================================
+ * P3.1 — Kegiatan (Pelatihan / Brifing / Rapat & Lapangan)
+ * ====================================================================== */
+
+export const TIPE_KEGIATAN = ["RAPAT_RUTIN", "LAPANGAN"] as const;
+export const STATUS_KEGIATAN_FORM = ["DRAFT", "AKTIF", "SELESAI"] as const;
+export const STATUS_KEGIATAN_SEMUA = ["DRAFT", "AKTIF", "SELESAI", "ARSIP"] as const;
+
+export type TipeKegiatan = (typeof TIPE_KEGIATAN)[number];
+export type StatusKegiatanForm = (typeof STATUS_KEGIATAN_FORM)[number];
+
+export const RE_TANGGAL = /^\d{4}-\d{2}-\d{2}$/;
+export const RE_KODE_KEGIATAN = /^[A-Za-z0-9][A-Za-z0-9._\/-]{1,39}$/;
+
+function tanggalValid(s: string): boolean {
+  if (!RE_TANGGAL.test(s)) return false;
+  const d = new Date(s + "T00:00:00Z");
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+export interface KegiatanInput {
+  /** null = dibuat otomatis oleh server (mis. LP-2026-001). */
+  kode_kegiatan: string | null;
+  nama_kegiatan: string;
+  tipe_kegiatan: TipeKegiatan;
+  /** null = tidak dipilih (khusus Admin; non-Admin selalu dirinya sendiri di server). */
+  ketua_tim_id: string | null;
+  anggaran_id: string | null;
+  tgl_mulai: string;
+  tgl_selesai: string;
+  lokasi_pelatihan: string;
+  wajib_foto_sampel: boolean;
+  status_kegiatan: StatusKegiatanForm;
+  operator_ids: string[];
+}
+
+/**
+ * Validasi form kegiatan (POST & PUT, data lama digabung dulu oleh pemanggil).
+ * `tahun_anggaran` TIDAK diterima dari form: selalu = tahun_aktif saat dibuat, tidak bisa diubah.
+ * `RAPAT_RUTIN` tidak memakai `wajib_foto_sampel` (dipaksa false).
+ */
+export function validateKegiatanInput(raw: unknown): ValidationResult<KegiatanInput> {
+  const errors: string[] = [];
+  const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+
+  const kodeMentah = teks(b.kode_kegiatan);
+  if (kodeMentah && !RE_KODE_KEGIATAN.test(kodeMentah)) {
+    errors.push("Kode kegiatan 2-40 karakter (huruf, angka, titik, strip, garis miring) tanpa spasi, atau kosongkan agar dibuat otomatis.");
+  }
+
+  const nama = teks(b.nama_kegiatan);
+  if (!nama) errors.push("Nama kegiatan wajib diisi.");
+  else if (nama.length < 3) errors.push("Nama kegiatan minimal 3 karakter.");
+  else if (nama.length > 200) errors.push("Nama kegiatan maksimal 200 karakter.");
+
+  const tipe = teks(b.tipe_kegiatan).toUpperCase();
+  if (!(TIPE_KEGIATAN as readonly string[]).includes(tipe)) {
+    errors.push("Tipe kegiatan harus RAPAT_RUTIN atau LAPANGAN.");
+  }
+
+  const ketua = teks(b.ketua_tim_id);
+  if (ketua && !RE_UUID.test(ketua)) errors.push("Ketua Tim tidak valid.");
+
+  const anggaran = teks(b.anggaran_id);
+  if (anggaran && !RE_UUID.test(anggaran)) errors.push("Anggaran tidak valid.");
+
+  const tglMulai = teks(b.tgl_mulai);
+  const tglSelesai = teks(b.tgl_selesai);
+  if (!tglMulai) errors.push("Tanggal mulai wajib diisi.");
+  else if (!tanggalValid(tglMulai)) errors.push("Tanggal mulai tidak valid (format YYYY-MM-DD).");
+  if (!tglSelesai) errors.push("Tanggal selesai wajib diisi.");
+  else if (!tanggalValid(tglSelesai)) errors.push("Tanggal selesai tidak valid (format YYYY-MM-DD).");
+  if (tanggalValid(tglMulai) && tanggalValid(tglSelesai) && tglSelesai < tglMulai) {
+    errors.push("Tanggal selesai tidak boleh sebelum tanggal mulai.");
+  }
+
+  const lokasi = teks(b.lokasi_pelatihan);
+  if (!lokasi) errors.push("Lokasi pelatihan / rapat wajib diisi.");
+  else if (lokasi.length > 200) errors.push("Lokasi maksimal 200 karakter.");
+
+  const status = teks(b.status_kegiatan).toUpperCase() || "AKTIF";
+  if (!(STATUS_KEGIATAN_FORM as readonly string[]).includes(status)) {
+    errors.push("Status harus DRAFT, AKTIF, atau SELESAI (arsip lewat tombol Arsipkan).");
+  }
+
+  const opsRaw = Array.isArray(b.operator_ids) ? b.operator_ids : b.operator_ids ? [b.operator_ids] : [];
+  const operator_ids: string[] = [];
+  for (const o of opsRaw) {
+    const id = teks(o);
+    if (!id) continue;
+    if (!RE_UUID.test(id)) {
+      errors.push("Ada Operator yang tidak valid.");
+      break;
+    }
+    if (!operator_ids.includes(id)) operator_ids.push(id);
+  }
+  if (operator_ids.length > 20) errors.push("Operator maksimal 20 orang.");
+  if (ketua && operator_ids.includes(ketua)) errors.push("Ketua Tim tidak perlu dipilih lagi sebagai Operator.");
+
+  if (errors.length) return { ok: false, errors };
+  return {
+    ok: true,
+    data: {
+      kode_kegiatan: kodeMentah || null,
+      nama_kegiatan: nama,
+      tipe_kegiatan: tipe as TipeKegiatan,
+      ketua_tim_id: ketua || null,
+      anggaran_id: anggaran || null,
+      tgl_mulai: tglMulai,
+      tgl_selesai: tglSelesai,
+      lokasi_pelatihan: lokasi,
+      wajib_foto_sampel: tipe === "LAPANGAN" ? bool(b.wajib_foto_sampel, false) : false,
+      status_kegiatan: status as StatusKegiatanForm,
+      operator_ids,
+    },
+  };
+}
+
+/* ======================================================================
+ * P3.2 — Upload dokumen kegiatan (dokumen_kegiatan)
+ * Murni & aman di client: dipakai server (route) dan client (pra-cek sebelum kirim).
+ * ====================================================================== */
+
+/**
+ * Batas ukuran satu file. Vercel membatasi body request Route Handler ±4,5 MB
+ * (termasuk overhead multipart), jadi 4 MB adalah batas aman.
+ */
+export const DOKUMEN_MAX_BYTES = 4 * 1024 * 1024;
+/** Maksimum jumlah file per jenis dokumen per kegiatan (pagar anti-salah-pakai). */
+export const DOKUMEN_MAX_PER_JENIS = 20;
+
+/** MIME ditetapkan server dari ekstensi (tipe kiriman browser tidak dipercaya). */
+export const MIME_BY_EXT: Record<string, string> = {
+  pdf: "application/pdf",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  zip: "application/zip",
+};
+
+/** Ekstensi huruf kecil tanpa titik ("Surat.PDF" -> "pdf"); tanpa ekstensi -> "". */
+export function ekstensiFile(namaFile: string): string {
+  const nama = String(namaFile ?? "").trim();
+  const i = nama.lastIndexOf(".");
+  if (i <= 0 || i === nama.length - 1) return "";
+  return nama.slice(i + 1).toLowerCase();
+}
+
+/** MIME dari ekstensi; tak dikenal -> "application/octet-stream". */
+export function mimeDariEkstensi(ext: string): string {
+  return MIME_BY_EXT[String(ext ?? "").toLowerCase()] ?? "application/octet-stream";
+}
+
+/**
+ * Nama file aman untuk disimpan: buang path, karakter kontrol & pemisah path,
+ * rapikan spasi, maksimal 150 karakter dengan ekstensi tetap dipertahankan.
+ */
+export function bersihkanNamaFile(nama: string, fallback = "dokumen"): string {
+  const dasar = String(nama ?? "").split(/[\\/]/).pop() ?? "";
+  // eslint-disable-next-line no-control-regex
+  const bersih = dasar.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!bersih) return fallback;
+  if (bersih.length <= 150) return bersih;
+  const ext = ekstensiFile(bersih);
+  if (!ext || ext.length > 10) return bersih.slice(0, 150).trim();
+  return `${bersih.slice(0, 150 - ext.length - 1).trim()}.${ext}`;
+}
+
+/**
+ * Periksa satu file terhadap aturan jenis upload. Mengembalikan pesan galat
+ * (bahasa Indonesia) atau null bila lolos. `formatIzin` = "pdf,jpg,png".
+ */
+export function periksaFileUpload(i: { namaFile: string; ukuranByte: number; formatIzin: string }): string | null {
+  if (!Number.isFinite(i.ukuranByte) || i.ukuranByte <= 0) return "File kosong.";
+  if (i.ukuranByte > DOKUMEN_MAX_BYTES) {
+    const mb = (i.ukuranByte / (1024 * 1024)).toFixed(1).replace(".", ",");
+    return `Ukuran file ${mb} MB melebihi batas ${DOKUMEN_MAX_BYTES / (1024 * 1024)} MB.`;
+  }
+  const ext = ekstensiFile(i.namaFile);
+  const izin = String(i.formatIzin ?? "")
+    .split(",")
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean);
+  if (!ext) return "File harus memiliki ekstensi (mis. .pdf).";
+  if (!izin.includes(ext)) {
+    return `Format .${ext} tidak diizinkan untuk dokumen ini. Format yang diizinkan: ${izin.join(", ")}.`;
+  }
+  return null;
 }

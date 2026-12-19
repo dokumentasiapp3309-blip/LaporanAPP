@@ -348,7 +348,7 @@ function PanelTemplate() {
 interface JenisItem {
   jenis_id: string;
   tipe_kegiatan: string;
-  tahap: number;
+  tahap: number | null;
   nama_dokumen: string;
   is_wajib: boolean;
   format_izin: string;
@@ -397,12 +397,17 @@ function PanelJenis() {
     muat();
   }, [muat]);
 
-  function bukaUbah(j: JenisItem) {
+function bukaUbah(j: JenisItem) {
+    const tahapAman =
+      typeof j.tahap === "number" && Number.isInteger(j.tahap) && j.tahap >= TAHAP_MIN && j.tahap <= TAHAP_MAX
+        ? j.tahap
+        : TAHAP_MIN;
+
     setGalatForm("");
     setForm({
       jenis_id: j.jenis_id,
       tipe_kegiatan: j.tipe_kegiatan,
-      tahap: j.tahap,
+      tahap: tahapAman,
       nama_dokumen: j.nama_dokumen,
       is_wajib: j.is_wajib,
       format: j.format_izin.split(",").filter(Boolean),
@@ -410,14 +415,22 @@ function PanelJenis() {
     });
   }
 
-  async function simpan() {
+async function simpan() {
     if (!form) return;
     setMenyimpan(true);
     setGalatForm("");
     try {
+      const tahapNum = Number(form.tahap);
+      const tahapKirim =
+        form.tipe_kegiatan === "RAPAT_RUTIN"
+          ? TAHAP_MIN
+          : Number.isInteger(tahapNum) && tahapNum >= TAHAP_MIN && tahapNum <= TAHAP_MAX
+            ? tahapNum
+            : TAHAP_MIN;
+
       const isi = {
         tipe_kegiatan: form.tipe_kegiatan,
-        tahap: form.tipe_kegiatan === "RAPAT_RUTIN" ? 1 : form.tahap,
+        tahap: tahapKirim,
         nama_dokumen: form.nama_dokumen,
         is_wajib: form.is_wajib,
         format_izin: form.format.join(","),
@@ -518,8 +531,8 @@ function PanelJenis() {
             )}
             {items.map((j) => (
               <tr key={j.jenis_id}>
-                <td className="whitespace-nowrap px-4 py-3">
-                  {j.tahap} — {NAMA_TAHAP[j.tahap] ?? ""}
+<td className="whitespace-nowrap px-4 py-3">
+                  {j.tahap === null ? "—" : `${j.tahap} — ${NAMA_TAHAP[j.tahap] ?? ""}`}
                 </td>
                 <td className="px-4 py-3">
                   <Badge warna={j.tipe_kegiatan === "SEMUA" ? "biru" : "abu"}>{j.tipe_kegiatan}</Badge>
