@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { changePassword, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, verifySession } from "../../../../lib/auth";
+import { changePassword, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, verifySession } from "@/lib/auth";
 
 export async function POST(req: Request) {
   const session = await verifySession();

@@ -121,7 +121,10 @@ export async function loginById(idPegawai: string, password: string): Promise<Lo
     .eq("id_pegawai", id)
     .maybeSingle();
 
-  if (error) throw new Error("Gagal memeriksa akun. Coba lagi.");
+if (error) {
+  console.error("[loginById] Supabase error:", error);
+  throw new Error("Gagal memeriksa akun. Coba lagi.");
+}
 
   const invalid = new Error("ID atau password salah.");
   if (!user || !user.is_aktif) {

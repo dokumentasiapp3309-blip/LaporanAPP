@@ -264,9 +264,9 @@ flowchart TD
 
   * \[x\] `P1.2` `src/lib/auth.ts` + `middleware.ts` + halaman `/login` & `/ganti-password`.
 
-  * \[ \] `P1.3` `src/lib/drive.ts` (OAuth2, folder tree, upload *anyone with link*).
+  * \[x\] `P1.3` `src/lib/drive.ts` (OAuth2, folder tree, upload *anyone with link*).
 
-  * \[ \] `P1.4` `src/lib/docgen.ts` (`formatRupiah`, `terbilangRupiah`, replace teks + export PDF/DOCX).
+  * \[x] `P1.4` `src/lib/docgen.ts` (`formatRupiah`, `terbilangRupiah`, replace teks + export PDF/DOCX).
 
   * \[ \] `P1.5` Tambah replace tabel dinamis & sisip foto di `src/lib/docgen.ts`.
 
@@ -340,3 +340,19 @@ flowchart TD
   * Konstanta: `SESSION_COOKIE_NAME = "app_session"`, `SESSION_MAX_AGE_SECONDS` (90 hari), `DEFAULT_PASSWORD = "123456"`.
   * Env: `SESSION_SECRET` wajib minimal 32 karakter. Tidak ada perubahan skema DB, tidak ada dependensi baru.
   * Catatan: `middleware.ts` (Edge) TIDAK boleh import `lib/auth.ts`; nama cookie harus sama di keduanya. Handler API wajib `requireSession()` lalu `checkKegiatanAccess()` untuk data kegiatan. Route `reset-password` (pemanggil `resetPasswordByAdmin`) dibuat di `P2.2`.
+
+[UPDATE ROADMAP]
+- Task Selesai: P1.3 (ubah [ ] menjadi [x] di Bagian 7)
+- Task ID Berikutnya: P1.4
+- File/Modul Diubah: src/lib/drive.ts (baru)
+- Fungsi Baru/Berubah: getDriveClient() -> drive_v3.Drive (singleton); getGoogleAuth() -> OAuth2Client (singleton, untuk docgen); ensureDriveFolderTree({tahunAnggaran, kodeKegiatan, namaKegiatan, kegiatanFolderId?}) -> FolderMap {rootFolderId, tahunFolderId, kegiatanFolderId, subfolders{pelatihan,persiapan,lapangan,perjadin,penilaian}}; uploadFileToDrive({buffer, fileName, mimeType, folderId}) -> {fileId, url}
+- Perubahan Skema DB / Env: Tidak ada (memakai GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, GOOGLE_DRIVE_ROOT_FOLDER_ID yang sudah ada)
+- Catatan Kritis: server-only, jangan di-import dari Client Component. Simpan kegiatanFolderId hasil ensureDriveFolderTree ke kegiatan.folder_drive_id; docgen.ts (P1.4) sebaiknya memakai getGoogleAuth() untuk Docs API.
+
+[UPDATE ROADMAP]
+- Task Selesai: P1.4 (ubah [ ] menjadi [x] di Bagian 7)
+- Task ID Berikutnya: P1.5
+- File/Modul Diubah: src/lib/docgen.ts (baru)
+- Fungsi Baru/Berubah: formatRupiah(value, {prefix?}) -> string ("100.000"); terbilangRupiah(value) -> string ("Seratus Ribu Rupiah"); renderDocFromTemplate({templateId, dataMap, outName, folderId?}) -> {pdfId, docxId, pdfUrl, docxUrl, placeholderTidakDitemukan[]}
+- Perubahan Skema DB / Env: Tidak ada (env Google yang sudah ada; refresh token wajib scope Docs + Drive, Google Docs API harus aktif di GCP)
+- Catatan Kritis: server-only; salinan template sementara selalu dihapus (try/finally), hasil diunggah ke folderId (default GOOGLE_DRIVE_ROOT_FOLDER_ID). P1.5 menambah replace tabel dinamis & sisip foto di file yang sama lewat Docs API batchUpdate.
