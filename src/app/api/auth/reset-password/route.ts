@@ -1,9 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin, resetPasswordByAdmin, DEFAULT_PASSWORD } from "@/lib/auth";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 /** POST { user_id }: Admin mereset password petugas ke 123456 + wajib ganti saat login berikutnya. */
 export async function POST(req: Request) {
   try {
