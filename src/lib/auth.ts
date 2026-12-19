@@ -92,8 +92,13 @@ export async function verifySessionToken(token: string | undefined | null): Prom
 
 /** Baca sesi dari cookie request saat ini (Server Component / Route Handler). */
 export async function verifySession(): Promise<SessionUser | null> {
-  const store = await cookies();
-  return verifySessionToken(store.get(SESSION_COOKIE_NAME)?.value);
+  try {
+    const store = await cookies();
+    const token = store.get(SESSION_COOKIE_NAME)?.value;
+    return await verifySessionToken(token);
+  } catch {
+    return null;
+  }
 }
 
 /** Pasang cookie sesi di response (Route Handler). */
@@ -121,14 +126,13 @@ export async function loginById(idPegawai: string, password: string): Promise<Lo
     .eq("id_pegawai", id)
     .maybeSingle();
 
-if (error) {
-  console.error("[loginById] Supabase error:", error);
-  throw new Error("Gagal memeriksa akun. Coba lagi.");
-}
+  if (error) {
+    console.error("[loginById] Supabase error:", error);
+    throw new Error("Gagal memeriksa akun. Coba lagi.");
+  }
 
   const invalid = new Error("ID atau password salah.");
   if (!user || !user.is_aktif) {
-    // Samakan waktu respons agar tidak bisa dibedakan.
     await bcrypt.compare(password, "$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali");
     throw invalid;
   }

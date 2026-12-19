@@ -1,0 +1,130 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { EXCEL_MAX_FILE_BYTES, parseExcelFile } from "@/lib/excel";
+
+/**
+ * P2.4 — Import Excel master_anggaran (khusus ADMIN).
+ * multipart: file (.xlsx), perbarui=true|false
+ * -> { ok, totalBaris, dibuat, diperbarui, dilewati } / 422 { ok:false, error, jumlahError, errors[] }
+ * Validasi file all-or-nothing (satu error = tidak ada yang disimpan).
+ * Kombinasi (program, kegiatan_anggaran, output, komponen, akun) yang sudah ada:
+ * dilewati, atau (perbarui=true) label_ringkas diperbarui & diaktifkan kembali.
+ */
+
+const BATCH = 500;
+const MAX_ERR = 200;
+
+function kunci(r: Record<string, unknown>): string {
+  return ["program", "kegiatan_anggaran", "output", "komponen", "akun"]
+    .map((k) => String(r[k] ?? "").trim().toLowerCase())
+    .join("||");
+}
+
+export async function POST(req: Request) {
+  try {
+    const admin = await requireAdmin();
+    const form = await req.formData().catch(() => null);
+    const file = form?.get("file");
+    if (!form || !(file instanceof File)) {
+      return NextResponse.json({ ok: false, error: "File .xlsx wajib dilampirkan." }, { status: 400 });
+    }
+    if (file.size > EXCEL_MAX_FILE_BYTES) {
+      return NextResponse.json({ ok: false, error: "Ukuran file melebihi 5 MB." }, { status: 413 });
+    }
+    const perbarui = String(form.get("perbarui") ?? "") === "true";
+
+    const hasil = parseExcelFile(Buffer.from(await file.arrayBuffer()), "ANGGARAN");
+    if (hasil.errors.length > 0) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "File memiliki kesalahan. Tidak ada data yang disimpan.",
+          jumlahError: hasil.errors.length,
+          errors: hasil.errors.slice(0, MAX_ERR),
+        },
+        { status: 422 }
+      );
+    }
+
+    const db = getSupabaseAdmin();
+
+    // Baca semua anggaran yang ada (halaman 1000).
+    const ada = new Map<string, { anggaran_id: string; label_ringkas: string; is_aktif: boolean }>();
+    for (let dari = 0; ; dari += 1000) {
+      const { data, error } = await db
+        .from("master_anggaran")
+        .select("anggaran_id, program, kegiatan_anggaran, output, komponen, akun, label_ringkas, is_aktif")
+        .order("anggaran_id")
+        .range(dari, dari + 999);
+      if (error) {
+        console.error("[anggaran import] baca", error);
+        return NextResponse.json({ ok: false, error: "Gagal membaca data anggaran." }, { status: 500 });
+      }
+      for (const r of data ?? []) ada.set(kunci(r), r);
+      if (!data || data.length < 1000) break;
+    }
+
+    const baru: Record<string, unknown>[] = [];
+    const ubah: { id: string; label: string }[] = [];
+    let dilewati = 0;
+    for (const row of hasil.rows) {
+      const lama = ada.get(kunci(row));
+      if (!lama) {
+        baru.push({
+          program: row.program,
+          kegiatan_anggaran: row.kegiatan_anggaran,
+          output: row.output,
+          komponen: row.komponen,
+          akun: row.akun,
+          label_ringkas: row.label_ringkas,
+          created_by: admin.userId,
+          is_aktif: true,
+        });
+      } else if (perbarui) {
+        ubah.push({ id: lama.anggaran_id, label: String(row.label_ringkas) });
+      } else {
+        dilewati++;
+      }
+    }
+
+    for (let i = 0; i < baru.length; i += BATCH) {
+      const { error } = await db.from("master_anggaran").insert(baru.slice(i, i + BATCH));
+      if (error) {
+        console.error("[anggaran import] insert", error);
+        return NextResponse.json(
+          { ok: false, error: "Gagal menyimpan sebagian data. Unggah ulang file yang sama (baris yang sudah masuk akan dilewati)." },
+          { status: 500 }
+        );
+      }
+    }
+    for (const u of ubah) {
+      const { error } = await db
+        .from("master_anggaran")
+        .update({ label_ringkas: u.label, is_aktif: true })
+        .eq("anggaran_id", u.id);
+      if (error) {
+        console.error("[anggaran import] update", error);
+        return NextResponse.json(
+          { ok: false, error: "Gagal memperbarui sebagian data. Unggah ulang file yang sama." },
+          { status: 500 }
+        );
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      totalBaris: hasil.totalBaris,
+      dibuat: baru.length,
+      diperbarui: ubah.length,
+      dilewati,
+    });
+  } catch (e) {
+    const m = e instanceof Error ? e.message : "";
+    if (m === "UNAUTHORIZED" || m === "MUST_CHANGE_PASSWORD")
+      return NextResponse.json({ ok: false, error: "Belum login." }, { status: 401 });
+    if (m === "FORBIDDEN") return NextResponse.json({ ok: false, error: "Hanya Admin." }, { status: 403 });
+    console.error("[anggaran import]", e);
+    return NextResponse.json({ ok: false, error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}

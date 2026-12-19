@@ -45,10 +45,10 @@ const NAV: NavGroup[] = [
     items: [
       { label: "Instansi", href: "/admin/instansi", icon: ICON.building },
       { label: "Petugas", href: "/admin/users", icon: ICON.users },
-      { label: "Sub SLS", href: "/admin/sub-sls", icon: ICON.map, soon: true },
-      { label: "Tarif & Anggaran", href: "/admin/anggaran", icon: ICON.wallet, soon: true },
-      { label: "Template & Upload", href: "/admin/template", icon: ICON.file, soon: true },
-      { label: "Indikator Nilai", href: "/admin/indikator", icon: ICON.star, soon: true },
+      { label: "Sub SLS", href: "/admin/sub-sls", icon: ICON.map },
+      { label: "Tarif & Anggaran", href: "/admin/anggaran", icon: ICON.wallet },
+      { label: "Template & Upload", href: "/admin/template", icon: ICON.file },
+      { label: "Indikator Nilai", href: "/admin/indikator", icon: ICON.star },
     ],
   },
 ];

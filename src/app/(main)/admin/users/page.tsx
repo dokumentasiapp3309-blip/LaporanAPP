@@ -1,8 +1,9 @@
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { requireAdmin, type SessionUser } from "@/lib/auth";
 import UsersClient from "./UsersClient";
 
-export default async function AdminUsersPage() {
+async function AdminUsersContent() {
   let admin: SessionUser | null = null;
   let kode: string | null = null;
   try {
@@ -27,4 +28,18 @@ export default async function AdminUsersPage() {
   }
 
   return <UsersClient currentUserId={admin.userId} />;
+}
+
+export default function AdminUsersPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto max-w-6xl p-6 text-sm text-slate-500">
+          Memuat data petugas...
+        </main>
+      }
+    >
+      <AdminUsersContent />
+    </Suspense>
+  );
 }
