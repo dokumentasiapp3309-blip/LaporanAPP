@@ -266,3 +266,20 @@ export async function requireSession(): Promise<SessionUser> {
   if (s.mustChange) throw new Error("MUST_CHANGE_PASSWORD");
   return s;
 }
+
+/**
+ * Helper untuk Route Handler khusus ADMIN (P2.1): wajib login, sudah ganti
+ * password, dan role ADMIN yang diverifikasi ulang ke DB (bukan hanya dari
+ * cookie), sehingga admin yang dinonaktifkan/diturunkan langsung kehilangan akses.
+ * Melempar "UNAUTHORIZED" | "MUST_CHANGE_PASSWORD" | "FORBIDDEN".
+ */
+export async function requireAdmin(): Promise<SessionUser> {
+  const s = await requireSession();
+  const { data: user } = await getSupabaseAdmin()
+    .from("users")
+    .select("role_global, is_aktif")
+    .eq("user_id", s.userId)
+    .maybeSingle();
+  if (!user || !user.is_aktif || user.role_global !== "ADMIN") throw new Error("FORBIDDEN");
+  return s;
+}

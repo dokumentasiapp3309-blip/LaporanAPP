@@ -1,0 +1,84 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+
+/**
+ * P2.1 — Arsipkan kegiatan tahun sebelumnya + ubah Tahun Aktif. Khusus ADMIN.
+ * POST { tahun } -> { archivedCount, tahunAktif }
+ *
+ * `tahun` = Tahun Aktif BARU. Semua kegiatan dengan tahun_anggaran < tahun yang
+ * belum ARSIP diubah menjadi status_kegiatan = 'ARSIP' (+ archived_at), lalu
+ * pengaturan_instansi.tahun_aktif = tahun. Idempotent: aman diulang bila langkah
+ * kedua gagal. Tidak ada penghapusan data.
+ */
+
+class ValidationError extends Error {}
+
+async function archiveKegiatanByYear(tahun: number): Promise<{ archivedCount: number }> {
+  const db = getSupabaseAdmin();
+
+  const { data: cfg, error: cErr } = await db
+    .from("pengaturan_instansi")
+    .select("tahun_aktif")
+    .eq("id", 1)
+    .maybeSingle();
+  if (cErr) throw cErr;
+  if (!cfg) throw new ValidationError("Pengaturan instansi belum ada. Simpan pengaturan instansi lebih dulu.");
+  if (tahun < cfg.tahun_aktif)
+    throw new ValidationError(`Tahun tidak boleh lebih kecil dari Tahun Aktif saat ini (${cfg.tahun_aktif}).`);
+
+  const now = new Date().toISOString();
+  const { data: diarsipkan, error: aErr } = await db
+    .from("kegiatan")
+    .update({ status_kegiatan: "ARSIP", archived_at: now })
+    .lt("tahun_anggaran", tahun)
+    .neq("status_kegiatan", "ARSIP")
+    .select("kegiatan_id");
+  if (aErr) throw aErr;
+
+  const { error: uErr } = await db
+    .from("pengaturan_instansi")
+    .update({ tahun_aktif: tahun, updated_at: now })
+    .eq("id", 1);
+  if (uErr) throw new Error("TAHUN_GAGAL");
+
+  return { archivedCount: diarsipkan?.length ?? 0 };
+}
+
+export async function POST(req: Request) {
+  try {
+    await requireAdmin();
+
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return NextResponse.json({ error: "Body JSON tidak valid." }, { status: 400 });
+    }
+
+    const tahun = Number(body.tahun);
+    if (!Number.isInteger(tahun) || tahun < 2000 || tahun > 2100)
+      return NextResponse.json({ error: "Tahun harus bilangan bulat 2000–2100." }, { status: 400 });
+
+    try {
+      const { archivedCount } = await archiveKegiatanByYear(tahun);
+      return NextResponse.json({ archivedCount, tahunAktif: tahun });
+    } catch (e) {
+      if (e instanceof ValidationError) return NextResponse.json({ error: e.message }, { status: 400 });
+      if (e instanceof Error && e.message === "TAHUN_GAGAL")
+        return NextResponse.json(
+          { error: "Kegiatan sudah diarsipkan, tetapi Tahun Aktif gagal diubah. Ulangi proses ini." },
+          { status: 500 }
+        );
+      throw e;
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "";
+    if (msg === "UNAUTHORIZED") return NextResponse.json({ error: "Belum login." }, { status: 401 });
+    if (msg === "MUST_CHANGE_PASSWORD")
+      return NextResponse.json({ error: "Wajib ganti password terlebih dahulu." }, { status: 403 });
+    if (msg === "FORBIDDEN") return NextResponse.json({ error: "Hanya Admin yang dapat mengakses." }, { status: 403 });
+    console.error("[api/admin/arsip-tahun]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}

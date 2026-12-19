@@ -268,7 +268,7 @@ flowchart TD
 
   * \[x] `P1.4` `src/lib/docgen.ts` (`formatRupiah`, `terbilangRupiah`, replace teks + export PDF/DOCX).
 
-  * \[ \] `P1.5` Tambah replace tabel dinamis & sisip foto di `src/lib/docgen.ts`.
+  * \[x\] `P1.5` Tambah replace tabel dinamis & sisip foto di `src/lib/docgen.ts`.
 
   * \[ \] `P1.6` `src/lib/excel.ts` (template generator + parser `.xlsx`).
 
@@ -356,3 +356,11 @@ flowchart TD
 - Fungsi Baru/Berubah: formatRupiah(value, {prefix?}) -> string ("100.000"); terbilangRupiah(value) -> string ("Seratus Ribu Rupiah"); renderDocFromTemplate({templateId, dataMap, outName, folderId?}) -> {pdfId, docxId, pdfUrl, docxUrl, placeholderTidakDitemukan[]}
 - Perubahan Skema DB / Env: Tidak ada (env Google yang sudah ada; refresh token wajib scope Docs + Drive, Google Docs API harus aktif di GCP)
 - Catatan Kritis: server-only; salinan template sementara selalu dihapus (try/finally), hasil diunggah ke folderId (default GOOGLE_DRIVE_ROOT_FOLDER_ID). P1.5 menambah replace tabel dinamis & sisip foto di file yang sama lewat Docs API batchUpdate.
+
+[UPDATE ROADMAP]
+- Task Selesai: P1.5 (revisi; tidak mengubah status [x])
+- Task ID Berikutnya: P1.6
+- File/Modul Diubah: src/lib/docgen.ts (timpa lagi; zip p1-5-docgen.zip diganti)
+- Fungsi Baru/Berubah: fillDynamicTable (internal) kini hanya membaca paragraf langsung milik sel, sehingga tabel bersarang (kotak bergaris berisi tabel jam/uraian) dikenali dengan benar.
+- Perubahan Skema DB / Env: Tidak ada sekarang. Rencana untuk P6.1: tabel baru perjadin_kegiatan (perjadin_id, urutan, jam_mulai, jam_selesai, uraian).
+- Catatan Kritis: Bagian 5 LAP_PERJADIN diganti: {{nama_pelaksana}}, {{lokasi_tujuan}}, {{jadwal}}, {{anggaran_membiayai}}, {{anggaran_diperiksa}}, {{judul_kegiatan}}, {{nama_dikunjungi}}, {{foto_1}}..{{foto_5}}, + tabel baris {{jam}} | {{uraian}} (marker "jam"). ID template diisi Admin lewat master_template_doc di P2.5.

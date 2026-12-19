@@ -1,5 +1,5 @@
 import "server-only";
-import { google } from "googleapis";
+import { google, type docs_v1 } from "googleapis";
 import { getDriveClient, getGoogleAuth, uploadFileToDrive } from "@/lib/drive";
 
 /**
@@ -11,7 +11,15 @@ import { getDriveClient, getGoogleAuth, uploadFileToDrive } from "@/lib/drive";
  *                  GOOGLE_DRIVE_ROOT_FOLDER_ID
  *
  * Cakupan P1.4: formatRupiah, terbilangRupiah, replace teks, export PDF/DOCX.
- * (Replace tabel dinamis & sisip foto ditambahkan di P1.5.)
+ * Cakupan P1.5: replace tabel dinamis (gandakan baris template) & sisip foto
+ *               (placeholder {{foto_1}} dst. diganti gambar inline).
+ *
+ * Konvensi template Google Docs:
+ *  - Tabel dinamis: satu baris "baris template" yang sel-selnya berisi
+ *    {{kolom}}, mis. {{no}} {{nama}} {{nik_nip}} ... Baris itu digandakan
+ *    sebanyak jumlah data. {{no}} otomatis terisi 1,2,3... bila tidak diberikan.
+ *  - Foto: tulis {{foto_1}} ... {{foto_5}} di paragraf/sel tabel (badan dokumen).
+ *    Slot foto yang tidak terpakai: isi dataMap { foto_4: "" } agar teksnya hilang.
  */
 
 // ==== PURE START (fungsi murni tanpa dependensi; jangan tambah import di bagian ini)
@@ -113,10 +121,55 @@ export function terbilangRupiah(value: number | string): string {
   return hasil.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
 }
 
+/**
+ * Isi satu sel baris-template: ganti {{kunci}} dengan nilai `row[kunci]`.
+ * Kunci yang tidak ada di `row` menjadi "" (kecuali {{no}} -> nomor urut).
+ * isiTemplateBaris("{{no}}. {{nama}}", { nama: "Budi" }, 2) -> "2. Budi"
+ */
+export function isiTemplateBaris(
+  template: string,
+  row: Record<string, string | number | null | undefined>,
+  nomor: number
+): string {
+  return template.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_m, k: string) => {
+    const key = k.trim();
+    if (Object.prototype.hasOwnProperty.call(row, key)) {
+      const v = row[key];
+      return v === null || v === undefined ? "" : String(v);
+    }
+    return key === "no" ? String(nomor) : "";
+  });
+}
+
 // ==== PURE END
 
 export type DocDataValue = string | number | null | undefined;
 export type DocDataMap = Record<string, DocDataValue>;
+
+/** Satu tabel dinamis di template. */
+export interface DocTableSpec {
+  /**
+   * Salah satu kunci kolom (tanpa kurung) yang ada di baris template, mis.
+   * "nama". Baris pertama (atas ke bawah) yang memuat {{marker}} dipakai
+   * sebagai baris template.
+   */
+  marker: string;
+  /** Satu objek per baris; kunci = nama kolom di template. Nilai sudah diformat. */
+  rows: DocDataMap[];
+}
+
+/** Satu foto yang menggantikan placeholder {{key}} di template. */
+export interface DocPhoto {
+  /** Kunci tanpa kurung, mis. "foto_1" mengganti {{foto_1}}. */
+  key: string;
+  /** ID file Drive (harus "anyone with link can view", spt hasil uploadFileToDrive). */
+  fileId?: string;
+  /** Alternatif fileId: URL gambar publik (JPEG/PNG/GIF). */
+  url?: string;
+  /** Batas ukuran dalam pt; gambar diskalakan proporsional. Default 300 x 220. */
+  maxWidthPt?: number;
+  maxHeightPt?: number;
+}
 
 export interface RenderDocFromTemplateInput {
   /** google_doc_id dari master_template_doc. */
@@ -127,6 +180,10 @@ export interface RenderDocFromTemplateInput {
   outName: string;
   /** Folder Drive tujuan file hasil. Default: GOOGLE_DRIVE_ROOT_FOLDER_ID. */
   folderId?: string;
+  /** (P1.5) Tabel dinamis; diproses sebelum replace teks. */
+  tables?: DocTableSpec[];
+  /** (P1.5) Foto inline; diproses setelah replace teks. */
+  photos?: DocPhoto[];
 }
 
 export interface RenderedDoc {
@@ -136,6 +193,12 @@ export interface RenderedDoc {
   docxUrl: string;
   /** Placeholder (kunci dataMap) yang tidak ditemukan di template. */
   placeholderTidakDitemukan: string[];
+  /** (P1.5) `marker` tabel yang baris template-nya tidak ditemukan. */
+  tabelTidakDitemukan: string[];
+  /** (P1.5) Kunci foto yang placeholder-nya tidak ada di template. */
+  fotoTidakDitemukan: string[];
+  /** (P1.5) Kunci foto yang gagal disisipkan (placeholder dihapus). */
+  fotoGagal: string[];
 }
 
 const MIME_DOC = "application/vnd.google-apps.document";
@@ -210,6 +273,366 @@ async function replaceTextInDoc(
   return tidakDitemukan;
 }
 
+// ==== P1.5: tabel dinamis & foto
+
+type DocElement = docs_v1.Schema$StructuralElement;
+type DocRequest = docs_v1.Schema$Request;
+
+const DEFAULT_FOTO_W_PT = 300;
+const DEFAULT_FOTO_H_PT = 220;
+const OBJECT_REPLACEMENT = "\uFFFC";
+
+function getDocsClient(): docs_v1.Docs {
+  return google.docs({ version: "v1", auth: getGoogleAuth() });
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function placeholderRegex(key: string, flags = ""): RegExp {
+  return new RegExp(`\\{\\{\\s*${escapeRegExp(normalizeKey(key))}\\s*\\}\\}`, flags);
+}
+
+/** Teks paragraf; posisi karakter = indeks Docs (non-teks diwakili 1 karakter pengganti). */
+function paragraphText(p: docs_v1.Schema$Paragraph): string {
+  return (p.elements ?? [])
+    .map((el) =>
+      el.textRun
+        ? el.textRun.content ?? ""
+        : OBJECT_REPLACEMENT.repeat(
+            Math.max(0, (el.endIndex ?? 0) - (el.startIndex ?? 0))
+          )
+    )
+    .join("");
+}
+
+function forEachParagraph(
+  content: DocElement[] | undefined,
+  cb: (p: docs_v1.Schema$Paragraph) => void
+): void {
+  for (const el of content ?? []) {
+    if (el.paragraph) cb(el.paragraph);
+    else if (el.table) {
+      for (const row of el.table.tableRows ?? []) {
+        for (const cell of row.tableCells ?? []) {
+          forEachParagraph(cell.content, cb);
+        }
+      }
+    }
+  }
+}
+
+/** Semua tabel (termasuk tabel bersarang), urut dari atas ke bawah. */
+function collectTables(content: DocElement[] | undefined): DocElement[] {
+  const out: DocElement[] = [];
+  for (const el of content ?? []) {
+    if (!el.table) continue;
+    out.push(el);
+    for (const row of el.table.tableRows ?? []) {
+      for (const cell of row.tableCells ?? []) {
+        out.push(...collectTables(cell.content));
+      }
+    }
+  }
+  return out;
+}
+
+/** Paragraf langsung milik sel (tabel bersarang di dalam sel TIDAK ikut dihitung). */
+function cellParagraphs(cell: docs_v1.Schema$TableCell): string[] {
+  return (cell.content ?? [])
+    .filter((e) => e.paragraph)
+    .map((e) => paragraphText(e.paragraph!));
+}
+
+/** Teks sel tanpa newline penutup paragraf terakhir. */
+function cellPlainText(cell: docs_v1.Schema$TableCell): string {
+  return cellParagraphs(cell).join("").replace(/\n$/, "");
+}
+
+interface CellTemplate {
+  text: string;
+  textStyle: docs_v1.Schema$TextStyle | null;
+  alignment: string | null;
+}
+
+function readCellTemplate(cell: docs_v1.Schema$TableCell): CellTemplate {
+  let textStyle: docs_v1.Schema$TextStyle | null = null;
+  let alignment: string | null = null;
+  const first = cell.content?.find((e) => e.paragraph)?.paragraph;
+  if (first) {
+    alignment = first.paragraphStyle?.alignment ?? null;
+    const run =
+      first.elements?.find((e) => e.textRun && (e.textRun.content ?? "").trim()) ??
+      first.elements?.find((e) => e.textRun);
+    const ts = run?.textRun?.textStyle;
+    if (ts && Object.keys(ts).length > 0) textStyle = ts;
+  }
+  return { text: cellPlainText(cell), textStyle, alignment };
+}
+
+/** Rentang isi sel: dari awal sel sampai sebelum newline penutup. */
+function cellContentRange(
+  cell: docs_v1.Schema$TableCell
+): { start: number; end: number } | null {
+  const c = cell.content;
+  if (!c?.length) return null;
+  const start = c[0].startIndex;
+  const lastEnd = c[c.length - 1].endIndex;
+  if (start == null || lastEnd == null) return null;
+  return { start, end: lastEnd - 1 };
+}
+
+function buildCellRequests(
+  cell: docs_v1.Schema$TableCell,
+  text: string,
+  tpl: CellTemplate
+): { start: number; requests: DocRequest[] } | null {
+  const range = cellContentRange(cell);
+  if (!range) return null;
+  const requests: DocRequest[] = [];
+  if (range.end > range.start) {
+    requests.push({
+      deleteContentRange: {
+        range: { startIndex: range.start, endIndex: range.end },
+      },
+    });
+  }
+  if (text) {
+    const styled = { startIndex: range.start, endIndex: range.start + text.length };
+    requests.push({ insertText: { location: { index: range.start }, text } });
+    if (tpl.textStyle) {
+      requests.push({
+        updateTextStyle: {
+          range: styled,
+          textStyle: tpl.textStyle,
+          fields: Object.keys(tpl.textStyle).join(","),
+        },
+      });
+    }
+    if (tpl.alignment) {
+      requests.push({
+        updateParagraphStyle: {
+          range: styled,
+          paragraphStyle: { alignment: tpl.alignment },
+          fields: "alignment",
+        },
+      });
+    }
+  }
+  return { start: range.start, requests };
+}
+
+/**
+ * Isi tabel dinamis: gandakan baris template sebanyak data, lalu isi sel.
+ * Mengembalikan false bila baris template tidak ditemukan.
+ */
+async function fillDynamicTable(
+  documentId: string,
+  spec: DocTableSpec
+): Promise<boolean> {
+  const docs = getDocsClient();
+  const marker = normalizeKey(spec.marker);
+  if (!marker) return false;
+  const re = placeholderRegex(marker);
+
+  const first = await withRetry(() => docs.documents.get({ documentId }));
+  let tableEl: DocElement | undefined;
+  let rowIdx = -1;
+  for (const t of collectTables(first.data.body?.content)) {
+    const idx = (t.table?.tableRows ?? []).findIndex((r) =>
+      (r.tableCells ?? []).some((c) => re.test(cellPlainText(c)))
+    );
+    if (idx >= 0) {
+      tableEl = t;
+      rowIdx = idx;
+      break;
+    }
+  }
+  const tableStart = tableEl?.startIndex;
+  if (!tableEl?.table || rowIdx < 0 || tableStart == null) return false;
+
+  const tableRows = tableEl.table.tableRows ?? [];
+  const templates = (tableRows[rowIdx].tableCells ?? []).map(readCellTemplate);
+  const n = spec.rows.length;
+  const location = (row: number) => ({
+    tableStartLocation: { index: tableStart },
+    rowIndex: row,
+    columnIndex: 0,
+  });
+
+  // Tanpa data: hapus baris template (atau kosongkan bila itu satu-satunya baris).
+  const blank = n === 0;
+  if (blank && tableRows.length > 1) {
+    await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: {
+          requests: [{ deleteTableRow: { tableCellLocation: location(rowIdx) } }],
+        },
+      })
+    );
+    return true;
+  }
+
+  const dataRows: DocDataMap[] = blank ? [{}] : spec.rows;
+
+  // Gandakan baris template (n - 1 baris baru tepat di bawahnya).
+  let current = first.data;
+  if (dataRows.length > 1) {
+    await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: {
+          requests: Array.from({ length: dataRows.length - 1 }, () => ({
+            insertTableRow: {
+              tableCellLocation: location(rowIdx),
+              insertBelow: true,
+            },
+          })),
+        },
+      })
+    );
+    const refreshed = await withRetry(() => docs.documents.get({ documentId }));
+    current = refreshed.data;
+  }
+
+  const tableNow = collectTables(current.body?.content).find(
+    (t) => t.startIndex === tableStart
+  );
+  const targetRows = (tableNow?.table?.tableRows ?? []).slice(
+    rowIdx,
+    rowIdx + dataRows.length
+  );
+  if (targetRows.length < dataRows.length) {
+    throw new Error("Gagal menggandakan baris tabel template.");
+  }
+
+  const ops: Array<{ start: number; requests: DocRequest[] }> = [];
+  targetRows.forEach((row, i) => {
+    (row.tableCells ?? []).forEach((cell, c) => {
+      const tpl = templates[Math.min(c, templates.length - 1)];
+      if (!tpl) return;
+      const text = blank ? "" : isiTemplateBaris(tpl.text, dataRows[i], i + 1);
+      const op = buildCellRequests(cell, text, tpl);
+      if (op) ops.push(op);
+    });
+  });
+  // Dari indeks terbesar ke terkecil agar indeks sel di atasnya tetap valid.
+  ops.sort((a, b) => b.start - a.start);
+  const requests = ops.flatMap((o) => o.requests);
+  if (requests.length === 0) return true;
+
+  for (let i = 0; i < requests.length; i += BATCH_SIZE * 4) {
+    const slice = requests.slice(i, i + BATCH_SIZE * 4);
+    await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: { requests: slice },
+      })
+    );
+  }
+  return true;
+}
+
+function photoUrl(photo: DocPhoto): string {
+  if (photo.url) return photo.url;
+  if (photo.fileId) {
+    return `https://drive.google.com/uc?export=view&id=${encodeURIComponent(
+      photo.fileId
+    )}`;
+  }
+  throw new Error(`Foto "${photo.key}" tidak punya fileId/url.`);
+}
+
+/**
+ * Ganti placeholder {{key}} dengan gambar inline. Tiap foto dikirim sebagai
+ * batch sendiri; bila gagal (mis. URL tidak bisa diambil Google) placeholder
+ * dihapus supaya dokumen tetap bersih dan kuncinya dilaporkan di `gagal`.
+ */
+async function insertPhotos(
+  documentId: string,
+  photos: DocPhoto[]
+): Promise<{ tidakDitemukan: string[]; gagal: string[] }> {
+  const docs = getDocsClient();
+  const doc = await withRetry(() => docs.documents.get({ documentId }));
+
+  interface Occurrence {
+    photo: DocPhoto;
+    index: number;
+    length: number;
+  }
+  const found: Occurrence[] = [];
+  const seen = new Set<string>();
+
+  forEachParagraph(doc.data.body?.content, (p) => {
+    const base = p.elements?.[0]?.startIndex;
+    if (base == null) return;
+    const text = paragraphText(p);
+    for (const photo of photos) {
+      const re = placeholderRegex(photo.key, "g");
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text)) !== null) {
+        found.push({ photo, index: base + m.index, length: m[0].length });
+        seen.add(normalizeKey(photo.key));
+      }
+    }
+  });
+
+  const tidakDitemukan = photos
+    .map((p) => normalizeKey(p.key))
+    .filter((k) => k && !seen.has(k));
+  const gagal: string[] = [];
+
+  found.sort((a, b) => b.index - a.index);
+  for (const occ of found) {
+    const range = {
+      startIndex: occ.index,
+      endIndex: occ.index + occ.length,
+    };
+    try {
+      await withRetry(() =>
+        docs.documents.batchUpdate({
+          documentId,
+          requestBody: {
+            requests: [
+              { deleteContentRange: { range } },
+              {
+                insertInlineImage: {
+                  location: { index: occ.index },
+                  uri: photoUrl(occ.photo),
+                  objectSize: {
+                    width: {
+                      magnitude: occ.photo.maxWidthPt ?? DEFAULT_FOTO_W_PT,
+                      unit: "PT",
+                    },
+                    height: {
+                      magnitude: occ.photo.maxHeightPt ?? DEFAULT_FOTO_H_PT,
+                      unit: "PT",
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        })
+      );
+    } catch {
+      const key = normalizeKey(occ.photo.key);
+      if (!gagal.includes(key)) gagal.push(key);
+      await withRetry(() =>
+        docs.documents.batchUpdate({
+          documentId,
+          requestBody: { requests: [{ deleteContentRange: { range } }] },
+        })
+      ).catch(() => undefined);
+    }
+  }
+  return { tidakDitemukan, gagal };
+}
+
+// ==== END P1.5
+
 async function exportDoc(
   documentId: string,
   mimeType: string
@@ -236,7 +659,8 @@ function safeFileBase(name: string): string {
 }
 
 /**
- * Salin template Google Docs -> ganti {{placeholder}} -> export PDF & DOCX ->
+ * Salin template Google Docs -> isi tabel dinamis -> ganti {{placeholder}} ->
+ * sisip foto -> export PDF & DOCX ->
  * upload keduanya ke Drive (anyone with link can view) -> hapus salinan Docs
  * sementara. Template asli tidak pernah diubah.
  */
@@ -270,10 +694,24 @@ export async function renderDocFromTemplate(
   }
 
   try {
+    // 1) Tabel dinamis dulu (agar {{kolom}} baris template tidak ikut tergantikan).
+    const tabelTidakDitemukan: string[] = [];
+    for (const spec of input.tables ?? []) {
+      const ok = await fillDynamicTable(tempId, spec);
+      if (!ok) tabelTidakDitemukan.push(normalizeKey(spec.marker));
+    }
+
+    // 2) Teks biasa (header/footer/badan/tabel).
     const placeholderTidakDitemukan = await replaceTextInDoc(
       tempId,
       input.dataMap
     );
+
+    // 3) Foto inline.
+    const foto =
+      input.photos && input.photos.length > 0
+        ? await insertPhotos(tempId, input.photos)
+        : { tidakDitemukan: [] as string[], gagal: [] as string[] };
 
     const [pdfBuf, docxBuf] = await Promise.all([
       exportDoc(tempId, MIME_PDF),
@@ -301,6 +739,9 @@ export async function renderDocFromTemplate(
       pdfUrl: pdf.url,
       docxUrl: docx.url,
       placeholderTidakDitemukan,
+      tabelTidakDitemukan,
+      fotoTidakDitemukan: foto.tidakDitemukan,
+      fotoGagal: foto.gagal,
     };
   } finally {
     // Salinan sementara selalu dibersihkan, sukses maupun gagal.

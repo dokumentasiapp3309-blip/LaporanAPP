@@ -1,0 +1,215 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+
+interface NavItem {
+  label: string;
+  href: string;
+  icon: string; // path SVG 24x24 (stroke)
+  soon?: boolean; // belum tersedia (menu kerangka)
+}
+
+interface NavGroup {
+  title: string;
+  adminOnly?: boolean;
+  items: NavItem[];
+}
+
+const ICON = {
+  home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
+  calendar: "M4 7h16M8 3v4M16 3v4M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z",
+  building: "M4 21V5a1 1 0 011-1h9a1 1 0 011 1v16M15 9h4a1 1 0 011 1v11M3 21h18M8 8h3M8 12h3M8 16h3",
+  users: "M16 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 20v-1a4 4 0 00-3-3.9M16 4.1a3.5 3.5 0 010 6.8",
+  map: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14",
+  wallet: "M3 7a2 2 0 012-2h13v4M3 7v11a2 2 0 002 2h15a1 1 0 001-1v-9a1 1 0 00-1-1H5a2 2 0 01-2-2zM16 14h2",
+  file: "M7 3h7l5 5v12a1 1 0 01-1 1H7a1 1 0 01-1-1V4a1 1 0 011-1zM14 3v5h5M9 13h6M9 17h6",
+  star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z",
+  logout: "M15 17l5-5-5-5M20 12H9M12 21H5a1 1 0 01-1-1V4a1 1 0 011-1h7",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  close: "M6 6l12 12M18 6L6 18",
+};
+
+const NAV: NavGroup[] = [
+  {
+    title: "Utama",
+    items: [
+      { label: "Dashboard", href: "/dashboard", icon: ICON.home },
+      { label: "Kegiatan", href: "/kegiatan", icon: ICON.calendar, soon: true },
+    ],
+  },
+  {
+    title: "Master Data",
+    adminOnly: true,
+    items: [
+      { label: "Instansi", href: "/admin/instansi", icon: ICON.building },
+      { label: "Petugas", href: "/admin/users", icon: ICON.users },
+      { label: "Sub SLS", href: "/admin/sub-sls", icon: ICON.map, soon: true },
+      { label: "Tarif & Anggaran", href: "/admin/anggaran", icon: ICON.wallet, soon: true },
+      { label: "Template & Upload", href: "/admin/template", icon: ICON.file, soon: true },
+      { label: "Indikator Nilai", href: "/admin/indikator", icon: ICON.star, soon: true },
+    ],
+  },
+];
+
+function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+
+function Menu({ isAdmin, pathname }: { isAdmin: boolean; pathname: string }) {
+  return (
+    <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
+      {NAV.filter((g) => !g.adminOnly || isAdmin).map((g) => (
+        <div key={g.title}>
+          <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">{g.title}</p>
+          <ul className="space-y-0.5">
+            {g.items.map((it) => {
+              const aktif = pathname === it.href || pathname.startsWith(it.href + "/");
+              const base = "flex items-center gap-3 rounded-lg px-3 py-2 text-sm";
+              if (it.soon) {
+                return (
+                  <li key={it.href}>
+                    <span className={`${base} cursor-not-allowed text-gray-400`} title="Segera hadir">
+                      <Icon d={it.icon} />
+                      <span className="flex-1">{it.label}</span>
+                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">Segera</span>
+                    </span>
+                  </li>
+                );
+              }
+              return (
+                <li key={it.href}>
+                  <Link
+                    href={it.href}
+                    aria-current={aktif ? "page" : undefined}
+                    className={`${base} ${aktif ? "bg-blue-50 font-medium text-blue-700" : "text-gray-700 hover:bg-gray-100"}`}
+                  >
+                    <Icon d={it.icon} />
+                    {it.label}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+export default function AppShell({
+  nama,
+  idPegawai,
+  isAdmin,
+  children,
+}: {
+  nama: string;
+  idPegawai: string;
+  isAdmin: boolean;
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [keluar, setKeluar] = useState(false);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  async function logout() {
+    setKeluar(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.replace("/login");
+      router.refresh();
+    }
+  }
+
+  const inisial = (nama || "?").trim().charAt(0).toUpperCase();
+
+  const profil = (
+    <div className="border-t border-gray-200 p-3">
+      <div className="flex items-center gap-3 px-2 py-2">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
+          {inisial}
+        </div>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-gray-900">{nama}</p>
+          <p className="truncate text-xs text-gray-500">
+            {idPegawai} · {isAdmin ? "Admin" : "Pengguna"}
+          </p>
+        </div>
+      </div>
+      <button
+        onClick={logout}
+        disabled={keluar}
+        className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+      >
+        <Icon d={ICON.logout} />
+        {keluar ? "Keluar..." : "Logout"}
+      </button>
+    </div>
+  );
+
+  const brand = (
+    <Link href="/dashboard" className="flex items-center gap-2 px-5 py-4">
+      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">K</span>
+      <span className="text-sm font-semibold text-gray-900">Kegiatan Lapangan</span>
+    </Link>
+  );
+
+  return (
+    <div className="min-h-screen bg-gray-50 text-gray-900">
+      {/* Sidebar desktop */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-gray-200 bg-white lg:flex">
+        {brand}
+        <Menu isAdmin={isAdmin} pathname={pathname} />
+        {profil}
+      </aside>
+
+      {/* Top bar mobile */}
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-gray-200 bg-white px-4 py-3 lg:hidden">
+        <button onClick={() => setOpen(true)} aria-label="Buka menu" className="rounded-lg p-1.5 text-gray-700 hover:bg-gray-100">
+          <Icon d={ICON.menu} className="h-6 w-6" />
+        </button>
+        <span className="text-sm font-semibold">Kegiatan Lapangan</span>
+        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">{inisial}</div>
+      </header>
+
+      {/* Drawer mobile */}
+      {open && (
+        <div className="fixed inset-0 z-40 lg:hidden">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} aria-hidden="true" />
+          <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85%] flex-col bg-white shadow-xl">
+            <div className="flex items-center justify-between pr-3">
+              {brand}
+              <button onClick={() => setOpen(false)} aria-label="Tutup menu" className="rounded-lg p-1.5 text-gray-600 hover:bg-gray-100">
+                <Icon d={ICON.close} />
+              </button>
+            </div>
+            <Menu isAdmin={isAdmin} pathname={pathname} />
+            {profil}
+          </aside>
+        </div>
+      )}
+
+      <div className="lg:pl-64">{children}</div>
+    </div>
+  );
+}

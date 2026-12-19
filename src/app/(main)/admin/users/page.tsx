@@ -1,0 +1,30 @@
+import { redirect } from "next/navigation";
+import { requireAdmin, type SessionUser } from "@/lib/auth";
+import UsersClient from "./UsersClient";
+
+export default async function AdminUsersPage() {
+  let admin: SessionUser | null = null;
+  let kode: string | null = null;
+  try {
+    admin = await requireAdmin();
+  } catch (e) {
+    kode = e instanceof Error ? e.message : "ERROR";
+  }
+
+  if (kode === "UNAUTHORIZED") redirect("/login");
+  if (kode === "MUST_CHANGE_PASSWORD") redirect("/ganti-password");
+
+  if (!admin) {
+    return (
+      <main className="mx-auto max-w-2xl p-6">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          {kode === "FORBIDDEN"
+            ? "Halaman ini khusus Admin."
+            : "Terjadi kesalahan saat memeriksa akses. Coba muat ulang halaman."}
+        </div>
+      </main>
+    );
+  }
+
+  return <UsersClient currentUserId={admin.userId} />;
+}
