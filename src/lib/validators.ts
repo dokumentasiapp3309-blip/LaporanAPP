@@ -603,3 +603,147 @@ export function periksaFileUpload(i: { namaFile: string; ukuranByte: number; for
   }
   return null;
 }
+
+/* ------------------------------------------------------------------ */
+/* P4.1 — Penugasan petugas (tabel penugasan_petugas)                  */
+/* ------------------------------------------------------------------ */
+
+export const STATUS_TUGAS = ["PENDATAAN", "PENGAWASAN", "SUPERVISI"] as const;
+export type StatusTugas = (typeof STATUS_TUGAS)[number];
+export const NAMA_STATUS_TUGAS: Record<StatusTugas, string> = {
+  PENDATAAN: "Pendataan",
+  PENGAWASAN: "Pengawasan",
+  SUPERVISI: "Supervisi",
+};
+/** Batas jumlah perjadin per petugas dan jumlah petugas yang ditambahkan sekali kirim. */
+export const MAKS_PERJADIN = 50;
+export const MAKS_PETUGAS_SEKALI = 100;
+
+export interface PenugasanInput {
+  status_tugas: StatusTugas;
+  uraian_kegiatan: string;
+  tgl_mulai_tugas: string;
+  tgl_selesai_tugas: string;
+  kec_id: string | null;
+  desa_id: string | null;
+  pengawas_id: string | null;
+  max_perjadin: number;
+}
+
+/** Validasi bidang penugasan (tanpa petugas). `desa_id` hanya boleh bila `kec_id` terisi. Keberadaan rujukan dicek server. */
+export function validatePenugasanInput(raw: unknown): ValidationResult<PenugasanInput> {
+  const errors: string[] = [];
+  const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+
+  const status = teks(b.status_tugas).toUpperCase();
+  if (!(STATUS_TUGAS as readonly string[]).includes(status)) errors.push("Status tugas harus PENDATAAN, PENGAWASAN, atau SUPERVISI.");
+
+  const uraian = teks(b.uraian_kegiatan);
+  if (uraian.length < 3) errors.push("Uraian kegiatan wajib diisi (minimal 3 karakter).");
+  else if (uraian.length > 500) errors.push("Uraian kegiatan maksimal 500 karakter.");
+
+  const mulai = teks(b.tgl_mulai_tugas);
+  const selesai = teks(b.tgl_selesai_tugas);
+  if (!tanggalValid(mulai)) errors.push("Tanggal mulai tugas tidak valid (format YYYY-MM-DD).");
+  if (!tanggalValid(selesai)) errors.push("Tanggal selesai tugas tidak valid (format YYYY-MM-DD).");
+  if (tanggalValid(mulai) && tanggalValid(selesai) && selesai < mulai) errors.push("Tanggal selesai tugas tidak boleh sebelum tanggal mulai.");
+
+  const idOpsional = (v: unknown, nama: string): string | null => {
+    const s = teks(v);
+    if (!s) return null;
+    if (!RE_UUID.test(s)) {
+      errors.push(`${nama} tidak valid.`);
+      return null;
+    }
+    return s;
+  };
+  const kec = idOpsional(b.kec_id, "Kecamatan");
+  const desa = idOpsional(b.desa_id, "Desa");
+  if (desa && !kec) errors.push("Pilih kecamatan sebelum memilih desa.");
+  const pengawas = idOpsional(b.pengawas_id, "Pengawas");
+
+  let maks = 1;
+  const m = teks(b.max_perjadin);
+  if (m !== "") {
+    const n = Number(m);
+    if (!Number.isInteger(n) || n < 0 || n > MAKS_PERJADIN) errors.push(`Maksimal perjadin harus bilangan bulat 0–${MAKS_PERJADIN}.`);
+    else maks = n;
+  }
+
+  if (errors.length) return { ok: false, errors };
+  return {
+    ok: true,
+    data: {
+      status_tugas: status as StatusTugas,
+      uraian_kegiatan: uraian,
+      tgl_mulai_tugas: mulai,
+      tgl_selesai_tugas: selesai,
+      kec_id: kec,
+      desa_id: desa,
+      pengawas_id: pengawas,
+      max_perjadin: maks,
+    },
+  };
+}
+
+/** Daftar id (UUID) unik, 1..maks. Dipakai untuk `user_ids` (tambah) dan `tugas_ids` (set pengawas massal). */
+export function validateDaftarId(raw: unknown, nama: string, maks: number): ValidationResult<string[]> {
+  const arr = Array.isArray(raw) ? raw : [];
+  const unik = Array.from(new Set(arr.map((x) => teks(x))));
+  if (unik.length === 0) return { ok: false, errors: [`Pilih minimal 1 ${nama}.`] };
+  if (unik.length > maks) return { ok: false, errors: [`Maksimal ${maks} ${nama} sekali proses.`] };
+  if (unik.some((x) => !RE_UUID.test(x))) return { ok: false, errors: [`Ada ${nama} yang tidak valid.`] };
+  return { ok: true, data: unik };
+}
+
+/* ------------------------------------------------------------------ */
+/* P4.2 — Surat Tugas mode PER_ORANG                                   */
+/* ------------------------------------------------------------------ */
+
+/** Maks. ST yang dibuat per permintaan (tiap ST = 1 render Docs + 2 export; hindari batas waktu Vercel). Klien memanggil berulang. */
+export const MAKS_ST_SEKALI = 5;
+export const MAKS_NO_SURAT = 100;
+
+export interface SuratTugasPerOrangInput {
+  tgl_surat: string; // YYYY-MM-DD
+  pejabat_ttd_id: string | null; // null = pakai default pengaturan_instansi
+  items: { tugas_id: string; no_surat: string }[];
+}
+
+export function validateSuratTugasPerOrang(raw: unknown): ValidationResult<SuratTugasPerOrangInput> {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const errors: string[] = [];
+
+  const tgl = teks(r.tgl_surat);
+  const tglObj = new Date(`${tgl}T00:00:00Z`);
+  if (!RE_TANGGAL.test(tgl) || Number.isNaN(tglObj.getTime()) || tglObj.toISOString().slice(0, 10) !== tgl) {
+    errors.push("Tanggal surat tidak valid (format YYYY-MM-DD).");
+  }
+
+  const pj = teks(r.pejabat_ttd_id);
+  if (pj && !RE_UUID.test(pj)) errors.push("Pejabat penandatangan tidak valid.");
+
+  const arr = Array.isArray(r.items) ? (r.items as unknown[]) : [];
+  if (arr.length === 0) errors.push("Pilih minimal 1 petugas.");
+  if (arr.length > MAKS_ST_SEKALI) errors.push(`Maksimal ${MAKS_ST_SEKALI} surat tugas per permintaan.`);
+
+  const items: { tugas_id: string; no_surat: string }[] = [];
+  const idSet = new Set<string>();
+  const noSet = new Set<string>();
+  arr.slice(0, MAKS_ST_SEKALI).forEach((x, i) => {
+    const o = (x ?? {}) as Record<string, unknown>;
+    const tugas_id = teks(o.tugas_id);
+    const no_surat = teks(o.no_surat).replace(/\s+/g, " ");
+    if (!RE_UUID.test(tugas_id)) return void errors.push(`Baris ${i + 1}: penugasan tidak valid.`);
+    if (!no_surat) return void errors.push(`Baris ${i + 1}: nomor surat wajib diisi.`);
+    if (no_surat.length > MAKS_NO_SURAT) return void errors.push(`Baris ${i + 1}: nomor surat maks. ${MAKS_NO_SURAT} karakter.`);
+    if (idSet.has(tugas_id)) return void errors.push(`Baris ${i + 1}: petugas dobel.`);
+    if (noSet.has(no_surat.toLowerCase())) return void errors.push(`Baris ${i + 1}: nomor surat "${no_surat}" dobel (nomor ST harus beda per orang).`);
+    idSet.add(tugas_id);
+    noSet.add(no_surat.toLowerCase());
+    items.push({ tugas_id, no_surat });
+  });
+
+  if (errors.length) return { ok: false, errors };
+  return { ok: true, data: { tgl_surat: tgl, pejabat_ttd_id: pj || null, items } };
+}

@@ -55,7 +55,7 @@ export interface ProgresKegiatan {
  * SAAT MODUL SELESAI, ubah nilainya menjadi true (satu baris), mis. P4.1 -> T2_PENUGASAN.
  */
 export const MODUL_TERSEDIA: Record<string, boolean> = {
-  T2_PENUGASAN: false, // P4.1
+  T2_PENUGASAN: true, // P4.1 (selesai)
   T2_ST: false, // P4.2 / P4.3
   T2_SAMPEL: false, // P4.4
   T3_SAMPEL: false, // P5.1

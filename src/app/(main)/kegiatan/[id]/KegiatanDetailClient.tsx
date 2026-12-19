@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DOKUMEN_MAX_BYTES, NAMA_TAHAP, ekstensiFile, periksaFileUpload } from "@/lib/validators";
 import { NAMA_STATUS_TAHAP, type ProgresKegiatan, type TahapProgres } from "@/lib/progres";
 import { ChecklistTahap, GAYA_STATUS } from "../ProgresKomponen";
+import PenugasanPanel from "./PenugasanPanel";
+import SuratTugasPanel from "./SuratTugasPanel";
 
 /**
  * P3.2 — Isi halaman detail kegiatan: tab per tahap (sama dengan sub-folder Drive)
@@ -156,11 +158,21 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         </div>
       )}
 
-      {tahap > 1 && (
+      {tahap > 2 && (
         <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
-          Fitur tahap ini (penugasan, lapangan, perjadin, penilaian) menyusul. Dokumen sudah bisa diunggah di sini
+          Fitur tahap ini (lapangan, perjadin, penilaian) menyusul. Dokumen sudah bisa diunggah di sini
           sesuai daftar yang ditetapkan Admin.
         </p>
+      )}
+
+      {tahap === 2 && tipeKegiatan === "LAPANGAN" && (
+        <>
+          <PenugasanPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+          <SuratTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+          <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
+            Surat tugas mode Lampiran dan impor sampel lapangan menyusul. Dokumen sudah bisa diunggah di sini sesuai daftar yang ditetapkan Admin.
+          </p>
+        </>
       )}
 
       {tahap === 1 && <DaftarHadirPanel kegiatanId={kegiatanId} />}
