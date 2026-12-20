@@ -25,6 +25,12 @@ export default function LoginPage() {
         setError(data.error ?? "Login gagal.");
         return;
       }
+      // P5.1b: pasang cookie tampilan awal (petugas -> /petugas, pengelola -> /dashboard); gagal pun tidak menghalangi login.
+      try {
+        await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      } catch {
+        /* abaikan */
+      }
       router.replace(data.redirectTo ?? "/dashboard");
       router.refresh();
     } catch {

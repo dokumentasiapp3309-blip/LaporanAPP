@@ -1,18 +1,24 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 /* P3.1 — Daftar kegiatan (Tahun Aktif / Arsip) + form tambah/ubah + arsipkan + hapus (Admin). */
+/* P3.4: tombol + modal "Duplikasi" (salin ke periode berikutnya, Aturan 14); sukses -> /kegiatan/<id baru>. */
 /* P3.3: judul kartu menaut ke halaman detail /kegiatan/[id] (P3.2/P3.3). */
 
+/* P5.4a: pilihan "Cara cadangan" (mode_cadangan) pada form kegiatan Lapangan. */
+
 type Tipe = "RAPAT_RUTIN" | "LAPANGAN";
+type ModeCadangan = "PER_PETUGAS" | "GLOBAL_KAB";
 
 interface Hak {
   bisaUbah: boolean;
   bisaKelolaTim: boolean;
   bisaArsip: boolean;
   bisaHapus: boolean;
+  bisaDuplikasi: boolean;
 }
 
 interface Item {
@@ -31,6 +37,12 @@ interface Item {
   wajib_foto_sampel: boolean;
   status_kegiatan: string;
   archived_at: string | null;
+  dasar_surat_pengirim: string | null;
+  dasar_surat_nomor: string | null;
+  dasar_surat_tanggal: string | null;
+  dasar_surat_perihal: string | null;
+  sebutan_tugas: string | null;
+  mode_cadangan?: ModeCadangan;
   operators: { user_id: string; nama: string }[];
   operator_ids: string[];
   peran_saya: string[];
@@ -57,6 +69,23 @@ interface FormState {
   wajib_foto_sampel: boolean;
   status_kegiatan: string;
   operator_ids: string[];
+  dasar_surat_pengirim: string;
+  dasar_surat_nomor: string;
+  dasar_surat_tanggal: string;
+  dasar_surat_perihal: string;
+  sebutan_tugas: string;
+  mode_cadangan: ModeCadangan;
+}
+
+interface DupState {
+  item: Item;
+  nama: string;
+  tgl_mulai: string;
+  tgl_selesai: string;
+  kode: string;
+  salin: boolean;
+  /** Terisi setelah sukses bila ada peringatan: modal menampilkannya sebelum pindah halaman. */
+  hasil?: { id: string; kode: string; peringatan: string[] };
 }
 
 const FORM_KOSONG: FormState = {
@@ -71,6 +100,12 @@ const FORM_KOSONG: FormState = {
   wajib_foto_sampel: false,
   status_kegiatan: "AKTIF",
   operator_ids: [],
+  dasar_surat_pengirim: "",
+  dasar_surat_nomor: "",
+  dasar_surat_tanggal: "",
+  dasar_surat_perihal: "",
+  sebutan_tugas: "",
+  mode_cadangan: "PER_PETUGAS",
 };
 
 const NAMA_TIPE: Record<Tipe, string> = { RAPAT_RUTIN: "Rapat Rutin", LAPANGAN: "Lapangan" };
@@ -132,6 +167,10 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
   const [konfirmasi, setKonfirmasi] = useState<{ jenis: "arsip" | "hapus"; item: Item } | null>(null);
   const [errKonf, setErrKonf] = useState("");
   const [prosesKonf, setProsesKonf] = useState(false);
+  const router = useRouter();
+  const [dup, setDup] = useState<DupState | null>(null);
+  const [errDup, setErrDup] = useState("");
+  const [prosesDup, setProsesDup] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -203,6 +242,12 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
       wajib_foto_sampel: it.wajib_foto_sampel,
       status_kegiatan: it.status_kegiatan,
       operator_ids: [...it.operator_ids],
+      dasar_surat_pengirim: it.dasar_surat_pengirim ?? "",
+      dasar_surat_nomor: it.dasar_surat_nomor ?? "",
+      dasar_surat_tanggal: it.dasar_surat_tanggal ? String(it.dasar_surat_tanggal).slice(0, 10) : "",
+      dasar_surat_perihal: it.dasar_surat_perihal ?? "",
+      sebutan_tugas: it.sebutan_tugas ?? "",
+      mode_cadangan: it.mode_cadangan === "GLOBAL_KAB" ? "GLOBAL_KAB" : "PER_PETUGAS",
     });
     await pastikanOpsi();
   }
@@ -230,6 +275,12 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
       wajib_foto_sampel: form.tipe_kegiatan === "LAPANGAN" && form.wajib_foto_sampel,
       status_kegiatan: form.status_kegiatan,
       operator_ids: form.operator_ids,
+      dasar_surat_pengirim: form.dasar_surat_pengirim,
+      dasar_surat_nomor: form.dasar_surat_nomor,
+      dasar_surat_tanggal: form.dasar_surat_tanggal,
+      dasar_surat_perihal: form.dasar_surat_perihal,
+      sebutan_tugas: form.sebutan_tugas,
+      mode_cadangan: form.tipe_kegiatan === "LAPANGAN" ? form.mode_cadangan : "PER_PETUGAS",
     };
     const r = await panggil(edit ? `/api/kegiatan/${form.kegiatan_id}` : "/api/kegiatan", {
       method: edit ? "PUT" : "POST",
@@ -246,6 +297,47 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
     setPesan(edit ? "Kegiatan diperbarui." : `Kegiatan dibuat${r.j?.item?.kode_kegiatan ? ` (kode ${r.j.item.kode_kegiatan})` : ""}.`);
     if (tab !== "aktif") setTab("aktif");
     else await muat();
+  }
+
+  function bukaDuplikasi(it: Item) {
+    setErrDup("");
+    setPesan("");
+    // Nama sumber hanya diprefill (tidak diubah otomatis); pengguna yang mengganti bulan/tahun.
+    setDup({ item: it, nama: it.nama_kegiatan, tgl_mulai: "", tgl_selesai: "", kode: "", salin: it.tipe_kegiatan === "LAPANGAN" });
+  }
+
+  async function kirimDuplikasi() {
+    if (!dup) return;
+    if (!dup.tgl_mulai || !dup.tgl_selesai) {
+      setErrDup("Tanggal mulai dan selesai periode baru wajib diisi.");
+      return;
+    }
+    setProsesDup(true);
+    setErrDup("");
+    const r = await panggil(`/api/kegiatan/${dup.item.kegiatan_id}/duplikasi`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nama_kegiatan: dup.nama,
+        tgl_mulai: dup.tgl_mulai,
+        tgl_selesai: dup.tgl_selesai,
+        kode_kegiatan: dup.kode.trim() || undefined,
+        salin_penugasan: dup.item.tipe_kegiatan === "LAPANGAN" && dup.salin,
+      }),
+    });
+    setProsesDup(false);
+    if (!r.ok) {
+      setErrDup(r.j?.error ?? "Gagal menduplikasi kegiatan.");
+      return;
+    }
+    const w: string[] = Array.isArray(r.j?.peringatan) ? r.j.peringatan : [];
+    const idBaru = String(r.j.item.kegiatan_id);
+    if (w.length) {
+      setDup({ ...dup, hasil: { id: idBaru, kode: String(r.j.item.kode_kegiatan ?? ""), peringatan: w } });
+      return;
+    }
+    setDup(null);
+    router.push(`/kegiatan/${idBaru}`);
   }
 
   async function jalankanKonfirmasi() {
@@ -430,6 +522,11 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
                   {it.peran_saya.length > 0 && <p className="mt-1 text-xs text-blue-700">Peran Anda: {it.peran_saya.join(", ")}</p>}
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
+                  {it.hak.bisaDuplikasi && (
+                    <button onClick={() => bukaDuplikasi(it)} className="rounded-lg border border-blue-300 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50">
+                      Duplikasi
+                    </button>
+                  )}
                   {it.hak.bisaUbah && (
                     <button onClick={() => bukaUbah(it)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">
                       Ubah
@@ -642,6 +739,50 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
               </div>
 
               {form.tipe_kegiatan === "LAPANGAN" && (
+                <fieldset className="grid gap-3 rounded-lg border border-gray-200 p-3 sm:col-span-2 sm:grid-cols-2">
+                  <legend className="px-1 text-xs font-semibold text-gray-700">Dasar Surat Tugas (kalimat “Menimbang”)</legend>
+                  <p className="text-xs text-gray-500 sm:col-span-2">
+                    Isi semua atau kosongkan semua. Dipakai di Surat Tugas: “Berdasarkan Surat dari … Nomor … tanggal … perihal …, maka perlu menugaskan … sebagai …”.
+                  </p>
+                  <div className="sm:col-span-2">
+                    <label className={label}>Surat dari (pengirim)</label>
+                    <input value={form.dasar_surat_pengirim} onChange={(e) => setForm({ ...form, dasar_surat_pengirim: e.target.value })} placeholder="mis. Kepala BPS Provinsi Jawa Tengah" className={input} />
+                  </div>
+                  <div>
+                    <label className={label}>Nomor surat</label>
+                    <input value={form.dasar_surat_nomor} onChange={(e) => setForm({ ...form, dasar_surat_nomor: e.target.value })} className={input} />
+                  </div>
+                  <div>
+                    <label className={label}>Tanggal surat</label>
+                    <input type="date" value={form.dasar_surat_tanggal} onChange={(e) => setForm({ ...form, dasar_surat_tanggal: e.target.value })} className={input} />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className={label}>Perihal</label>
+                    <input value={form.dasar_surat_perihal} onChange={(e) => setForm({ ...form, dasar_surat_perihal: e.target.value })} className={input} />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className={label}>Sebutan tugas (opsional; kosong = “Petugas”)</label>
+                    <input value={form.sebutan_tugas} onChange={(e) => setForm({ ...form, sebutan_tugas: e.target.value })} placeholder="mis. Petugas Pendata Lapangan" className={input} />
+                  </div>
+                </fieldset>
+              )}
+
+              {form.tipe_kegiatan === "LAPANGAN" && (
+                <div className="sm:col-span-2">
+                  <label className={label}>Cara cadangan sampel</label>
+                  <select value={form.mode_cadangan} onChange={(e) => setForm({ ...form, mode_cadangan: e.target.value as ModeCadangan })} className={input}>
+                    <option value="PER_PETUGAS">Per petugas</option>
+                    <option value="GLOBAL_KAB">Target kabupaten</option>
+                  </select>
+                  <p className="mt-1 text-[11px] text-gray-500">
+                    {form.mode_cadangan === "GLOBAL_KAB"
+                      ? "Target total satu kabupaten dibagi ke semua petugas; bila utama dan cadangan seorang petugas habis, slotnya dialihkan ke cadangan petugas lain."
+                      : "Tiap petugas punya sampel utama dan cadangan sendiri; petugas mengganti sendiri dengan cadangannya."}
+                  </p>
+                </div>
+              )}
+
+              {form.tipe_kegiatan === "LAPANGAN" && (
                 <label className="flex items-center gap-2 text-sm text-gray-700 sm:col-span-2">
                   <input type="checkbox" checked={form.wajib_foto_sampel} onChange={(e) => setForm({ ...form, wajib_foto_sampel: e.target.checked })} />
                   Foto sampel wajib diunggah petugas
@@ -686,6 +827,75 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
                 {prosesKonf ? "Memproses…" : konfirmasi.jenis === "arsip" ? "Ya, arsipkan" : "Ya, hapus"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* P3.4 — Duplikasi kegiatan */}
+      {dup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40" onClick={() => !prosesDup && setDup(null)} aria-hidden="true" />
+          <div role="dialog" aria-modal="true" className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+            <h2 className="text-base font-semibold">{dup.hasil ? "Kegiatan berhasil diduplikasi" : "Duplikasi kegiatan"}</h2>
+            {dup.hasil && (
+              <>
+                <p className="mt-2 text-sm text-gray-600">Kegiatan baru dibuat dengan kode {dup.hasil.kode}. Catatan:</p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-800">
+                  {dup.hasil.peringatan.map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+                <div className="mt-5 flex justify-end">
+                  <button onClick={() => router.push(`/kegiatan/${dup.hasil!.id}`)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+                    Buka kegiatan baru
+                  </button>
+                </div>
+              </>
+            )}
+            {!dup.hasil && (<>
+            <p className="mt-1 text-xs text-gray-500">
+              Menyalin data, dasar surat, Ketua Tim, dan Operator dari “{dup.item.nama_kegiatan}” ke periode baru. Nomor surat tugas, dokumen, sampel, perjadin, SPJ, dan nilai tidak disalin.
+            </p>
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className={label}>Nama kegiatan baru</label>
+                <input className={input} value={dup.nama} maxLength={200} onChange={(e) => setDup({ ...dup, nama: e.target.value })} />
+                <p className="mt-1 text-[11px] text-gray-500">Ubah bulan/tahun pada nama bila perlu.</p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className={label}>Tanggal mulai</label>
+                  <input type="date" className={input} value={dup.tgl_mulai} onChange={(e) => setDup({ ...dup, tgl_mulai: e.target.value, tgl_selesai: dup.tgl_selesai || e.target.value })} />
+                </div>
+                <div>
+                  <label className={label}>Tanggal selesai</label>
+                  <input type="date" className={input} value={dup.tgl_selesai} min={dup.tgl_mulai || undefined} onChange={(e) => setDup({ ...dup, tgl_selesai: e.target.value })} />
+                </div>
+              </div>
+              <div>
+                <label className={label}>Kode kegiatan (opsional)</label>
+                <input className={input} value={dup.kode} maxLength={40} placeholder="Kosongkan untuk kode otomatis" onChange={(e) => setDup({ ...dup, kode: e.target.value })} />
+              </div>
+              {dup.item.tipe_kegiatan === "LAPANGAN" && (
+                <label className="flex items-start gap-2 text-sm text-gray-700">
+                  <input type="checkbox" className="mt-0.5" checked={dup.salin} onChange={(e) => setDup({ ...dup, salin: e.target.checked })} />
+                  <span>
+                    Salin penugasan petugas
+                    <span className="block text-[11px] text-gray-500">Tanggal tugas digeser mengikuti periode baru; petugas nonaktif dilewati.</span>
+                  </span>
+                </label>
+              )}
+            </div>
+            {errDup && <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{errDup}</div>}
+            <div className="mt-5 flex justify-end gap-2">
+              <button onClick={() => setDup(null)} disabled={prosesDup} className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                Batal
+              </button>
+              <button onClick={kirimDuplikasi} disabled={prosesDup} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+                {prosesDup ? "Menyalin…" : "Duplikasi"}
+              </button>
+            </div>
+            </>)}
           </div>
         </div>
       )}

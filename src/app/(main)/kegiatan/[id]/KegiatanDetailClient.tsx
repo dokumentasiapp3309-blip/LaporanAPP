@@ -6,6 +6,8 @@ import { NAMA_STATUS_TAHAP, type ProgresKegiatan, type TahapProgres } from "@/li
 import { ChecklistTahap, GAYA_STATUS } from "../ProgresKomponen";
 import PenugasanPanel from "./PenugasanPanel";
 import SuratTugasPanel from "./SuratTugasPanel";
+import SampelPanel from "./SampelPanel";
+import SampelTugasPanel from "./SampelTugasPanel";
 
 /**
  * P3.2 — Isi halaman detail kegiatan: tab per tahap (sama dengan sub-folder Drive)
@@ -158,9 +160,9 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         </div>
       )}
 
-      {tahap > 2 && (
+      {tahap > 3 && (
         <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
-          Fitur tahap ini (lapangan, perjadin, penilaian) menyusul. Dokumen sudah bisa diunggah di sini
+          Fitur tahap ini (perjadin, penilaian) menyusul. Dokumen sudah bisa diunggah di sini
           sesuai daftar yang ditetapkan Admin.
         </p>
       )}
@@ -169,10 +171,19 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         <>
           <PenugasanPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
           <SuratTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+          <div className="mt-3">
+            <SampelPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+          </div>
           <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
-            Surat tugas mode Lampiran dan impor sampel lapangan menyusul. Dokumen sudah bisa diunggah di sini sesuai daftar yang ditetapkan Admin.
+            Dokumen sudah bisa diunggah di sini sesuai daftar yang ditetapkan Admin.
           </p>
         </>
+      )}
+
+      {tahap === 3 && tipeKegiatan === "LAPANGAN" && (
+        <div className="mt-3">
+          <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+        </div>
       )}
 
       {tahap === 1 && <DaftarHadirPanel kegiatanId={kegiatanId} />}

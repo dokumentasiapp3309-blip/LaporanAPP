@@ -1,0 +1,104 @@
+/**
+ * P4.4 — Pemetaan baris Excel sampel lapangan ke baris tabel `sampel_lapangan` (MURNI, tanpa dependensi).
+ * Dipakai route import; tidak menyentuh database (konteks rujukan disiapkan pemanggil).
+ */
+
+export type BarisSampelExcel = Record<string, string | null>;
+
+export interface KonteksSampel {
+  /** id_sub_sls -> wilayah master (hanya yang aktif). */
+  subSls: Map<string, { kec_id: string; desa_id: string }>;
+  /** nama kecamatan (huruf kecil, spasi dirapikan) -> kec_id (hanya yang aktif). */
+  kecByNama: Map<string, string>;
+  /** `${kec_id}|${nama desa huruf kecil}` -> desa_id. */
+  desaByKecNama: Map<string, string>;
+  /** id_pegawai (huruf kecil) -> tugas_id pada kegiatan ini (hanya petugas yang punya penugasan & aktif). */
+  tugasByIdPegawai: Map<string, string>;
+}
+
+export interface SampelBaru {
+  jenis_sampel: "UTAMA" | "CADANGAN";
+  tugas_id: string | null;
+  id_sub_sls: string | null;
+  kec_id: string;
+  desa_id: string;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  nama_responden: string;
+  alamat: string | null;
+  keterangan: string | null;
+}
+
+export type HasilPetaBaris =
+  | { ok: true; data: SampelBaru }
+  | { ok: false; kolom: string | null; pesan: string };
+
+export function normNama(s: string | null | undefined): string {
+  return String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** Kunci pembanding duplikat (di DB & di file). Memakai id wilayah hasil pemetaan, bukan teks. */
+export function kunciSampel(d: {
+  jenis_sampel: string;
+  nama_responden: string;
+  id_sub_sls: string | null;
+  kec_id: string;
+  desa_id: string;
+  nks: string | null;
+  no_urut_ruta: string | null;
+}): string {
+  return [d.jenis_sampel, normNama(d.nama_responden), d.id_sub_sls ?? "", d.kec_id, d.desa_id, d.nks ?? "", d.no_urut_ruta ?? ""].join("|");
+}
+
+export function petakanBarisSampel(row: BarisSampelExcel, k: KonteksSampel): HasilPetaBaris {
+  const gal = (kolom: string | null, pesan: string): HasilPetaBaris => ({ ok: false, kolom, pesan });
+  const jenis = row.jenis_sampel === "CADANGAN" ? "CADANGAN" : row.jenis_sampel === "UTAMA" ? "UTAMA" : null;
+  if (!jenis) return gal("jenis_sampel", "jenis_sampel harus UTAMA atau CADANGAN.");
+  const nama = (row.nama_responden ?? "").trim();
+  if (!nama) return gal("nama_responden", "nama_responden wajib diisi.");
+
+  let kecId: string;
+  let desaId: string;
+  const idSub = row.id_sub_sls ? row.id_sub_sls.trim() : null;
+  if (idSub) {
+    const w = k.subSls.get(idSub);
+    if (!w) return gal("id_sub_sls", `id_sub_sls ${idSub} tidak ada di master Sub SLS (atau nonaktif).`);
+    kecId = w.kec_id;
+    desaId = w.desa_id;
+  } else {
+    const kec = k.kecByNama.get(normNama(row.nama_kec));
+    if (!kec) return gal("nama_kec", `Kecamatan "${row.nama_kec ?? ""}" tidak ditemukan di master (atau nonaktif).`);
+    const desa = k.desaByKecNama.get(`${kec}|${normNama(row.nama_desa)}`);
+    if (!desa) return gal("nama_desa", `Desa "${row.nama_desa ?? ""}" tidak ditemukan di kecamatan "${row.nama_kec ?? ""}".`);
+    kecId = kec;
+    desaId = desa;
+  }
+
+  let tugasId: string | null = null;
+  const idPeg = row.id_pegawai_petugas ? row.id_pegawai_petugas.trim() : "";
+  if (idPeg) {
+    const t = k.tugasByIdPegawai.get(idPeg.toLowerCase());
+    if (!t) return gal("id_pegawai_petugas", `Petugas ${idPeg} tidak ditemukan / nonaktif / belum ada di Penugasan kegiatan ini.`);
+    tugasId = t;
+  }
+
+  const kosongNull = (v: string | null | undefined) => {
+    const t = (v ?? "").trim();
+    return t === "" ? null : t;
+  };
+  return {
+    ok: true,
+    data: {
+      jenis_sampel: jenis,
+      tugas_id: tugasId,
+      id_sub_sls: idSub,
+      kec_id: kecId,
+      desa_id: desaId,
+      nks: kosongNull(row.nks),
+      no_urut_ruta: kosongNull(row.no_urut_ruta),
+      nama_responden: nama,
+      alamat: kosongNull(row.alamat),
+      keterangan: kosongNull(row.keterangan),
+    },
+  };
+}

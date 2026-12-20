@@ -128,7 +128,7 @@ interface TemplateSpec {
   /** Kolom yang membentuk kunci unik dalam satu file (duplikat = error). */
   kunciUnik?: string[];
   /** Menambah kolom turunan setelah baris lolos validasi. */
-  turunan?: (row: ExcelRow) => ExcelRow;
+  turunan?: (row: ExcelRow, nomorBaris: number) => ExcelRow;
 }
 
 const RE_16_DIGIT = /^\d{16}$/;
@@ -296,6 +296,8 @@ const SPECS: Record<ExcelTemplateType, TemplateSpec> = {
     tipe: "SAMPEL_LAPANGAN",
     namaFile: "template-sampel-lapangan.xlsx",
     judul: "Template Import Sampel Lapangan",
+    // Baris identik (jenis, nama, wilayah, NKS, no urut) dalam satu file dianggap ganda.
+    kunciUnik: ["jenis_sampel", "nama_responden", "id_sub_sls", "nama_kec", "nama_desa", "nks", "no_urut_ruta"],
     columns: [
       {
         key: "jenis_sampel",
@@ -323,7 +325,17 @@ const SPECS: Record<ExcelTemplateType, TemplateSpec> = {
       { key: "nks", wajib: false, keterangan: "NKS. Opsional. Format sel Teks.", contoh: "0004", lebar: 12 },
       { key: "no_urut_ruta", wajib: false, keterangan: "No. urut rumah tangga. Opsional. Format sel Teks.", contoh: "012", lebar: 14 },
       { key: "keterangan", wajib: false, keterangan: "Keterangan tambahan. Opsional.", contoh: "", lebar: 28 },
+      {
+        key: "id_pegawai_petugas",
+        wajib: false,
+        keterangan:
+          "ID Pegawai (NIP / ID Sobat) petugas yang menangani sampel ini. Opsional; bila diisi, petugas harus sudah ada di Penugasan kegiatan ini. Format sel Teks.",
+        contoh: "198501012010011001",
+        lebar: 24,
+      },
     ],
+    // Nomor baris Excel dibawa ke `rows[].baris` agar galat tahap pemetaan (di route) bisa menunjuk baris yang benar.
+    turunan: (row, nomorBaris) => ({ ...row, baris: String(nomorBaris) }),
     validasiBaris: (row) => {
       const out: { kolom: string | null; pesan: string }[] = [];
       if (!row.id_sub_sls) {
@@ -626,7 +638,7 @@ export function parseExcelFile(
     if (errorBaris.length) {
       hasil.errors.push(...errorBaris);
     } else {
-      hasil.rows.push(spec.turunan ? spec.turunan(row) : row);
+      hasil.rows.push(spec.turunan ? spec.turunan(row, nomorBaris) : row);
     }
   }
 

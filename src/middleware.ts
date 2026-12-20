@@ -7,6 +7,8 @@ import { jwtVerify } from "jose";
  * Nama cookie HARUS sama dengan SESSION_COOKIE_NAME di lib/auth.ts.
  */
 const SESSION_COOKIE_NAME = "app_session";
+/** P5.1b: harus sama dengan TAMPILAN_COOKIE di lib/tampilan.ts ("petugas" | "lengkap"). */
+const TAMPILAN_COOKIE = "app_tampilan";
 
 const PUBLIC_API = ["/api/auth/login", "/api/auth/logout"];
 
@@ -59,10 +61,12 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // Sudah login normal: jangan boleh ke /login atau /ganti-password
-  if (isLogin || isGanti || pathname === "/") {
+  // Sudah login normal: jangan boleh ke /login atau /ganti-password.
+  // P5.1b: pengguna bertampilan "petugas" (cookie app_tampilan) diarahkan ke /petugas sebagai halaman awal.
+  const keMobile = req.cookies.get(TAMPILAN_COOKIE)?.value === "petugas";
+  if (isLogin || isGanti || pathname === "/" || (keMobile && pathname === "/dashboard")) {
     const url = req.nextUrl.clone();
-    url.pathname = "/dashboard";
+    url.pathname = keMobile ? "/petugas" : "/dashboard";
     url.search = "";
     return NextResponse.redirect(url);
   }

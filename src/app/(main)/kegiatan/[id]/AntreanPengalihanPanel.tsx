@@ -1,0 +1,238 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { MODE_GLOBAL_KAB } from "@/lib/sampel-alih";
+
+/**
+ * P5.4c — Antrean "Perlu pengalihan" (Aturan 15, mode `GLOBAL_KAB`) di tab Tahap 3, dirender oleh `SampelTugasPanel`.
+ * Pelaksana: pengelola atau Pengawas (binaan); hak & aturan dinilai server (`GET ?lihat=antrean`, `PATCH ALIHKAN`).
+ * Panel menyembunyikan diri (render null) bila 403/404/409 atau `mode_cadangan` bukan `GLOBAL_KAB`.
+ * `versi` berubah -> muat ulang antrean; `onUbah` dipanggil setelah pengalihan berhasil.
+ */
+
+interface CadPilihan {
+  sampel_id: string;
+  nama_responden: string;
+  alamat: string | null;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  nama_kec: string;
+  nama_desa: string;
+  sama_desa: boolean;
+  sama_kec: boolean;
+}
+interface Tujuan {
+  tugas_id: string | null;
+  petugas_nama?: string | null;
+  sisa: number;
+  sama_desa: number;
+  sama_kec: number;
+  cadangan: CadPilihan[];
+}
+interface ItemAntrean {
+  utama: {
+    sampel_id: string;
+    nama_responden: string;
+    alamat: string | null;
+    nks: string | null;
+    no_urut_ruta: string | null;
+    alasan_non_respon: string | null;
+    nama_kec: string;
+    nama_desa: string;
+  };
+  petugas_asal: { tugas_id?: string; nama?: string | null } | null;
+  ditandai_habis: boolean;
+  rekomendasi: Tujuan[];
+}
+interface DataAntrean {
+  mode_cadangan: string;
+  arsip: boolean;
+  items: ItemAntrean[];
+  total: number;
+}
+
+export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah }: { kegiatanId: string; versi?: number; onUbah?: () => void }) {
+  const base = `/api/kegiatan/${kegiatanId}/sampel`;
+  const [data, setData] = useState<DataAntrean | null>(null);
+  const [sembunyi, setSembunyi] = useState(false);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [pesanOk, setPesanOk] = useState<string | null>(null);
+  const [terbuka, setTerbuka] = useState<string | null>(null);
+  const [cadId, setCadId] = useState("");
+  const [galatForm, setGalatForm] = useState<string | null>(null);
+  const [kirim, setKirim] = useState(false);
+
+  const muatData = useCallback(async () => {
+    try {
+      const res = await fetch(`${base}?lihat=antrean`, { cache: "no-store" });
+      if (res.status === 403 || res.status === 404 || res.status === 409) {
+        setSembunyi(true);
+        return;
+      }
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j) {
+        setGalat(j?.error ?? "Gagal memuat antrean pengalihan.");
+        return;
+      }
+      if (j.mode_cadangan !== MODE_GLOBAL_KAB) {
+        setSembunyi(true);
+        return;
+      }
+      setData(j as DataAntrean);
+      setGalat(null);
+    } catch {
+      setGalat("Gagal memuat antrean pengalihan.");
+    }
+  }, [base]);
+
+  useEffect(() => {
+    void muatData();
+  }, [muatData, versi]);
+
+  function bukaItem(id: string) {
+    setGalatForm(null);
+    setCadId("");
+    setTerbuka((t) => (t === id ? null : id));
+  }
+
+  async function alihkan(it: ItemAntrean, t: Tujuan, c: CadPilihan) {
+    const tujuan = t.petugas_nama || "Tanpa pemilik";
+    if (!window.confirm(`Alihkan slot "${it.utama.nama_responden}" ke cadangan "${c.nama_responden}" (milik: ${tujuan})?`)) return;
+    setKirim(true);
+    setGalatForm(null);
+    setPesanOk(null);
+    try {
+      const res = await fetch(base, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aksi: "ALIHKAN", utama_id: it.utama.sampel_id, cadangan_id: c.sampel_id }),
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j?.ok) {
+        setGalatForm(j?.error ?? "Pengalihan gagal disimpan.");
+        return;
+      }
+      setTerbuka(null);
+      setCadId("");
+      setPesanOk(`Slot "${it.utama.nama_responden}" dialihkan ke cadangan ${c.nama_responden}.`);
+      await muatData();
+      onUbah?.();
+    } catch {
+      setGalatForm("Pengalihan gagal. Periksa koneksi lalu coba lagi.");
+    } finally {
+      setKirim(false);
+    }
+  }
+
+  if (sembunyi) return null;
+  if (!data) return galat ? <p className="mb-3 rounded-lg bg-red-50 p-2 text-sm text-red-700">{galat}</p> : null;
+
+  return (
+    <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-semibold text-amber-900">Perlu pengalihan ({data.total})</h4>
+        {data.arsip && <span className="text-xs text-amber-700">Kegiatan diarsipkan: hanya-lihat.</span>}
+      </div>
+      <p className="mt-0.5 text-xs text-amber-800">
+        Sampel utama non-respon yang petugasnya sudah tidak punya cadangan. Pilih cadangan milik petugas lain sebagai pengganti slot (cadangan tetap milik petugas tersebut).
+      </p>
+
+      {galat && <p className="mt-2 rounded bg-red-50 p-1.5 text-xs text-red-700">{galat}</p>}
+      {pesanOk && <p className="mt-2 rounded bg-emerald-50 p-1.5 text-xs text-emerald-800">{pesanOk}</p>}
+      {data.total === 0 && <p className="mt-2 text-xs text-slate-600">Tidak ada sampel yang perlu dialihkan.</p>}
+      {data.total > data.items.length && (
+        <p className="mt-2 text-xs text-slate-600">
+          Menampilkan {data.items.length} dari {data.total.toLocaleString("id-ID")} sampel.
+        </p>
+      )}
+
+      <ul className="mt-2 space-y-2">
+        {data.items.map((it) => {
+          const id = it.utama.sampel_id;
+          const aktif = terbuka === id;
+          return (
+            <li key={id} className="rounded-lg border border-amber-200 bg-white p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-slate-800">{it.utama.nama_responden}</span>
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">Non-respon</span>
+                    {it.ditandai_habis && <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] text-red-700">Petugas menandai cadangan habis</span>}
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {[it.utama.alamat, it.utama.nama_desa, it.utama.nama_kec].filter(Boolean).join(", ") || "-"}
+                    {it.utama.nks ? ` · NKS ${it.utama.nks}` : ""}
+                    {it.utama.no_urut_ruta ? ` · Ruta ${it.utama.no_urut_ruta}` : ""}
+                  </p>
+                  <p className="text-xs text-slate-500">Petugas: {it.petugas_asal?.nama || "-"}</p>
+                  {it.utama.alasan_non_respon && <p className="text-xs text-amber-700">Alasan: {it.utama.alasan_non_respon}</p>}
+                </div>
+                {!data.arsip && (
+                  <button
+                    type="button"
+                    disabled={kirim}
+                    onClick={() => bukaItem(id)}
+                    className="rounded-lg border border-purple-300 px-2.5 py-1 text-xs text-purple-700 hover:bg-purple-50 disabled:opacity-50"
+                  >
+                    {aktif ? "Tutup" : "Alihkan"}
+                  </button>
+                )}
+              </div>
+
+              {aktif && (
+                <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3">
+                  {it.rekomendasi.length === 0 && <p className="text-xs text-slate-500">Tidak ada cadangan petugas lain yang tersedia.</p>}
+                  {it.rekomendasi.map((t) => (
+                    <div key={t.tugas_id ?? "bebas"} className="rounded border border-slate-200 bg-white p-2">
+                      <p className="text-xs font-medium text-slate-800">
+                        {t.petugas_nama || "Tanpa pemilik"}
+                        <span className="ml-1 font-normal text-slate-500">
+                          · sisa cadangan {t.sisa}
+                          {t.sama_desa > 0 ? ` · ${t.sama_desa} satu desa` : ""}
+                          {t.sama_kec > 0 ? ` · ${t.sama_kec} satu kecamatan` : ""}
+                        </span>
+                      </p>
+                      <div className="mt-1 space-y-1">
+                        {t.cadangan.map((c) => (
+                          <label
+                            key={c.sampel_id}
+                            className={`flex cursor-pointer items-start gap-2 rounded border p-2 text-xs ${cadId === c.sampel_id ? "border-purple-400 bg-purple-50/40" : "border-slate-200"}`}
+                          >
+                            <input type="radio" name={`alih-${id}`} checked={cadId === c.sampel_id} onChange={() => setCadId(c.sampel_id)} className="mt-0.5" />
+                            <span>
+                              <span className="font-medium text-slate-800">{c.nama_responden}</span>
+                              {c.sama_desa ? <span className="ml-1 text-emerald-700">(satu desa)</span> : c.sama_kec ? <span className="ml-1 text-blue-700">(satu kecamatan)</span> : null}
+                              <br />
+                              <span className="text-slate-500">
+                                {[c.alamat, c.nama_desa, c.nama_kec].filter(Boolean).join(", ") || "-"}
+                                {c.nks ? ` · NKS ${c.nks}` : ""}
+                              </span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      {cadId !== "" && t.cadangan.some((c) => c.sampel_id === cadId) && (
+                        <button
+                          type="button"
+                          disabled={kirim}
+                          onClick={() => {
+                            const c = t.cadangan.find((x) => x.sampel_id === cadId);
+                            if (c) void alihkan(it, t, c);
+                          }}
+                          className="mt-2 rounded-lg bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                        >
+                          {kirim ? "Menyimpan…" : "Alihkan ke cadangan ini"}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {galatForm && <p className="rounded bg-red-50 p-1.5 text-xs text-red-700">{galatForm}</p>}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

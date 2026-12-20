@@ -2,6 +2,9 @@
  * validators.ts — Helper validasi murni (tanpa dependensi, aman di server & client).
  * Dibuat pertama kali di P2.2 (validasi input petugas / users). P2.5: jenis upload, template Docs, indikator.
  * P3.1: kegiatan. P3.2: aturan upload dokumen kegiatan (ukuran, ekstensi, nama file).
+ * P4.1: penugasan. P4.2: ST per orang. P4.3: ST mode LAMPIRAN (nomor beda per status tugas).
+ * P4.3b: dasar surat tugas (Menimbang) + sebutan tugas pada kegiatan.
+ * P5.4a: mode_cadangan kegiatan (PER_PETUGAS | GLOBAL_KAB).
  */
 
 export const STATUS_PEGAWAI = ["ASN", "MITRA"] as const;
@@ -233,12 +236,12 @@ export const KODE_TEMPLATE_STANDAR: KodeTemplateStandar[] = [
   {
     kode: "ST_INDIVIDU",
     nama: "Surat Tugas (Per Orang)",
-    placeholder: ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan", "nama_pejabat_ttd", "nama", "nip_id", "pangkat_gol", "jabatan", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
+    placeholder: ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan", "nama_pejabat_ttd", "dasar_surat_pengirim", "dasar_surat_nomor", "dasar_surat_tanggal", "dasar_surat_perihal", "sebutan_tugas", "nama", "nip_id", "pangkat_gol", "jabatan", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
   },
   {
     kode: "ST_LAMPIRAN",
     nama: "Surat Tugas (Lampiran)",
-    placeholder: ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan", "nama_pejabat_ttd", "no", "nama", "nip_id", "pangkat_gol", "jabatan", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
+    placeholder: ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan", "nama_pejabat_ttd", "dasar_surat_pengirim", "dasar_surat_nomor", "dasar_surat_tanggal", "dasar_surat_perihal", "sebutan_tugas", "no", "nama", "nip_id", "pangkat_gol", "jabatan", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
   },
   {
     kode: "LAP_PERJADIN",
@@ -417,6 +420,14 @@ export const STATUS_KEGIATAN_FORM = ["DRAFT", "AKTIF", "SELESAI"] as const;
 export const STATUS_KEGIATAN_SEMUA = ["DRAFT", "AKTIF", "SELESAI", "ARSIP"] as const;
 
 export type TipeKegiatan = (typeof TIPE_KEGIATAN)[number];
+
+/** P5.4a (Aturan 15) — cara cadangan sampel: tiap petugas punya cadangan sendiri, atau target total kabupaten dialihkan antar petugas. */
+export const MODE_CADANGAN = ["PER_PETUGAS", "GLOBAL_KAB"] as const;
+export type ModeCadangan = (typeof MODE_CADANGAN)[number];
+export const NAMA_MODE_CADANGAN: Record<ModeCadangan, string> = {
+  PER_PETUGAS: "Per petugas",
+  GLOBAL_KAB: "Target kabupaten (dialihkan antar petugas)",
+};
 export type StatusKegiatanForm = (typeof STATUS_KEGIATAN_FORM)[number];
 
 export const RE_TANGGAL = /^\d{4}-\d{2}-\d{2}$/;
@@ -442,6 +453,14 @@ export interface KegiatanInput {
   wajib_foto_sampel: boolean;
   status_kegiatan: StatusKegiatanForm;
   operator_ids: string[];
+  /** P4.3b — Dasar Surat Tugas (hanya LAPANGAN; RAPAT_RUTIN selalu null). 4 field dasar_surat_* diisi semua atau kosong semua. */
+  dasar_surat_pengirim: string | null;
+  dasar_surat_nomor: string | null;
+  dasar_surat_tanggal: string | null;
+  dasar_surat_perihal: string | null;
+  sebutan_tugas: string | null;
+  /** P5.4a — hanya LAPANGAN; RAPAT_RUTIN selalu PER_PETUGAS; kosong = PER_PETUGAS. */
+  mode_cadangan: ModeCadangan;
 }
 
 /**
@@ -507,10 +526,38 @@ export function validateKegiatanInput(raw: unknown): ValidationResult<KegiatanIn
   if (operator_ids.length > 20) errors.push("Operator maksimal 20 orang.");
   if (ketua && operator_ids.includes(ketua)) errors.push("Ketua Tim tidak perlu dipilih lagi sebagai Operator.");
 
+  // P4.3b — Dasar Surat Tugas (hanya LAPANGAN).
+  const lapangan = tipe === "LAPANGAN";
+  const dPengirim = lapangan ? teks(b.dasar_surat_pengirim) : "";
+  const dNomor = lapangan ? teks(b.dasar_surat_nomor) : "";
+  const dTanggal = lapangan ? teks(b.dasar_surat_tanggal) : "";
+  const dPerihal = lapangan ? teks(b.dasar_surat_perihal) : "";
+  const sebutan = lapangan ? teks(b.sebutan_tugas) : "";
+  const terisi = [dPengirim, dNomor, dTanggal, dPerihal].filter(Boolean).length;
+  if (terisi > 0 && terisi < 4) errors.push("Dasar Surat Tugas: pengirim, nomor, tanggal, dan perihal harus diisi semua atau dikosongkan semua.");
+  if (dTanggal && !tanggalValid(dTanggal)) errors.push("Tanggal surat dasar tidak valid (format YYYY-MM-DD).");
+  if (dPengirim.length > 300) errors.push("Pengirim surat dasar maksimal 300 karakter.");
+  if (dPerihal.length > 300) errors.push("Perihal surat dasar maksimal 300 karakter.");
+  if (dNomor.length > 100) errors.push("Nomor surat dasar maksimal 100 karakter.");
+  if (sebutan.length > 300) errors.push("Sebutan tugas maksimal 300 karakter.");
+
+  // P5.4a — mode cadangan (hanya LAPANGAN; kosong = PER_PETUGAS).
+  const modeMentah = teks(b.mode_cadangan).toUpperCase();
+  if (modeMentah && !(MODE_CADANGAN as readonly string[]).includes(modeMentah)) {
+    errors.push("Cara cadangan harus PER_PETUGAS atau GLOBAL_KAB.");
+  }
+  const modeCadangan: ModeCadangan = lapangan && modeMentah === "GLOBAL_KAB" ? "GLOBAL_KAB" : "PER_PETUGAS";
+
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
     data: {
+      dasar_surat_pengirim: dPengirim || null,
+      dasar_surat_nomor: dNomor || null,
+      dasar_surat_tanggal: dTanggal || null,
+      dasar_surat_perihal: dPerihal || null,
+      sebutan_tugas: sebutan || null,
+      mode_cadangan: modeCadangan,
       kode_kegiatan: kodeMentah || null,
       nama_kegiatan: nama,
       tipe_kegiatan: tipe as TipeKegiatan,
@@ -742,6 +789,54 @@ export function validateSuratTugasPerOrang(raw: unknown): ValidationResult<Surat
     idSet.add(tugas_id);
     noSet.add(no_surat.toLowerCase());
     items.push({ tugas_id, no_surat });
+  });
+
+  if (errors.length) return { ok: false, errors };
+  return { ok: true, data: { tgl_surat: tgl, pejabat_ttd_id: pj || null, items } };
+}
+
+/* ------------------------------------------------------------------ */
+/* P4.3 — Surat Tugas mode LAMPIRAN (nomor ST beda per status tugas)   */
+/* ------------------------------------------------------------------ */
+
+/** Satu ST per status tugas (PENDATAAN, PENGAWASAN, SUPERVISI) => maks. 3 per permintaan. */
+export const MAKS_ST_LAMPIRAN_SEKALI = STATUS_TUGAS.length;
+
+export interface SuratTugasLampiranInput {
+  tgl_surat: string; // YYYY-MM-DD
+  pejabat_ttd_id: string | null; // null = pakai default pengaturan_instansi
+  items: { status_tugas: StatusTugas; no_surat: string }[];
+}
+
+export function validateSuratTugasLampiran(raw: unknown): ValidationResult<SuratTugasLampiranInput> {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const errors: string[] = [];
+
+  const tgl = teks(r.tgl_surat);
+  if (!tanggalValid(tgl)) errors.push("Tanggal surat tidak valid (format YYYY-MM-DD).");
+
+  const pj = teks(r.pejabat_ttd_id);
+  if (pj && !RE_UUID.test(pj)) errors.push("Pejabat penandatangan tidak valid.");
+
+  const arr = Array.isArray(r.items) ? (r.items as unknown[]) : [];
+  if (arr.length === 0) errors.push("Pilih minimal 1 kelompok tugas.");
+  if (arr.length > MAKS_ST_LAMPIRAN_SEKALI) errors.push(`Maksimal ${MAKS_ST_LAMPIRAN_SEKALI} surat tugas per permintaan.`);
+
+  const items: { status_tugas: StatusTugas; no_surat: string }[] = [];
+  const statusSet = new Set<string>();
+  const noSet = new Set<string>();
+  arr.slice(0, MAKS_ST_LAMPIRAN_SEKALI).forEach((x, i) => {
+    const o = (x ?? {}) as Record<string, unknown>;
+    const status = teks(o.status_tugas).toUpperCase();
+    const no_surat = teks(o.no_surat).replace(/\s+/g, " ");
+    if (!(STATUS_TUGAS as readonly string[]).includes(status)) return void errors.push(`Baris ${i + 1}: status tugas tidak valid.`);
+    if (!no_surat) return void errors.push(`Baris ${i + 1}: nomor surat wajib diisi.`);
+    if (no_surat.length > MAKS_NO_SURAT) return void errors.push(`Baris ${i + 1}: nomor surat maks. ${MAKS_NO_SURAT} karakter.`);
+    if (statusSet.has(status)) return void errors.push(`Baris ${i + 1}: kelompok ${status} dobel.`);
+    if (noSet.has(no_surat.toLowerCase())) return void errors.push(`Baris ${i + 1}: nomor surat "${no_surat}" dobel (nomor ST harus beda per kategori tugas).`);
+    statusSet.add(status);
+    noSet.add(no_surat.toLowerCase());
+    items.push({ status_tugas: status as StatusTugas, no_surat });
   });
 
   if (errors.length) return { ok: false, errors };

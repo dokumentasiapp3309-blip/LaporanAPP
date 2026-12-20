@@ -24,6 +24,15 @@ function galatAuth(e: unknown): NextResponse | null {
 const tgl = (v: unknown) => String(v ?? "").slice(0, 10);
 const tidakAda = () => NextResponse.json({ error: "Kegiatan tidak ditemukan." }, { status: 404 });
 
+// P5.4a: mode_cadangan ikut dibaca di sini (dibaca terpisah, tidak bergantung pada kolom getKegiatanHak).
+const KOLOM_DASAR = "dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas, mode_cadangan";
+
+/** P4.3b: dibaca terpisah agar tidak bergantung pada kolom yang dipilih getKegiatanHak. */
+async function bacaDasarSurat(kegiatanId: string): Promise<Record<string, unknown>> {
+  const { data } = await getSupabaseAdmin().from("kegiatan").select(KOLOM_DASAR).eq("kegiatan_id", kegiatanId).maybeSingle();
+  return (data as Record<string, unknown> | null) ?? {};
+}
+
 async function operatorIdsLama(kegiatanId: string): Promise<string[]> {
   const { data } = await getSupabaseAdmin()
     .from("kegiatan_role")
@@ -43,6 +52,7 @@ export async function GET(_req: Request, ctx: Ctx) {
 
     const db = getSupabaseAdmin();
     const opIds = await operatorIdsLama(id);
+    const dasar = await bacaDasarSurat(id);
     const userIds = Array.from(new Set([...(h.kegiatan.ketua_tim_id ? [String(h.kegiatan.ketua_tim_id)] : []), ...opIds]));
     const nama = new Map<string, string>();
     if (userIds.length) {
@@ -61,6 +71,8 @@ export async function GET(_req: Request, ctx: Ctx) {
     return NextResponse.json({
       item: {
         ...h.kegiatan,
+        ...dasar,
+        dasar_surat_tanggal: dasar.dasar_surat_tanggal ? tgl(dasar.dasar_surat_tanggal) : null,
         ketua_tim_nama: h.kegiatan.ketua_tim_id ? nama.get(String(h.kegiatan.ketua_tim_id)) ?? "-" : null,
         operators: opIds.map((u) => ({ user_id: u, nama: nama.get(u) ?? "-" })),
         operator_ids: opIds,
@@ -98,6 +110,7 @@ export async function PUT(req: Request, ctx: Ctx) {
     // Pola PUT (P2.5): data lama digabung dengan perubahan, lalu divalidasi penuh.
     const k = h.kegiatan;
     const opLama = await operatorIdsLama(id);
+    const dasarLama = await bacaDasarSurat(id);
     const ketuaLama = (k.ketua_tim_id as string | null) ?? null;
     const anggaranLama = (k.anggaran_id as string | null) ?? null;
     const gabung = {
@@ -112,6 +125,12 @@ export async function PUT(req: Request, ctx: Ctx) {
       wajib_foto_sampel: k.wajib_foto_sampel,
       status_kegiatan: k.status_kegiatan,
       operator_ids: opLama,
+      dasar_surat_pengirim: dasarLama.dasar_surat_pengirim,
+      dasar_surat_nomor: dasarLama.dasar_surat_nomor,
+      dasar_surat_tanggal: dasarLama.dasar_surat_tanggal ? tgl(dasarLama.dasar_surat_tanggal) : null,
+      dasar_surat_perihal: dasarLama.dasar_surat_perihal,
+      sebutan_tugas: dasarLama.sebutan_tugas,
+      mode_cadangan: dasarLama.mode_cadangan,
       ...(body && typeof body === "object" ? (body as Record<string, unknown>) : {}),
     };
     const v = validateKegiatanInput(gabung);
@@ -162,6 +181,12 @@ export async function PUT(req: Request, ctx: Ctx) {
         lokasi_pelatihan: d.lokasi_pelatihan,
         wajib_foto_sampel: d.wajib_foto_sampel,
         status_kegiatan: d.status_kegiatan,
+        dasar_surat_pengirim: d.dasar_surat_pengirim,
+        dasar_surat_nomor: d.dasar_surat_nomor,
+        dasar_surat_tanggal: d.dasar_surat_tanggal,
+        dasar_surat_perihal: d.dasar_surat_perihal,
+        sebutan_tugas: d.sebutan_tugas,
+        mode_cadangan: d.mode_cadangan,
       })
       .eq("kegiatan_id", id)
       .neq("status_kegiatan", "ARSIP")

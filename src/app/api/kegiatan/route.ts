@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { getAkunAktif, hitungHakKegiatan, periksaRujukanKegiatan, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, cleanSearchTerm, validateKegiatanInput } from "@/lib/validators";
+import { ambilTahunAktif, buatKodeOtomatis } from "@/lib/kegiatan-baru";
+import { bolehDuplikasi } from "@/lib/kegiatan-duplikasi";
 
 /**
- * P3.1 — Daftar & tambah kegiatan.
+ * P3.1 — Daftar & tambah kegiatan. (P3.4: pembuat kode & tahun aktif dipindah ke lib/kegiatan-baru.ts; item.hak + bisaDuplikasi)
  * GET  ?tab=aktif|arsip&q=&tahun=&page=&pageSize=  -> {items[], total, page, pageSize, tahun_aktif, kegiatan_aktif}
  * POST body form kegiatan                          -> 201 {item: {kegiatan_id, kode_kegiatan}}
  * Scoping ketat: ADMIN semua; lainnya hanya kegiatan miliknya / terdaftar / ditugaskan.
@@ -19,15 +21,8 @@ function galatAuth(e: unknown): NextResponse | null {
   return null;
 }
 
-async function ambilTahunAktif(): Promise<number> {
-  const { data } = await getSupabaseAdmin().from("pengaturan_instansi").select("tahun_aktif").eq("id", 1).maybeSingle();
-  const t = Number(data?.tahun_aktif);
-  if (Number.isInteger(t) && t >= 2000 && t <= 2100) return t;
-  return Number(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric" }).format(new Date()));
-}
-
 const KOLOM =
-  "kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, ketua_tim_id, created_by, anggaran_id, tgl_mulai, tgl_selesai, lokasi_pelatihan, wajib_foto_sampel, status_kegiatan, archived_at, created_at";
+  "kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, ketua_tim_id, created_by, anggaran_id, tgl_mulai, tgl_selesai, lokasi_pelatihan, wajib_foto_sampel, status_kegiatan, archived_at, created_at, dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas, mode_cadangan";
 
 export async function GET(req: Request) {
   try {
@@ -141,7 +136,13 @@ export async function GET(req: Request) {
         operators,
         operator_ids: operators.map((o) => o.user_id),
         peran_saya: hak.peranSaya,
-        hak: { bisaUbah: hak.bisaUbah, bisaKelolaTim: hak.bisaKelolaTim, bisaArsip: hak.bisaArsip, bisaHapus: hak.bisaHapus },
+        hak: {
+          bisaUbah: hak.bisaUbah,
+          bisaKelolaTim: hak.bisaKelolaTim,
+          bisaArsip: hak.bisaArsip,
+          bisaHapus: hak.bisaHapus,
+          bisaDuplikasi: bolehDuplikasi(hak.peranSaya),
+        },
       };
     });
 
@@ -166,21 +167,6 @@ export async function GET(req: Request) {
     console.error("[GET /api/kegiatan]", e);
     return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
   }
-}
-
-function prefixKode(tipe: string): string {
-  return tipe === "LAPANGAN" ? "LP" : "RR";
-}
-
-async function buatKodeOtomatis(tipe: string, tahun: number): Promise<string> {
-  const awal = `${prefixKode(tipe)}-${tahun}-`;
-  const { data } = await getSupabaseAdmin().from("kegiatan").select("kode_kegiatan").like("kode_kegiatan", `${awal}%`);
-  let maks = 0;
-  for (const r of data ?? []) {
-    const n = parseInt(String(r.kode_kegiatan).slice(awal.length), 10);
-    if (Number.isInteger(n) && n > maks) maks = n;
-  }
-  return `${awal}${String(maks + 1).padStart(3, "0")}`;
 }
 
 export async function POST(req: Request) {
@@ -235,6 +221,12 @@ export async function POST(req: Request) {
           lokasi_pelatihan: d.lokasi_pelatihan,
           wajib_foto_sampel: d.wajib_foto_sampel,
           status_kegiatan: d.status_kegiatan,
+          dasar_surat_pengirim: d.dasar_surat_pengirim,
+          dasar_surat_nomor: d.dasar_surat_nomor,
+          dasar_surat_tanggal: d.dasar_surat_tanggal,
+          dasar_surat_perihal: d.dasar_surat_perihal,
+          sebutan_tugas: d.sebutan_tugas,
+          mode_cadangan: d.mode_cadangan,
         })
         .select("kegiatan_id, kode_kegiatan")
         .single();

@@ -29,6 +29,7 @@ const ICON = {
   logout: "M15 17l5-5-5-5M20 12H9M12 21H5a1 1 0 01-1-1V4a1 1 0 011-1h7",
   menu: "M4 6h16M4 12h16M4 18h16",
   close: "M6 6l12 12M18 6L6 18",
+  phone: "M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1zM11 18h2",
 };
 
 const NAV: NavGroup[] = [
@@ -115,11 +116,14 @@ export default function AppShell({
   nama,
   idPegawai,
   isAdmin,
+  adaTugasPetugas = false,
   children,
 }: {
   nama: string;
   idPegawai: string;
   isAdmin: boolean;
+  /** P5.1b: tampilkan tombol pindah ke tampilan mobile Petugas (peran ganda). */
+  adaTugasPetugas?: boolean;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -141,6 +145,15 @@ export default function AppShell({
     }
   }
 
+  async function keTampilanPetugas() {
+    try {
+      await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tampilan: "petugas" }) });
+    } catch {
+      /* tetap pindah */
+    }
+    window.location.assign("/petugas");
+  }
+
   const inisial = (nama || "?").trim().charAt(0).toUpperCase();
 
   const profil = (
@@ -156,6 +169,15 @@ export default function AppShell({
           </p>
         </div>
       </div>
+      {adaTugasPetugas && (
+        <button
+          onClick={() => void keTampilanPetugas()}
+          className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+        >
+          <Icon d={ICON.phone} />
+          Tampilan Petugas
+        </button>
+      )}
       <button
         onClick={logout}
         disabled={keluar}

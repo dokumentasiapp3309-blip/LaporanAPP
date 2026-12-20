@@ -56,10 +56,10 @@ export interface ProgresKegiatan {
  */
 export const MODUL_TERSEDIA: Record<string, boolean> = {
   T2_PENUGASAN: true, // P4.1 (selesai)
-  T2_ST: false, // P4.2 / P4.3
-  T2_SAMPEL: false, // P4.4
-  T3_SAMPEL: false, // P5.1
-  T3_FOTO: false, // P5.2
+  T2_ST: true, // P4.2 (per orang) + P4.3 (lampiran) selesai
+  T2_SAMPEL: true, // P4.4 (selesai)
+  T3_SAMPEL: true, // P5.1 (selesai)
+  T3_FOTO: true, // P5.2 (selesai)
   T4_LAPORAN: false, // P6.1
   T4_DISETUJUI: false, // P6.5
   T4_REKAP: false, // P6.5
