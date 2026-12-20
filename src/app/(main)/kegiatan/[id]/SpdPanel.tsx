@@ -1,0 +1,432 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { bolehCetak, tglIndo } from "@/lib/spj";
+
+/**
+ * P6.1d — Nomor SPD oleh Ketua Tim/Operator (Aturan 20c), di tab Tahap 4 (pola SuratTugasPanel).
+ * Daftar laporan perjadin NON-DRAFT: pengelola mengisi no_spd / tgl_spd / tgl_kwitansi per orang (PATCH aksi NOMOR_SPD)
+ * dan mencetak paket SPJ (POST .../spj). Viewer / non-pengelola hanya-lihat. `bisaUbah` dari induk dikunci DAN dengan hak dari server.
+ * Mengubah nomor setelah dicetak: cetak ulang dokumennya.
+ */
+
+interface Laporan {
+  perjadin_id: string;
+  perjadin_ke: number;
+  petugas_nama: string | null;
+  no_spd: string | null;
+  tgl_spd: string | null;
+  tgl_kwitansi: string | null;
+  tgl_berangkat: string;
+  tgl_kembali: string;
+  lama_hari: number;
+  kec_tujuan_nama: string;
+  desa_tujuan_nama: string;
+  status_laporan: string;
+}
+interface DataPerjadin {
+  arsip: boolean;
+  peran: { pengelola: boolean; lihat_semua: boolean };
+  items: Laporan[];
+}
+interface Dok {
+  kode_template: string;
+  pdf_url: string | null;
+  docx_url: string | null;
+  generated_at: string | null;
+}
+interface DataSpj {
+  items: { perjadin_id: string; dokumen: Dok[] }[];
+}
+interface Baris {
+  no: string;
+  tglSpd: string;
+  tglKw: string;
+}
+interface HasilCetak {
+  berhasil: { kode: string; nama: string; pdf_url: string | null; docx_url: string | null }[];
+  gagal: { kode: string; nama: string; error: string }[];
+  peringatan: string[];
+}
+
+const MAKS_PER_PERMINTAAN = 20;
+const NAMA_STATUS: Record<string, string> = { DRAFT: "Draf", DIAJUKAN: "Diajukan", REVISI: "Revisi", DISETUJUI: "Disetujui" };
+const GAYA_STATUS: Record<string, string> = {
+  DIAJUKAN: "bg-blue-50 text-blue-700",
+  REVISI: "bg-amber-50 text-amber-800",
+  DISETUJUI: "bg-green-50 text-green-700",
+};
+const inp = "rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const tgl10 = (x: string | null | undefined) => String(x ?? "").slice(0, 10);
+const kunci = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+const rapikan = (s: string) => s.replace(/\s+/g, " ").trim();
+
+function lokasi(l: Laporan): string {
+  return [l.desa_tujuan_nama ? `Desa ${l.desa_tujuan_nama}` : "", l.kec_tujuan_nama ? `Kec. ${l.kec_tujuan_nama}` : ""].filter(Boolean).join(", ") || "-";
+}
+function rentang(l: Laporan): string {
+  const a = tglIndo(l.tgl_berangkat);
+  const b = tglIndo(l.tgl_kembali);
+  return a && b && a !== b ? `${a} – ${b}` : a || "-";
+}
+
+export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }: { kegiatanId: string; bisaUbah?: boolean }) {
+  const urlPerjadin = `/api/kegiatan/${kegiatanId}/perjadin`;
+  const urlSpj = `/api/kegiatan/${kegiatanId}/spj`;
+  const [data, setData] = useState<DataPerjadin | null>(null);
+  const [dok, setDok] = useState<Record<string, Dok[]>>({});
+  const [sembunyi, setSembunyi] = useState(false);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  const [edit, setEdit] = useState<Record<string, Baris>>({});
+  const [pola, setPola] = useState("");
+  const [mulai, setMulai] = useState("1");
+  const [tglMassal, setTglMassal] = useState("");
+  const [proses, setProses] = useState(false);
+  const [info, setInfo] = useState<string | null>(null);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [cetakId, setCetakId] = useState<string | null>(null);
+  const [hasil, setHasil] = useState<Record<string, HasilCetak | string>>({});
+
+  const muatDok = useCallback(async () => {
+    try {
+      const res = await fetch(urlSpj, { cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as DataSpj | null;
+      if (!res.ok || !json?.items) return; // tidak memblokir panel
+      const peta: Record<string, Dok[]> = {};
+      for (const i of json.items) peta[i.perjadin_id] = i.dokumen ?? [];
+      setDok(peta);
+    } catch {
+      /* abaikan: tautan cetakan terakhir hanya pelengkap */
+    }
+  }, [urlSpj]);
+
+  const muat = useCallback(async () => {
+    try {
+      const res = await fetch(urlPerjadin, { cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as (DataPerjadin & { error?: string }) | null;
+      if (res.status === 403 || res.status === 404) return setSembunyi(true); // tanpa akses ke laporan kegiatan ini
+      if (!res.ok || !json) return setGalatMuat(json?.error ?? "Gagal memuat panel nomor SPD.");
+      setSembunyi(false);
+      setGalatMuat(null);
+      setData(json);
+      const baru: Record<string, Baris> = {};
+      for (const i of json.items) {
+        if (i.status_laporan === "DRAFT") continue;
+        baru[i.perjadin_id] = { no: i.no_spd ?? "", tglSpd: tgl10(i.tgl_spd), tglKw: tgl10(i.tgl_kwitansi) };
+      }
+      setEdit(baru);
+      void muatDok();
+    } catch {
+      setGalatMuat("Gagal terhubung ke server.");
+    }
+  }, [urlPerjadin, muatDok]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  if (sembunyi) return null;
+  if (galatMuat) return <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galatMuat}</p>;
+  if (!data) return null;
+  if (!data.peran.lihat_semua && !data.peran.pengelola) return null;
+
+  const daftar = data.items
+    .filter((i) => i.status_laporan !== "DRAFT")
+    .sort((a, b) => (a.petugas_nama ?? "").localeCompare(b.petugas_nama ?? "", "id") || a.perjadin_ke - b.perjadin_ke);
+  const bisaUbah = bisaUbahInduk && data.peran.pengelola && !data.arsip;
+
+  if (daftar.length === 0) {
+    return (
+      <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 text-xs text-gray-600 shadow-sm">
+        <h2 className="text-base font-semibold text-gray-900">Nomor SPD</h2>
+        <p className="mt-1">Belum ada laporan perjalanan dinas yang diajukan petugas. Nomor SPD bisa diisi setelah laporan diajukan.</p>
+      </div>
+    );
+  }
+
+  const ubah = (l: Laporan) => {
+    const b = edit[l.perjadin_id];
+    if (!b) return false;
+    return rapikan(b.no) !== rapikan(l.no_spd ?? "") || b.tglSpd !== tgl10(l.tgl_spd) || b.tglKw !== tgl10(l.tgl_kwitansi);
+  };
+  const berubah = daftar.filter(ubah);
+
+  function setBaris(id: string, tambah: Partial<Baris>) {
+    setEdit((e) => ({ ...e, [id]: { ...(e[id] ?? { no: "", tglSpd: "", tglKw: "" }), ...tambah } }));
+  }
+
+  function isiNomor() {
+    if (!pola.includes("{n}")) return setGalat("Pola nomor harus memuat {n}, mis. SPD-{n}/33090/2026.");
+    setGalat(null);
+    let n = Math.max(0, Math.floor(Number(mulai) || 1));
+    setEdit((e) => {
+      const baru = { ...e };
+      for (const l of daftar) {
+        const b = baru[l.perjadin_id];
+        if (b && rapikan(b.no) === "") baru[l.perjadin_id] = { ...b, no: pola.replace("{n}", String(n++)) };
+      }
+      return baru;
+    });
+  }
+
+  function isiTanggal() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tglMassal)) return setGalat("Pilih tanggal terlebih dahulu.");
+    setGalat(null);
+    setEdit((e) => {
+      const baru = { ...e };
+      for (const l of daftar) {
+        const b = baru[l.perjadin_id];
+        if (!b) continue;
+        baru[l.perjadin_id] = { ...b, tglSpd: b.tglSpd || tglMassal, tglKw: b.tglKw || tglMassal };
+      }
+      return baru;
+    });
+  }
+
+  async function simpan() {
+    if (berubah.length === 0) return;
+    // Nomor tidak boleh kembar di antara semua laporan kegiatan ini (server memeriksa ulang).
+    const pakai = new Map<string, string>();
+    for (const l of daftar) {
+      const n = rapikan(edit[l.perjadin_id]?.no ?? "");
+      if (!n) continue;
+      const k = kunci(n);
+      if (pakai.has(k)) return setGalat(`Nomor SPD "${n}" dipakai lebih dari satu laporan. Nomor harus unik per kegiatan.`);
+      pakai.set(k, l.perjadin_id);
+    }
+    setProses(true);
+    setGalat(null);
+    setInfo(null);
+    let tersimpan = 0;
+    try {
+      for (let a = 0; a < berubah.length; a += MAKS_PER_PERMINTAAN) {
+        const bagian = berubah.slice(a, a + MAKS_PER_PERMINTAAN);
+        setInfo(`Menyimpan ${Math.min(a + bagian.length, berubah.length)} dari ${berubah.length}…`);
+        const res = await fetch(urlPerjadin, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            aksi: "NOMOR_SPD",
+            items: bagian.map((l) => {
+              const b = edit[l.perjadin_id];
+              return { perjadin_id: l.perjadin_id, no_spd: rapikan(b.no), tgl_spd: b.tglSpd, tgl_kwitansi: b.tglKw };
+            }),
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; diubah?: number } | null;
+        if (!res.ok || !json?.ok) {
+          setGalat(json?.error ?? "Gagal menyimpan nomor SPD.");
+          setInfo(null);
+          setProses(false);
+          if (tersimpan > 0) await muat();
+          return;
+        }
+        tersimpan += json.diubah ?? bagian.length;
+      }
+      setInfo(`${tersimpan} laporan tersimpan. Bila dokumen sudah pernah dicetak, cetak ulang agar nomornya ikut berubah.`);
+      await muat();
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+      setInfo(null);
+    }
+    setProses(false);
+  }
+
+  async function cetak(l: Laporan) {
+    setCetakId(l.perjadin_id);
+    setGalat(null);
+    setHasil((h) => {
+      const baru = { ...h };
+      delete baru[l.perjadin_id];
+      return baru;
+    });
+    try {
+      const res = await fetch(urlSpj, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ perjadin_id: l.perjadin_id }),
+      });
+      const json = (await res.json().catch(() => null)) as (Partial<HasilCetak> & { ok?: boolean; error?: string }) | null;
+      if (!res.ok || !json?.ok) {
+        setHasil((h) => ({ ...h, [l.perjadin_id]: json?.error ?? "Gagal mencetak dokumen." }));
+      } else {
+        setHasil((h) => ({
+          ...h,
+          [l.perjadin_id]: { berhasil: json.berhasil ?? [], gagal: json.gagal ?? [], peringatan: json.peringatan ?? [] },
+        }));
+        await muatDok();
+      }
+    } catch {
+      setHasil((h) => ({ ...h, [l.perjadin_id]: "Gagal terhubung ke server." }));
+    }
+    setCetakId(null);
+  }
+
+  return (
+    <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <h2 className="text-base font-semibold text-gray-900">Nomor SPD</h2>
+      <p className="mt-1 text-xs text-gray-600">
+        {bisaUbah
+          ? "Isi nomor SPD, tanggal SPD, dan tanggal kwitansi untuk laporan yang sudah diajukan petugas. Nomor SPD harus unik dalam kegiatan ini."
+          : "Daftar nomor SPD laporan perjalanan dinas (hanya-lihat)."}
+      </p>
+
+      {bisaUbah && (
+        <div className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-gray-100 bg-gray-50 p-3">
+          <label className="text-xs text-gray-700">
+            Pola nomor
+            <input className={`${inp} mt-1 block w-64`} placeholder="SPD-{n}/33090/2026" value={pola} onChange={(e) => setPola(e.target.value)} />
+          </label>
+          <label className="text-xs text-gray-700">
+            Mulai dari
+            <input type="number" min={0} className={`${inp} mt-1 block w-20`} value={mulai} onChange={(e) => setMulai(e.target.value)} />
+          </label>
+          <button type="button" onClick={isiNomor} disabled={proses} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+            Isi nomor yang kosong
+          </button>
+          <label className="text-xs text-gray-700">
+            Tanggal (SPD &amp; kwitansi)
+            <input type="date" className={`${inp} mt-1 block`} value={tglMassal} onChange={(e) => setTglMassal(e.target.value)} />
+          </label>
+          <button type="button" onClick={isiTanggal} disabled={proses} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+            Isi tanggal yang kosong
+          </button>
+        </div>
+      )}
+
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+            <tr>
+              <th className="px-3 py-2">Pelaksana</th>
+              <th className="px-3 py-2">Perjalanan</th>
+              <th className="px-3 py-2">No. SPD</th>
+              <th className="px-3 py-2">Tgl SPD</th>
+              <th className="px-3 py-2">Tgl Kwitansi</th>
+              {bisaUbah && <th className="px-3 py-2" />}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {daftar.map((l) => {
+              const b = edit[l.perjadin_id] ?? { no: "", tglSpd: "", tglKw: "" };
+              const kotor = ubah(l);
+              const h = hasil[l.perjadin_id];
+              const terakhir = dok[l.perjadin_id] ?? [];
+              const dapatCetak = bolehCetak(l.status_laporan);
+              return (
+                <tr key={l.perjadin_id} className="align-top">
+                  <td className="px-3 py-2">
+                    <div className="font-medium text-gray-900">{l.petugas_nama ?? "-"}</div>
+                    <div className="text-xs text-gray-500">
+                      Perjalanan ke-{l.perjadin_ke}{" "}
+                      <span className={`ml-1 rounded px-1.5 py-0.5 text-[11px] ${GAYA_STATUS[l.status_laporan] ?? "bg-gray-100 text-gray-600"}`}>
+                        {NAMA_STATUS[l.status_laporan] ?? l.status_laporan}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 text-xs text-gray-700">
+                    <div>{rentang(l)} ({l.lama_hari} hari)</div>
+                    <div className="text-gray-500">{lokasi(l)}</div>
+                  </td>
+                  {bisaUbah ? (
+                    <>
+                      <td className="px-3 py-2">
+                        <input className={`${inp} w-52`} value={b.no} maxLength={100} onChange={(e) => setBaris(l.perjadin_id, { no: e.target.value })} aria-label={`Nomor SPD ${l.petugas_nama ?? ""}`} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input type="date" className={inp} value={b.tglSpd} onChange={(e) => setBaris(l.perjadin_id, { tglSpd: e.target.value })} aria-label={`Tanggal SPD ${l.petugas_nama ?? ""}`} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input type="date" className={inp} value={b.tglKw} onChange={(e) => setBaris(l.perjadin_id, { tglKw: e.target.value })} aria-label={`Tanggal kwitansi ${l.petugas_nama ?? ""}`} />
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="px-3 py-2">{l.no_spd || <span className="text-gray-400">belum diisi</span>}</td>
+                      <td className="px-3 py-2">{tglIndo(l.tgl_spd) || <span className="text-gray-400">-</span>}</td>
+                      <td className="px-3 py-2">{tglIndo(l.tgl_kwitansi) || <span className="text-gray-400">-</span>}</td>
+                    </>
+                  )}
+                  {bisaUbah && (
+                    <td className="px-3 py-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => void cetak(l)}
+                        disabled={!dapatCetak || kotor || proses || cetakId !== null}
+                        title={!dapatCetak ? "Laporan berstatus Revisi belum bisa dicetak." : kotor ? "Simpan perubahan nomor dulu." : undefined}
+                        className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                      >
+                        {cetakId === l.perjadin_id ? "Mencetak…" : terakhir.length ? "Cetak ulang" : "Cetak"}
+                      </button>
+                      {typeof h === "string" && <p className="mt-1 max-w-[16rem] text-red-700">{h}</p>}
+                      {h && typeof h !== "string" && (
+                        <div className="mt-1 max-w-[16rem] space-y-0.5">
+                          {h.berhasil.map((x) => (
+                            <p key={x.kode} className="text-green-700">
+                              {x.nama}:{" "}
+                              {x.pdf_url && (
+                                <a href={x.pdf_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">
+                                  PDF
+                                </a>
+                              )}{" "}
+                              {x.docx_url && (
+                                <a href={x.docx_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">
+                                  DOCX
+                                </a>
+                              )}
+                            </p>
+                          ))}
+                          {h.gagal.map((x) => (
+                            <p key={x.kode} className="text-red-700">
+                              {x.nama}: {x.error}
+                            </p>
+                          ))}
+                          {h.peringatan.map((p, i) => (
+                            <p key={i} className="text-amber-700">
+                              {p}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                      {!h && terakhir.length > 0 && (
+                        <p className="mt-1 text-gray-500">
+                          Cetakan terakhir:{" "}
+                          {terakhir.map((d) => (
+                            <span key={d.kode_template} className="mr-1">
+                              {d.pdf_url ? (
+                                <a href={d.pdf_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">
+                                  {d.kode_template}
+                                </a>
+                              ) : (
+                                d.kode_template
+                              )}
+                            </span>
+                          ))}
+                        </p>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {bisaUbah && (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void simpan()}
+            disabled={proses || berubah.length === 0}
+            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {proses ? "Menyimpan…" : berubah.length ? `Simpan ${berubah.length} perubahan` : "Simpan"}
+          </button>
+          {info && <span className="text-xs text-green-700">{info}</span>}
+        </div>
+      )}
+      {galat && <p className="mt-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+    </div>
+  );
+}

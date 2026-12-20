@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID } from "@/lib/validators";
 
 /**
  * P2.4 — master_tarif_transport (khusus ADMIN). Tarif per pasangan (kec_asal -> kec_tujuan).
@@ -10,6 +11,9 @@ import { getSupabaseAdmin } from "@/lib/supabase";
  *      pasangan yang sudah ada dilewati)
  * PUT  { tarif_id, tarif_rp?, is_aktif? } -> { ok }
  * PUT  { kec_asal_id, tarif_rp }          -> { ok, diubah }  (ubah massal tarif aktif asal tersebut)
+ * PUT  { aksi:"SET_DEFAULT_ASAL", kec_asal_id } -> { ok, default_kec_asal_id }  (P6.1d: simpan pengaturan_instansi.default_kec_asal_id, id=1;
+ *      kecamatan harus ada dan aktif)
+ * GET juga mengembalikan default_valid (default menunjuk kecamatan aktif) dan default_jumlah_tarif (tarif aktif dari kecamatan default).
  */
 
 const TARIF_DEFAULT = 100000;
@@ -57,6 +61,16 @@ export async function GET(req: Request) {
       .eq("id", 1)
       .maybeSingle();
     const defaultAsal: string | null = inst?.default_kec_asal_id ?? null;
+    const defaultValid = Boolean(defaultAsal && kecamatan.some((k) => k.kec_id === defaultAsal));
+    let defaultJumlahTarif = 0;
+    if (defaultAsal && defaultValid) {
+      const { count } = await db
+        .from("master_tarif_transport")
+        .select("tarif_id", { count: "exact", head: true })
+        .eq("kec_asal_id", defaultAsal)
+        .eq("is_aktif", true);
+      defaultJumlahTarif = count ?? 0;
+    }
 
     const diminta = new URL(req.url).searchParams.get("kec_asal_id");
     const asal =
@@ -89,7 +103,14 @@ export async function GET(req: Request) {
         .sort((a, b) => a.nama_tujuan.localeCompare(b.nama_tujuan, "id"));
     }
 
-    return NextResponse.json({ kecamatan, default_kec_asal_id: defaultAsal, kec_asal_id: asal, items });
+    return NextResponse.json({
+      kecamatan,
+      default_kec_asal_id: defaultAsal,
+      default_valid: defaultValid,
+      default_jumlah_tarif: defaultJumlahTarif,
+      kec_asal_id: asal,
+      items,
+    });
   } catch (e) {
     return errAuth(e) ?? NextResponse.json({ ok: false, error: "Terjadi kesalahan server." }, { status: 500 });
   }
@@ -151,6 +172,42 @@ export async function PUT(req: Request) {
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body) return NextResponse.json({ ok: false, error: "Body tidak valid." }, { status: 400 });
     const db = getSupabaseAdmin();
+
+    // P6.1d: simpan kecamatan asal default instansi (pengaturan_instansi id=1).
+    if (body.aksi === "SET_DEFAULT_ASAL") {
+      const asal = typeof body.kec_asal_id === "string" ? body.kec_asal_id : "";
+      if (!RE_UUID.test(asal)) return NextResponse.json({ ok: false, error: "kec_asal_id tidak valid." }, { status: 422 });
+      const { data: kec, error: kecErr } = await db
+        .from("master_kecamatan")
+        .select("kec_id")
+        .eq("kec_id", asal)
+        .eq("is_aktif", true)
+        .maybeSingle();
+      if (kecErr) {
+        console.error("[tarif PUT default] kec", kecErr);
+        return NextResponse.json({ ok: false, error: "Gagal membaca kecamatan." }, { status: 500 });
+      }
+      if (!kec) return NextResponse.json({ ok: false, error: "Kecamatan tidak ditemukan atau nonaktif." }, { status: 422 });
+
+      const { data: upd, error: updErr } = await db
+        .from("pengaturan_instansi")
+        .update({ default_kec_asal_id: asal })
+        .eq("id", 1)
+        .select("id");
+      if (updErr) {
+        console.error("[tarif PUT default] update", updErr);
+        return NextResponse.json({ ok: false, error: "Gagal menyimpan kecamatan asal default." }, { status: 500 });
+      }
+      if (!upd?.length) {
+        // Baris pengaturan belum ada: buat (id=1).
+        const { error: insErr } = await db.from("pengaturan_instansi").upsert({ id: 1, default_kec_asal_id: asal }, { onConflict: "id" });
+        if (insErr) {
+          console.error("[tarif PUT default] upsert", insErr);
+          return NextResponse.json({ ok: false, error: "Baris pengaturan_instansi (id=1) belum ada dan gagal dibuat. Isi data instansi di Pengaturan lebih dulu." }, { status: 409 });
+        }
+      }
+      return NextResponse.json({ ok: true, default_kec_asal_id: asal });
+    }
 
     // Ubah massal.
     if (typeof body.tarif_id !== "string" && typeof body.kec_asal_id === "string") {

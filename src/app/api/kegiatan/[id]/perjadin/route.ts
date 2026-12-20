@@ -1,7 +1,8 @@
 // P6.1/P6.1b — Laporan perjalanan dinas (laporan_perjadin + perjadin_kegiatan + perjadin_hari). Aturan 20 (Bagian 2).
 // GET (daftar sesuai hak + kuota + opsi form: desa, tanggal_terpakai, kegiatan) / POST (buat DRAFT) / PUT (ubah)
 // / PATCH {aksi:"AJUKAN"} (memesan perjadin_hari; 409 bila tanggal bentrok) / DELETE (draf saja).
-// tarif_rp/total_biaya hanya dikirim ke pengelola. no_spd/tgl_spd/tgl_kwitansi bukan isian petugas (P6.1d).
+// tarif_rp/total_biaya hanya dikirim ke pengelola. no_spd/tgl_spd/tgl_kwitansi bukan isian petugas.
+// P6.1d: PATCH {aksi:"NOMOR_SPD", items:[{perjadin_id, no_spd, tgl_spd, tgl_kwitansi}]} (1..20 item) khusus pengelola (Ketua Tim/Operator/Admin).
 // Tanpa `export const dynamic` (lihat Bagian 10, cacheComponents).
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -464,6 +465,113 @@ export async function PUT(req: Request, { params }: Params) {
   return NextResponse.json({ ok: true, item: { perjadin_id: l.row.perjadin_id, lama_hari: b.lama, ...nominal(k, b.tarif, b.total) } });
 }
 
+// ---------------------------------------------------------------- PATCH NOMOR_SPD (P6.1d, Aturan 20c)
+const MAKS_ITEM_NOMOR_SPD = 20;
+const MAKS_PANJANG_NO_SPD = 100;
+const kunciNomor = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Tanggal opsional "YYYY-MM-DD": kosong -> null; tidak valid -> undefined. */
+function tglOpsional(x: unknown): string | null | undefined {
+  if (x === undefined || x === null) return null;
+  const s = String(x).trim();
+  if (s === "") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return undefined;
+  const th = Number(m[1]);
+  const d = new Date(Date.UTC(th, Number(m[2]) - 1, Number(m[3])));
+  if (th < 2000 || th > 2100 || d.getUTCFullYear() !== th || d.getUTCMonth() !== Number(m[2]) - 1 || d.getUTCDate() !== Number(m[3])) return undefined;
+  return s;
+}
+
+/**
+ * Pengelola (Ketua Tim/Operator/Admin; bukan Viewer) mengisi no_spd/tgl_spd/tgl_kwitansi per laporan.
+ * Setiap item menimpa ketiga kolom (kosong = dikosongkan). Semua item divalidasi dulu (tanpa penyimpanan sebagian karena validasi);
+ * laporan harus non-DRAFT dan milik kegiatan ini; no_spd unik dalam kegiatan (tanpa membedakan huruf besar/kecil & spasi ganda).
+ */
+async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
+  if (!k.pengelola) return galat(403, "Hanya Ketua Tim/Operator yang boleh mengisi nomor SPD.");
+  const mentah = body.items;
+  if (!Array.isArray(mentah) || mentah.length === 0) return galat(422, "items harus berupa daftar laporan (tidak boleh kosong).");
+  if (mentah.length > MAKS_ITEM_NOMOR_SPD) return galat(422, `Maksimal ${MAKS_ITEM_NOMOR_SPD} laporan per permintaan.`);
+
+  const item: { perjadin_id: string; no_spd: string | null; tgl_spd: string | null; tgl_kwitansi: string | null }[] = [];
+  const sudahId = new Set<string>();
+  for (let i = 0; i < mentah.length; i++) {
+    const r = (mentah[i] ?? {}) as Record<string, unknown>;
+    const no = i + 1;
+    const id = typeof r.perjadin_id === "string" ? r.perjadin_id : "";
+    if (!RE_UUID.test(id)) return galat(422, `Item ${no}: perjadin_id tidak valid.`);
+    if (sudahId.has(id)) return galat(422, `Item ${no}: laporan yang sama dikirim dua kali.`);
+    sudahId.add(id);
+    const nomorMentah = r.no_spd === undefined || r.no_spd === null ? "" : typeof r.no_spd === "string" ? r.no_spd : "\u0000";
+    const nomor = nomorMentah.replace(/\s+/g, " ").trim();
+    if (nomorMentah === "\u0000") return galat(422, `Item ${no}: no_spd harus berupa teks.`);
+    if (nomor.length > MAKS_PANJANG_NO_SPD) return galat(422, `Item ${no}: no_spd maksimal ${MAKS_PANJANG_NO_SPD} karakter.`);
+    const tSpd = tglOpsional(r.tgl_spd);
+    if (tSpd === undefined) return galat(422, `Item ${no}: tgl_spd harus berformat YYYY-MM-DD yang valid.`);
+    const tKw = tglOpsional(r.tgl_kwitansi);
+    if (tKw === undefined) return galat(422, `Item ${no}: tgl_kwitansi harus berformat YYYY-MM-DD yang valid.`);
+    item.push({ perjadin_id: id, no_spd: nomor === "" ? null : nomor, tgl_spd: tSpd, tgl_kwitansi: tKw });
+  }
+
+  // no_spd unik di dalam permintaan.
+  const dalam = new Map<string, number>();
+  for (let i = 0; i < item.length; i++) {
+    const n = item[i].no_spd;
+    if (!n) continue;
+    const kunci = kunciNomor(n);
+    if (dalam.has(kunci)) return galat(422, `Nomor SPD "${n}" dipakai lebih dari satu laporan dalam permintaan ini.`);
+    dalam.set(kunci, i);
+  }
+
+  const sb = getSupabaseAdmin();
+  let semua: { perjadin_id: string; status_laporan: string; no_spd: string | null }[];
+  try {
+    semua = await ambilSemua<{ perjadin_id: string; status_laporan: string; no_spd: string | null }>((dari, sampai) =>
+      sb.from("laporan_perjadin").select("perjadin_id, status_laporan, no_spd").eq("kegiatan_id", k.kegiatanId).order("perjadin_id").range(dari, sampai),
+    );
+  } catch {
+    return galat(500, "Gagal membaca laporan.");
+  }
+  const peta = new Map(semua.map((l) => [l.perjadin_id, l]));
+  for (let i = 0; i < item.length; i++) {
+    const l = peta.get(item[i].perjadin_id);
+    if (!l) return galat(404, `Item ${i + 1}: laporan tidak ditemukan pada kegiatan ini.`);
+    if (l.status_laporan === "DRAFT") return galat(409, `Item ${i + 1}: laporan masih Draf; nomor SPD baru bisa diisi setelah petugas mengajukan.`);
+  }
+  // no_spd unik terhadap laporan LAIN di kegiatan yang sama (yang tidak ikut diubah).
+  const dipakaiLain = new Map<string, string>();
+  for (const l of semua) {
+    if (sudahId.has(l.perjadin_id) || !l.no_spd) continue;
+    dipakaiLain.set(kunciNomor(l.no_spd), l.no_spd);
+  }
+  for (const it of item) {
+    if (it.no_spd && dipakaiLain.has(kunciNomor(it.no_spd))) return galat(409, `Nomor SPD "${it.no_spd}" sudah dipakai laporan lain di kegiatan ini.`);
+  }
+
+  // Simpan satu per satu (tanpa transaksi). Kegagalan di tengah dilaporkan beserta jumlah yang sudah tersimpan.
+  let tersimpan = 0;
+  for (const it of item) {
+    const { data: upd, error } = await sb
+      .from("laporan_perjadin")
+      .update({ no_spd: it.no_spd, tgl_spd: it.tgl_spd, tgl_kwitansi: it.tgl_kwitansi })
+      .eq("perjadin_id", it.perjadin_id)
+      .eq("kegiatan_id", k.kegiatanId)
+      .neq("status_laporan", "DRAFT")
+      .select("perjadin_id");
+    const sisa = tersimpan > 0 ? ` ${tersimpan} laporan sebelumnya sudah tersimpan; muat ulang lalu ulangi sisanya.` : "";
+    if (error) {
+      const kode = (error as { code?: string }).code;
+      if (kode === "23505") return galat(409, `Nomor SPD "${it.no_spd ?? ""}" sudah dipakai laporan lain.${sisa}`);
+      if (kode === "23502" || kode === "42703") return galat(500, PESAN_MIGRASI);
+      return galat(500, `Gagal menyimpan nomor SPD.${sisa}`);
+    }
+    if (!upd || upd.length === 0) return galat(409, `Status laporan berubah (kembali Draf atau dihapus), muat ulang halaman.${sisa}`);
+    tersimpan++;
+  }
+  return NextResponse.json({ ok: true, diubah: tersimpan, items: item });
+}
+
 // ---------------------------------------------------------------- PATCH
 export async function PATCH(req: Request, { params }: Params) {
   const a = await siap(req, params);
@@ -476,7 +584,8 @@ export async function PATCH(req: Request, { params }: Params) {
   } catch {
     return galat(400, "Body JSON tidak valid.");
   }
-  if (body?.aksi !== "AJUKAN") return galat(422, "Aksi tidak dikenal."); // aksi NOMOR_SPD menyusul di P6.1d
+  if (body?.aksi === "NOMOR_SPD") return nomorSpd(k, body);
+  if (body?.aksi !== "AJUKAN") return galat(422, "Aksi tidak dikenal.");
   const sb = getSupabaseAdmin();
   const l = await ambilLaporanSaya(sb, k, body.perjadin_id);
   if ("res" in l) return l.res;

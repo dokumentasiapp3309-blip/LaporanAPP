@@ -1,24 +1,63 @@
 /**
  * P6.2 — Aturan murni paket SPJ (tanpa server-only, tanpa Supabase/Drive): kode template, kelayakan cetak,
  * pemformatan data placeholder untuk LAP_PERJADIN & PERNYATAAN_KENDARAAN (Bagian 5 roadmap).
- * Dipakai route `api/kegiatan/[id]/spj`; P6.3/P6.4 menambah kode lain di sini.
+ * Dipakai route `api/kegiatan/[id]/spj`; P6.3 menambah SPD_DEPAN & SPD_BELAKANG, P6.4 menambah kode lain di sini.
  * P6.1b (Aturan 20): judul = nama kegiatan (juga dikirim sebagai {{nama_kegiatan}}), lokasi = "Desa X, Kecamatan Y".
+ * P6.4: KWITANSI & DP_RIIL (+ formatRupiah/terbilangRupiah murni, galatNomorKwitansi, bangunDataKwitansi, bangunDataDpRiil).
  */
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 
-export const KODE_SPJ_AKTIF = ["LAP_PERJADIN", "PERNYATAAN_KENDARAAN"] as const;
+export const KODE_SPJ_AKTIF = ["LAP_PERJADIN", "PERNYATAAN_KENDARAAN", "SPD_DEPAN", "SPD_BELAKANG", "KWITANSI", "DP_RIIL"] as const;
 export type KodeSpj = (typeof KODE_SPJ_AKTIF)[number];
 /** Kode lain di Bagian 5 yang dikerjakan task berikutnya (ditolak 422 dengan pesan jelas). */
 export const KODE_SPJ_MENYUSUL: Record<string, string> = {
-  SPD_DEPAN: "P6.3",
-  SPD_BELAKANG: "P6.3",
-  KWITANSI: "P6.4",
-  DP_RIIL: "P6.4",
+  REKAP_TRANSLOK: "P6.5",
 };
 export const NAMA_SPJ: Record<KodeSpj, string> = {
   LAP_PERJADIN: "Laporan Perjalanan Dinas",
   PERNYATAAN_KENDARAAN: "Pernyataan Kendaraan",
+  SPD_DEPAN: "SPD Halaman Depan",
+  SPD_BELAKANG: "SPD Halaman Belakang",
+  KWITANSI: "Kwitansi",
+  DP_RIIL: "Daftar Pengeluaran Riil",
 };
+/** P6.3: kode yang membutuhkan no_spd & tgl_spd (diisi Ketua Tim/Operator lewat SpdPanel, Aturan 20c). */
+export const KODE_BUTUH_NOMOR_SPD: readonly KodeSpj[] = ["SPD_DEPAN", "SPD_BELAKANG"];
+
+/** Isian SPD yang masih kosong ("nomor SPD", "tanggal SPD"); dipakai bersama oleh galatNomorSpd & galatNomorKwitansi. */
+function kurangNomorSpd(l: { no_spd?: string | null; tgl_spd?: string | null }): string[] {
+  const kurang: string[] = [];
+  if (!String(l.no_spd ?? "").trim()) kurang.push("nomor SPD");
+  if (!tglIndo(l.tgl_spd)) kurang.push("tanggal SPD");
+  return kurang;
+}
+
+/** Pesan 409 bila no_spd/tgl_spd belum diisi; null = lengkap. */
+export function galatNomorSpd(l: { no_spd?: string | null; tgl_spd?: string | null }): string | null {
+  const kurang = kurangNomorSpd(l);
+  if (!kurang.length) return null;
+  return `Dokumen SPD belum dapat dibuat: ${kurang.join(" dan ")} belum diisi. Ketua Tim/Operator mengisinya di tab Tahap 4 (panel Nomor SPD) kegiatan ini.`;
+}
+
+/** P6.4: kode yang membutuhkan no_spd, tgl_spd DAN tgl_kwitansi (Aturan 20c; diisi lewat SpdPanel). */
+export const KODE_BUTUH_NOMOR_KWITANSI: readonly KodeSpj[] = ["KWITANSI", "DP_RIIL"];
+/** P6.4: kode yang memuat nominal biaya -> hanya pengelola (Ketua Tim/Operator/Admin) yang boleh mencetak (Aturan 20f). */
+export const KODE_HANYA_PENGELOLA: readonly KodeSpj[] = ["KWITANSI", "DP_RIIL"];
+
+/** Pesan 409 bila no_spd/tgl_spd/tgl_kwitansi belum diisi; null = lengkap. */
+export function galatNomorKwitansi(l: { no_spd?: string | null; tgl_spd?: string | null; tgl_kwitansi?: string | null }): string | null {
+  const kurang = kurangNomorSpd(l);
+  if (!tglIndo(l.tgl_kwitansi)) kurang.push("tanggal kwitansi");
+  if (!kurang.length) return null;
+  return `Kwitansi dan Daftar Pengeluaran Riil belum dapat dibuat: ${kurang.join(", ").replace(/, ([^,]*)$/, " dan $1")} belum diisi. Ketua Tim/Operator mengisinya di tab Tahap 4 (panel Nomor SPD) kegiatan ini.`;
+}
+
+/** Syarat isian nomor/tanggal per kode (SPD -> galatNomorSpd; KWITANSI/DP_RIIL -> galatNomorKwitansi; lainnya tanpa syarat). */
+export function galatSyaratNomor(kode: KodeSpj, l: { no_spd?: string | null; tgl_spd?: string | null; tgl_kwitansi?: string | null }): string | null {
+  if (KODE_BUTUH_NOMOR_SPD.includes(kode)) return galatNomorSpd(l);
+  if (KODE_BUTUH_NOMOR_KWITANSI.includes(kode)) return galatNomorKwitansi(l);
+  return null;
+}
 /** Keputusan P6.2 (P6.5 belum ada): laporan yang sudah diajukan atau disetujui boleh dicetak. */
 export const STATUS_BOLEH_CETAK = ["DIAJUKAN", "DISETUJUI"] as const;
 export const MAKS_FOTO_DOK = 5;
@@ -27,6 +66,78 @@ const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "
 
 export function bolehCetak(status: string | null | undefined): boolean {
   return (STATUS_BOLEH_CETAK as readonly string[]).includes(String(status ?? ""));
+}
+
+// ==== Rupiah (murni; hasil identik dengan formatRupiah/terbilangRupiah di lib/docgen.ts yang server-only)
+const SATUAN = ["", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan", "sepuluh", "sebelas"];
+const SKALA_BESAR: { nilai: number; nama: string }[] = [
+  { nilai: 1e12, nama: "triliun" },
+  { nilai: 1e9, nama: "miliar" },
+  { nilai: 1e6, nama: "juta" },
+];
+
+function terbilangPositif(n: number): string {
+  if (n < 12) return SATUAN[n];
+  if (n < 20) return `${terbilangPositif(n - 10)} belas`;
+  if (n < 100) {
+    const sisa = n % 10;
+    return `${terbilangPositif(Math.floor(n / 10))} puluh${sisa ? " " + terbilangPositif(sisa) : ""}`;
+  }
+  if (n < 200) {
+    const sisa = n - 100;
+    return `seratus${sisa ? " " + terbilangPositif(sisa) : ""}`;
+  }
+  if (n < 1000) {
+    const sisa = n % 100;
+    return `${terbilangPositif(Math.floor(n / 100))} ratus${sisa ? " " + terbilangPositif(sisa) : ""}`;
+  }
+  if (n < 2000) {
+    const sisa = n - 1000;
+    return `seribu${sisa ? " " + terbilangPositif(sisa) : ""}`;
+  }
+  if (n < 1e6) {
+    const sisa = n % 1000;
+    return `${terbilangPositif(Math.floor(n / 1000))} ribu${sisa ? " " + terbilangPositif(sisa) : ""}`;
+  }
+  for (const { nilai, nama } of SKALA_BESAR) {
+    if (n >= nilai) {
+      const sisa = n % nilai;
+      return `${terbilangPositif(Math.floor(n / nilai))} ${nama}${sisa ? " " + terbilangPositif(sisa) : ""}`;
+    }
+  }
+  return "";
+}
+
+function keBulat(value: number | string): number {
+  const n = typeof value === "string" ? Number(value.trim()) : value;
+  if (!Number.isFinite(n)) throw new Error(`Nominal tidak valid: ${value}`);
+  const r = Math.round(n);
+  if (Math.abs(r) > Number.MAX_SAFE_INTEGER) throw new Error(`Nominal terlalu besar: ${value}`);
+  return r;
+}
+
+/** formatRupiah(100000) -> "100.000"; { prefix: true } -> "Rp 100.000". Melempar Error bila bukan angka. */
+export function formatRupiah(value: number | string, options: { prefix?: boolean } = {}): string {
+  const n = keBulat(value);
+  const digits = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const body = n < 0 ? `-${digits}` : digits;
+  return options.prefix ? `Rp ${body}` : body;
+}
+
+/** terbilangRupiah(100000) -> "Seratus Ribu Rupiah"; 0 -> "Nol Rupiah". Melempar Error bila bukan angka. */
+export function terbilangRupiah(value: number | string): string {
+  const n = keBulat(value);
+  const teks = n === 0 ? "nol" : terbilangPositif(Math.abs(n));
+  return `${n < 0 ? "minus " : ""}${teks} rupiah`.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+}
+
+/** Nominal kwitansi dari `laporan_perjadin.total_biaya` (NUMERIC bisa berupa string): bilangan bulat > 0, selain itu null. */
+export function nominalKwitansi(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  const r = Math.round(n);
+  return r > 0 && r <= Number.MAX_SAFE_INTEGER ? r : null;
 }
 
 /** "2026-11-25" -> "25 November 2026" ("" bila tidak valid). */
@@ -78,8 +189,15 @@ export function lokasiTujuan(
 }
 
 export function namaBerkasSpj(kode: KodeSpj, namaPelaksana: string, kodeKegiatan: string, perjadinKe: number): string {
-  const awal = kode === "LAP_PERJADIN" ? "Laporan Perjadin" : "Pernyataan Kendaraan";
-  return `${awal} - ${namaPelaksana} - ${kodeKegiatan} - ke${perjadinKe}`;
+  const awalKode: Record<KodeSpj, string> = {
+    LAP_PERJADIN: "Laporan Perjadin",
+    PERNYATAAN_KENDARAAN: "Pernyataan Kendaraan",
+    SPD_DEPAN: "SPD Depan",
+    SPD_BELAKANG: "SPD Belakang",
+    KWITANSI: "Kwitansi",
+    DP_RIIL: "DP Riil",
+  };
+  return `${awalKode[kode]} - ${namaPelaksana} - ${kodeKegiatan} - ke${perjadinKe}`;
 }
 
 /** Validasi daftar kode dari body: kosong/tidak diisi -> semua kode aktif. */
@@ -162,5 +280,115 @@ export function bangunDataPernyataan(i: {
       tgl_perjalanan: formatTanggalKegiatan(i.tglBerangkat, i.tglKembali),
     },
     kunciWajib: ["nama_pelaksana", "nip_nik_pelaksana", "pangkat_golongan", "jabatan", "no_surat_tugas", "tgl_surat_tugas", "tgl_perjalanan"],
+  };
+}
+
+/** P6.3 — SPD halaman depan (kontrak placeholder Bagian 5). Nilai kosong -> "" (placeholder dihapus). */
+export function bangunDataSpdDepan(i: {
+  noSpd: string;
+  tglSpd: string | null;
+  namaInstansi: string | null;
+  namaPelaksana: string;
+  /** Maksud perjalanan = nama kegiatan (asumsi P6.3). */
+  maksud: string | null;
+  namaKecAsal: string | null;
+  namaDesaTujuan: string | null;
+  lokasiSpesifik?: string | null;
+  namaKecTujuan: string | null;
+  tglBerangkat: string;
+  tglKembali: string;
+  lamaHari: number | null;
+  anggaran: { program?: string | null; kegiatan_anggaran?: string | null; komponen?: string | null; akun?: string | null } | null;
+}): HasilDokumen {
+  const a = i.anggaran;
+  const kec = String(i.namaKecAsal ?? "").trim();
+  return {
+    dataMap: {
+      no_spd: i.noSpd.trim(),
+      tgl_spd: tglIndo(i.tglSpd),
+      nama_instansi: String(i.namaInstansi ?? "").trim(),
+      nama_pelaksana: i.namaPelaksana,
+      maksud_perjadin: String(i.maksud ?? "").trim(),
+      tempat_berangkat: kec ? `Kecamatan ${kec}` : "",
+      tempat_tujuan: lokasiTujuan(i.namaDesaTujuan, i.namaKecTujuan, i.lokasiSpesifik),
+      lama_perjadin: i.lamaHari && i.lamaHari > 0 ? `${i.lamaHari} hari` : "",
+      tgl_berangkat: tglIndo(i.tglBerangkat),
+      tgl_kembali: tglIndo(i.tglKembali),
+      program: String(a?.program ?? "").trim(),
+      kegiatan_anggaran: String(a?.kegiatan_anggaran ?? "").trim(),
+      komponen: String(a?.komponen ?? "").trim(),
+      mata_anggaran: String(a?.akun ?? "").trim(),
+    },
+    kunciWajib: ["no_spd", "nama_instansi", "nama_pelaksana", "maksud_perjadin", "tempat_berangkat", "tempat_tujuan", "lama_perjadin", "tgl_berangkat", "tgl_kembali", "program", "kegiatan_anggaran", "komponen", "mata_anggaran"],
+  };
+}
+
+/** P6.3 — SPD halaman belakang. */
+export function bangunDataSpdBelakang(i: { noSuratTugas: string; tglSuratTugas: string; namaKegiatan: string }): HasilDokumen {
+  return {
+    dataMap: {
+      no_surat_tugas: i.noSuratTugas,
+      tgl_surat_tugas: tglIndo(i.tglSuratTugas),
+      nama_kegiatan: i.namaKegiatan.trim(),
+    },
+    kunciWajib: ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan"],
+  };
+}
+
+type OrangDok = { nama_lengkap: string; status_pegawai?: string | null; id_pegawai?: string | null; nik?: string | null };
+
+/** P6.4 — KWITANSI (kontrak placeholder Bagian 5). Nilai kosong -> "" (placeholder dihapus). `nominal` = total_biaya laporan (bilangan bulat > 0). */
+export function bangunDataKwitansi(i: {
+  nominal: number;
+  /** lama_hari laporan; dipakai pada kalimat `untuk_pembayaran`. */
+  lamaHari: number | null;
+  namaKegiatan: string;
+  namaKecAsal: string | null;
+  namaKecTujuan: string | null;
+  tglKwitansi: string | null;
+  bendahara: OrangDok;
+  ppk: OrangDok;
+  pelaksana: OrangDok;
+}): HasilDokumen {
+  const lama = i.lamaHari && i.lamaHari > 0 ? ` ${i.lamaHari} hari` : "";
+  return {
+    dataMap: {
+      nominal_angka: formatRupiah(i.nominal),
+      nominal_terbilang: terbilangRupiah(i.nominal),
+      untuk_pembayaran: `Biaya transport lokal${lama} dalam rangka ${i.namaKegiatan.trim()}`.replace(/\s+/g, " ").trim(),
+      kec_asal: String(i.namaKecAsal ?? "").trim(),
+      kec_tujuan: String(i.namaKecTujuan ?? "").trim(),
+      tgl_kwitansi: tglIndo(i.tglKwitansi),
+      nama_bendahara: i.bendahara.nama_lengkap,
+      nip_bendahara: nipAtauNik(i.bendahara),
+      nama_ppk: i.ppk.nama_lengkap,
+      nip_ppk: nipAtauNik(i.ppk),
+      nama_pelaksana: i.pelaksana.nama_lengkap,
+      nip_nik_pelaksana: nipAtauNik(i.pelaksana),
+    },
+    kunciWajib: ["nominal_angka", "nominal_terbilang", "untuk_pembayaran", "kec_asal", "kec_tujuan", "tgl_kwitansi", "nama_bendahara", "nip_bendahara", "nama_ppk", "nip_ppk", "nama_pelaksana", "nip_nik_pelaksana"],
+  };
+}
+
+/** P6.4 — DP_RIIL (Daftar Pengeluaran Riil; kontrak placeholder Bagian 5). */
+export function bangunDataDpRiil(i: {
+  nominal: number;
+  noSpd: string;
+  tglSpd: string | null;
+  ppk: OrangDok;
+  pelaksana: OrangDok;
+}): HasilDokumen {
+  return {
+    dataMap: {
+      nama_pelaksana: i.pelaksana.nama_lengkap,
+      nip_nik_pelaksana: nipAtauNik(i.pelaksana),
+      tgl_spd: tglIndo(i.tglSpd),
+      no_spd: i.noSpd.trim(),
+      nominal_angka: formatRupiah(i.nominal),
+      nominal_terbilang: terbilangRupiah(i.nominal),
+      nama_ppk: i.ppk.nama_lengkap,
+      nip_ppk: nipAtauNik(i.ppk),
+    },
+    kunciWajib: ["nama_pelaksana", "nip_nik_pelaksana", "tgl_spd", "no_spd", "nominal_angka", "nominal_terbilang", "nama_ppk", "nip_ppk"],
   };
 }

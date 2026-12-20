@@ -30,6 +30,10 @@ interface TarifItem {
 interface TarifData {
   kecamatan: Kecamatan[];
   default_kec_asal_id: string | null;
+  /** P6.1d: default menunjuk kecamatan aktif (opsional agar tahan terhadap respons lama). */
+  default_valid?: boolean;
+  /** P6.1d: jumlah tarif aktif dari kecamatan default. */
+  default_jumlah_tarif?: number;
   kec_asal_id: string | null;
   items: TarifItem[];
 }
@@ -436,6 +440,26 @@ function PanelTarif() {
 
   return (
     <div className="space-y-4">
+      {data && !data.default_kec_asal_id && (
+        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <p className="font-semibold">Kecamatan asal default instansi belum diatur.</p>
+          <p className="mt-1">
+            Selama belum diatur, petugas harus memilih sendiri kecamatan asal saat membuat laporan perjalanan dinas, dan laporan yang
+            tidak memilihnya akan ditolak. Pilih kecamatan asal di bawah, lalu klik &quot;Jadikan default&quot;.
+          </p>
+        </div>
+      )}
+      {data && data.default_kec_asal_id && data.default_valid === false && (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Kecamatan asal default saat ini tidak ditemukan atau sudah nonaktif. Pilih kecamatan asal yang benar lalu klik &quot;Jadikan default&quot;.
+        </div>
+      )}
+      {data && data.default_kec_asal_id && data.default_valid !== false && data.default_jumlah_tarif === 0 && (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Kecamatan asal default belum punya tarif aktif, sehingga laporan perjalanan dinas akan ditolak (tarif tidak ada). Pilih kecamatan
+          default di bawah lalu klik &quot;Buat tarif ke semua kecamatan&quot;.
+        </div>
+      )}
       <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-end gap-4">
           <label className="text-sm text-gray-700">
@@ -463,6 +487,21 @@ function PanelTarif() {
               className={`${input} mt-1 w-40`}
             />
           </label>
+          {asal && data && asal === data.default_kec_asal_id ? (
+            <span className="pb-2 text-sm font-medium text-green-700">✓ Kecamatan asal default</span>
+          ) : (
+            <button
+              className={btn}
+              disabled={!asal || bekerja}
+              onClick={() => {
+                const nama = data?.kecamatan.find((k) => k.kec_id === asal)?.nama_kec ?? "kecamatan ini";
+                if (!confirm(`Jadikan ${nama} sebagai kecamatan asal default instansi? Laporan perjalanan dinas baru yang tidak memilih kecamatan asal akan memakai tarif dari sini.`)) return;
+                kirim("PUT", { aksi: "SET_DEFAULT_ASAL", kec_asal_id: asal }, () => `${nama} dijadikan kecamatan asal default.`);
+              }}
+            >
+              Jadikan default
+            </button>
+          )}
           <button
             className={btnPrimary}
             disabled={!asal || !nominalOk || bekerja}

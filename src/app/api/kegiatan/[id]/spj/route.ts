@@ -6,19 +6,30 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
 import {
+  KODE_HANYA_PENGELOLA,
   KODE_SPJ_AKTIF,
   NAMA_SPJ,
+  bangunDataDpRiil,
+  bangunDataKwitansi,
   bangunDataLapPerjadin,
   bangunDataPernyataan,
+  bangunDataSpdBelakang,
+  bangunDataSpdDepan,
+  galatSyaratNomor,
   bolehCetak,
   namaBerkasSpj,
+  nominalKwitansi,
   validasiKodeSpj,
   type HasilDokumen,
   type KodeSpj,
 } from "@/lib/spj";
 
 /**
- * P6.2 — Paket SPJ: generator LAP_PERJADIN & PERNYATAAN_KENDARAAN (P6.3 SPD, P6.4 Kwitansi/DP Riil menambah kode di lib/spj.ts).
+ * P6.2 — Paket SPJ: generator LAP_PERJADIN & PERNYATAAN_KENDARAAN; P6.3 menambah SPD_DEPAN & SPD_BELAKANG (P6.4 Kwitansi/DP Riil menambah kode di lib/spj.ts).
+ * P6.3: SPD butuh no_spd & tgl_spd; `templates` eksplisit memuat SPD tanpa keduanya -> 409; default (tanpa `templates`) -> SPD dilewati + peringatan.
+ * P6.4: KWITANSI & DP_RIIL (nominal = laporan_perjadin.total_biaya, dibaca hanya di server) butuh no_spd, tgl_spd DAN tgl_kwitansi (pola 409 eksplisit /
+ *  default-lewati yang sama, lewat galatSyaratNomor); hanya pengelola (bisaUbah) yang boleh mencetaknya (memuat nominal, Aturan 20f);
+ *  bendahara/PPK dari pengaturan_instansi.bendahara_id / ppk_id.
  *  GET  ?perjadin_id? -> { kegiatan, hak{bisaUbah, lihat_semua}, template_siap{kode:boolean}, items[{perjadin_id, perjadin_ke, petugas_nama,
  *        status_laporan, tgl_berangkat, tgl_kembali, milik_saya, bisa_cetak, dokumen[{kode_template, pdf_url, docx_url, generated_at}]}] }
  *  POST { perjadin_id, templates?: string[] } (default semua kode aktif) -> { ok, berhasil[{kode, nama, pdf_url, docx_url}], gagal[{kode, nama, error}], peringatan[] }
@@ -30,7 +41,11 @@ import {
 export const maxDuration = 60;
 
 const PERAN_LIHAT_SEMUA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
-const KOLOM_LAP = "perjadin_id, kegiatan_id, tugas_id, user_id, perjadin_ke, tgl_berangkat, tgl_kembali, kec_tujuan_id, desa_tujuan_id, lokasi_spesifik, nama_dikunjungi, status_laporan";
+const KOLOM_LAP = "perjadin_id, kegiatan_id, tugas_id, user_id, perjadin_ke, tgl_berangkat, tgl_kembali, lama_hari, kec_asal_id, no_spd, tgl_spd, tgl_kwitansi, kec_tujuan_id, desa_tujuan_id, lokasi_spesifik, nama_dikunjungi, status_laporan";
+/** Hanya POST: `total_biaya` tidak pernah dikirim balik ke klien (Aturan 20f), hanya masuk dokumen KWITANSI/DP_RIIL. */
+const KOLOM_LAP_POST = `${KOLOM_LAP}, total_biaya`;
+/** Sisa waktu aman dalam satu POST (maxDuration 60 dtk): dokumen yang belum dimulai sesudah batas ini dilaporkan `gagal` agar bisa diulang. */
+const BATAS_MULAI_DOKUMEN_MS = 40_000;
 
 interface KegRow {
   kegiatan_id: string;
@@ -50,6 +65,12 @@ interface LapRow {
   perjadin_ke: number;
   tgl_berangkat: string;
   tgl_kembali: string;
+  lama_hari: number | null;
+  kec_asal_id: string | null;
+  no_spd: string | null;
+  tgl_spd: string | null;
+  tgl_kwitansi: string | null;
+  total_biaya?: number | string | null; // hanya terisi di POST (KOLOM_LAP_POST)
   kec_tujuan_id: string | null;
   desa_tujuan_id: string | null;
   lokasi_spesifik: string | null; // hanya cadangan untuk laporan lama P6.1 tanpa desa
@@ -163,7 +184,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         tgl_kembali: tgl10(l.tgl_kembali),
         milik_saya: milik,
         bisa_cetak: !arsip && bolehCetak(l.status_laporan) && (bisaUbah || milik),
-        dokumen: (dok.get(l.perjadin_id) ?? []).map((d) => ({
+        dokumen: (dok.get(l.perjadin_id) ?? [])
+          .filter((d) => bisaUbah || !(KODE_HANYA_PENGELOLA as readonly string[]).includes(d.kode_template)) // tautan Kwitansi/DP Riil memuat nominal (Aturan 20f)
+          .map((d) => ({
           kode_template: d.kode_template,
           pdf_url: urlDrive(d.drive_pdf_id),
           docx_url: urlDrive(d.drive_docx_id),
@@ -199,6 +222,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const perjadinId = String(body?.perjadin_id ?? "");
   if (!RE_UUID.test(perjadinId)) return NextResponse.json({ ok: false, error: "perjadin_id tidak valid." }, { status: 422 });
   const kodeAda = validasiKodeSpj(body?.templates);
+  const eksplisit = body?.templates !== undefined && body?.templates !== null;
   if (kodeAda.galat) return NextResponse.json({ ok: false, error: kodeAda.galat }, { status: 422 });
 
   try {
@@ -210,7 +234,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (keg.status_kegiatan === "ARSIP") return NextResponse.json({ ok: false, error: "Kegiatan sudah diarsipkan." }, { status: 409 });
 
     const sb = getSupabaseAdmin();
-    const { data: lapData, error: lapErr } = await sb.from("laporan_perjadin").select(KOLOM_LAP).eq("perjadin_id", perjadinId).eq("kegiatan_id", id).maybeSingle();
+    const { data: lapData, error: lapErr } = await sb.from("laporan_perjadin").select(KOLOM_LAP_POST).eq("perjadin_id", perjadinId).eq("kegiatan_id", id).maybeSingle();
     if (lapErr) throw new Error(lapErr.message);
     const lap = lapData as LapRow | null;
     if (!lap) return NextResponse.json({ ok: false, error: "Laporan perjalanan dinas tidak ditemukan." }, { status: 404 });
@@ -220,6 +244,26 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (!bolehCetak(lap.status_laporan)) {
       return NextResponse.json({ ok: false, error: "Dokumen hanya dapat dicetak setelah laporan diajukan (status DIAJUKAN atau DISETUJUI)." }, { status: 409 });
     }
+
+    // P6.4: Kwitansi & DP Riil memuat nominal -> hanya pengelola. Diminta eksplisit -> 403; default (tanpa templates) -> dilewati tanpa pesan.
+    const nominalDiminta = kodeAda.kode.filter((k) => KODE_HANYA_PENGELOLA.includes(k));
+    if (!bisaUbah && eksplisit && nominalDiminta.length > 0) {
+      return NextResponse.json({ ok: false, error: "Kwitansi dan Daftar Pengeluaran Riil memuat nominal biaya dan hanya dapat dicetak oleh Ketua Tim/Operator." }, { status: 403 });
+    }
+    const kodeDiminta = bisaUbah ? kodeAda.kode : kodeAda.kode.filter((k) => !KODE_HANYA_PENGELOLA.includes(k));
+
+    // P6.3/P6.4: SPD butuh no_spd & tgl_spd; Kwitansi/DP Riil butuh ditambah tgl_kwitansi (galatSyaratNomor).
+    // Diminta eksplisit (templates) -> 409 seluruh permintaan; default (tanpa templates) -> kode itu dilewati + peringatan.
+    const peringatanAwal: string[] = [];
+    const galatPerKode = new Map<KodeSpj, string>();
+    for (const k of kodeDiminta) {
+      const g = galatSyaratNomor(k, lap);
+      if (g) galatPerKode.set(k, g);
+    }
+    const pesanNomor = Array.from(new Set(galatPerKode.values()));
+    if (eksplisit && pesanNomor.length > 0) return NextResponse.json({ ok: false, error: pesanNomor.join(" ") }, { status: 409 });
+    const kodeProses = kodeDiminta.filter((k) => !galatPerKode.has(k));
+    for (const g of pesanNomor) peringatanAwal.push(g);
 
     // Data bersama.
     const [{ data: uData }, { data: butirData }, { data: fotoData }, { data: kecData }, { data: desaData }, { data: tugasData }] = await Promise.all([
@@ -234,10 +278,41 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (!user) return NextResponse.json({ ok: false, error: "Data pelaksana tidak ditemukan." }, { status: 409 });
 
     let akun: string | null = null;
+    type AnggaranRow = { program: string | null; kegiatan_anggaran: string | null; komponen: string | null; akun: string | null };
+    let anggaran: AnggaranRow | null = null;
     if (keg.anggaran_id) {
-      const { data: ang } = await sb.from("master_anggaran").select("akun").eq("anggaran_id", keg.anggaran_id).maybeSingle();
-      akun = (ang as { akun: string | null } | null)?.akun ?? null;
+      const { data: ang } = await sb.from("master_anggaran").select("program, kegiatan_anggaran, komponen, akun").eq("anggaran_id", keg.anggaran_id).maybeSingle();
+      anggaran = (ang as AnggaranRow | null) ?? null;
+      akun = anggaran?.akun ?? null;
     }
+    let namaInstansi: string | null = null;
+    let namaKecAsal: string | null = null;
+    type Pejabat = { nama_lengkap: string; id_pegawai: string | null; nik: string | null; status_pegawai: string | null };
+    let bendahara: Pejabat | null = null;
+    let ppk: Pejabat | null = null;
+    const perluKwitansi = kodeProses.includes("KWITANSI") || kodeProses.includes("DP_RIIL");
+    if (kodeProses.includes("SPD_DEPAN") || perluKwitansi) {
+      const { data: ins } = await sb.from("pengaturan_instansi").select("nama_instansi, default_kec_asal_id, bendahara_id, ppk_id").eq("id", 1).maybeSingle();
+      const insR = ins as { nama_instansi: string | null; default_kec_asal_id: string | null; bendahara_id: string | null; ppk_id: string | null } | null;
+      namaInstansi = insR?.nama_instansi ?? null;
+      if (kodeProses.includes("SPD_DEPAN") || kodeProses.includes("KWITANSI")) {
+        const kecAsalId = lap.kec_asal_id ?? insR?.default_kec_asal_id ?? null;
+        if (kecAsalId) {
+          const { data: ka } = await sb.from("master_kecamatan").select("nama_kec").eq("kec_id", kecAsalId).maybeSingle();
+          namaKecAsal = (ka as { nama_kec: string } | null)?.nama_kec ?? null;
+        }
+      }
+      if (perluKwitansi) {
+        const idPejabat = [insR?.bendahara_id, insR?.ppk_id].filter((x): x is string => !!x);
+        if (idPejabat.length > 0) {
+          const { data: pj } = await sb.from("users").select("user_id, nama_lengkap, id_pegawai, nik, status_pegawai").in("user_id", idPejabat);
+          const peta = new Map(((pj ?? []) as (Pejabat & { user_id: string })[]).map((u) => [u.user_id, u]));
+          bendahara = insR?.bendahara_id ? peta.get(insR.bendahara_id) ?? null : null;
+          ppk = insR?.ppk_id ? peta.get(insR.ppk_id) ?? null : null;
+        }
+      }
+    }
+    const nominal = nominalKwitansi(lap.total_biaya); // dibaca di server saja; tidak pernah masuk respons JSON
     let st: { no_surat: string; tgl_surat: string } | null = null;
     const stId = (tugasData as { st_id: string | null } | null)?.st_id;
     if (stId) {
@@ -265,11 +340,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
     const berhasil: { kode: KodeSpj; nama: string; pdf_url: string; docx_url: string }[] = [];
     const gagal: { kode: KodeSpj; nama: string; error: string }[] = [];
-    const peringatan = new Set<string>();
+    const peringatan = new Set<string>(peringatanAwal);
 
-    for (const kode of kodeAda.kode) {
+    const mulaiMs = Date.now();
+    for (const kode of kodeProses) {
       const namaDok = NAMA_SPJ[kode];
       const tolak = (error: string) => gagal.push({ kode, nama: namaDok, error });
+      if (Date.now() - mulaiMs > BATAS_MULAI_DOKUMEN_MS) {
+        tolak("Waktu permintaan hampir habis sebelum dokumen ini dimulai. Cetak ulang dokumen ini saja (pilih satu per satu).");
+        continue;
+      }
 
       // Syarat per dokumen.
       let hasil: HasilDokumen;
@@ -293,6 +373,59 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           butir,
           foto: (fotoData ?? []) as { urutan: number; drive_file_id: string | null }[],
         });
+      } else if (kode === "SPD_DEPAN") {
+        if (!anggaran) peringatan.add("Kegiatan belum memiliki anggaran: program, kegiatan anggaran, komponen, dan mata anggaran di SPD dikosongkan.");
+        if (!namaKecAsal) peringatan.add("Kecamatan asal belum ditentukan (laporan maupun default instansi): {{tempat_berangkat}} di SPD dikosongkan.");
+        hasil = bangunDataSpdDepan({
+          noSpd: String(lap.no_spd ?? ""),
+          tglSpd: lap.tgl_spd,
+          namaInstansi,
+          namaPelaksana: user.nama_lengkap,
+          maksud: keg.nama_kegiatan,
+          namaKecAsal,
+          namaDesaTujuan: (desaData as { nama_desa: string } | null)?.nama_desa ?? null,
+          lokasiSpesifik: lap.lokasi_spesifik,
+          namaKecTujuan: (kecData as { nama_kec: string } | null)?.nama_kec ?? null,
+          tglBerangkat: tgl10(lap.tgl_berangkat),
+          tglKembali: tgl10(lap.tgl_kembali),
+          lamaHari: lap.lama_hari == null ? null : Number(lap.lama_hari),
+          anggaran,
+        });
+      } else if (kode === "SPD_BELAKANG") {
+        if (!st) {
+          tolak("Surat tugas petugas ini belum dibuat (menu Surat Tugas). Nomor dan tanggal surat tugas dibutuhkan.");
+          continue;
+        }
+        hasil = bangunDataSpdBelakang({ noSuratTugas: st.no_surat, tglSuratTugas: tgl10(st.tgl_surat), namaKegiatan: keg.nama_kegiatan });
+      } else if (kode === "KWITANSI" || kode === "DP_RIIL") {
+        if (nominal === null) {
+          tolak("Nominal biaya laporan ini belum tersedia atau nol (total_biaya). Periksa tarif transport di menu Admin > Tarif & Anggaran, lalu buat ulang laporan/tanggalnya.");
+          continue;
+        }
+        if (!ppk) {
+          tolak("PPK belum diatur di Pengaturan Instansi (menu Admin > Instansi).");
+          continue;
+        }
+        if (kode === "KWITANSI" && !bendahara) {
+          tolak("Bendahara belum diatur di Pengaturan Instansi (menu Admin > Instansi).");
+          continue;
+        }
+        if (kode === "KWITANSI") {
+          if (!namaKecAsal) peringatan.add("Kecamatan asal belum ditentukan (laporan maupun default instansi): {{kec_asal}} di Kwitansi dikosongkan.");
+          hasil = bangunDataKwitansi({
+            nominal,
+            lamaHari: lap.lama_hari == null ? null : Number(lap.lama_hari),
+            namaKegiatan: keg.nama_kegiatan,
+            namaKecAsal,
+            namaKecTujuan: (kecData as { nama_kec: string } | null)?.nama_kec ?? null,
+            tglKwitansi: lap.tgl_kwitansi,
+            bendahara: bendahara as Pejabat,
+            ppk,
+            pelaksana: user,
+          });
+        } else {
+          hasil = bangunDataDpRiil({ nominal, noSpd: String(lap.no_spd ?? ""), tglSpd: lap.tgl_spd, ppk, pelaksana: user });
+        }
       } else {
         if (!st) {
           tolak("Surat tugas petugas ini belum dibuat (menu Surat Tugas). Nomor dan tanggal surat tugas dibutuhkan.");

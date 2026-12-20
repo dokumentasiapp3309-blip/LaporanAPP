@@ -8,6 +8,7 @@ import PenugasanPanel from "./PenugasanPanel";
 import SuratTugasPanel from "./SuratTugasPanel";
 import SampelPanel from "./SampelPanel";
 import SampelTugasPanel from "./SampelTugasPanel";
+import SpdPanel from "./SpdPanel";
 
 /**
  * P3.2 — Isi halaman detail kegiatan: tab per tahap (sama dengan sub-folder Drive)
@@ -16,6 +17,7 @@ import SampelTugasPanel from "./SampelTugasPanel";
  * Tidak mengimpor modul server-only (lib/validators.ts aman di client).
  * P5.3g: Viewer hanya-lihat — `bisaUbah` (server) diteruskan ke semua panel tulis (PenugasanPanel, SuratTugasPanel, SampelPanel) dan
  * Daftar Hadir tidak dimuat bila `bisaUbah=false`; panel sampel petugas memakai `peran.viewer`/`hanyaLihat` sendiri.
+ * P6.1d: Tahap 4 (Lapangan) memuat SpdPanel (nomor SPD oleh pengelola; Viewer hanya-lihat).
  * P3.3: tab menampilkan progres tahap + checklist, panel Daftar Hadir (Tahap 1), dan ?tahap=N dari halaman /kegiatan.
  */
 
@@ -162,9 +164,19 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         </div>
       )}
 
-      {tahap > 3 && (
+      {tahap === 4 && tipeKegiatan === "LAPANGAN" && (
+        <>
+          <SpdPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} />
+          <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
+            Laporan perjalanan dinas diisi petugas lewat aplikasi (menu Laporan). Fitur SPD/Kwitansi lanjutan menyusul. Dokumen sudah bisa
+            diunggah di sini sesuai daftar yang ditetapkan Admin.
+          </p>
+        </>
+      )}
+
+      {tahap > 4 && (
         <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
-          Fitur tahap ini (perjadin, penilaian) menyusul. Dokumen sudah bisa diunggah di sini
+          Fitur tahap ini (penilaian) menyusul. Dokumen sudah bisa diunggah di sini
           sesuai daftar yang ditetapkan Admin.
         </p>
       )}
