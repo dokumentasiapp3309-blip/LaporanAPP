@@ -7,10 +7,13 @@ import { jwtVerify } from "jose";
  * Nama cookie HARUS sama dengan SESSION_COOKIE_NAME di lib/auth.ts.
  */
 const SESSION_COOKIE_NAME = "app_session";
-/** P5.1b: harus sama dengan TAMPILAN_COOKIE di lib/tampilan.ts ("petugas" | "lengkap"). */
+/** P5.1b: harus sama dengan TAMPILAN_COOKIE di lib/tampilan.ts ("petugas" | "pengawas" | "lengkap"). */
 const TAMPILAN_COOKIE = "app_tampilan";
 
 const PUBLIC_API = ["/api/auth/login", "/api/auth/logout"];
+/** P5.3b: satu-satunya API tulis yang boleh dipakai Viewer (ganti password sendiri). */
+const API_TULIS_VIEWER = ["/api/auth/change-password"];
+const METODE_AMAN = ["GET", "HEAD", "OPTIONS"];
 
 async function readSession(token: string | undefined) {
   if (!token) return null;
@@ -20,7 +23,7 @@ async function readSession(token: string | undefined) {
     const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), {
       algorithms: ["HS256"],
     });
-    return { mustChange: payload.mustChange === true };
+    return { mustChange: payload.mustChange === true, role: String(payload.role ?? "USER") };
   } catch {
     return null;
   }
@@ -61,17 +64,30 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(url);
   }
 
+  // P5.3b: Viewer hanya-lihat (Aturan 18) -> API tulis ditolak di sini (cepat); penjaga akurat per-DB ada di requireSession.
+  const viewer = session.role === "VIEWER";
+  const tulis = isApi && !METODE_AMAN.includes(req.method) && !API_TULIS_VIEWER.includes(pathname);
+  if (viewer && tulis) {
+    return NextResponse.json({ error: "Akses ditolak. Viewer hanya dapat melihat." }, { status: 403 });
+  }
+
   // Sudah login normal: jangan boleh ke /login atau /ganti-password.
   // P5.1b: pengguna bertampilan "petugas" (cookie app_tampilan) diarahkan ke /petugas sebagai halaman awal.
-  const keMobile = req.cookies.get(TAMPILAN_COOKIE)?.value === "petugas";
-  if (isLogin || isGanti || pathname === "/" || (keMobile && pathname === "/dashboard")) {
+  // P5.3c: cookie "pengawas" -> /pengawas. Viewer tidak pernah ke tampilan mobile.
+  const cTampilan = req.cookies.get(TAMPILAN_COOKIE)?.value;
+  const rumahMobile = viewer ? null : cTampilan === "petugas" ? "/petugas" : cTampilan === "pengawas" ? "/pengawas" : null;
+  if (isLogin || isGanti || pathname === "/" || (rumahMobile && pathname === "/dashboard")) {
     const url = req.nextUrl.clone();
-    url.pathname = keMobile ? "/petugas" : "/dashboard";
+    url.pathname = rumahMobile ?? "/dashboard";
     url.search = "";
     return NextResponse.redirect(url);
   }
 
-  return NextResponse.next();
+  // Tandai permintaan tulis untuk requireSession (header selalu ditimpa, tidak bisa dipalsukan).
+  const h = new Headers(req.headers);
+  h.delete("x-app-tulis");
+  if (tulis) h.set("x-app-tulis", "1");
+  return NextResponse.next({ request: { headers: h } });
 }
 
 export const config = {

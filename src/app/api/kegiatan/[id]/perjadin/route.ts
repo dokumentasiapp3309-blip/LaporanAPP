@@ -1,0 +1,546 @@
+// P6.1/P6.1b — Laporan perjalanan dinas (laporan_perjadin + perjadin_kegiatan + perjadin_hari). Aturan 20 (Bagian 2).
+// GET (daftar sesuai hak + kuota + opsi form: desa, tanggal_terpakai, kegiatan) / POST (buat DRAFT) / PUT (ubah)
+// / PATCH {aksi:"AJUKAN"} (memesan perjadin_hari; 409 bila tanggal bentrok) / DELETE (draf saja).
+// tarif_rp/total_biaya hanya dikirim ke pengelola. no_spd/tgl_spd/tgl_kwitansi bukan isian petugas (P6.1d).
+// Tanpa `export const dynamic` (lihat Bagian 10, cacheComponents).
+import { NextResponse } from "next/server";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, potong } from "@/lib/supabase-util";
+import { trashDriveFile } from "@/lib/drive";
+import { RE_UUID } from "@/lib/validators";
+import { urlThumbFoto } from "@/lib/sampel-foto";
+import { ambilSesi, ambilKonteksPerjadin, ambilKegiatanLaporanSaya, galat, type KonteksPerjadin } from "@/lib/perjadin-akses";
+import {
+  validatePerjadinInput,
+  hitungLamaHari,
+  hitungTotalBiaya,
+  pilihTarif,
+  nomorBerikut,
+  periksaKuota,
+  bolehUbahLaporan,
+  periksaAjukan,
+  normJam,
+  hariDalamRentang,
+  tanggalBentrok,
+  pesanBentrok,
+  type PerjadinInput,
+  type TarifBaris,
+} from "@/lib/perjadin";
+
+type Params = { params: Promise<{ id: string }> };
+type Sb = ReturnType<typeof getSupabaseAdmin>;
+
+const KOLOM_LAPORAN =
+  "perjadin_id, kegiatan_id, tugas_id, user_id, perjadin_ke, no_spd, tgl_spd, tgl_kwitansi, tgl_berangkat, tgl_kembali, lama_hari, kec_asal_id, kec_tujuan_id, desa_tujuan_id, tarif_rp, total_biaya, nama_dikunjungi, status_laporan, catatan_verifikasi, created_at";
+
+const PESAN_MIGRASI = "Skema database belum diperbarui. Jalankan migrations/p6-1b-revisi-perjadin.sql di Supabase SQL Editor.";
+
+function hariIniWibIso(): string {
+  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+const tgl10 = (x: unknown) => String(x ?? "").slice(0, 10);
+
+/** Siapkan konteks dari sesi + id; kembalikan respons galat bila gagal. */
+async function siap(req: Request, params: Params["params"]): Promise<{ res: NextResponse } | { k: KonteksPerjadin }> {
+  void req;
+  const s = await ambilSesi();
+  if ("res" in s) return s;
+  const { id } = await params;
+  return ambilKonteksPerjadin(s.uid, id);
+}
+
+async function ambilLaporanSaya(sb: Sb, k: KonteksPerjadin, perjadinId: unknown) {
+  if (typeof perjadinId !== "string" || !RE_UUID.test(perjadinId)) return { res: galat(422, "perjadin_id tidak valid.") };
+  const { data } = await sb
+    .from("laporan_perjadin")
+    .select(KOLOM_LAPORAN)
+    .eq("perjadin_id", perjadinId)
+    .eq("kegiatan_id", k.kegiatanId)
+    .maybeSingle();
+  if (!data) return { res: galat(404, "Laporan tidak ditemukan.") };
+  if (data.user_id !== k.uid) return { res: galat(403, "Hanya pemilik laporan yang boleh mengubahnya.") };
+  return { row: data as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+/** Aturan 20a: desa harus ada, anak kecamatan tujuan, dan aktif. `is_aktif` dibaca bila kolomnya ada. */
+async function periksaDesa(sb: Sb, data: PerjadinInput): Promise<{ error: NextResponse } | { namaDesa: string }> {
+  let d: { kec_id: string; nama_desa: string; is_aktif?: boolean | null } | null = null;
+  const a = await sb.from("master_desa").select("desa_id, kec_id, nama_desa, is_aktif").eq("desa_id", data.desa_tujuan_id).maybeSingle();
+  if (!a.error) d = a.data;
+  else {
+    const b = await sb.from("master_desa").select("desa_id, kec_id, nama_desa").eq("desa_id", data.desa_tujuan_id).maybeSingle();
+    d = b.data;
+  }
+  if (!d || d.kec_id !== data.kec_tujuan_id) return { error: galat(422, "Desa tujuan tidak ditemukan atau bukan bagian dari kecamatan tujuan.") };
+  if (d.is_aktif === false) return { error: galat(422, "Desa tujuan sudah nonaktif. Pilih desa lain.") };
+  return { namaDesa: String(d.nama_desa) };
+}
+
+/** Validasi rujukan kecamatan + hitung tarif/lama/total. */
+async function hitungBiaya(sb: Sb, data: PerjadinInput) {
+  let asal = data.kec_asal_id;
+  if (!asal) {
+    const { data: ins } = await sb.from("pengaturan_instansi").select("default_kec_asal_id").eq("id", 1).maybeSingle();
+    asal = (ins?.default_kec_asal_id as string | null) ?? null;
+  }
+  if (!asal) return { error: galat(422, "Kecamatan asal belum diisi dan default instansi belum diatur Admin.") };
+  const ids = Array.from(new Set([asal, data.kec_tujuan_id]));
+  const { data: kec } = await sb.from("master_kecamatan").select("kec_id").in("kec_id", ids).eq("is_aktif", true);
+  if ((kec ?? []).length !== ids.length) return { error: galat(422, "Kecamatan asal/tujuan tidak ditemukan atau nonaktif.") };
+  const { data: tarifRows } = await sb
+    .from("master_tarif_transport")
+    .select("kec_asal_id, kec_tujuan_id, tarif_rp, berlaku_mulai")
+    .eq("kec_asal_id", asal)
+    .eq("kec_tujuan_id", data.kec_tujuan_id)
+    .eq("is_aktif", true);
+  const tarif = pilihTarif((tarifRows ?? []) as TarifBaris[], asal, data.kec_tujuan_id, hariIniWibIso());
+  if (tarif === null) return { error: galat(409, "Tarif transport untuk kecamatan itu belum ada. Minta Admin membuatnya (menu Tarif & Anggaran).") };
+  const lama = hitungLamaHari(data.tgl_berangkat, data.tgl_kembali);
+  if (lama === null) return { error: galat(422, "Tanggal perjalanan tidak valid.") };
+  return { asal, tarif, lama, total: hitungTotalBiaya(lama, tarif) };
+}
+
+function barisButir(perjadinId: string, kegiatan: PerjadinInput["kegiatan"]) {
+  return kegiatan.map((b, i) => ({
+    perjadin_id: perjadinId,
+    urutan: i + 1,
+    jam_mulai: normJam(b.jam_mulai),
+    jam_selesai: normJam(b.jam_selesai),
+    uraian: b.uraian,
+  }));
+}
+
+// ------------------------------------------------ perjadin_hari (Aturan 20g)
+
+/** Tanggal dalam `rentang` yang sudah dipesan laporan LAIN milik `uid` (lintas kegiatan). */
+async function bentrokDi(sb: Sb, uid: string, rentang: string[], kecuali?: string): Promise<string[]> {
+  if (rentang.length === 0) return [];
+  const { data } = await sb.from("perjadin_hari").select("tanggal, perjadin_id").eq("user_id", uid).in("tanggal", rentang);
+  const baris = ((data ?? []) as { tanggal: string; perjadin_id: string }[]).filter((r) => r.perjadin_id !== kecuali);
+  return tanggalBentrok(rentang, baris.map((r) => tgl10(r.tanggal)));
+}
+
+async function hariLaporan(sb: Sb, perjadinId: string): Promise<string[]> {
+  const { data } = await sb.from("perjadin_hari").select("tanggal").eq("perjadin_id", perjadinId).order("tanggal");
+  return ((data ?? []) as { tanggal: string }[]).map((r) => tgl10(r.tanggal));
+}
+
+const samaIsi = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join("|") === [...b].sort().join("|");
+
+/**
+ * Menukar seluruh baris perjadin_hari milik satu laporan. Hapus lalu sisip (sisip banyak-baris atomik; UNIQUE(user_id, tanggal)
+ * menolak tanggal yang dipakai laporan lain = "bentrok"). Bila sisip gagal, baris lama dikembalikan (best-effort).
+ */
+async function tukarHari(sb: Sb, uid: string, perjadinId: string, baru: string[], lama: string[]): Promise<"ok" | "bentrok" | "galat"> {
+  const baris = (ts: string[]) => ts.map((t) => ({ user_id: uid, tanggal: t, perjadin_id: perjadinId }));
+  const { error: eDel } = await sb.from("perjadin_hari").delete().eq("perjadin_id", perjadinId);
+  if (eDel) return "galat";
+  if (baru.length === 0) return "ok";
+  const { error: eIns } = await sb.from("perjadin_hari").insert(baris(baru));
+  if (eIns) {
+    if (lama.length) await sb.from("perjadin_hari").insert(baris(lama));
+    return (eIns as { code?: string }).code === "23505" ? "bentrok" : "galat";
+  }
+  return "ok";
+}
+
+/** Nominal hanya untuk pengelola (Aturan 20f). */
+function nominal(k: KonteksPerjadin, tarif: number, total: number) {
+  return k.pengelola ? { tarif_rp: tarif, total_biaya: total } : {};
+}
+
+type DesaOpsi = { desa_id: string; kec_id: string; nama_desa: string };
+
+/** Desa aktif untuk dropdown; bila kolom is_aktif tidak ada / hasil kosong, ulangi tanpa filter. */
+async function daftarDesa(sb: Sb): Promise<DesaOpsi[]> {
+  const ambil = (aktif: boolean) =>
+    ambilSemua<DesaOpsi>((dari, sampai) => {
+      const q = sb.from("master_desa").select("desa_id, kec_id, nama_desa");
+      return (aktif ? q.eq("is_aktif", true) : q).order("nama_desa").order("desa_id").range(dari, sampai);
+    });
+  let hasil: DesaOpsi[] = [];
+  try {
+    hasil = await ambil(true);
+  } catch {
+    hasil = [];
+  }
+  return hasil.length ? hasil : ambil(false);
+}
+
+// ---------------------------------------------------------------- GET
+export async function GET(req: Request, { params }: Params) {
+  const a = await siap(req, params);
+  if ("res" in a) return a.res;
+  const k = a.k;
+  const sb = getSupabaseAdmin();
+
+  const lihatBinaan = k.tugasBinaan.length > 0;
+  if (!k.lihatSemua && !k.tugasSaya && !lihatBinaan) return galat(403, "Anda tidak punya akses ke laporan kegiatan ini.");
+
+  let q = sb.from("laporan_perjadin").select(KOLOM_LAPORAN).eq("kegiatan_id", k.kegiatanId);
+  if (!k.lihatSemua) {
+    const idTugas = [...(k.tugasSaya ? [k.tugasSaya.tugas_id] : []), ...k.tugasBinaan];
+    q = q.in("tugas_id", idTugas);
+  }
+  const { data: rows, error } = await q.order("created_at", { ascending: false }).limit(500);
+  if (error) return galat(500, "Gagal membaca laporan.");
+  const laporan = (rows ?? []) as Record<string, any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const ids = laporan.map((r) => r.perjadin_id as string);
+
+  const butirPer = new Map<string, { urutan: number; jam_mulai: string; jam_selesai: string; uraian: string }[]>();
+  const fotoPer = new Map<string, { foto_id: string; urutan: number; drive_url: string; thumb_url: string }[]>();
+  for (const bagian of potong(ids, 100)) {
+    const { data: bt } = await sb
+      .from("perjadin_kegiatan")
+      .select("perjadin_id, urutan, jam_mulai, jam_selesai, uraian")
+      .in("perjadin_id", bagian)
+      .order("urutan");
+    for (const b of bt ?? []) {
+      const arr = butirPer.get(b.perjadin_id) ?? [];
+      arr.push({ urutan: b.urutan, jam_mulai: normJam(b.jam_mulai) ?? "", jam_selesai: normJam(b.jam_selesai) ?? "", uraian: b.uraian });
+      butirPer.set(b.perjadin_id, arr);
+    }
+    const { data: ft } = await sb
+      .from("perjadin_foto")
+      .select("foto_id, perjadin_id, drive_file_id, drive_url, urutan")
+      .in("perjadin_id", bagian)
+      .order("urutan");
+    for (const f of ft ?? []) {
+      const arr = fotoPer.get(f.perjadin_id) ?? [];
+      arr.push({ foto_id: f.foto_id, urutan: f.urutan, drive_url: f.drive_url, thumb_url: urlThumbFoto(f.drive_file_id) });
+      fotoPer.set(f.perjadin_id, arr);
+    }
+  }
+
+  const idKec = Array.from(new Set(laporan.flatMap((r) => [r.kec_asal_id, r.kec_tujuan_id]).filter(Boolean))) as string[];
+  const idDesa = Array.from(new Set(laporan.map((r) => r.desa_tujuan_id).filter(Boolean))) as string[];
+  const idUser = Array.from(new Set(laporan.map((r) => r.user_id as string)));
+  const namaKec = new Map<string, string>();
+  const namaDesa = new Map<string, string>();
+  const namaUser = new Map<string, string>();
+  if (idKec.length) {
+    const { data } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", idKec.slice(0, 200));
+    for (const r of data ?? []) namaKec.set(r.kec_id, r.nama_kec);
+  }
+  for (const bagian of potong(idDesa, 100)) {
+    const { data } = await sb.from("master_desa").select("desa_id, nama_desa").in("desa_id", bagian);
+    for (const r of data ?? []) namaDesa.set(r.desa_id, r.nama_desa);
+  }
+  if (idUser.length && (k.lihatSemua || lihatBinaan)) {
+    for (const bagian of potong(idUser, 100)) {
+      const { data } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
+      for (const r of data ?? []) namaUser.set(r.user_id, r.nama_lengkap);
+    }
+  }
+
+  const items = laporan.map((r) => ({
+    perjadin_id: r.perjadin_id,
+    perjadin_ke: r.perjadin_ke,
+    milik_saya: r.user_id === k.uid,
+    petugas_nama: namaUser.get(r.user_id) ?? null,
+    no_spd: r.no_spd ?? null,
+    tgl_spd: r.tgl_spd ?? null,
+    tgl_kwitansi: r.tgl_kwitansi ?? null,
+    tgl_berangkat: r.tgl_berangkat,
+    tgl_kembali: r.tgl_kembali,
+    lama_hari: r.lama_hari,
+    kec_asal_id: r.kec_asal_id,
+    kec_asal_nama: namaKec.get(r.kec_asal_id) ?? "",
+    kec_tujuan_id: r.kec_tujuan_id,
+    kec_tujuan_nama: namaKec.get(r.kec_tujuan_id) ?? "",
+    desa_tujuan_id: r.desa_tujuan_id ?? null,
+    desa_tujuan_nama: namaDesa.get(r.desa_tujuan_id) ?? "",
+    ...nominal(k, Number(r.tarif_rp ?? 0), Number(r.total_biaya ?? 0)),
+    nama_dikunjungi: r.nama_dikunjungi,
+    status_laporan: r.status_laporan,
+    catatan_verifikasi: r.catatan_verifikasi ?? null,
+    bisa_ubah: r.user_id === k.uid && !k.arsip && bolehUbahLaporan(r.status_laporan),
+    kegiatan: butirPer.get(r.perjadin_id) ?? [],
+    foto: fotoPer.get(r.perjadin_id) ?? [],
+  }));
+
+  // Kuota & opsi form hanya untuk pemilik penugasan (bisa menulis).
+  const bisaTulis = Boolean(k.tugasSaya) && !k.arsip;
+  let kuota: { maks: number; terpakai: number; sisa: number; perjadin_ke_berikut: number | null } | null = null;
+  let opsi: unknown = null;
+  if (k.tugasSaya) {
+    const { data: milik } = await sb.from("laporan_perjadin").select("perjadin_ke").eq("tugas_id", k.tugasSaya.tugas_id);
+    const ada = (milik ?? []).map((m: { perjadin_ke: number }) => m.perjadin_ke);
+    const maks = k.tugasSaya.max_perjadin;
+    kuota = { maks, terpakai: ada.length, sisa: Math.max(0, maks - ada.length), perjadin_ke_berikut: nomorBerikut(ada, maks) };
+    if (bisaTulis) {
+      const hariIni = hariIniWibIso();
+      const { data: ins } = await sb.from("pengaturan_instansi").select("default_kec_asal_id").eq("id", 1).maybeSingle();
+      const { data: kec } = await sb.from("master_kecamatan").select("kec_id, nama_kec").eq("is_aktif", true).order("nama_kec");
+      const tarif = await ambilSemua<TarifBaris>((dari, sampai) =>
+        sb.from("master_tarif_transport").select("kec_asal_id, kec_tujuan_id, tarif_rp, berlaku_mulai").eq("is_aktif", true).order("kec_asal_id").order("kec_tujuan_id").order("berlaku_mulai").range(dari, sampai),
+      );
+      const desa = await daftarDesa(sb);
+      const hariPakai = await ambilSemua<{ tanggal: string }>((dari, sampai) =>
+        sb.from("perjadin_hari").select("tanggal").eq("user_id", k.uid).order("tanggal").range(dari, sampai),
+      );
+      const kegiatanSaya = await ambilKegiatanLaporanSaya(k.uid);
+      // Pasangan asal-tujuan yang punya tarif berlaku hari ini (nominal tidak ikut): untuk peringatan dini di wizard.
+      const pasangan = new Map<string, { kec_asal_id: string; kec_tujuan_id: string }>();
+      for (const t of tarif) pasangan.set(`${t.kec_asal_id}|${t.kec_tujuan_id}`, { kec_asal_id: t.kec_asal_id, kec_tujuan_id: t.kec_tujuan_id });
+      const tarifTersedia = Array.from(pasangan.values()).filter((p) => pilihTarif(tarif, p.kec_asal_id, p.kec_tujuan_id, hariIni) !== null);
+      opsi = {
+        kec_asal_id: ins?.default_kec_asal_id ?? null,
+        kecamatan: kec ?? [],
+        desa, // datar: filter di klien dengan kec_id = kecamatan tujuan
+        tarif_tersedia: tarifTersedia,
+        tarif: k.pengelola ? tarif : [], // nominal hanya pengelola
+        tanggal_terpakai: Array.from(new Set(hariPakai.map((h) => tgl10(h.tanggal)))), // milik user, lintas kegiatan; klien mengurangi tanggal laporan REVISI yang sedang diubah
+        kegiatan: kegiatanSaya, // dropdown di wizard bila lebih dari satu
+        hari_ini: hariIni,
+      };
+    }
+  }
+
+  return NextResponse.json({
+    kegiatan: {
+      kegiatan_id: k.kegiatan.kegiatan_id,
+      kode_kegiatan: k.kegiatan.kode_kegiatan,
+      nama_kegiatan: k.kegiatan.nama_kegiatan,
+      status_kegiatan: k.kegiatan.status_kegiatan,
+    },
+    arsip: k.arsip,
+    peran: { petugas: Boolean(k.tugasSaya), pengawas: lihatBinaan, lihat_semua: k.lihatSemua, pengelola: k.pengelola },
+    bisa_tulis: bisaTulis,
+    kuota,
+    opsi,
+    items,
+  });
+}
+
+// ---------------------------------------------------------------- POST
+export async function POST(req: Request, { params }: Params) {
+  const a = await siap(req, params);
+  if ("res" in a) return a.res;
+  const k = a.k;
+  if (k.arsip) return galat(409, "Kegiatan diarsipkan: laporan tidak bisa ditambah.");
+  if (!k.tugasSaya) return galat(403, "Anda tidak memiliki penugasan pada kegiatan ini.");
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return galat(400, "Body JSON tidak valid.");
+  }
+  const v = validatePerjadinInput(body);
+  if (!v.ok) return galat(422, v.errors.join(" "));
+
+  const sb = getSupabaseAdmin();
+  const desa = await periksaDesa(sb, v.data);
+  if ("error" in desa) return desa.error;
+  const biaya = await hitungBiaya(sb, v.data);
+  if ("error" in biaya && biaya.error) return biaya.error;
+  const b = biaya as { asal: string; tarif: number; lama: number; total: number };
+  const bentrok = await bentrokDi(sb, k.uid, hariDalamRentang(v.data.tgl_berangkat, v.data.tgl_kembali));
+  if (bentrok.length) return galat(409, pesanBentrok(bentrok));
+
+  const maks = k.tugasSaya.max_perjadin;
+  for (let coba = 0; coba < 3; coba++) {
+    const { data: milik } = await sb.from("laporan_perjadin").select("perjadin_ke").eq("tugas_id", k.tugasSaya.tugas_id);
+    const ada = (milik ?? []).map((m: { perjadin_ke: number }) => m.perjadin_ke);
+    const pesan = periksaKuota(maks, ada.length);
+    if (pesan) return galat(409, pesan);
+    const ke = nomorBerikut(ada, maks);
+    if (ke === null) return galat(409, "Kuota laporan perjalanan dinas sudah penuh.");
+
+    // no_spd/tgl_spd/tgl_kwitansi diisi pengelola (P6.1d); judul = kegiatan.nama_kegiatan; kendaraan_dinas default false.
+    const { data: baru, error } = await sb
+      .from("laporan_perjadin")
+      .insert({
+        kegiatan_id: k.kegiatanId,
+        tugas_id: k.tugasSaya.tugas_id,
+        user_id: k.uid,
+        perjadin_ke: ke,
+        tgl_berangkat: v.data.tgl_berangkat,
+        tgl_kembali: v.data.tgl_kembali,
+        lama_hari: b.lama,
+        kec_asal_id: b.asal,
+        kec_tujuan_id: v.data.kec_tujuan_id,
+        desa_tujuan_id: v.data.desa_tujuan_id,
+        tarif_rp: b.tarif,
+        total_biaya: b.total,
+        lokasi_spesifik: desa.namaDesa, // salinan nama desa (Aturan 20a)
+        nama_dikunjungi: v.data.nama_dikunjungi,
+        status_laporan: "DRAFT",
+      })
+      .select("perjadin_id, perjadin_ke")
+      .single();
+    if (error) {
+      const kode = (error as { code?: string }).code;
+      if (kode === "23505") continue; // balapan nomor: coba lagi
+      if (kode === "23502" || kode === "42703") return galat(500, PESAN_MIGRASI);
+      return galat(500, "Gagal menyimpan laporan.");
+    }
+    const { error: eButir } = await sb.from("perjadin_kegiatan").insert(barisButir(baru.perjadin_id, v.data.kegiatan));
+    if (eButir) {
+      await sb.from("laporan_perjadin").delete().eq("perjadin_id", baru.perjadin_id);
+      return galat(500, "Gagal menyimpan butir kegiatan. Pastikan migrasi p6-1-perjadin-kegiatan.sql sudah dijalankan.");
+    }
+    return NextResponse.json(
+      { ok: true, item: { perjadin_id: baru.perjadin_id, perjadin_ke: baru.perjadin_ke, lama_hari: b.lama, ...nominal(k, b.tarif, b.total) } },
+      { status: 201 },
+    );
+  }
+  return galat(409, "Nomor laporan bentrok, coba simpan ulang.");
+}
+
+// ---------------------------------------------------------------- PUT
+export async function PUT(req: Request, { params }: Params) {
+  const a = await siap(req, params);
+  if ("res" in a) return a.res;
+  const k = a.k;
+  if (k.arsip) return galat(409, "Kegiatan diarsipkan: laporan tidak bisa diubah.");
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return galat(400, "Body JSON tidak valid.");
+  }
+  const sb = getSupabaseAdmin();
+  const l = await ambilLaporanSaya(sb, k, body?.perjadin_id);
+  if ("res" in l) return l.res;
+  if (!bolehUbahLaporan(l.row.status_laporan)) return galat(409, "Laporan yang sudah diajukan/disetujui tidak bisa diubah.");
+
+  const v = validatePerjadinInput(body);
+  if (!v.ok) return galat(422, v.errors.join(" "));
+  const desa = await periksaDesa(sb, v.data);
+  if ("error" in desa) return desa.error;
+  const biaya = await hitungBiaya(sb, v.data);
+  if ("error" in biaya && biaya.error) return biaya.error;
+  const b = biaya as { asal: string; tarif: number; lama: number; total: number };
+
+  const rentang = hariDalamRentang(v.data.tgl_berangkat, v.data.tgl_kembali);
+  const bentrok = await bentrokDi(sb, k.uid, rentang, l.row.perjadin_id);
+  if (bentrok.length) return galat(409, pesanBentrok(bentrok));
+
+  // Status REVISI masih memesan tanggal (Aturan 20g): ubah tanggal = tukar baris perjadin_hari laporan ini.
+  let hariLama: string[] | null = null;
+  if (l.row.status_laporan === "REVISI") {
+    const lama = await hariLaporan(sb, l.row.perjadin_id);
+    if (!samaIsi(lama, rentang)) {
+      const r = await tukarHari(sb, k.uid, l.row.perjadin_id, rentang, lama);
+      if (r === "bentrok") {
+        const lagi = await bentrokDi(sb, k.uid, rentang, l.row.perjadin_id);
+        return galat(409, lagi.length ? pesanBentrok(lagi) : "Tanggal perjalanan bentrok dengan laporan lain.");
+      }
+      if (r === "galat") return galat(500, "Gagal memperbarui tanggal terpakai.");
+      hariLama = lama;
+    }
+  }
+
+  const { data: upd, error } = await sb
+    .from("laporan_perjadin")
+    .update({
+      tgl_berangkat: v.data.tgl_berangkat,
+      tgl_kembali: v.data.tgl_kembali,
+      lama_hari: b.lama,
+      kec_asal_id: b.asal,
+      kec_tujuan_id: v.data.kec_tujuan_id,
+      desa_tujuan_id: v.data.desa_tujuan_id,
+      tarif_rp: b.tarif,
+      total_biaya: b.total,
+      lokasi_spesifik: desa.namaDesa,
+      nama_dikunjungi: v.data.nama_dikunjungi,
+    })
+    .eq("perjadin_id", l.row.perjadin_id)
+    .in("status_laporan", ["DRAFT", "REVISI"])
+    .select("perjadin_id");
+  if (error || !upd || upd.length === 0) {
+    if (hariLama) await tukarHari(sb, k.uid, l.row.perjadin_id, hariLama, rentang); // kembalikan pesanan tanggal lama
+    if (error) return galat(500, (error as { code?: string }).code === "42703" ? PESAN_MIGRASI : "Gagal menyimpan laporan.");
+    return galat(409, "Status laporan berubah, muat ulang halaman.");
+  }
+
+  // Butir diganti seluruhnya (tanpa transaksi: bila gagal, klien masih memegang isian dan dapat menyimpan ulang).
+  const { error: eDel } = await sb.from("perjadin_kegiatan").delete().eq("perjadin_id", l.row.perjadin_id);
+  if (eDel) return galat(500, "Gagal memperbarui butir kegiatan.");
+  const { error: eIns } = await sb.from("perjadin_kegiatan").insert(barisButir(l.row.perjadin_id, v.data.kegiatan));
+  if (eIns) return galat(500, "Butir kegiatan gagal disimpan; simpan ulang laporan.");
+  return NextResponse.json({ ok: true, item: { perjadin_id: l.row.perjadin_id, lama_hari: b.lama, ...nominal(k, b.tarif, b.total) } });
+}
+
+// ---------------------------------------------------------------- PATCH
+export async function PATCH(req: Request, { params }: Params) {
+  const a = await siap(req, params);
+  if ("res" in a) return a.res;
+  const k = a.k;
+  if (k.arsip) return galat(409, "Kegiatan diarsipkan.");
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return galat(400, "Body JSON tidak valid.");
+  }
+  if (body?.aksi !== "AJUKAN") return galat(422, "Aksi tidak dikenal."); // aksi NOMOR_SPD menyusul di P6.1d
+  const sb = getSupabaseAdmin();
+  const l = await ambilLaporanSaya(sb, k, body.perjadin_id);
+  if ("res" in l) return l.res;
+
+  const [{ count: nFoto }, { count: nButir }] = await Promise.all([
+    sb.from("perjadin_foto").select("foto_id", { count: "exact", head: true }).eq("perjadin_id", l.row.perjadin_id),
+    sb.from("perjadin_kegiatan").select("kegiatan_perjadin_id", { count: "exact", head: true }).eq("perjadin_id", l.row.perjadin_id),
+  ]);
+  const pesan = periksaAjukan({ status: l.row.status_laporan, jumlahFoto: nFoto ?? 0, jumlahButir: nButir ?? 0 });
+  if (pesan) return galat(409, pesan);
+
+  // Pesan tanggal (Aturan 20g): kunci atomik UNIQUE(user_id, tanggal) di perjadin_hari; bentrok -> 409.
+  const rentang = hariDalamRentang(tgl10(l.row.tgl_berangkat), tgl10(l.row.tgl_kembali));
+  if (rentang.length === 0) return galat(409, "Tanggal perjalanan pada laporan tidak valid. Simpan ulang laporan.");
+  const awalDraf = l.row.status_laporan === "DRAFT";
+  const sudahAda = await hariLaporan(sb, l.row.perjadin_id);
+  if (!samaIsi(sudahAda, rentang)) {
+    const dulu = await bentrokDi(sb, k.uid, rentang, l.row.perjadin_id);
+    if (dulu.length) return galat(409, pesanBentrok(dulu));
+    const r = await tukarHari(sb, k.uid, l.row.perjadin_id, rentang, sudahAda);
+    if (r === "bentrok") {
+      const lagi = await bentrokDi(sb, k.uid, rentang, l.row.perjadin_id);
+      return galat(409, lagi.length ? pesanBentrok(lagi) : "Tanggal perjalanan bentrok dengan laporan lain.");
+    }
+    if (r === "galat") return galat(500, "Gagal memesan tanggal perjalanan. Pastikan migrasi p6-1b-revisi-perjadin.sql sudah dijalankan.");
+  }
+
+  const { data: upd, error } = await sb
+    .from("laporan_perjadin")
+    .update({ status_laporan: "DIAJUKAN" })
+    .eq("perjadin_id", l.row.perjadin_id)
+    .in("status_laporan", ["DRAFT", "REVISI"])
+    .select("perjadin_id");
+  if (error) {
+    if (awalDraf) await sb.from("perjadin_hari").delete().eq("perjadin_id", l.row.perjadin_id); // lepas pesanan; DRAFT tidak memesan tanggal
+    return galat(500, "Gagal mengajukan laporan.");
+  }
+  if (!upd || upd.length === 0) return galat(409, "Status laporan berubah, muat ulang halaman.");
+  return NextResponse.json({ ok: true, status_laporan: "DIAJUKAN" });
+}
+
+// ---------------------------------------------------------------- DELETE
+export async function DELETE(req: Request, { params }: Params) {
+  const a = await siap(req, params);
+  if ("res" in a) return a.res;
+  const k = a.k;
+  if (k.arsip) return galat(409, "Kegiatan diarsipkan.");
+  const sb = getSupabaseAdmin();
+  const l = await ambilLaporanSaya(sb, k, new URL(req.url).searchParams.get("perjadin_id"));
+  if ("res" in l) return l.res;
+  if (l.row.status_laporan !== "DRAFT") return galat(409, "Hanya laporan berstatus Draf yang bisa dihapus.");
+
+  const { data: foto } = await sb.from("perjadin_foto").select("foto_id, drive_file_id").eq("perjadin_id", l.row.perjadin_id);
+  await sb.from("perjadin_foto").delete().eq("perjadin_id", l.row.perjadin_id);
+  await sb.from("perjadin_kegiatan").delete().eq("perjadin_id", l.row.perjadin_id);
+  const { error } = await sb.from("laporan_perjadin").delete().eq("perjadin_id", l.row.perjadin_id).eq("status_laporan", "DRAFT");
+  if (error) return galat(500, "Gagal menghapus laporan (mungkin sudah dipakai dokumen SPJ).");
+  let driveDihapus = true;
+  for (const f of foto ?? []) {
+    try {
+      await trashDriveFile(f.drive_file_id);
+    } catch {
+      driveDihapus = false;
+    }
+  }
+  return NextResponse.json({ ok: true, driveDihapus });
+}

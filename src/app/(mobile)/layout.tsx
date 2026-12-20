@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { verifySession } from "@/lib/auth";
-import { ambilPeranTampilan } from "@/lib/tampilan";
+import { ambilPeranTampilan, daftarPilihanTampilan } from "@/lib/tampilan";
 import MobileShell from "./MobileShell";
 
 /** P5.1b — Layout tampilan mobile (Aturan 16): TANPA AppShell. Pola Suspense sama dengan (main)/layout.tsx (cacheComponents). */
@@ -13,7 +13,7 @@ async function Terautentikasi({ children }: { children: React.ReactNode }) {
   if (!peran) redirect("/login");
 
   return (
-    <MobileShell nama={s.nama} idPegawai={s.idPegawai} pengelola={peran.pengelola}>
+    <MobileShell nama={s.nama} idPegawai={s.idPegawai} pilihan={daftarPilihanTampilan(peran)}>
       {children}
     </MobileShell>
   );

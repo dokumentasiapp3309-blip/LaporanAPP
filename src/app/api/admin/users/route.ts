@@ -16,7 +16,7 @@ function errorResponse(e: unknown): NextResponse {
   return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
 }
 
-/** GET ?q=&status=ASN|MITRA&aktif=true|false&role=ADMIN|USER&page=1&pageSize=25 */
+/** GET ?q=&status=ASN|MITRA&aktif=true|false&role=ADMIN|USER|VIEWER&page=1&pageSize=25 */
 export async function GET(req: Request) {
   try {
     await requireAdmin();
@@ -37,7 +37,7 @@ export async function GET(req: Request) {
     const status = sp.get("status");
     if (status === "ASN" || status === "MITRA") query = query.eq("status_pegawai", status);
     const role = sp.get("role");
-    if (role === "ADMIN" || role === "USER") query = query.eq("role_global", role);
+    if (role === "ADMIN" || role === "USER" || role === "VIEWER") query = query.eq("role_global", role);
     const aktif = sp.get("aktif");
     if (aktif === "true") query = query.eq("is_aktif", true);
     if (aktif === "false") query = query.eq("is_aktif", false);
@@ -143,6 +143,22 @@ export async function PUT(req: Request) {
       }
       if (v.data.role_global !== "ADMIN") {
         return NextResponse.json({ error: "Anda tidak dapat menurunkan role akun Anda sendiri." }, { status: 400 });
+      }
+    }
+
+    // P5.3b: pengelola aktif (Ketua Tim non-ARSIP / Operator) tidak boleh dijadikan Viewer (hanya-lihat).
+    if (v.data.role_global === "VIEWER" && lama.role_global !== "VIEWER") {
+      const [kt, op] = await Promise.all([
+        db.from("kegiatan").select("kegiatan_id").eq("ketua_tim_id", userId).neq("status_kegiatan", "ARSIP").limit(1),
+        db.from("kegiatan_role").select("id").eq("user_id", userId).in("peran", ["KETUA_TIM", "OPERATOR"]).limit(1),
+      ]);
+      if (kt.error) throw kt.error;
+      if (op.error) throw op.error;
+      if ((kt.data?.length ?? 0) > 0 || (op.data?.length ?? 0) > 0) {
+        return NextResponse.json(
+          { error: "Petugas ini masih menjadi Ketua Tim/Operator kegiatan. Lepaskan dulu sebelum dijadikan Viewer." },
+          { status: 409 }
+        );
       }
     }
 

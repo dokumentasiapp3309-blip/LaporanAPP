@@ -42,7 +42,7 @@ interface Item {
 }
 interface DataDaftar {
   kegiatan: { wajib_foto_sampel: boolean };
-  peran: { pengelola: boolean; petugas: boolean; pengawas: boolean };
+  peran: { pengelola: boolean; petugas: boolean; pengawas: boolean; viewer?: boolean; supervisi?: boolean };
   arsip: boolean;
   ringkasan: { total: number; utama: number; ditangani: number; persen_ditangani: number; per_status: Record<string, number> };
   items: Item[];
@@ -235,7 +235,9 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
         <h3 className="text-base font-semibold text-slate-800">{data?.peran.pengelola ? "Sampel Lapangan" : "Sampel Saya"}</h3>
         <p className="text-xs text-slate-500">
           {hanyaLihat
-            ? "Daftar sampel petugas binaan Anda (hanya-lihat)."
+            ? data?.peran.pengawas
+              ? "Daftar sampel petugas binaan Anda (hanya-lihat)."
+              : "Daftar sampel kegiatan (hanya-lihat)."
             : "Perbarui hasil pendataan tiap sampel. Bila sampel utama tidak dapat didata, ganti dengan sampel cadangan."}
         </p>
         {data?.arsip && <p className="mt-1 text-xs text-amber-700">Kegiatan diarsipkan: hanya-lihat.</p>}
@@ -245,6 +247,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
         <AntreanPengalihanPanel
           kegiatanId={kegiatanId}
           versi={versi}
+          hanyaLihat={data.peran.viewer === true}
           onUbah={() => {
             void muatData();
             onUbah?.();
@@ -370,7 +373,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   {punyaPenandaHabis(i.catatan_petugas) && <p className="text-xs font-medium text-red-700">Petugas menandai cadangannya habis.</p>}
                   {hapusPenandaHabis(i.catatan_petugas) && <p className="text-xs text-slate-600">Catatan: {hapusPenandaHabis(i.catatan_petugas)}</p>}
                   {i.keterangan && <p className="text-xs text-slate-400">{i.keterangan}</p>}
-                  {wajibFoto && !aktif && (nFoto > 0 || (i.bisa_ubah && bisaStatus)) && (
+                  {wajibFoto && !aktif && (nFoto > 0 || (i.bisa_ubah && !hanyaLihat && bisaStatus)) && (
                     <button type="button" onClick={() => bukaForm(i, "FOTO")} className="mt-1 text-xs font-medium text-blue-700 underline">
                       {nFoto > 0 ? `Foto (${nFoto})` : "Tambah foto"}
                     </button>
@@ -380,7 +383,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   )}
                 </div>
 
-                {i.bisa_ubah && !aktif && (
+                {i.bisa_ubah && !hanyaLihat && !aktif && (
                   <div className="flex flex-wrap gap-1.5">
                     {bisaStatus && (
                       <>
@@ -440,7 +443,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                     <SampelFotoPanel
                       kegiatanId={kegiatanId}
                       sampelId={i.sampel_id}
-                      bisaUbah={i.bisa_ubah}
+                      bisaUbah={i.bisa_ubah && !hanyaLihat}
                       onJumlah={(n) => setJmlFoto((p) => (p[i.sampel_id] === n ? p : { ...p, [i.sampel_id]: n }))}
                     />
                   )}

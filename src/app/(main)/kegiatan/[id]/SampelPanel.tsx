@@ -40,7 +40,8 @@ interface HasilImport {
 
 const TAMPIL_GALAT = 50;
 
-export default function SampelPanel({ kegiatanId, onUbah }: { kegiatanId: string; onUbah?: () => void }) {
+/** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
+export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true }: { kegiatanId: string; onUbah?: () => void; bisaUbah?: boolean }) {
   const [data, setData] = useState<DataPanel | null>(null);
   const [sembunyi, setSembunyi] = useState(false);
   const [muat, setMuat] = useState(true);
@@ -123,7 +124,7 @@ export default function SampelPanel({ kegiatanId, onUbah }: { kegiatanId: string
 
   if (sembunyi) return null;
   const r = data?.ringkasan;
-  const bisaUbah = !!data?.hak.bisaUbah;
+  const bisaUbah = bisaUbahInduk && !!data?.hak.bisaUbah;
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

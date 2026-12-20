@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { periksaPeranGanda } from "@/lib/monitoring";
 import {
   MAKS_PERJADIN,
   MAKS_PETUGAS_SEKALI,
@@ -232,9 +233,18 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (eWil) return galat(eWil, 422);
 
     const sb = getSupabaseAdmin();
-    const ada = await ambilSemua<{ tugas_id: string; user_id: string }>((a, b) =>
-      sb.from("penugasan_petugas").select("tugas_id, user_id").eq("kegiatan_id", id).order("tugas_id").range(a, b),
+    const ada = await ambilSemua<{ tugas_id: string; user_id: string; status_tugas: string | null }>((a, b) =>
+      sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", id).order("tugas_id").range(a, b),
     );
+    // P5.3a (Aturan 19a): pengawas != petugas; satu orang tidak boleh sekaligus petugas dan Supervisi di kegiatan yang sama.
+    const gandaPeran = periksaPeranGanda({
+      userIds: daftar.data,
+      statusTugas: String((d as unknown as Record<string, unknown>).status_tugas ?? ""),
+      pengawasId: d.pengawas_id ?? null,
+      lain: ada,
+      namaDari: (u) => pengguna.get(u)?.nama_lengkap ?? u,
+    });
+    if (gandaPeran) return galat(gandaPeran.pesan, gandaPeran.kode === "SAMA" ? 422 : 409);
     const sudah = new Set(ada.map((x) => x.user_id));
     const ganda = daftar.data.filter((u) => sudah.has(u)).map((u) => pengguna.get(u)?.nama_lengkap ?? u);
     if (ganda.length) {
@@ -280,6 +290,23 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
       .maybeSingle();
     if (eBaca) throw new Error(eBaca.message);
     if (!lama) return galat("Penugasan tidak ditemukan.", 404);
+
+    // P5.3a (Aturan 19a): peran ganda di kegiatan yang sama (data lama bisa punya baris lain untuk orang yang sama).
+    const { data: lainRows, error: eLain } = await sb
+      .from("penugasan_petugas")
+      .select("user_id, status_tugas")
+      .eq("kegiatan_id", id)
+      .eq("user_id", lama.user_id)
+      .neq("tugas_id", tugasId);
+    if (eLain) throw new Error(eLain.message);
+    const gandaPeran = periksaPeranGanda({
+      userIds: [lama.user_id],
+      statusTugas: String((d as unknown as Record<string, unknown>).status_tugas ?? ""),
+      pengawasId: d.pengawas_id ?? null,
+      lain: (lainRows ?? []) as { user_id: string; status_tugas: string | null }[],
+      namaDari: () => "Petugas ini",
+    });
+    if (gandaPeran) return galat(gandaPeran.pesan, gandaPeran.kode === "SAMA" ? 422 : 409);
 
     if (d.pengawas_id) {
       if (d.pengawas_id === lama.user_id) return galat("Pengawas tidak boleh sama dengan petugasnya.", 422);

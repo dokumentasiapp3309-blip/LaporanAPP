@@ -30,6 +30,7 @@ const ICON = {
   menu: "M4 6h16M4 12h16M4 18h16",
   close: "M6 6l12 12M18 6L6 18",
   phone: "M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1zM11 18h2",
+  chart: "M4 20V10M10 20V4M16 20v-8M22 20H2",
 };
 
 const NAV: NavGroup[] = [
@@ -122,7 +123,7 @@ export default function AppShell({
   nama: string;
   idPegawai: string;
   isAdmin: boolean;
-  /** P5.1b: tampilkan tombol pindah ke tampilan mobile Petugas (peran ganda). */
+  /** P5.1b: tampilkan tombol pindah ke tampilan mobile Petugas (peran ganda). P5.3c: tombol Petugas/Pengawasan juga muncul dari `GET /api/petugas/tampilan`. */
   adaTugasPetugas?: boolean;
   children: React.ReactNode;
 }) {
@@ -130,6 +131,24 @@ export default function AppShell({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [keluar, setKeluar] = useState(false);
+  // P5.3c: pilihan tampilan pengguna (petugas / pengawas / lengkap) dari server; menentukan tombol pindah tampilan.
+  const [pilihan, setPilihan] = useState<string[]>([]);
+
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/petugas/tampilan", { cache: "no-store" });
+        const j = await res.json().catch(() => null);
+        if (!batal && res.ok && Array.isArray(j?.pilihan)) setPilihan(j.pilihan as string[]);
+      } catch {
+        /* tombol tambahan tidak tampil */
+      }
+    })();
+    return () => {
+      batal = true;
+    };
+  }, []);
 
   useEffect(() => {
     setOpen(false);
@@ -145,14 +164,17 @@ export default function AppShell({
     }
   }
 
-  async function keTampilanPetugas() {
+  async function keTampilan(t: "petugas" | "pengawas") {
     try {
-      await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tampilan: "petugas" }) });
+      await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tampilan: t }) });
     } catch {
       /* tetap pindah */
     }
-    window.location.assign("/petugas");
+    window.location.assign(t === "pengawas" ? "/pengawas" : "/petugas");
   }
+
+  const tampilPetugas = adaTugasPetugas || pilihan.includes("petugas");
+  const tampilPengawas = pilihan.includes("pengawas");
 
   const inisial = (nama || "?").trim().charAt(0).toUpperCase();
 
@@ -169,13 +191,22 @@ export default function AppShell({
           </p>
         </div>
       </div>
-      {adaTugasPetugas && (
+      {tampilPetugas && (
         <button
-          onClick={() => void keTampilanPetugas()}
+          onClick={() => void keTampilan("petugas")}
           className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
         >
           <Icon d={ICON.phone} />
           Tampilan Petugas
+        </button>
+      )}
+      {tampilPengawas && (
+        <button
+          onClick={() => void keTampilan("pengawas")}
+          className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+        >
+          <Icon d={ICON.chart} />
+          Tampilan Pengawasan
         </button>
       )}
       <button

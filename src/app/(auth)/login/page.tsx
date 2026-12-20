@@ -25,13 +25,17 @@ export default function LoginPage() {
         setError(data.error ?? "Login gagal.");
         return;
       }
-      // P5.1b: pasang cookie tampilan awal (petugas -> /petugas, pengelola -> /dashboard); gagal pun tidak menghalangi login.
+      // P5.1b/P5.3c: pasang cookie tampilan awal; bila pengguna punya >1 pilihan (Aturan 19c) arahkan ke pemilih /tampilan.
+      let keTampilan = false;
       try {
-        await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const rt = await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const jt = await rt.json().catch(() => null);
+        keTampilan = !!jt?.perluPilih;
       } catch {
         /* abaikan */
       }
-      router.replace(data.redirectTo ?? "/dashboard");
+      const tujuan = data.redirectTo ?? "/dashboard";
+      router.replace(keTampilan && tujuan === "/dashboard" ? "/tampilan" : tujuan);
       router.refresh();
     } catch {
       setError("Tidak dapat terhubung ke server.");

@@ -80,11 +80,12 @@ export function tentukanPelaksana(i: {
 export function periksaAlihkan(
   utama: Pick<SampelAlih, "sampel_id" | "jenis_sampel" | "status_sampel" | "tugas_id">,
   cadangan: Pick<SampelAlih, "sampel_id" | "jenis_sampel" | "status_sampel" | "menggantikan_sampel_id" | "tugas_id">,
-  o: { mode: unknown; pelaksana: Pelaksana },
+  o: { mode: unknown; pelaksana: Pelaksana; /** Aturan 19a: true bila pemanggil adalah pemilik sampel utama itu. */ pemilikUtama?: boolean },
 ): string | null {
   const m = periksaMode(o.mode);
   if (m) return m;
   if (o.pelaksana !== "PENGELOLA" && o.pelaksana !== "PENGAWAS") return "Hanya pengelola atau Pengawas binaan yang dapat mengalihkan sampel.";
+  if (o.pemilikUtama) return "Anda tidak dapat mengalihkan sampel milik Anda sendiri.";
   if (utama.sampel_id === cadangan.sampel_id) return "Sampel utama dan cadangan tidak boleh sama.";
   if (utama.jenis_sampel !== "UTAMA") return "Hanya sampel utama yang dapat dialihkan.";
   if (utama.status_sampel === "DIGANTI") return "Sampel utama ini sudah diganti.";

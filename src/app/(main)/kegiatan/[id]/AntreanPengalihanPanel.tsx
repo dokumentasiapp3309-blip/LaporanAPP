@@ -51,7 +51,8 @@ interface DataAntrean {
   total: number;
 }
 
-export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah }: { kegiatanId: string; versi?: number; onUbah?: () => void }) {
+/** P5.3g: `hanyaLihat` (Viewer) menyembunyikan tombol "Alihkan"; server tetap menolak PATCH (403). */
+export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah, hanyaLihat = false }: { kegiatanId: string; versi?: number; onUbah?: () => void; hanyaLihat?: boolean }) {
   const base = `/api/kegiatan/${kegiatanId}/sampel`;
   const [data, setData] = useState<DataAntrean | null>(null);
   const [sembunyi, setSembunyi] = useState(false);
@@ -96,6 +97,7 @@ export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah }
   }
 
   async function alihkan(it: ItemAntrean, t: Tujuan, c: CadPilihan) {
+    if (hanyaLihat) return;
     const tujuan = t.petugas_nama || "Tanpa pemilik";
     if (!window.confirm(`Alihkan slot "${it.utama.nama_responden}" ke cadangan "${c.nama_responden}" (milik: ${tujuan})?`)) return;
     setKirim(true);
@@ -131,7 +133,7 @@ export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah }
     <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-semibold text-amber-900">Perlu pengalihan ({data.total})</h4>
-        {data.arsip && <span className="text-xs text-amber-700">Kegiatan diarsipkan: hanya-lihat.</span>}
+        {(data.arsip || hanyaLihat) && <span className="text-xs text-amber-700">{data.arsip ? "Kegiatan diarsipkan: hanya-lihat." : "Hanya-lihat."}</span>}
       </div>
       <p className="mt-0.5 text-xs text-amber-800">
         Sampel utama non-respon yang petugasnya sudah tidak punya cadangan. Pilih cadangan milik petugas lain sebagai pengganti slot (cadangan tetap milik petugas tersebut).
@@ -167,7 +169,7 @@ export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah }
                   <p className="text-xs text-slate-500">Petugas: {it.petugas_asal?.nama || "-"}</p>
                   {it.utama.alasan_non_respon && <p className="text-xs text-amber-700">Alasan: {it.utama.alasan_non_respon}</p>}
                 </div>
-                {!data.arsip && (
+                {!data.arsip && !hanyaLihat && (
                   <button
                     type="button"
                     disabled={kirim}

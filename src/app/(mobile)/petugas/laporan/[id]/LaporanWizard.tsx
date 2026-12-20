@@ -1,0 +1,500 @@
+"use client";
+// P6.1c — Formulir laporan perjadin bertahap (ala Google Form), sesuai Aturan 20 (v5.3) & kontrak P6.1b.
+// Langkah: 0 Perjalanan · 1 Kegiatan berjam · 2 Foto · 3 Tinjau & ajukan.
+// Tanpa SPD/kendaraan/judul/lokasi teks; tanpa nominal (petugas hanya melihat lama hari).
+import { useMemo, useState } from "react";
+import PerjadinFotoPanel from "./PerjadinFotoPanel";
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
+import {
+  MAKS_BUTIR_PERJADIN,
+  MAKS_LAMA_HARI,
+  galatLangkah,
+  hariDalamRentang,
+  hitungLamaHari,
+  pesanBentrok,
+  tanggalBentrok,
+} from "@/lib/perjadin";
+
+export interface ItemLaporan {
+  perjadin_id: string;
+  perjadin_ke: number;
+  petugas_nama: string | null;
+  milik_saya: boolean;
+  tgl_berangkat: string;
+  tgl_kembali: string;
+  lama_hari: number;
+  kec_asal_id: string | null;
+  kec_asal_nama?: string | null;
+  kec_tujuan_id: string | null;
+  kec_tujuan_nama: string | null;
+  desa_tujuan_id: string | null;
+  desa_tujuan_nama: string | null;
+  lokasi_spesifik?: string | null; // laporan lama (sebelum Aturan 20)
+  nama_dikunjungi: string;
+  status_laporan: string;
+  catatan_verifikasi: string | null;
+  bisa_ubah: boolean;
+  kegiatan: { urutan: number; jam_mulai: string; jam_selesai: string; uraian: string }[];
+  foto: { foto_id: string; urutan: number; thumb_url: string; drive_url: string }[];
+}
+
+export interface OpsiForm {
+  kec_asal_id: string | null;
+  kecamatan: { kec_id: string; nama_kec: string }[];
+  desa: { desa_id: string; kec_id: string; nama_desa: string }[];
+  tarif_tersedia: { kec_asal_id: string; kec_tujuan_id: string }[];
+  tanggal_terpakai: string[];
+  kegiatan: { kegiatan_id: string; kode_kegiatan: string; nama_kegiatan: string; maks: number; terpakai: number; sisa: number }[];
+  hari_ini: string;
+}
+
+interface Form {
+  tgl_berangkat: string;
+  tgl_kembali: string;
+  kec_tujuan_id: string;
+  desa_tujuan_id: string;
+  nama_dikunjungi: string;
+  kegiatan: { jam_mulai: string; jam_selesai: string; uraian: string }[];
+}
+
+const NAMA_LANGKAH = ["Perjalanan", "Kegiatan", "Foto", "Tinjau"];
+const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+const kelasInput = "w-full rounded-lg border border-gray-300 bg-white px-3 py-3 text-base text-gray-900";
+const kelasLabel = "mb-1 block text-sm font-medium text-gray-700";
+
+function tambahHari(iso: string, n: number): string {
+  const t = Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) + n * 86400000;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+/** Kalender bulanan sederhana; tanggal nonaktif tidak bisa dipilih (Aturan 20g). */
+function Kalender({
+  nilai,
+  bulanAwal,
+  nonaktif,
+  tandai,
+  onPilih,
+}: {
+  nilai: string;
+  bulanAwal: string;
+  nonaktif: (iso: string) => boolean;
+  tandai?: (iso: string) => boolean;
+  onPilih: (iso: string) => void;
+}) {
+  const [bulan, setBulan] = useState((nilai || bulanAwal).slice(0, 7));
+  const [y, m] = bulan.split("-").map(Number);
+  const offset = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7; // Senin = 0
+  const jumlah = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const geser = (d: number) => setBulan(new Date(Date.UTC(y, m - 1 + d, 1)).toISOString().slice(0, 7));
+  const sel: (number | null)[] = [...Array(offset).fill(null), ...Array.from({ length: jumlah }, (_, i) => i + 1)];
+  return (
+    <div className="rounded-lg border border-gray-300 bg-white p-2">
+      <div className="mb-1 flex items-center justify-between">
+        <button type="button" onClick={() => geser(-1)} className="rounded px-3 py-2 text-lg text-blue-700" aria-label="Bulan sebelumnya">‹</button>
+        <span className="text-sm font-semibold text-gray-900">{BULAN[m - 1]} {y}</span>
+        <button type="button" onClick={() => geser(1)} className="rounded px-3 py-2 text-lg text-blue-700" aria-label="Bulan berikutnya">›</button>
+      </div>
+      <div className="grid grid-cols-7 text-center text-xs text-gray-500">
+        {["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((h) => <div key={h} className="py-1">{h}</div>)}
+      </div>
+      <div className="grid grid-cols-7 gap-0.5 text-center">
+        {sel.map((d, i) => {
+          if (d === null) return <div key={`k${i}`} />;
+          const iso = `${bulan}-${String(d).padStart(2, "0")}`;
+          const mati = nonaktif(iso);
+          const dipilih = iso === nilai;
+          const dalam = !dipilih && !!tandai?.(iso);
+          return (
+            <button
+              key={iso}
+              type="button"
+              disabled={mati}
+              onClick={() => onPilih(iso)}
+              aria-pressed={dipilih}
+              className={`aspect-square rounded-md text-sm ${
+                dipilih ? "bg-blue-600 font-semibold text-white" : dalam ? "bg-blue-100 text-blue-900" : mati ? "text-gray-300 line-through" : "text-gray-900 active:bg-gray-100"
+              }`}
+            >
+              {d}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function awalForm(awal: ItemLaporan | null, opsi: OpsiForm, terpakai: Set<string>): Form {
+  if (awal) {
+    return {
+      tgl_berangkat: awal.tgl_berangkat,
+      tgl_kembali: awal.tgl_kembali,
+      kec_tujuan_id: awal.kec_tujuan_id ?? "",
+      desa_tujuan_id: awal.desa_tujuan_id ?? "",
+      nama_dikunjungi: awal.nama_dikunjungi,
+      kegiatan: awal.kegiatan.length
+        ? awal.kegiatan.map((b) => ({ jam_mulai: b.jam_mulai.slice(0, 5), jam_selesai: b.jam_selesai.slice(0, 5), uraian: b.uraian }))
+        : [{ jam_mulai: "", jam_selesai: "", uraian: "" }],
+    };
+  }
+  let tgl = opsi.hari_ini;
+  for (let i = 0; i < 60 && terpakai.has(tgl); i++) tgl = tambahHari(tgl, 1);
+  if (terpakai.has(tgl)) tgl = "";
+  return {
+    tgl_berangkat: tgl,
+    tgl_kembali: tgl,
+    kec_tujuan_id: "",
+    desa_tujuan_id: "",
+    nama_dikunjungi: "",
+    kegiatan: [{ jam_mulai: "", jam_selesai: "", uraian: "" }],
+  };
+}
+
+export default function LaporanWizard({
+  kegiatanId: kegiatanAwal,
+  opsi,
+  awal,
+  nomorKe,
+  onSelesai,
+  onBatal,
+}: {
+  kegiatanId: string;
+  opsi: OpsiForm;
+  awal: ItemLaporan | null;
+  nomorKe: number | null;
+  onSelesai: (kegiatanIdDipakai: string) => void;
+  onBatal: () => void;
+}) {
+  // Tanggal terpakai milik laporan yang sedang diubah tidak dihitung (Bagian 10, catatan 5).
+  const terpakai = useMemo(() => {
+    const s = new Set(opsi.tanggal_terpakai.map((x) => String(x).slice(0, 10)));
+    if (awal) for (const h of hariDalamRentang(awal.tgl_berangkat, awal.tgl_kembali)) s.delete(h);
+    return s;
+  }, [opsi.tanggal_terpakai, awal]);
+
+  const [langkah, setLangkah] = useState(0);
+  const [kegiatanId, setKegiatanId] = useState(kegiatanAwal);
+  const [f, setF] = useState<Form>(() => awalForm(awal, opsi, terpakai));
+  const [asalPilih, setAsalPilih] = useState("");
+  const [banyakHari, setBanyakHari] = useState(!!awal && awal.tgl_berangkat !== awal.tgl_kembali);
+  const [perjadinId, setPerjadinId] = useState<string | null>(awal?.perjadin_id ?? null);
+  const [jumlahFoto, setJumlahFoto] = useState(awal?.foto.length ?? 0);
+  const [galat, setGalat] = useState("");
+  const [sibuk, setSibuk] = useState(false);
+  const dasar = `/api/kegiatan/${kegiatanId}/perjadin`;
+
+  const pilihanKegiatan = opsi.kegiatan.filter((k) => k.sisa > 0 || k.kegiatan_id === kegiatanId);
+  const tampilDropdown = !awal && !perjadinId && pilihanKegiatan.length > 1;
+
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }));
+  const setButir = (i: number, k: "jam_mulai" | "jam_selesai" | "uraian", v: string) =>
+    setF((p) => ({ ...p, kegiatan: p.kegiatan.map((b, j) => (j === i ? { ...b, [k]: v } : b)) }));
+
+  const kembaliEfektif = banyakHari ? f.tgl_kembali : f.tgl_berangkat;
+  const lama = hitungLamaHari(f.tgl_berangkat, kembaliEfektif);
+  const desaPilihan = useMemo(
+    () => opsi.desa.filter((d) => d.kec_id === f.kec_tujuan_id).sort((a, b) => a.nama_desa.localeCompare(b.nama_desa, "id")),
+    [opsi.desa, f.kec_tujuan_id],
+  );
+  const namaKec = opsi.kecamatan.find((k) => k.kec_id === f.kec_tujuan_id)?.nama_kec ?? "-";
+  const namaDesa = opsi.desa.find((d) => d.desa_id === f.desa_tujuan_id)?.nama_desa ?? "-";
+  const perluAsal = !awal?.kec_asal_id && !opsi.kec_asal_id;
+  const asal = awal?.kec_asal_id || opsi.kec_asal_id || asalPilih;
+  const tarifAda = !asal || !f.kec_tujuan_id || opsi.tarif_tersedia.some((t) => t.kec_asal_id === asal && t.kec_tujuan_id === f.kec_tujuan_id);
+
+  // Tanggal kembali: tidak boleh sebelum berangkat, melewati MAKS_LAMA_HARI, atau melintasi tanggal terpakai.
+  const kembaliNonaktif = (iso: string): boolean => {
+    if (!f.tgl_berangkat || iso < f.tgl_berangkat) return true;
+    const n = hitungLamaHari(f.tgl_berangkat, iso);
+    if (n === null || n > MAKS_LAMA_HARI) return true;
+    return tanggalBentrok(hariDalamRentang(f.tgl_berangkat, iso), Array.from(terpakai)).length > 0;
+  };
+
+  function payload() {
+    return {
+      tgl_berangkat: f.tgl_berangkat,
+      tgl_kembali: kembaliEfektif,
+      ...(asal ? { kec_asal_id: asal } : {}),
+      kec_tujuan_id: f.kec_tujuan_id,
+      desa_tujuan_id: f.desa_tujuan_id,
+      nama_dikunjungi: f.nama_dikunjungi,
+      kegiatan: f.kegiatan,
+    };
+  }
+
+  async function simpan(): Promise<boolean> {
+    setSibuk(true);
+    setGalat("");
+    try {
+      const r = await fetch(dasar, {
+        method: perjadinId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload(), perjadin_id: perjadinId ?? undefined }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setGalat(j?.error ?? "Gagal menyimpan laporan.");
+        return false;
+      }
+      if (!perjadinId && j?.item?.perjadin_id) setPerjadinId(j.item.perjadin_id);
+      return true;
+    } catch {
+      setGalat("Gagal menyimpan laporan. Periksa koneksi.");
+      return false;
+    } finally {
+      setSibuk(false);
+    }
+  }
+
+  async function lanjut() {
+    const g = galatLangkah(langkah, payload());
+    if (g) {
+      setGalat(g);
+      return;
+    }
+    if (langkah === 0 && perluAsal && !asalPilih) {
+      setGalat("Kecamatan asal wajib dipilih.");
+      return;
+    }
+    if (langkah === 0) {
+      const b = tanggalBentrok(hariDalamRentang(f.tgl_berangkat, kembaliEfektif), Array.from(terpakai));
+      if (b.length) {
+        setGalat(pesanBentrok(b));
+        return;
+      }
+    }
+    setGalat("");
+    if (langkah === 1 && !(await simpan())) return; // simpan draf otomatis agar foto bisa diunggah
+    setLangkah((l) => Math.min(3, l + 1));
+  }
+
+  async function ajukan() {
+    if (!perjadinId) return;
+    setSibuk(true);
+    setGalat("");
+    try {
+      const r = await fetch(dasar, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aksi: "AJUKAN", perjadin_id: perjadinId }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setGalat(j?.error ?? "Gagal mengajukan laporan.");
+        return;
+      }
+      onSelesai(kegiatanId);
+    } catch {
+      setGalat("Gagal mengajukan laporan. Periksa koneksi.");
+    } finally {
+      setSibuk(false);
+    }
+  }
+
+  const nomor = awal?.perjadin_ke ?? (kegiatanId === kegiatanAwal ? nomorKe : null);
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="flex items-center justify-between text-sm text-gray-600">
+          <span>{nomor ? `Laporan ke-${nomor}` : "Laporan baru"} · Langkah {langkah + 1}/4</span>
+          <button type="button" onClick={() => (perjadinId ? onSelesai(kegiatanId) : onBatal())} className="text-blue-700">
+            Tutup
+          </button>
+        </div>
+        <div className="mt-2 flex gap-1" aria-hidden>
+          {NAMA_LANGKAH.map((n, i) => (
+            <div key={n} className={`h-1.5 flex-1 rounded-full ${i <= langkah ? "bg-blue-600" : "bg-gray-200"}`} />
+          ))}
+        </div>
+        <h2 className="mt-3 text-base font-semibold text-gray-900">{NAMA_LANGKAH[langkah]}</h2>
+      </div>
+
+      {awal?.status_laporan === "REVISI" && awal.catatan_verifikasi && (
+        <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Catatan revisi: {awal.catatan_verifikasi}</p>
+      )}
+
+      {langkah === 0 && (
+        <div className="space-y-4">
+          {tampilDropdown && (
+            <div>
+              <label className={kelasLabel}>Kegiatan</label>
+              <select className={kelasInput} value={kegiatanId} onChange={(e) => setKegiatanId(e.target.value)}>
+                {pilihanKegiatan.map((k) => (
+                  <option key={k.kegiatan_id} value={k.kegiatan_id}>
+                    {k.nama_kegiatan} (sisa {k.sisa})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className={kelasLabel}>{banyakHari ? "Tanggal berangkat" : "Tanggal perjalanan"}</label>
+            <Kalender
+              nilai={f.tgl_berangkat}
+              bulanAwal={f.tgl_berangkat || opsi.hari_ini}
+              nonaktif={(iso) => terpakai.has(iso)}
+              tandai={banyakHari ? (iso) => iso > f.tgl_berangkat && iso <= f.tgl_kembali : undefined}
+              onPilih={(iso) =>
+                setF((p) => ({
+                  ...p,
+                  tgl_berangkat: iso,
+                  tgl_kembali: !banyakHari || !p.tgl_kembali || p.tgl_kembali < iso ? iso : p.tgl_kembali,
+                }))
+              }
+            />
+            <p className="mt-1 text-xs text-gray-500">Tanggal yang dicoret sudah dipakai laporan perjalanan dinas lain milik Anda.</p>
+          </div>
+
+          <label className="flex items-center gap-3 rounded-lg border border-gray-200 bg-white px-3 py-3 text-sm text-gray-800">
+            <input
+              type="checkbox"
+              className="h-5 w-5"
+              checked={banyakHari}
+              onChange={(e) => {
+                setBanyakHari(e.target.checked);
+                if (!e.target.checked) set("tgl_kembali", f.tgl_berangkat);
+              }}
+            />
+            Lebih dari 1 hari
+          </label>
+
+          {banyakHari && (
+            <div>
+              <label className={kelasLabel}>Tanggal kembali</label>
+              <Kalender
+                nilai={f.tgl_kembali}
+                bulanAwal={f.tgl_kembali || f.tgl_berangkat || opsi.hari_ini}
+                nonaktif={kembaliNonaktif}
+                tandai={(iso) => iso >= f.tgl_berangkat && iso < f.tgl_kembali}
+                onPilih={(iso) => set("tgl_kembali", iso)}
+              />
+            </div>
+          )}
+
+          {perluAsal && (
+            <div>
+              <label className={kelasLabel}>Kecamatan asal</label>
+              <select className={kelasInput} value={asalPilih} onChange={(e) => setAsalPilih(e.target.value)}>
+                <option value="">Pilih kecamatan asal…</option>
+                {opsi.kecamatan.map((k) => (
+                  <option key={k.kec_id} value={k.kec_id}>{k.nama_kec}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-gray-500">Muncul karena kecamatan asal bawaan instansi belum diatur Admin.</p>
+            </div>
+          )}
+          <div>
+            <label className={kelasLabel}>Kecamatan tujuan</label>
+            <select
+              className={kelasInput}
+              value={f.kec_tujuan_id}
+              onChange={(e) => setF((p) => ({ ...p, kec_tujuan_id: e.target.value, desa_tujuan_id: "" }))}
+            >
+              <option value="">Pilih kecamatan…</option>
+              {opsi.kecamatan.map((k) => (
+                <option key={k.kec_id} value={k.kec_id}>{k.nama_kec}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={kelasLabel}>Desa tujuan</label>
+            <select className={kelasInput} value={f.desa_tujuan_id} disabled={!f.kec_tujuan_id} onChange={(e) => set("desa_tujuan_id", e.target.value)}>
+              <option value="">{f.kec_tujuan_id ? "Pilih desa…" : "Pilih kecamatan dulu"}</option>
+              {desaPilihan.map((d) => (
+                <option key={d.desa_id} value={d.desa_id}>{d.nama_desa}</option>
+              ))}
+            </select>
+            {f.kec_tujuan_id && desaPilihan.length === 0 && <p className="mt-1 text-xs text-amber-700">Belum ada desa untuk kecamatan ini; hubungi Admin.</p>}
+          </div>
+
+          <div className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
+            Lama perjalanan: <b>{lama ?? "-"}</b> hari
+            {!tarifAda && <div className="mt-1 text-amber-800">Tarif untuk kecamatan ini belum tersedia; minta Admin membuatnya sebelum laporan disimpan.</div>}
+          </div>
+        </div>
+      )}
+
+      {langkah === 1 && (
+        <div className="space-y-3">
+          <div>
+            <label className={kelasLabel}>Nama pihak yang dikunjungi</label>
+            <textarea className={kelasInput} rows={3} value={f.nama_dikunjungi} maxLength={200} placeholder="Satu pihak per baris bila lebih dari satu" onChange={(e) => set("nama_dikunjungi", e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <span className={kelasLabel}>Urutan kegiatan (berjam)</span>
+            {f.kegiatan.map((b, i) => (
+              <div key={i} className="space-y-2 rounded-lg border border-gray-200 bg-white p-3">
+                <div className="flex items-center justify-between text-sm text-gray-600">
+                  <span>Butir {i + 1}</span>
+                  {f.kegiatan.length > 1 && (
+                    <button type="button" className="text-red-600" onClick={() => set("kegiatan", f.kegiatan.filter((_, j) => j !== i))}>
+                      Hapus
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="time" aria-label={`Jam mulai butir ${i + 1}`} className={kelasInput} value={b.jam_mulai} onChange={(e) => setButir(i, "jam_mulai", e.target.value)} />
+                  <input type="time" aria-label={`Jam selesai butir ${i + 1}`} className={kelasInput} value={b.jam_selesai} onChange={(e) => setButir(i, "jam_selesai", e.target.value)} />
+                </div>
+                <textarea rows={2} maxLength={300} placeholder="Uraian kegiatan" className={kelasInput} value={b.uraian} onChange={(e) => setButir(i, "uraian", e.target.value)} />
+              </div>
+            ))}
+            {f.kegiatan.length < MAKS_BUTIR_PERJADIN && (
+              <button
+                type="button"
+                className="w-full rounded-lg border border-dashed border-blue-400 px-3 py-3 text-sm font-medium text-blue-700"
+                onClick={() => set("kegiatan", [...f.kegiatan, { jam_mulai: f.kegiatan[f.kegiatan.length - 1]?.jam_selesai ?? "", jam_selesai: "", uraian: "" }])}
+              >
+                + Tambah butir kegiatan
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-gray-500">Menekan Lanjut menyimpan draf otomatis agar foto bisa diunggah.</p>
+        </div>
+      )}
+
+      {langkah === 2 && perjadinId && <PerjadinFotoPanel kegiatanId={kegiatanId} perjadinId={perjadinId} bisaUbah onJumlah={setJumlahFoto} />}
+
+      {langkah === 3 && (
+        <div className="space-y-3 text-sm">
+          <div className="space-y-1 rounded-lg border border-gray-200 bg-white p-3 text-gray-800">
+            <div><b>Tanggal:</b> {formatTanggalKegiatan(f.tgl_berangkat, kembaliEfektif)} ({lama ?? "-"} hari)</div>
+            <div><b>Tujuan:</b> Desa {namaDesa}, Kecamatan {namaKec}</div>
+            <div className="whitespace-pre-line"><b>Dikunjungi:</b> {f.nama_dikunjungi}</div>
+            <div><b>Butir kegiatan:</b> {f.kegiatan.length} · <b>Foto:</b> {jumlahFoto}</div>
+          </div>
+          <p className="text-gray-600">
+            Setelah diajukan, laporan tidak bisa diubah sampai diperiksa. Nomor SPD dan kwitansi diisi oleh Ketua Tim/Operator. Anda juga boleh menyimpan sebagai draf.
+          </p>
+        </div>
+      )}
+
+      {galat && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+
+      <div className="flex gap-2">
+        {langkah > 0 && (
+          <button type="button" disabled={sibuk} onClick={() => { setGalat(""); setLangkah((l) => l - 1); }} className="flex-1 rounded-lg border border-gray-300 px-3 py-3 text-sm font-medium text-gray-700 disabled:opacity-50">
+            Kembali
+          </button>
+        )}
+        {langkah < 3 && (
+          <button type="button" disabled={sibuk} onClick={lanjut} className="flex-1 rounded-lg bg-blue-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50">
+            {sibuk ? "Menyimpan…" : "Lanjut"}
+          </button>
+        )}
+        {langkah === 3 && (
+          <>
+            <button type="button" disabled={sibuk} onClick={() => onSelesai(kegiatanId)} className="flex-1 rounded-lg border border-blue-600 px-3 py-3 text-sm font-medium text-blue-700 disabled:opacity-50">
+              Simpan draf
+            </button>
+            <button type="button" disabled={sibuk || jumlahFoto < 1} onClick={ajukan} className="flex-1 rounded-lg bg-green-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50">
+              {sibuk ? "Mengajukan…" : "Ajukan"}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

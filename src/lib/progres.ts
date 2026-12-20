@@ -60,7 +60,7 @@ export const MODUL_TERSEDIA: Record<string, boolean> = {
   T2_SAMPEL: true, // P4.4 (selesai)
   T3_SAMPEL: true, // P5.1 (selesai)
   T3_FOTO: true, // P5.2 (selesai)
-  T4_LAPORAN: false, // P6.1
+  T4_LAPORAN: true, // P6.1
   T4_DISETUJUI: false, // P6.5
   T4_REKAP: false, // P6.5
   T5_NILAI: false, // P7.1

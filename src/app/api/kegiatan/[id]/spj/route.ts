@@ -1,0 +1,376 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
+import { renderDocFromTemplate } from "@/lib/docgen";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
+import {
+  KODE_SPJ_AKTIF,
+  NAMA_SPJ,
+  bangunDataLapPerjadin,
+  bangunDataPernyataan,
+  bolehCetak,
+  namaBerkasSpj,
+  validasiKodeSpj,
+  type HasilDokumen,
+  type KodeSpj,
+} from "@/lib/spj";
+
+/**
+ * P6.2 — Paket SPJ: generator LAP_PERJADIN & PERNYATAAN_KENDARAAN (P6.3 SPD, P6.4 Kwitansi/DP Riil menambah kode di lib/spj.ts).
+ *  GET  ?perjadin_id? -> { kegiatan, hak{bisaUbah, lihat_semua}, template_siap{kode:boolean}, items[{perjadin_id, perjadin_ke, petugas_nama,
+ *        status_laporan, tgl_berangkat, tgl_kembali, milik_saya, bisa_cetak, dokumen[{kode_template, pdf_url, docx_url, generated_at}]}] }
+ *  POST { perjadin_id, templates?: string[] } (default semua kode aktif) -> { ok, berhasil[{kode, nama, pdf_url, docx_url}], gagal[{kode, nama, error}], peringatan[] }
+ * P6.1b (Aturan 20): judul = kegiatan.nama_kegiatan, lokasi = "Desa X, Kecamatan Y", PERNYATAAN_KENDARAAN tanpa syarat kendaraan_dinas.
+ * Hak cetak: pengelola (bisaUbah) untuk semua laporan, atau petugas pemilik laporan; kegiatan ARSIP ditolak; laporan harus DIAJUKAN/DISETUJUI.
+ * Hasil ke sub-folder Drive "4 - Perjadin & SPJ" + baris dokumen_spj (satu baris per perjadin_id + kode_template; cetak ulang = baris diperbarui).
+ */
+
+export const maxDuration = 60;
+
+const PERAN_LIHAT_SEMUA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
+const KOLOM_LAP = "perjadin_id, kegiatan_id, tugas_id, user_id, perjadin_ke, tgl_berangkat, tgl_kembali, kec_tujuan_id, desa_tujuan_id, lokasi_spesifik, nama_dikunjungi, status_laporan";
+
+interface KegRow {
+  kegiatan_id: string;
+  kode_kegiatan: string;
+  nama_kegiatan: string;
+  tahun_anggaran: number;
+  tipe_kegiatan: string;
+  status_kegiatan: string;
+  folder_drive_id: string | null;
+  anggaran_id: string | null;
+}
+interface LapRow {
+  perjadin_id: string;
+  kegiatan_id: string;
+  tugas_id: string;
+  user_id: string;
+  perjadin_ke: number;
+  tgl_berangkat: string;
+  tgl_kembali: string;
+  kec_tujuan_id: string | null;
+  desa_tujuan_id: string | null;
+  lokasi_spesifik: string | null; // hanya cadangan untuk laporan lama P6.1 tanpa desa
+  nama_dikunjungi: string | null;
+  status_laporan: string;
+}
+interface SpjRow {
+  spj_id: string;
+  perjadin_id: string;
+  kode_template: string;
+  drive_pdf_id: string | null;
+  drive_docx_id: string | null;
+  generated_at: string | null;
+}
+
+const urlDrive = (id: string | null) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
+const tgl10 = (x: string | null | undefined) => String(x ?? "").slice(0, 10);
+
+async function sesiAtauGalat(): Promise<{ userId: string } | NextResponse> {
+  try {
+    const sesi = await requireSession();
+    const userId = idPengguna(sesi);
+    if (!userId) return NextResponse.json({ ok: false, error: "Sesi tidak valid." }, { status: 401 });
+    return { userId };
+  } catch (e) {
+    const pesan = e instanceof Error ? e.message : "";
+    if (pesan === "MUST_CHANGE_PASSWORD") return NextResponse.json({ ok: false, error: "Anda harus mengganti password terlebih dahulu." }, { status: 403 });
+    if (pesan === "FORBIDDEN") return NextResponse.json({ ok: false, error: "Akses ditolak." }, { status: 403 });
+    return NextResponse.json({ ok: false, error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  }
+}
+
+async function bacaKegiatan(id: string): Promise<KegRow | null> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan")
+    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id, anggaran_id")
+    .eq("kegiatan_id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as KegRow | null) ?? null;
+}
+
+async function bacaTemplateId(kode: string): Promise<string | null> {
+  const { data, error } = await getSupabaseAdmin().from("master_template_doc").select("google_doc_id").eq("kode_template", kode).eq("is_aktif", true).limit(1);
+  if (error) throw new Error(error.message);
+  const r = (data as { google_doc_id: string | null }[] | null)?.[0];
+  return r?.google_doc_id ? String(r.google_doc_id) : null;
+}
+
+function cakupan(akses: NonNullable<Awaited<ReturnType<typeof getKegiatanHak>>>, arsip: boolean): { bisaUbah: boolean; lihatSemua: boolean } {
+  const a = akses as unknown as { isAdmin?: boolean; isViewer?: boolean; hak: { bisaUbah?: boolean; isViewer?: boolean; peranSaya?: string[] } };
+  const viewer = !!(a.isViewer || a.hak.isViewer);
+  return {
+    bisaUbah: !!a.hak.bisaUbah && !arsip && !viewer,
+    lihatSemua: viewer || !!a.isAdmin || (a.hak.peranSaya ?? []).some((p) => PERAN_LIHAT_SEMUA.includes(p)),
+  };
+}
+
+export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+  const filterId = req.nextUrl.searchParams.get("perjadin_id");
+  if (filterId && !RE_UUID.test(filterId)) return NextResponse.json({ ok: false, error: "perjadin_id tidak valid." }, { status: 422 });
+
+  try {
+    const akses = await getKegiatanHak(s.userId, id);
+    if (!akses) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    const keg = await bacaKegiatan(id);
+    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    const sb = getSupabaseAdmin();
+    const arsip = keg.status_kegiatan === "ARSIP";
+    const { bisaUbah, lihatSemua } = cakupan(akses, arsip);
+
+    let lap = await ambilSemua<LapRow>((a, b) =>
+      sb.from("laporan_perjadin").select(KOLOM_LAP).eq("kegiatan_id", id).order("created_at").order("perjadin_id").range(a, b),
+    );
+    if (!lihatSemua) lap = lap.filter((l) => l.user_id === s.userId);
+    if (filterId) lap = lap.filter((l) => l.perjadin_id === filterId);
+
+    const nama = new Map<string, string>();
+    for (const bagian of potong(Array.from(new Set(lap.map((l) => l.user_id))), 100)) {
+      const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
+      if (error) throw new Error(error.message);
+      for (const u of (data ?? []) as { user_id: string; nama_lengkap: string }[]) nama.set(u.user_id, u.nama_lengkap);
+    }
+
+    const dok = new Map<string, SpjRow[]>();
+    for (const bagian of potong(lap.map((l) => l.perjadin_id), 100)) {
+      const { data, error } = await sb
+        .from("dokumen_spj")
+        .select("spj_id, perjadin_id, kode_template, drive_pdf_id, drive_docx_id, generated_at")
+        .in("perjadin_id", bagian)
+        .in("kode_template", [...KODE_SPJ_AKTIF]);
+      if (error) throw new Error(error.message);
+      for (const r of (data ?? []) as SpjRow[]) dok.set(r.perjadin_id, [...(dok.get(r.perjadin_id) ?? []), r]);
+    }
+
+    const templateSiap: Record<string, boolean> = {};
+    for (const k of KODE_SPJ_AKTIF) templateSiap[k] = !!(await bacaTemplateId(k));
+
+    const items = lap.map((l) => {
+      const milik = l.user_id === s.userId;
+      return {
+        perjadin_id: l.perjadin_id,
+        perjadin_ke: l.perjadin_ke,
+        petugas_nama: nama.get(l.user_id) ?? "-",
+        status_laporan: l.status_laporan,
+        tgl_berangkat: tgl10(l.tgl_berangkat),
+        tgl_kembali: tgl10(l.tgl_kembali),
+        milik_saya: milik,
+        bisa_cetak: !arsip && bolehCetak(l.status_laporan) && (bisaUbah || milik),
+        dokumen: (dok.get(l.perjadin_id) ?? []).map((d) => ({
+          kode_template: d.kode_template,
+          pdf_url: urlDrive(d.drive_pdf_id),
+          docx_url: urlDrive(d.drive_docx_id),
+          generated_at: d.generated_at,
+        })),
+      };
+    });
+
+    return NextResponse.json({
+      kegiatan: { kegiatan_id: keg.kegiatan_id, kode_kegiatan: keg.kode_kegiatan, nama_kegiatan: keg.nama_kegiatan },
+      hak: { bisaUbah, lihat_semua: lihatSemua },
+      template_siap: templateSiap,
+      items,
+    });
+  } catch (e) {
+    console.error("[spj GET]", e);
+    return NextResponse.json({ ok: false, error: "Gagal membaca data SPJ." }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+
+  let body: { perjadin_id?: unknown; templates?: unknown };
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ ok: false, error: "Body harus JSON." }, { status: 400 });
+  }
+  const perjadinId = String(body?.perjadin_id ?? "");
+  if (!RE_UUID.test(perjadinId)) return NextResponse.json({ ok: false, error: "perjadin_id tidak valid." }, { status: 422 });
+  const kodeAda = validasiKodeSpj(body?.templates);
+  if (kodeAda.galat) return NextResponse.json({ ok: false, error: kodeAda.galat }, { status: 422 });
+
+  try {
+    const akses = await getKegiatanHak(s.userId, id);
+    if (!akses) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    const keg = await bacaKegiatan(id);
+    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    if (keg.tipe_kegiatan !== "LAPANGAN") return NextResponse.json({ ok: false, error: "Paket SPJ hanya untuk kegiatan Lapangan." }, { status: 409 });
+    if (keg.status_kegiatan === "ARSIP") return NextResponse.json({ ok: false, error: "Kegiatan sudah diarsipkan." }, { status: 409 });
+
+    const sb = getSupabaseAdmin();
+    const { data: lapData, error: lapErr } = await sb.from("laporan_perjadin").select(KOLOM_LAP).eq("perjadin_id", perjadinId).eq("kegiatan_id", id).maybeSingle();
+    if (lapErr) throw new Error(lapErr.message);
+    const lap = lapData as LapRow | null;
+    if (!lap) return NextResponse.json({ ok: false, error: "Laporan perjalanan dinas tidak ditemukan." }, { status: 404 });
+
+    const { bisaUbah } = cakupan(akses, false);
+    if (!bisaUbah && lap.user_id !== s.userId) return NextResponse.json({ ok: false, error: "Anda tidak berhak mencetak dokumen laporan ini." }, { status: 403 });
+    if (!bolehCetak(lap.status_laporan)) {
+      return NextResponse.json({ ok: false, error: "Dokumen hanya dapat dicetak setelah laporan diajukan (status DIAJUKAN atau DISETUJUI)." }, { status: 409 });
+    }
+
+    // Data bersama.
+    const [{ data: uData }, { data: butirData }, { data: fotoData }, { data: kecData }, { data: desaData }, { data: tugasData }] = await Promise.all([
+      sb.from("users").select("user_id, nama_lengkap, id_pegawai, nik, status_pegawai, pangkat, golongan, jabatan").eq("user_id", lap.user_id).maybeSingle(),
+      sb.from("perjadin_kegiatan").select("urutan, jam_mulai, jam_selesai, uraian").eq("perjadin_id", perjadinId).order("urutan"),
+      sb.from("perjadin_foto").select("urutan, drive_file_id").eq("perjadin_id", perjadinId).order("urutan"),
+      lap.kec_tujuan_id ? sb.from("master_kecamatan").select("nama_kec").eq("kec_id", lap.kec_tujuan_id).maybeSingle() : Promise.resolve({ data: null }),
+      lap.desa_tujuan_id ? sb.from("master_desa").select("nama_desa").eq("desa_id", lap.desa_tujuan_id).maybeSingle() : Promise.resolve({ data: null }),
+      sb.from("penugasan_petugas").select("st_id").eq("tugas_id", lap.tugas_id).maybeSingle(),
+    ]);
+    const user = uData as { nama_lengkap: string; id_pegawai: string | null; nik: string | null; status_pegawai: string | null; pangkat: string | null; golongan: string | null; jabatan: string | null } | null;
+    if (!user) return NextResponse.json({ ok: false, error: "Data pelaksana tidak ditemukan." }, { status: 409 });
+
+    let akun: string | null = null;
+    if (keg.anggaran_id) {
+      const { data: ang } = await sb.from("master_anggaran").select("akun").eq("anggaran_id", keg.anggaran_id).maybeSingle();
+      akun = (ang as { akun: string | null } | null)?.akun ?? null;
+    }
+    let st: { no_surat: string; tgl_surat: string } | null = null;
+    const stId = (tugasData as { st_id: string | null } | null)?.st_id;
+    if (stId) {
+      const { data: stData } = await sb.from("surat_tugas").select("no_surat, tgl_surat").eq("st_id", stId).maybeSingle();
+      st = (stData as { no_surat: string; tgl_surat: string } | null) ?? null;
+    }
+
+    // Folder Drive: sub-folder "4 - Perjadin & SPJ".
+    let folderId: string;
+    try {
+      const peta = await ensureDriveFolderTree({
+        tahunAnggaran: keg.tahun_anggaran,
+        kodeKegiatan: keg.kode_kegiatan,
+        namaKegiatan: keg.nama_kegiatan,
+        kegiatanFolderId: keg.folder_drive_id ?? undefined,
+      });
+      folderId = peta.subfolders.perjadin;
+      if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
+        await sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
+      }
+    } catch (e) {
+      console.error("[spj] drive", e);
+      return NextResponse.json({ ok: false, error: "Gagal menyiapkan folder Google Drive." }, { status: 502 });
+    }
+
+    const berhasil: { kode: KodeSpj; nama: string; pdf_url: string; docx_url: string }[] = [];
+    const gagal: { kode: KodeSpj; nama: string; error: string }[] = [];
+    const peringatan = new Set<string>();
+
+    for (const kode of kodeAda.kode) {
+      const namaDok = NAMA_SPJ[kode];
+      const tolak = (error: string) => gagal.push({ kode, nama: namaDok, error });
+
+      // Syarat per dokumen.
+      let hasil: HasilDokumen;
+      if (kode === "LAP_PERJADIN") {
+        const butir = (butirData ?? []) as { urutan: number; jam_mulai: string; jam_selesai: string; uraian: string }[];
+        if (butir.length === 0) {
+          tolak("Laporan belum memiliki butir kegiatan berjam.");
+          continue;
+        }
+        if (!akun) peringatan.add("Kegiatan belum memiliki mata anggaran (master_anggaran.akun): {{kode_anggaran}} di Laporan Perjadin dikosongkan.");
+        hasil = bangunDataLapPerjadin({
+          namaPelaksana: user.nama_lengkap,
+          namaDesaTujuan: (desaData as { nama_desa: string } | null)?.nama_desa ?? null,
+          lokasiSpesifik: lap.lokasi_spesifik,
+          namaKecTujuan: (kecData as { nama_kec: string } | null)?.nama_kec ?? null,
+          tglBerangkat: tgl10(lap.tgl_berangkat),
+          tglKembali: tgl10(lap.tgl_kembali),
+          akun,
+          judul: keg.nama_kegiatan,
+          namaDikunjungi: lap.nama_dikunjungi,
+          butir,
+          foto: (fotoData ?? []) as { urutan: number; drive_file_id: string | null }[],
+        });
+      } else {
+        if (!st) {
+          tolak("Surat tugas petugas ini belum dibuat (menu Surat Tugas). Nomor dan tanggal surat tugas dibutuhkan.");
+          continue;
+        }
+        hasil = bangunDataPernyataan({
+          user,
+          noSuratTugas: st.no_surat,
+          tglSuratTugas: tgl10(st.tgl_surat),
+          tglBerangkat: tgl10(lap.tgl_berangkat),
+          tglKembali: tgl10(lap.tgl_kembali),
+        });
+      }
+
+      let templateId: string | null;
+      try {
+        templateId = await bacaTemplateId(kode);
+      } catch (e) {
+        console.error("[spj] template", kode, e);
+        tolak("Gagal membaca template.");
+        continue;
+      }
+      if (!templateId) {
+        tolak(`Template ${kode} belum diisi Admin (menu Admin > Template Docs).`);
+        continue;
+      }
+
+      let rendered: Awaited<ReturnType<typeof renderDocFromTemplate>> | null = null;
+      try {
+        rendered = await renderDocFromTemplate({
+          templateId,
+          outName: bersihkanNamaFile(namaBerkasSpj(kode, user.nama_lengkap, keg.kode_kegiatan, lap.perjadin_ke), namaDok),
+          folderId,
+          dataMap: hasil.dataMap,
+          tables: hasil.tables,
+          photos: hasil.photos,
+        });
+
+        // Satu baris dokumen_spj per (perjadin_id, kode_template): ada -> diperbarui, file lama ke Sampah.
+        const { data: lamaData, error: lamaErr } = await sb
+          .from("dokumen_spj")
+          .select("spj_id, drive_pdf_id, drive_docx_id")
+          .eq("perjadin_id", perjadinId)
+          .eq("kode_template", kode);
+        if (lamaErr) throw new Error(lamaErr.message);
+        const lama = (lamaData ?? []) as { spj_id: string; drive_pdf_id: string | null; drive_docx_id: string | null }[];
+        const kolom = { drive_pdf_id: rendered.pdfId, drive_docx_id: rendered.docxId, generated_at: new Date().toISOString() };
+        if (lama.length > 0) {
+          const { error } = await sb.from("dokumen_spj").update(kolom).eq("spj_id", lama[0].spj_id);
+          if (error) throw new Error(error.message);
+          for (const baris of lama) {
+            for (const fid of [baris.drive_pdf_id, baris.drive_docx_id]) {
+              if (fid) await trashDriveFile(fid).catch((e) => console.error("[spj] trash lama", e));
+            }
+          }
+        } else {
+          const { error } = await sb.from("dokumen_spj").insert({ perjadin_id: perjadinId, kegiatan_id: id, kode_template: kode, pembuat_daftar_id: null, ...kolom });
+          if (error) throw new Error(error.message);
+        }
+
+        const hilang = (rendered.placeholderTidakDitemukan ?? []).filter((k) => hasil.kunciWajib.includes(k));
+        if (hilang.length) peringatan.add(`Template ${kode} belum memuat placeholder: ${hilang.map((k) => `{{${k}}}`).join(", ")}.`);
+        if (rendered.tabelTidakDitemukan?.length) peringatan.add(`Template ${kode}: baris tabel dengan {{${rendered.tabelTidakDitemukan.join("}}, {{")}}} tidak ditemukan.`);
+        if (rendered.fotoTidakDitemukan?.length) peringatan.add(`Template ${kode}: placeholder foto tidak ditemukan (${rendered.fotoTidakDitemukan.join(", ")}).`);
+        if (rendered.fotoGagal?.length) peringatan.add(`Template ${kode}: foto gagal disisipkan (${rendered.fotoGagal.join(", ")}). Pastikan file foto di Drive dapat dilihat dengan tautan.`);
+        berhasil.push({ kode, nama: namaDok, pdf_url: rendered.pdfUrl, docx_url: rendered.docxUrl });
+      } catch (e) {
+        console.error("[spj] item", kode, perjadinId, e);
+        if (rendered) {
+          for (const fid of [rendered.pdfId, rendered.docxId]) await trashDriveFile(fid).catch(() => undefined);
+        }
+        tolak(`Gagal membuat dokumen. Pastikan template ${kode} benar dan dapat diakses akun Drive penyimpan.`);
+      }
+    }
+
+    return NextResponse.json({ ok: berhasil.length > 0 || gagal.length === 0, berhasil, gagal, peringatan: Array.from(peringatan) });
+  } catch (e) {
+    console.error("[spj POST]", e);
+    return NextResponse.json({ ok: false, error: "Gagal membuat dokumen SPJ." }, { status: 500 });
+  }
+}

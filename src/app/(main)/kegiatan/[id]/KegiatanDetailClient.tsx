@@ -14,6 +14,8 @@ import SampelTugasPanel from "./SampelTugasPanel";
  * + panel unggah dokumen sesuai daftar default Admin (master_jenis_upload).
  * Rapat Rutin hanya Tahap 1; Lapangan Tahap 1-5.
  * Tidak mengimpor modul server-only (lib/validators.ts aman di client).
+ * P5.3g: Viewer hanya-lihat — `bisaUbah` (server) diteruskan ke semua panel tulis (PenugasanPanel, SuratTugasPanel, SampelPanel) dan
+ * Daftar Hadir tidak dimuat bila `bisaUbah=false`; panel sampel petugas memakai `peran.viewer`/`hanyaLihat` sendiri.
  * P3.3: tab menampilkan progres tahap + checklist, panel Daftar Hadir (Tahap 1), dan ?tahap=N dari halaman /kegiatan.
  */
 
@@ -169,10 +171,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
       {tahap === 2 && tipeKegiatan === "LAPANGAN" && (
         <>
-          <PenugasanPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
-          <SuratTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+          <PenugasanPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
+          <SuratTugasPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
           <div className="mt-3">
-            <SampelPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+            <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
           </div>
           <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
             Dokumen sudah bisa diunggah di sini sesuai daftar yang ditetapkan Admin.
@@ -186,7 +188,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         </div>
       )}
 
-      {tahap === 1 && <DaftarHadirPanel kegiatanId={kegiatanId} />}
+      {tahap === 1 && bisaUbah && <DaftarHadirPanel kegiatanId={kegiatanId} />}
 
       <DokumenPanel key={tahap} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
     </section>

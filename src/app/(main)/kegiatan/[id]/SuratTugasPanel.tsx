@@ -67,7 +67,8 @@ function TautanBerkas({ st }: { st: StInfo }) {
   );
 }
 
-export default function SuratTugasPanel({ kegiatanId, onUbah }: { kegiatanId: string; onUbah?: () => void }) {
+/** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
+export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true }: { kegiatanId: string; onUbah?: () => void; bisaUbah?: boolean }) {
   const url = `/api/kegiatan/${kegiatanId}/surat-tugas`;
   const [data, setData] = useState<Data | null>(null);
   const [galatMuat, setGalatMuat] = useState<string | null>(null);
@@ -122,7 +123,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah }: { kegiatanId: st
   if (galatMuat) return <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galatMuat}</p>;
   if (!data) return null;
   if (data.items.length === 0) {
-    return data.hak.bisaUbah ? (
+    return bisaUbahInduk && data.hak.bisaUbah ? (
       <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 text-xs text-gray-600 shadow-sm">
         <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
         <p className="mt-1">Belum ada penugasan petugas. Buat penugasan dulu, lalu surat tugas bisa dibuat di sini.</p>
@@ -130,7 +131,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah }: { kegiatanId: st
     ) : null;
   }
 
-  const bisaUbah = data.hak.bisaUbah;
+  const bisaUbah = bisaUbahInduk && data.hak.bisaUbah;
   const lampiran = mode === "LAMPIRAN";
   const terpilih = new Set(pilih);
   const terpilihLamp = new Set(pilihLamp);

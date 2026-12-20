@@ -1,7 +1,7 @@
 import "server-only";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { getSupabaseAdmin } from "@/lib/supabase";
 
 /**
@@ -19,7 +19,12 @@ export const SESSION_COOKIE_NAME = "app_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 90; // 90 hari
 export const DEFAULT_PASSWORD = "123456";
 
-export type RoleGlobal = "ADMIN" | "USER";
+export type RoleGlobal = "ADMIN" | "USER" | "VIEWER";
+
+/** P5.3b: nilai role_global tak dikenal dianggap USER (paling rendah hak). */
+export function normalisasiRole(v: unknown): RoleGlobal {
+  return v === "ADMIN" ? "ADMIN" : v === "VIEWER" ? "VIEWER" : "USER";
+}
 export type PeranKegiatan = "KETUA_TIM" | "OPERATOR" | "PENGAWAS" | "PETUGAS";
 
 export interface SessionPayload {
@@ -82,7 +87,7 @@ export async function verifySessionToken(token: string | undefined | null): Prom
       userId: payload.userId,
       idPegawai: payload.idPegawai,
       nama: String(payload.nama ?? ""),
-      role: payload.role === "ADMIN" ? "ADMIN" : "USER",
+      role: normalisasiRole(payload.role),
       mustChange: payload.mustChange === true,
     };
   } catch {
@@ -145,7 +150,7 @@ export async function loginById(idPegawai: string, password: string): Promise<Lo
     userId: user.user_id,
     idPegawai: user.id_pegawai,
     nama: user.nama_lengkap,
-    role: user.role_global === "ADMIN" ? "ADMIN" : "USER",
+    role: normalisasiRole(user.role_global),
     mustChange,
   });
 
@@ -186,7 +191,7 @@ export async function changePassword(
     userId: user.user_id,
     idPegawai: user.id_pegawai,
     nama: user.nama_lengkap,
-    role: user.role_global === "ADMIN" ? "ADMIN" : "USER",
+    role: normalisasiRole(user.role_global),
     mustChange: false,
   });
   return { token };
@@ -237,6 +242,7 @@ export async function checkKegiatanAccess(userId: string, kegiatanId: string): P
     .maybeSingle();
   if (!user || !user.is_aktif) return false;
   if (user.role_global === "ADMIN") return true;
+  if (user.role_global === "VIEWER") return true; // P5.3b: Viewer melihat semua kegiatan (hanya-lihat; tulis ditolak requireSession)
 
   const { data: kg } = await db
     .from("kegiatan")
@@ -268,7 +274,26 @@ export async function requireSession(): Promise<SessionUser> {
   const s = await verifySession();
   if (!s) throw new Error("UNAUTHORIZED");
   if (s.mustChange) throw new Error("MUST_CHANGE_PASSWORD");
+  await tolakViewerBilaTulis(s.userId);
   return s;
+}
+
+/**
+ * P5.3b — Penjaga pusat peran VIEWER (Aturan 18): permintaan tulis (non-GET/HEAD/OPTIONS) dari Viewer
+ * ditolak "FORBIDDEN" (403) di SEMUA route yang memakai requireSession/requireAdmin.
+ * middleware.ts menandai permintaan tulis lewat header `x-app-tulis: 1` (selalu ditimpa di middleware,
+ * jadi tidak bisa dipalsukan untuk melonggarkan). Peran dibaca dari DB (bukan cookie) agar perubahan role langsung berlaku.
+ * Tanpa header (GET, atau di luar request) -> tidak ada query tambahan.
+ */
+async function tolakViewerBilaTulis(userId: string): Promise<void> {
+  try {
+    const h = await headers();
+    if (h.get("x-app-tulis") !== "1") return;
+  } catch {
+    return;
+  }
+  const { data } = await getSupabaseAdmin().from("users").select("role_global").eq("user_id", userId).maybeSingle();
+  if (data?.role_global === "VIEWER") throw new Error("FORBIDDEN");
 }
 
 /**
@@ -308,6 +333,8 @@ export interface HakKegiatan {
 
 export interface HitungHakInput {
   isAdmin: boolean;
+  /** P5.3b: role_global = VIEWER -> lihat semua kegiatan, semua hak tulis false. */
+  isViewer?: boolean;
   userId: string;
   kegiatan: { created_by: string | null; ketua_tim_id: string | null; status_kegiatan: string };
   /** Peran user di tabel kegiatan_role untuk kegiatan ini. */
@@ -325,10 +352,12 @@ export function hitungHakKegiatan(i: HitungHakInput): HakKegiatan {
     i.peranRole.includes("KETUA_TIM");
   const operator = i.peranRole.includes("OPERATOR");
 
+  const viewer = i.isViewer === true && !i.isAdmin;
+
   const bisaLihat =
-    i.isAdmin || ketuaLevel || operator || i.peranRole.length > 0 || i.adaTugasSebagaiPetugas || i.adaTugasSebagaiPengawas;
-  const bisaKelolaTim = !arsip && (i.isAdmin || ketuaLevel);
-  const bisaUbah = !arsip && (i.isAdmin || ketuaLevel || operator);
+    i.isAdmin || viewer || ketuaLevel || operator || i.peranRole.length > 0 || i.adaTugasSebagaiPetugas || i.adaTugasSebagaiPengawas;
+  const bisaKelolaTim = !viewer && !arsip && (i.isAdmin || ketuaLevel);
+  const bisaUbah = !viewer && !arsip && (i.isAdmin || ketuaLevel || operator);
 
   const peranSaya: string[] = [];
   if (i.isAdmin) peranSaya.push("Admin");
@@ -344,19 +373,19 @@ export function hitungHakKegiatan(i: HitungHakInput): HakKegiatan {
     bisaKelolaTim,
     bisaArsip: bisaKelolaTim,
     bisaHapus: i.isAdmin,
-    peranSaya,
+    peranSaya: viewer ? ["Viewer"] : peranSaya,
   };
 }
 
 /** Akun aktif menurut DB (bukan cookie): `{isAdmin}` atau null bila tidak ada / nonaktif. */
-export async function getAkunAktif(userId: string): Promise<{ isAdmin: boolean } | null> {
+export async function getAkunAktif(userId: string): Promise<{ isAdmin: boolean; isViewer: boolean } | null> {
   const { data: user } = await getSupabaseAdmin()
     .from("users")
     .select("role_global, is_aktif")
     .eq("user_id", userId)
     .maybeSingle();
   if (!user || !user.is_aktif) return null;
-  return { isAdmin: user.role_global === "ADMIN" };
+  return { isAdmin: user.role_global === "ADMIN", isViewer: user.role_global === "VIEWER" };
 }
 
 /**
@@ -366,7 +395,7 @@ export async function getAkunAktif(userId: string): Promise<{ isAdmin: boolean }
 export async function getKegiatanHak(
   userId: string,
   kegiatanId: string
-): Promise<{ kegiatan: Record<string, unknown>; hak: HakKegiatan; isAdmin: boolean } | null> {
+): Promise<{ kegiatan: Record<string, unknown>; hak: HakKegiatan; isAdmin: boolean; isViewer: boolean } | null> {
   const akun = await getAkunAktif(userId);
   if (!akun) return null;
 
@@ -394,6 +423,7 @@ export async function getKegiatanHak(
 
   const hak = hitungHakKegiatan({
     isAdmin: akun.isAdmin,
+    isViewer: akun.isViewer,
     userId,
     kegiatan: {
       created_by: (kg.created_by as string | null) ?? null,
@@ -405,7 +435,7 @@ export async function getKegiatanHak(
     adaTugasSebagaiPengawas: (tugasPengawas?.length ?? 0) > 0,
   });
   if (!hak.bisaLihat) return null;
-  return { kegiatan: kg as Record<string, unknown>, hak, isAdmin: akun.isAdmin };
+  return { kegiatan: kg as Record<string, unknown>, hak, isAdmin: akun.isAdmin, isViewer: akun.isViewer };
 }
 
 /**
@@ -426,12 +456,14 @@ export async function periksaRujukanKegiatan(i: {
 
   const userIds = Array.from(new Set([...(i.ketuaId ? [i.ketuaId] : []), ...i.operatorIds]));
   if (userIds.length) {
-    const { data, error } = await db.from("users").select("user_id, is_aktif").in("user_id", userIds);
+    const { data, error } = await db.from("users").select("user_id, is_aktif, role_global").in("user_id", userIds);
     if (error) throw new Error("Gagal memeriksa data petugas.");
     const peta = new Map((data ?? []).map((u) => [String(u.user_id), u.is_aktif === true]));
+    const viewerIds = new Set((data ?? []).filter((u) => u.role_global === "VIEWER").map((u) => String(u.user_id)));
     const cek = (id: string, label: string) => {
       if (!peta.has(id)) errors.push(`${label} tidak ditemukan.`);
       else if (!peta.get(id) && !boleh.has(id)) errors.push(`${label} berstatus nonaktif.`);
+      else if (viewerIds.has(id) && !boleh.has(id)) errors.push(`${label} berperan Viewer (hanya-lihat) dan tidak dapat dipilih.`);
     };
     if (i.ketuaId) cek(i.ketuaId, "Ketua Tim");
     for (const o of i.operatorIds) cek(o, "Operator");

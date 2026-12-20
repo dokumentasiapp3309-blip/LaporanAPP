@@ -4,8 +4,12 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { ProgresKegiatan } from "@/lib/progres";
 import { BarTahap, ChecklistTahap } from "./ProgresKomponen";
+import MonitoringTab from "./MonitoringTab";
 
-/** P3.3 — Daftar kegiatan dengan progress bar per tahap (data: GET /api/kegiatan + GET /api/kegiatan/progres). */
+/**
+ * P3.3 — Daftar kegiatan dengan progress bar per tahap (data: GET /api/kegiatan + GET /api/kegiatan/progres).
+ * P5.3e — sakelar "Daftar | Monitoring" (komponen default di bagian bawah file; Monitoring = MonitoringTab.tsx).
+ */
 
 type Tipe = "RAPAT_RUTIN" | "LAPANGAN";
 
@@ -20,6 +24,8 @@ interface Item {
   lokasi_pelatihan: string;
   status_kegiatan: string;
   peran_saya: string[];
+  /** P3.4: hak per kegiatan dari GET /api/kegiatan (opsional; server tetap memeriksa ulang). */
+  hak?: { bisaUbah?: boolean };
 }
 
 const NAMA_TIPE: Record<Tipe, string> = { RAPAT_RUTIN: "Rapat Rutin", LAPANGAN: "Lapangan" };
@@ -55,7 +61,7 @@ async function panggil(url: string) {
   return { ok: r.ok, j };
 }
 
-export default function KegiatanProgresClient() {
+function DaftarKegiatan() {
   const [tab, setTab] = useState<"aktif" | "arsip">("aktif");
   const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
@@ -66,6 +72,8 @@ export default function KegiatanProgresClient() {
   const [tahunAktif, setTahunAktif] = useState<number | null>(null);
   const [memuat, setMemuat] = useState(true);
   const [galat, setGalat] = useState("");
+  /** P5.3g: Viewer (peran_saya memuat "Viewer") -> tautan tulis disembunyikan. Hanya naik ke true, tidak di-reset saat ganti tab/halaman. */
+  const [viewer, setViewer] = useState(false);
 
   const [progres, setProgres] = useState<Record<string, ProgresKegiatan>>({});
   const [memuatProgres, setMemuatProgres] = useState(false);
@@ -108,6 +116,7 @@ export default function KegiatanProgresClient() {
     }
     const daftar: Item[] = r.j.items ?? [];
     setItems(daftar);
+    if (daftar.some((x) => x.peran_saya.includes("Viewer") && !x.hak?.bisaUbah)) setViewer(true);
     setTotal(r.j.total ?? 0);
     setPageSize(r.j.pageSize ?? 20);
     setTahunAktif(r.j.tahun_aktif ?? null);
@@ -144,9 +153,13 @@ export default function KegiatanProgresClient() {
             </button>
           ))}
         </div>
-        <Link href="/dashboard" className="text-xs text-blue-700 hover:underline">
-          Tambah / ubah / arsipkan kegiatan → Dashboard
-        </Link>
+        {viewer ? (
+          <span className="text-xs text-gray-500">Mode hanya-lihat</span>
+        ) : (
+          <Link href="/dashboard" className="text-xs text-blue-700 hover:underline">
+            Tambah / ubah / arsipkan kegiatan → Dashboard
+          </Link>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3 border-b border-gray-100 px-4 py-3">
@@ -283,5 +296,54 @@ export default function KegiatanProgresClient() {
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * P5.3e — Sakelar "Daftar | Monitoring" (Aturan 18a, 18f). Monitoring dimuat baru saat pertama dibuka; Daftar tetap terpasang
+ * (hanya disembunyikan) agar pencarian/halamannya tidak hilang. `lib/auth.ts` belum punya helper peran pengelola di server,
+ * jadi sakelar disembunyikan setelah route monitoring membalas 403 (Pengawas/Petugas murni).
+ */
+export default function KegiatanProgresClient() {
+  const [mode, setMode] = useState<"daftar" | "monitoring">("daftar");
+  const [sudahBuka, setSudahBuka] = useState(false);
+  const [bisaMonitoring, setBisaMonitoring] = useState(true);
+
+  const pilih = (m: "daftar" | "monitoring") => {
+    setMode(m);
+    if (m === "monitoring") setSudahBuka(true);
+  };
+  const tolak = useCallback(() => {
+    setBisaMonitoring(false);
+    setMode("daftar");
+  }, []);
+
+  return (
+    <div className="space-y-4">
+      {bisaMonitoring && (
+        <div className="inline-flex gap-1 rounded-lg border border-gray-200 bg-white p-1 text-sm shadow-sm" role="tablist" aria-label="Tampilan halaman kegiatan">
+          {(["daftar", "monitoring"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              onClick={() => pilih(m)}
+              className={`rounded-md px-4 py-1.5 ${mode === m ? "bg-blue-50 font-medium text-blue-700" : "text-gray-500 hover:bg-gray-100"}`}
+            >
+              {m === "daftar" ? "Daftar" : "Monitoring"}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className={mode === "daftar" ? "" : "hidden"}>
+        <DaftarKegiatan />
+      </div>
+      {bisaMonitoring && sudahBuka && (
+        <div className={mode === "monitoring" ? "" : "hidden"}>
+          <MonitoringTab onDitolak={tolak} />
+        </div>
+      )}
+    </div>
   );
 }

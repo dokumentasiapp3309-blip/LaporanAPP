@@ -42,7 +42,7 @@ export async function GET(req: Request) {
 
     // Cakupan kegiatan non-Admin: milik sendiri + terdaftar di kegiatan_role + punya penugasan.
     let scope: string | null = null;
-    if (!akun.isAdmin) {
+    if (!akun.isAdmin && !akun.isViewer) {
       const [r1, r2, r3] = await Promise.all([
         db.from("kegiatan_role").select("kegiatan_id").eq("user_id", s.userId),
         db.from("penugasan_petugas").select("kegiatan_id").eq("user_id", s.userId),
@@ -116,6 +116,7 @@ export async function GET(req: Request) {
       const roleItem = roles.filter((x) => String(x.kegiatan_id) === id);
       const hak = hitungHakKegiatan({
         isAdmin: akun.isAdmin,
+        isViewer: akun.isViewer,
         userId: s.userId,
         kegiatan: {
           created_by: (r.created_by as string | null) ?? null,
@@ -141,7 +142,7 @@ export async function GET(req: Request) {
           bisaKelolaTim: hak.bisaKelolaTim,
           bisaArsip: hak.bisaArsip,
           bisaHapus: hak.bisaHapus,
-          bisaDuplikasi: bolehDuplikasi(hak.peranSaya),
+          bisaDuplikasi: !akun.isViewer && bolehDuplikasi(hak.peranSaya),
         },
       };
     });
@@ -174,6 +175,7 @@ export async function POST(req: Request) {
     const s = await requireSession();
     const akun = await getAkunAktif(s.userId);
     if (!akun) return NextResponse.json({ error: "Akun tidak aktif." }, { status: 401 });
+    if (akun.isViewer) return NextResponse.json({ error: "Akses ditolak. Viewer hanya dapat melihat." }, { status: 403 });
 
     let body: unknown;
     try {

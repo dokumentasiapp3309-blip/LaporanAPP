@@ -1,0 +1,150 @@
+"use client";
+// P6.1 — Foto dokumentasi laporan perjadin (maks 5): ambil foto kamera / galeri, kompres di browser, unggah berurutan.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { siapkanFotoSampel } from "@/lib/foto-client";
+
+interface Foto {
+  foto_id: string;
+  urutan: number;
+  thumb_url: string;
+  drive_url: string;
+}
+
+export default function PerjadinFotoPanel({
+  kegiatanId,
+  perjadinId,
+  bisaUbah,
+  onJumlah,
+}: {
+  kegiatanId: string;
+  perjadinId: string;
+  bisaUbah: boolean;
+  onJumlah?: (n: number) => void;
+}) {
+  const [items, setItems] = useState<Foto[]>([]);
+  const [maks, setMaks] = useState(5);
+  const [galat, setGalat] = useState("");
+  const [sibuk, setSibuk] = useState(false);
+  const kamera = useRef<HTMLInputElement>(null);
+  const galeri = useRef<HTMLInputElement>(null);
+  const dasar = `/api/kegiatan/${kegiatanId}/perjadin/foto`;
+
+  const muat = useCallback(async () => {
+    try {
+      const r = await fetch(`${dasar}?perjadin_id=${perjadinId}`, { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok) {
+        setGalat(j?.error ?? "Gagal memuat foto.");
+        return;
+      }
+      setItems(j.items ?? []);
+      setMaks(j.maks ?? 5);
+      onJumlah?.((j.items ?? []).length);
+    } catch {
+      setGalat("Gagal memuat foto.");
+    }
+  }, [dasar, perjadinId, onJumlah]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  async function unggah(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setGalat("");
+    setSibuk(true);
+    let sisa = maks - items.length;
+    try {
+      for (const f of Array.from(files)) {
+        if (sisa <= 0) {
+          setGalat(`Foto maksimal ${maks}.`);
+          break;
+        }
+        const siap = await siapkanFotoSampel(f);
+        const fd = new FormData();
+        fd.append("file", siap);
+        fd.append("perjadin_id", perjadinId);
+        const r = await fetch(dasar, { method: "POST", body: fd });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          setGalat(j?.error ?? "Gagal mengunggah foto.");
+          break;
+        }
+        sisa -= 1;
+      }
+    } catch (e) {
+      setGalat(e instanceof Error ? e.message : "Gagal mengunggah foto.");
+    } finally {
+      setSibuk(false);
+      if (kamera.current) kamera.current.value = "";
+      if (galeri.current) galeri.current.value = "";
+      await muat();
+    }
+  }
+
+  async function hapus(id: string) {
+    if (!window.confirm("Hapus foto ini?")) return;
+    setSibuk(true);
+    setGalat("");
+    try {
+      const r = await fetch(`${dasar}?foto_id=${id}`, { method: "DELETE" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) setGalat(j?.error ?? "Gagal menghapus foto.");
+    } finally {
+      setSibuk(false);
+      await muat();
+    }
+  }
+
+  const penuh = items.length >= maks;
+  return (
+    <div className="space-y-3">
+      <div className="text-sm text-gray-600">
+        Foto dokumentasi ({items.length}/{maks}). Minimal 1 foto untuk mengajukan laporan.
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        {items.map((f) => (
+          <div key={f.foto_id} className="relative overflow-hidden rounded-lg border border-gray-200 bg-gray-100">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={f.thumb_url} alt={`Foto ${f.urutan}`} className="aspect-square w-full object-cover" />
+            {bisaUbah && (
+              <button
+                type="button"
+                onClick={() => hapus(f.foto_id)}
+                disabled={sibuk}
+                className="absolute right-1 top-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white"
+                aria-label={`Hapus foto ${f.urutan}`}
+              >
+                Hapus
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {bisaUbah && (
+        <div className="grid grid-cols-2 gap-2">
+          <input ref={kamera} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => unggah(e.target.files)} />
+          <input ref={galeri} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => unggah(e.target.files)} />
+          <button
+            type="button"
+            disabled={sibuk || penuh}
+            onClick={() => kamera.current?.click()}
+            className="rounded-lg bg-blue-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50"
+          >
+            Ambil foto
+          </button>
+          <button
+            type="button"
+            disabled={sibuk || penuh}
+            onClick={() => galeri.current?.click()}
+            className="rounded-lg border border-blue-600 px-3 py-3 text-sm font-medium text-blue-700 disabled:opacity-50"
+          >
+            Pilih dari galeri
+          </button>
+        </div>
+      )}
+      {sibuk && <p className="text-sm text-gray-500">Memproses…</p>}
+      {galat && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+    </div>
+  );
+}

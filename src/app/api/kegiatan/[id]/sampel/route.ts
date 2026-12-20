@@ -39,6 +39,15 @@ import {
   validateHabisCadanganInput,
 } from "@/lib/sampel-alih";
 import { RE_UUID } from "@/lib/validators";
+import {
+  STATUS_TUGAS_SUPERVISI,
+  adalahSupervisi,
+  cakupanMonitoring,
+  hitungMonitoring,
+  kelompokPerPengawas,
+  riwayatPergantian,
+  sebaranPersen,
+} from "@/lib/monitoring";
 
 /**
  * P4.4 — Ringkasan sampel lapangan untuk panel Tahap 2 (P5.1/P5.3 akan memperluas route ini).
@@ -69,8 +78,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (kg.tipe_kegiatan !== "LAPANGAN") return galat("Sampel lapangan hanya untuk kegiatan Lapangan.", 409);
     const lihat = req.nextUrl.searchParams.get("lihat");
     if (lihat === "antrean") return await lihatAntrean(userId, id, k);
+    if (lihat === "monitoring") return await lihatMonitoring(req, userId, id, k); // P5.3a
     if (lihat === "tugas" || lihat === "cadangan") return await lihatTugas(req, userId, id, k, lihat);
-    if (!(k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p)))) {
+    if (!(k.isAdmin || k.isViewer || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p)))) {
       return galat("Hanya pengelola kegiatan yang dapat melihat ringkasan sampel.", 403);
     }
 
@@ -174,6 +184,8 @@ interface BarisTugas {
   tugas_id: string;
   user_id: string;
   pengawas_id: string | null;
+  /** P5.3a: PENGAWASAN | PENDATAAN | SUPERVISI */
+  status_tugas: string | null;
 }
 interface Konteks {
   userId: string;
@@ -181,8 +193,16 @@ interface Konteks {
   arsip: boolean;
   /** Pengelola yang boleh mengubah (bisaUbah) */
   pengelola: boolean;
-  /** Boleh melihat semua sampel (Admin / pengelola, termasuk saat ARSIP) */
+  /** Boleh melihat semua sampel (Admin / pengelola / Supervisi, termasuk saat ARSIP) */
   lihatSemua: boolean;
+  /** P5.3a: Admin / pengelola (tanpa Supervisi) */
+  lihatPengelola: boolean;
+  /** P5.3a: punya penugasan berstatus SUPERVISI di kegiatan ini (Aturan 17) */
+  supervisi: boolean;
+  /** P5.3a: Supervisi non-pengelola = hanya-lihat; PATCH ditolak 403 (P5.3b: Viewer juga) */
+  hanyaLihat: boolean;
+  /** P5.3b: role_global = VIEWER (lihat semua, hanya-lihat, bukan pengelola) */
+  viewer: boolean;
   tugasSaya: Set<string>;
   tugasBinaan: Set<string>;
   tugas: BarisTugas[];
@@ -197,20 +217,29 @@ async function ambilSesi(): Promise<{ userId: string } | { res: NextResponse }> 
     return { userId: u };
   } catch (e) {
     if (e instanceof Error && e.message === "MUST_CHANGE_PASSWORD") return { res: galat("Anda harus mengganti password terlebih dahulu.", 403) };
+    if (e instanceof Error && e.message === "FORBIDDEN") return { res: galat("Akses ditolak. Viewer hanya dapat melihat.", 403) };
     return { res: galat("Sesi berakhir. Silakan login ulang.", 401) };
   }
 }
 
 async function bangunKonteks(sb: Klien, userId: string, id: string, k: HasilHak): Promise<Konteks> {
   const tugas = await ambilSemua<BarisTugas>((a, b) =>
-    sb.from("penugasan_petugas").select("tugas_id, user_id, pengawas_id").eq("kegiatan_id", id).order("tugas_id").range(a, b),
+    sb.from("penugasan_petugas").select("tugas_id, user_id, pengawas_id, status_tugas").eq("kegiatan_id", id).order("tugas_id").range(a, b),
   );
+  const viewer = k.isViewer === true && !k.isAdmin;
+  // Viewer bukan pengelola (hak.peranSaya = ["Viewer"]); jangan masuk PERAN_PENGELOLA.
+  const lihatPengelola = !viewer && (k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p)));
+  const supervisi = adalahSupervisi(tugas, userId);
   return {
     userId,
     kegiatanId: id,
     arsip: k.kegiatan.status_kegiatan === "ARSIP",
     pengelola: !!k.hak.bisaUbah,
-    lihatSemua: k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p)),
+    lihatSemua: lihatPengelola || supervisi || viewer,
+    lihatPengelola,
+    supervisi,
+    hanyaLihat: (supervisi || viewer) && !lihatPengelola,
+    viewer,
     tugasSaya: new Set(tugas.filter((t) => t.user_id === userId).map((t) => t.tugas_id)),
     tugasBinaan: new Set(tugas.filter((t) => t.pengawas_id === userId).map((t) => t.tugas_id)),
     tugas,
@@ -284,6 +313,18 @@ async function petaNamaPetugas(sb: Klien, tugas: BarisTugas[]): Promise<Map<stri
   const hasil = new Map<string, string>();
   for (const t of tugas) hasil.set(t.tugas_id, nama.get(t.user_id) ?? "");
   return hasil;
+}
+
+/** P5.3f: user_id -> nama_lengkap untuk daftar id (null/duplikat diabaikan). */
+async function petaNamaUser(sb: Klien, ids: (string | null)[]): Promise<Map<string, string>> {
+  const nama = new Map<string, string>();
+  const unik = Array.from(new Set(ids.filter((x): x is string => !!x)));
+  for (const bagian of potong(unik, 100)) {
+    const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const u of (data ?? []) as { user_id: string; nama_lengkap: string }[]) nama.set(u.user_id, u.nama_lengkap);
+  }
+  return nama;
 }
 
 async function lihatTugas(req: NextRequest, userId: string, id: string, k: HasilHak, lihat: string) {
@@ -380,8 +421,9 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
       nama_kegiatan: String(k.kegiatan.nama_kegiatan ?? ""),
       status_kegiatan: String(k.kegiatan.status_kegiatan ?? ""),
       wajib_foto_sampel: !!k.kegiatan.wajib_foto_sampel,
+      mode_cadangan: modeCadangan(k), // P5.3a: tombol "Cadangan saya habis" hanya pada GLOBAL_KAB
     },
-    peran: { pengelola: c.lihatSemua, petugas: c.tugasSaya.size > 0, pengawas: c.tugasBinaan.size > 0 },
+    peran: { pengelola: c.lihatSemua && c.lihatPengelola, supervisi: c.supervisi, petugas: c.tugasSaya.size > 0, pengawas: c.tugasBinaan.size > 0 },
     arsip: c.arsip,
     ringkasan: {
       total: semua.length,
@@ -404,6 +446,120 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
     total: saring.length,
     page,
     pageSize,
+  });
+}
+
+const MAKS_ITEM_MONITORING = 300;
+
+function modeCadangan(k: HasilHak): string {
+  return String(k.kegiatan.mode_cadangan ?? "PER_PETUGAS");
+}
+
+/**
+ * P5.3a — GET ?lihat=monitoring[&tugas=<tugas_id>] (Aturan 8, 15, 17, 18).
+ * Cakupan: pengelola/Admin/Ketua Tim/Operator & Supervisi = semua petugas (Supervisi hanya-lihat); Pengawas = binaan; selain itu 403.
+ * Tanpa &tugas= -> { kegiatan (+ tgl_mulai, tgl_selesai), peran, hanya_lihat, arsip, global, per_petugas[] (persen naik; + pengawas_id/pengawas_nama),
+ *   per_pengawas[], sebaran[] } (P5.3f).
+ * Dengan &tugas= -> { kegiatan, peran, hanya_lihat, arsip, petugas, items[], total_items, riwayat[] }.
+ */
+async function lihatMonitoring(req: NextRequest, userId: string, id: string, k: HasilHak) {
+  const sb = getSupabaseAdmin();
+  const c = await bangunKonteks(sb, userId, id, k);
+  // P5.3b: Viewer = cakupan SEMUA (diteruskan sebagai lihatPengelola ke fungsi murni; hak tulis tetap ditolak lewat hanyaLihat).
+  const cakupan = cakupanMonitoring({ lihatPengelola: c.lihatPengelola || c.viewer, supervisi: c.supervisi, jumlahBinaan: c.tugasBinaan.size });
+  if (!cakupan) return galat("Anda tidak berhak melihat monitoring kegiatan ini.", 403);
+
+  // Pengawas: hanya binaan (sampel miliknya sendiri sebagai petugas TIDAK ikut, Aturan 19).
+  const semua = await ambilSampelLingkup(sb, cakupan === "SEMUA" ? c : { ...c, lihatSemua: false, tugasSaya: new Set<string>() });
+  const nama = await petaNamaPetugas(sb, c.tugas);
+  const namaPengawas = await petaNamaUser(sb, c.tugas.map((t) => t.pengawas_id));
+  const tampil = c.tugas
+    .filter((t) => String(t.status_tugas ?? "").toUpperCase() !== STATUS_TUGAS_SUPERVISI)
+    .filter((t) => cakupan === "SEMUA" || c.tugasBinaan.has(t.tugas_id))
+    .map((t) => ({
+      tugas_id: t.tugas_id,
+      user_id: t.user_id,
+      nama: nama.get(t.tugas_id) ?? "",
+      pengawas_id: t.pengawas_id ?? null,
+      pengawas_nama: t.pengawas_id ? namaPengawas.get(t.pengawas_id) ?? "" : null,
+    }));
+  const hasil = hitungMonitoring(semua, tampil);
+
+  // P5.3f: tanggal kegiatan (untuk status tempo di UI) dibaca langsung dari tabel kegiatan.
+  const { data: tglRow, error: galatTgl } = await sb.from("kegiatan").select("tgl_mulai, tgl_selesai").eq("kegiatan_id", id).maybeSingle();
+  if (galatTgl) throw new Error(galatTgl.message);
+  const tgl = (tglRow ?? {}) as { tgl_mulai?: string | null; tgl_selesai?: string | null };
+  const potongTgl = (v: string | null | undefined) => (v ? String(v).slice(0, 10) : null);
+
+  const dasar = {
+    kegiatan: {
+      kegiatan_id: String(k.kegiatan.kegiatan_id),
+      nama_kegiatan: String(k.kegiatan.nama_kegiatan ?? ""),
+      status_kegiatan: String(k.kegiatan.status_kegiatan ?? ""),
+      mode_cadangan: modeCadangan(k),
+      tgl_mulai: potongTgl(tgl.tgl_mulai),
+      tgl_selesai: potongTgl(tgl.tgl_selesai),
+    },
+    peran: { pengelola: c.lihatPengelola, supervisi: c.supervisi, pengawas: c.tugasBinaan.size > 0, viewer: c.viewer },
+    hanya_lihat: c.hanyaLihat,
+    arsip: c.arsip,
+  };
+
+  const tugasParam = req.nextUrl.searchParams.get("tugas");
+  if (tugasParam === null || tugasParam === "") {
+    return NextResponse.json({
+      ...dasar,
+      global: hasil.global,
+      per_petugas: hasil.per_petugas,
+      per_pengawas: kelompokPerPengawas(hasil.per_petugas),
+      sebaran: sebaranPersen(hasil.per_petugas),
+    });
+  }
+
+  if (!RE_UUID.test(tugasParam)) return galat("Petugas tidak valid.", 400);
+  const petugas = hasil.per_petugas.find((p) => p.tugas_id === tugasParam);
+  if (!petugas) return galat("Petugas tidak ditemukan.", 404);
+
+  const milik = semua.filter((s) => s.tugas_id === tugasParam);
+  const idUtama = new Set(milik.filter((s) => s.jenis_sampel === "UTAMA").map((s) => s.sampel_id));
+  // Pengganti utama petugas ini yang dimiliki petugas lain / tanpa pemilik (slot dialihkan).
+  const pelengkap = semua.filter((s) => s.jenis_sampel === "CADANGAN" && !!s.menggantikan_sampel_id && idUtama.has(s.menggantikan_sampel_id) && s.tugas_id !== tugasParam);
+  const urut = saringSampel([...milik, ...pelengkap], {});
+  const halaman = urut.slice(0, MAKS_ITEM_MONITORING);
+  const wil = await petaWilayah(sb, halaman);
+
+  const oleh = new Map<string, BarisSampel>();
+  const idx = new Map(semua.map((r) => [r.sampel_id, r]));
+  for (const r of semua) if (r.jenis_sampel === "CADANGAN" && r.menggantikan_sampel_id) oleh.set(r.menggantikan_sampel_id, r);
+  const alihKe = (r: BarisSampel): string | null => {
+    const p = r.jenis_sampel === "UTAMA" ? oleh.get(r.sampel_id) : undefined;
+    if (!p || !p.dialihkan_dari_tugas_id || p.tugas_id === r.tugas_id) return null;
+    return nama.get(p.tugas_id ?? "") || "Tanpa pemilik";
+  };
+
+  return NextResponse.json({
+    ...dasar,
+    petugas,
+    items: halaman.map((r) => ({
+      sampel_id: r.sampel_id,
+      jenis_sampel: r.jenis_sampel,
+      status_sampel: r.status_sampel,
+      nama_responden: r.nama_responden,
+      alamat: r.alamat,
+      nks: r.nks,
+      no_urut_ruta: r.no_urut_ruta,
+      ...wil(r),
+      alasan_non_respon: r.alasan_non_respon,
+      catatan_petugas: hapusPenandaHabis(r.catatan_petugas),
+      ditandai_habis: punyaPenandaHabis(r.catatan_petugas),
+      petugas_nama: r.tugas_id ? nama.get(r.tugas_id) ?? "" : "",
+      diganti_oleh: r.jenis_sampel === "UTAMA" ? oleh.get(r.sampel_id)?.nama_responden ?? null : null,
+      pengganti_untuk: r.menggantikan_sampel_id ? idx.get(r.menggantikan_sampel_id)?.nama_responden ?? null : null,
+      titipan_dari: adalahTitipan(r) ? nama.get(r.dialihkan_dari_tugas_id as string) || null : null,
+      dialihkan_ke: alihKe(r),
+    })),
+    total_items: urut.length,
+    riwayat: riwayatPergantian(semua, tugasParam, nama),
   });
 }
 
@@ -659,6 +815,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   try {
     const k = await getKegiatanHak(sesi.userId, id);
     if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+    if (k.isViewer) return galat("Akses ditolak. Viewer hanya dapat melihat.", 403); // P5.3b
     if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return galat("Sampel lapangan hanya untuk kegiatan Lapangan.", 409);
     if (k.kegiatan.status_kegiatan === "ARSIP") return galat("Kegiatan sudah diarsipkan (hanya-lihat).", 409);
 
@@ -675,6 +832,8 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
 
     const sb = getSupabaseAdmin();
     const c = await bangunKonteks(sb, sesi.userId, id, k);
+    // P5.3a: Supervisi hanya-lihat atas sampel (Aturan 17).
+    if (c.hanyaLihat) return galat("Supervisi hanya dapat melihat, tidak dapat mengubah sampel.", 403);
     const muat = async (sampelId: string): Promise<BarisSampel | null> => {
       const { data, error } = await sb.from("sampel_lapangan").select(KOLOM_SAMPEL).eq("sampel_id", sampelId).eq("kegiatan_id", id).maybeSingle();
       if (error) throw new Error(error.message);
@@ -692,8 +851,10 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       if (!utama || !cadangan) return galat("Sampel tidak ditemukan.", 404);
       const pelaksana = tentukanPelaksana({ pengelola: c.pengelola, tugasSaya: c.tugasSaya, tugasBinaan: c.tugasBinaan, tugasIdUtama: utama.tugas_id });
       if (pelaksana === "LAIN" && !c.lihatSemua) return galat("Sampel tidak ditemukan.", 404);
-      const tolak = periksaAlihkan(utama, cadangan, { mode: k.kegiatan.mode_cadangan, pelaksana });
-      if (tolak) return galat(tolak, pelaksana === "PENGELOLA" || pelaksana === "PENGAWAS" ? 409 : 403);
+      // P5.3a (Aturan 19a): pelaksana tidak boleh pemilik sampel utamanya sendiri.
+      const pemilikUtama = utama.tugas_id !== null && c.tugasSaya.has(utama.tugas_id);
+      const tolak = periksaAlihkan(utama, cadangan, { mode: k.kegiatan.mode_cadangan, pelaksana, pemilikUtama });
+      if (tolak) return galat(tolak, !pemilikUtama && (pelaksana === "PENGELOLA" || pelaksana === "PENGAWAS") ? 409 : 403);
       const h = await alihkanSlot(sb, { kegiatanId: id, utama, cadangan });
       if (!h.ok) return galat(h.pesan, h.status);
       return NextResponse.json({ ok: true, aksi, utama_id: utama.sampel_id, cadangan_id: cadangan.sampel_id });

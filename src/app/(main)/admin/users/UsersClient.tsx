@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+type RoleGlobal = "ADMIN" | "USER" | "VIEWER";
+
 interface UserRow {
   user_id: string;
   id_pegawai: string;
@@ -11,7 +13,7 @@ interface UserRow {
   pangkat: string;
   golongan: string;
   jabatan: string;
-  role_global: "ADMIN" | "USER";
+  role_global: RoleGlobal;
   is_aktif: boolean;
   must_change_password: boolean;
 }
@@ -25,7 +27,7 @@ interface FormState {
   pangkat: string;
   golongan: string;
   jabatan: string;
-  role_global: "ADMIN" | "USER";
+  role_global: RoleGlobal;
 }
 
 interface ImportError {
@@ -301,10 +303,11 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
                 className={input}
                 value={form.role_global}
                 disabled={form.user_id === currentUserId}
-                onChange={(e) => setForm({ ...form, role_global: e.target.value as "ADMIN" | "USER" })}
+                onChange={(e) => setForm({ ...form, role_global: e.target.value as RoleGlobal })}
               >
                 <option value="USER">USER</option>
                 <option value="ADMIN">ADMIN</option>
+                <option value="VIEWER">Viewer (hanya-lihat)</option>
               </select>
             </label>
           </div>
@@ -424,7 +427,7 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
                   <td className="px-3 py-2">{u.nama_lengkap}</td>
                   <td className="px-3 py-2">{u.status_pegawai}</td>
                   <td className="px-3 py-2">{u.jabatan}</td>
-                  <td className="px-3 py-2">{u.role_global}</td>
+                  <td className="px-3 py-2">{u.role_global === "VIEWER" ? "Viewer" : u.role_global}</td>
                   <td className="px-3 py-2">
                     {u.is_aktif ? "Aktif" : "Nonaktif"}
                     {u.must_change_password && <span className="ml-1 text-xs text-amber-600">(belum ganti password)</span>}

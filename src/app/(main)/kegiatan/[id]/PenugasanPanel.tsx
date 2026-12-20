@@ -63,7 +63,8 @@ function formatTgl(a: string, b: string): string {
   return a === b ? f(a) : `${f(a)} – ${f(b)}`;
 }
 
-export default function PenugasanPanel({ kegiatanId, onUbah }: { kegiatanId: string; onUbah: () => void }) {
+/** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
+export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true }: { kegiatanId: string; onUbah: () => void; bisaUbah?: boolean }) {
   const url = `/api/kegiatan/${kegiatanId}/penugasan`;
   const [data, setData] = useState<Data | null>(null);
   const [galatMuat, setGalatMuat] = useState<string | null>(null);
@@ -128,7 +129,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah }: { kegiatanId: str
   if (!data) return <div className="mt-3 h-24 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />;
 
   const { opsi } = data;
-  const bisaUbah = data.hak.bisaUbah;
+  const bisaUbah = bisaUbahInduk && data.hak.bisaUbah;
   const sudahDitugaskan = new Set(data.items.map((i) => i.user_id));
 
   function bukaTambah() {

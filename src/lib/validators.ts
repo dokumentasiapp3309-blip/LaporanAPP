@@ -8,7 +8,7 @@
  */
 
 export const STATUS_PEGAWAI = ["ASN", "MITRA"] as const;
-export const ROLE_GLOBAL = ["ADMIN", "USER"] as const;
+export const ROLE_GLOBAL = ["ADMIN", "USER", "VIEWER"] as const; // P5.3b: VIEWER = hanya-lihat semua kegiatan (Aturan 18)
 
 export type StatusPegawai = (typeof STATUS_PEGAWAI)[number];
 export type RoleGlobalInput = (typeof ROLE_GLOBAL)[number];
@@ -62,7 +62,7 @@ export function validateUserInput(raw: unknown): ValidationResult<UserInput> {
 
   const role = teks(b.role_global).toUpperCase() || "USER";
   if (!(ROLE_GLOBAL as readonly string[]).includes(role)) {
-    errors.push("Role harus ADMIN atau USER.");
+    errors.push("Role harus ADMIN, USER, atau VIEWER.");
   }
 
   const pangkat = teks(b.pangkat) || "-";
