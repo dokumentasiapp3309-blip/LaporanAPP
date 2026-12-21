@@ -33,6 +33,22 @@ const ICON = {
   chart: "M4 20V10M10 20V4M16 20v-8M22 20H2",
 };
 
+const JUDUL_HALAMAN: { prefix: string; title: string }[] = [
+  { prefix: "/dashboard", title: "Dashboard" },
+  { prefix: "/kegiatan", title: "Kegiatan" },
+  { prefix: "/admin/instansi", title: "Instansi" },
+  { prefix: "/admin/users", title: "Petugas" },
+  { prefix: "/admin/sub-sls", title: "Sub SLS" },
+  { prefix: "/admin/anggaran", title: "Tarif & Anggaran" },
+  { prefix: "/admin/template", title: "Template" },
+  { prefix: "/admin/indikator", title: "Indikator" },
+];
+
+function getJudulHalaman(pathname: string): string {
+  const found = JUDUL_HALAMAN.find((x) => pathname === x.prefix || pathname.startsWith(x.prefix + "/"));
+  return found ? found.title : "Kegiatan Lapangan";
+}
+
 const NAV: NavGroup[] = [
   {
     title: "Utama",
@@ -98,8 +114,9 @@ function Menu({ isAdmin, pathname }: { isAdmin: boolean; pathname: string }) {
                   <Link
                     href={it.href}
                     aria-current={aktif ? "page" : undefined}
-                    className={`${base} ${aktif ? "bg-blue-50 font-medium text-blue-700" : "text-gray-700 hover:bg-gray-100"}`}
+                    className={`${base} relative transition-colors ${aktif ? "bg-blue-50 font-medium text-blue-700" : "text-gray-700 hover:bg-gray-100"}`}
                   >
+                    {aktif && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-blue-600" aria-hidden="true" />}
                     <Icon d={it.icon} />
                     {it.label}
                   </Link>
@@ -175,12 +192,14 @@ export default function AppShell({
 
   const tampilPetugas = adaTugasPetugas || pilihan.includes("petugas");
   const tampilPengawas = pilihan.includes("pengawas");
+  const adaModeTampilan = tampilPetugas || tampilPengawas;
+  const judulHalaman = getJudulHalaman(pathname);
 
   const inisial = (nama || "?").trim().charAt(0).toUpperCase();
 
   const profil = (
     <div className="border-t border-gray-200 p-3">
-      <div className="flex items-center gap-3 px-2 py-2">
+      <div className="flex items-center gap-3 px-2 py-1.5">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
           {inisial}
         </div>
@@ -191,32 +210,44 @@ export default function AppShell({
           </p>
         </div>
       </div>
-      {tampilPetugas && (
-        <button
-          onClick={() => void keTampilan("petugas")}
-          className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
-        >
-          <Icon d={ICON.phone} />
-          Tampilan Petugas
-        </button>
+      {adaModeTampilan && (
+        <div className="mt-2 border-t border-gray-100 pt-2">
+          <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Mode Tampilan</p>
+          <div className="space-y-0.5">
+            {tampilPetugas && (
+              <button
+                type="button"
+                onClick={() => void keTampilan("petugas")}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100"
+              >
+                <Icon d={ICON.phone} />
+                Tampilan Petugas
+              </button>
+            )}
+            {tampilPengawas && (
+              <button
+                type="button"
+                onClick={() => void keTampilan("pengawas")}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100"
+              >
+                <Icon d={ICON.chart} />
+                Tampilan Pengawasan
+              </button>
+            )}
+          </div>
+        </div>
       )}
-      {tampilPengawas && (
+      <div className="mt-2 border-t border-gray-100 pt-2">
         <button
-          onClick={() => void keTampilan("pengawas")}
-          className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+          type="button"
+          onClick={logout}
+          disabled={keluar}
+          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-50"
         >
-          <Icon d={ICON.chart} />
-          Tampilan Pengawasan
+          <Icon d={ICON.logout} />
+          {keluar ? "Keluar..." : "Logout"}
         </button>
-      )}
-      <button
-        onClick={logout}
-        disabled={keluar}
-        className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50"
-      >
-        <Icon d={ICON.logout} />
-        {keluar ? "Keluar..." : "Logout"}
-      </button>
+      </div>
     </div>
   );
 
@@ -237,12 +268,18 @@ export default function AppShell({
       </aside>
 
       {/* Top bar mobile */}
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-gray-200 bg-white px-4 py-3 lg:hidden">
-        <button onClick={() => setOpen(true)} aria-label="Buka menu" className="rounded-lg p-1.5 text-gray-700 hover:bg-gray-100">
-          <Icon d={ICON.menu} className="h-6 w-6" />
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-gray-200 bg-white/95 px-3 py-2.5 backdrop-blur-sm lg:hidden">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Buka menu"
+          aria-expanded={open}
+          className="shrink-0 rounded-lg p-1.5 text-gray-700 transition-colors hover:bg-gray-100"
+        >
+          <Icon d={ICON.menu} className="h-5 w-5" />
         </button>
-        <span className="text-sm font-semibold">Kegiatan Lapangan</span>
-        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">{inisial}</div>
+        <span className="min-w-0 flex-1 truncate text-center text-sm font-semibold text-gray-900">{judulHalaman}</span>
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">{inisial}</div>
       </header>
 
       {/* Drawer mobile */}
@@ -252,7 +289,12 @@ export default function AppShell({
           <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85%] flex-col bg-white shadow-xl">
             <div className="flex items-center justify-between pr-3">
               {brand}
-              <button onClick={() => setOpen(false)} aria-label="Tutup menu" className="rounded-lg p-1.5 text-gray-600 hover:bg-gray-100">
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="Tutup menu"
+                className="rounded-lg p-1.5 text-gray-600 transition-colors hover:bg-gray-100"
+              >
                 <Icon d={ICON.close} />
               </button>
             </div>

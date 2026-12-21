@@ -32,7 +32,7 @@ async function Isi() {
   }
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
+    <main className="mx-auto w-full max-w-[1440px] space-y-6 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
       <header>
         <h1 className="text-xl font-semibold">Halo, {s?.nama ?? "Pengguna"}</h1>
         <p className="text-sm text-gray-600">
@@ -79,7 +79,7 @@ export default function DashboardPage() {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
+        <main className="mx-auto w-full max-w-[1440px] space-y-6 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
           <div className="h-12 w-1/3 animate-pulse rounded bg-gray-100" />
           <div className="h-64 animate-pulse rounded-lg bg-gray-100" />
         </main>

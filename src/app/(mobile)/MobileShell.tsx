@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * P5.1b/P5.3c — Kerangka tampilan mobile.
@@ -21,6 +21,7 @@ const ICON = {
   chart: "M4 20V10M10 20V4M16 20v-8M22 20H2",
   star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z",
   swap: "M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4",
+  close: "M6 6l12 12M18 6L6 18",
 };
 
 const NAMA_TAMPILAN: Record<TampilanMobile, string> = {
@@ -34,10 +35,19 @@ const ALAMAT_TAMPILAN: Record<TampilanMobile, string> = {
   lengkap: "/dashboard",
 };
 
-function Icon({ d, className = "h-6 w-6" }: { d: string; className?: string }) {
+function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
       <path d={d} />
+    </svg>
+  );
+}
+
+function Spinner({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={`animate-spin ${className}`} aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" className="opacity-25" />
+      <path d="M21 12a9 9 0 00-9-9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" className="opacity-90" />
     </svg>
   );
 }
@@ -68,6 +78,15 @@ export default function MobileShell({
   const lainnya = pilihan.filter((p) => p !== saatIni);
   const bolehGanti = pilihan.length > 1;
 
+  useEffect(() => {
+    if (!akun) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && proses === null) setAkun(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [akun, proses]);
+
   async function logout() {
     setProses("keluar");
     try {
@@ -88,53 +107,71 @@ export default function MobileShell({
     window.location.assign(ALAMAT_TAMPILAN[t]);
   }
 
-  const tab = "flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium";
+  const tab = "group flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors active:opacity-80";
   const tabMati = `${tab} cursor-not-allowed text-slate-300`;
+  const pillAktif = "flex items-center justify-center rounded-full bg-blue-50 px-3.5 py-1 transition-colors";
+  const pillBiasa = "flex items-center justify-center rounded-full px-3.5 py-1 transition-colors group-hover:bg-slate-100";
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
-        <span className="text-base font-semibold">{modePemilih ? "Pilih Tampilan" : modePengawas ? "Pengawasan Lapangan" : "Kegiatan Lapangan"}</span>
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">{inisial}</span>
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm">
+        <span className="min-w-0 truncate text-sm font-semibold text-slate-900">
+          {modePemilih ? "Pilih Tampilan" : modePengawas ? "Pengawasan Lapangan" : "Kegiatan Lapangan"}
+        </span>
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
+          {inisial}
+        </span>
       </header>
 
-      <main className={`mx-auto w-full max-w-xl px-4 pt-4 ${modePemilih ? "pb-8" : "pb-28"}`}>{children}</main>
+      <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-24"}`}>{children}</main>
 
       {!modePemilih && (
-        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]" aria-label="Menu utama">
+        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)]" aria-label="Menu utama">
           <div className="mx-auto flex max-w-xl">
             {modePengawas ? (
               <>
-                <Link href="/pengawas" aria-current={aktifUtama ? "page" : undefined} className={`${tab} ${aktifUtama ? "text-blue-700" : "text-slate-500"}`}>
-                  <Icon d={ICON.chart} />
-                  Monitoring
+                <Link href="/pengawas" aria-current={aktifUtama ? "page" : undefined} className={`${tab} ${aktifUtama ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifUtama ? pillAktif : pillBiasa}>
+                    <Icon d={ICON.chart} className="h-5 w-5" />
+                  </span>
+                  <span>Monitoring</span>
                 </Link>
                 <span className={tabMati} title="Segera hadir (P6.x)">
-                  <Icon d={ICON.file} />
-                  Laporan
-                  <span className="-mt-0.5 text-[9px] font-normal">Segera</span>
+                  <span className="flex items-center justify-center rounded-full px-3.5 py-1">
+                    <Icon d={ICON.file} className="h-5 w-5" />
+                  </span>
+                  <span className="leading-none">Laporan</span>
+                  <span className="text-[9px] font-normal leading-tight">Segera</span>
                 </span>
                 <span className={tabMati} title="Segera hadir (P7.1)">
-                  <Icon d={ICON.star} />
-                  Penilaian
-                  <span className="-mt-0.5 text-[9px] font-normal">Segera</span>
+                  <span className="flex items-center justify-center rounded-full px-3.5 py-1">
+                    <Icon d={ICON.star} className="h-5 w-5" />
+                  </span>
+                  <span className="leading-none">Penilaian</span>
+                  <span className="text-[9px] font-normal leading-tight">Segera</span>
                 </span>
               </>
             ) : (
               <>
-                <Link href="/petugas" aria-current={aktifKegiatan ? "page" : undefined} className={`${tab} ${aktifKegiatan ? "text-blue-700" : "text-slate-500"}`}>
-                  <Icon d={ICON.list} />
-                  Kegiatan
+                <Link href="/petugas" aria-current={aktifKegiatan ? "page" : undefined} className={`${tab} ${aktifKegiatan ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifKegiatan ? pillAktif : pillBiasa}>
+                    <Icon d={ICON.list} className="h-5 w-5" />
+                  </span>
+                  <span>Kegiatan</span>
                 </Link>
-                <Link href="/petugas/laporan" aria-current={aktifLaporan ? "page" : undefined} className={`${tab} ${aktifLaporan ? "text-blue-700" : "text-slate-500"}`}>
-                  <Icon d={ICON.file} />
-                  Laporan
+                <Link href="/petugas/laporan" aria-current={aktifLaporan ? "page" : undefined} className={`${tab} ${aktifLaporan ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifLaporan ? pillAktif : pillBiasa}>
+                    <Icon d={ICON.file} className="h-5 w-5" />
+                  </span>
+                  <span>Laporan</span>
                 </Link>
               </>
             )}
-            <button type="button" onClick={() => setAkun(true)} className={`${tab} ${akun ? "text-blue-700" : "text-slate-500"}`}>
-              <Icon d={ICON.user} />
-              Akun
+            <button type="button" onClick={() => setAkun(true)} className={`${tab} ${akun ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+              <span className={akun ? pillAktif : pillBiasa}>
+                <Icon d={ICON.user} className="h-5 w-5" />
+              </span>
+              <span>Akun</span>
             </button>
           </div>
         </nav>
@@ -142,20 +179,43 @@ export default function MobileShell({
 
       {akun && (
         <div className="fixed inset-0 z-40">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setAkun(false)} aria-hidden="true" />
-          <div className="absolute inset-x-0 bottom-0 mx-auto max-w-xl rounded-t-2xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-xl" role="dialog" aria-label="Akun">
-            <div className="flex items-center gap-3 pb-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600 text-base font-semibold text-white">{inisial}</span>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-slate-900">{nama}</p>
-                <p className="truncate text-xs text-slate-500">{idPegawai}</p>
+          <div
+            className="absolute inset-0 bg-black/40 transition-opacity"
+            onClick={() => proses === null && setAkun(false)}
+            aria-hidden="true"
+          />
+          <div
+            className="absolute inset-x-0 bottom-0 mx-auto max-w-xl rounded-t-2xl bg-white px-4 pt-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Akun"
+          >
+            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-200" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-3 pb-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
+                  {inisial}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-slate-900">{nama}</p>
+                  <p className="truncate text-xs text-slate-500">{idPegawai}</p>
+                </div>
               </div>
+              <button
+                type="button"
+                disabled={proses !== null}
+                onClick={() => setAkun(false)}
+                aria-label="Tutup"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
+              >
+                <Icon d={ICON.close} className="h-4 w-4" />
+              </button>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5 border-t border-slate-100 pt-2.5">
               {bolehGanti && (
-                <>
-                  <p className="flex items-center gap-1.5 pt-1 text-xs font-medium uppercase tracking-wide text-slate-500">
-                    <Icon d={ICON.swap} className="h-4 w-4" />
+                <div className="space-y-1.5 pb-1">
+                  <p className="flex items-center gap-1.5 px-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                    <Icon d={ICON.swap} className="h-3.5 w-3.5" />
                     Ganti tampilan
                   </p>
                   {lainnya.map((t) => (
@@ -163,21 +223,33 @@ export default function MobileShell({
                       key={t}
                       type="button"
                       disabled={proses !== null}
+                      aria-busy={proses === t}
                       onClick={() => void pindah(t)}
-                      className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-slate-300 px-4 text-sm font-medium text-slate-800 disabled:opacity-50"
+                      className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-slate-200 px-3.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 active:bg-slate-100 disabled:opacity-60"
                     >
-                      <Icon d={t === "lengkap" ? ICON.desktop : t === "pengawas" ? ICON.chart : ICON.list} className="h-5 w-5" />
-                      {proses === t ? "Membuka…" : NAMA_TAMPILAN[t]}
+                      {proses === t ? (
+                        <Spinner className="h-5 w-5 text-blue-600" />
+                      ) : (
+                        <Icon d={t === "lengkap" ? ICON.desktop : t === "pengawas" ? ICON.chart : ICON.list} className="h-5 w-5 text-slate-600" />
+                      )}
+                      <span>{proses === t ? "Membuka…" : NAMA_TAMPILAN[t]}</span>
                     </button>
                   ))}
-                </>
+                </div>
               )}
-              <button type="button" disabled={proses !== null} onClick={() => void logout()} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-red-200 px-4 text-sm font-medium text-red-700 disabled:opacity-50">
-                <Icon d={ICON.logout} className="h-5 w-5" />
-                {proses === "keluar" ? "Keluar…" : "Logout"}
-              </button>
-              <button type="button" onClick={() => setAkun(false)} className="min-h-11 w-full rounded-xl text-sm text-slate-500">
-                Tutup
+              <button
+                type="button"
+                disabled={proses !== null}
+                aria-busy={proses === "keluar"}
+                onClick={() => void logout()}
+                className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-red-200 px-3.5 text-sm font-medium text-red-700 transition-colors hover:bg-red-50 active:bg-red-100 disabled:opacity-60"
+              >
+                {proses === "keluar" ? (
+                  <Spinner className="h-5 w-5 text-red-600" />
+                ) : (
+                  <Icon d={ICON.logout} className="h-5 w-5" />
+                )}
+                <span>{proses === "keluar" ? "Keluar…" : "Logout"}</span>
               </button>
             </div>
           </div>

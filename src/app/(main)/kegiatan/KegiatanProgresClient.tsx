@@ -138,32 +138,54 @@ function DaftarKegiatan() {
 
   return (
     <section className="rounded-lg border border-gray-200 bg-white shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-4 py-3">
-        <div className="flex gap-1 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-gray-200 px-3 py-2.5 sm:px-4 sm:py-3">
+        <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs sm:text-sm">
           {(["aktif", "arsip"] as const).map((t) => (
             <button
               key={t}
+              type="button"
               onClick={() => {
                 setTab(t);
                 setPage(1);
               }}
-              className={`rounded-md px-3 py-1.5 ${tab === t ? "bg-blue-50 font-medium text-blue-700" : "text-gray-500 hover:bg-gray-100"}`}
+              className={`whitespace-nowrap rounded-full px-3 py-1 font-medium transition-colors ${
+                tab === t ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
+              }`}
             >
               {t === "aktif" ? `Kegiatan ${tahunAktif ?? ""}` : "Arsip"}
             </button>
           ))}
         </div>
         {viewer ? (
-          <span className="text-xs text-gray-500">Mode hanya-lihat</span>
+          <span className="inline-flex rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200">
+            Mode hanya-lihat
+          </span>
         ) : (
-          <Link href="/dashboard" className="text-xs text-blue-700 hover:underline">
+          <Link href="/dashboard" className="text-xs font-medium text-blue-700 hover:underline">
             Tambah / ubah / arsipkan kegiatan → Dashboard
           </Link>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 border-b border-gray-100 px-4 py-3">
-        <input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="Cari nama atau kode kegiatan…" className={`${input} max-w-xs`} />
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-gray-100 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+        <div className="relative min-w-0 flex-1 sm:max-w-xs lg:max-w-sm">
+          <input
+            value={qInput}
+            onChange={(e) => setQInput(e.target.value)}
+            placeholder="Cari nama atau kode kegiatan…"
+            className={`${input} pr-8`}
+          />
+          {qInput && (
+            <button
+              type="button"
+              onClick={() => setQInput("")}
+              aria-label="Hapus pencarian"
+              className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-gray-400 transition-colors hover:text-gray-700"
+            >
+              ×
+            </button>
+          )}
+        </div>
         <label className="flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={belumLengkap} onChange={(e) => setBelumLengkap(e.target.checked)} />
           Hanya yang belum lengkap
@@ -183,9 +205,9 @@ function DaftarKegiatan() {
       <div className="divide-y divide-gray-100">
         {memuat &&
           [0, 1, 2].map((i) => (
-            <div key={i} className="space-y-3 px-4 py-4">
+              <div key={i} className="space-y-3 px-3 py-3 sm:px-4 sm:py-4">
               <div className="h-3 w-1/2 animate-pulse rounded bg-gray-100" />
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {[0, 1, 2, 3, 4].map((n) => (
                   <div key={n} className="h-14 animate-pulse rounded-lg bg-gray-100" />
                 ))}
@@ -235,7 +257,7 @@ function DaftarKegiatan() {
                   </div>
                 </div>
 
-                <div className={`mt-3 grid grid-cols-1 gap-2 ${it.tipe_kegiatan === "LAPANGAN" ? "sm:grid-cols-5" : "sm:grid-cols-1 sm:max-w-xs"}`}>
+                <div className={`mt-3 grid gap-2 ${it.tipe_kegiatan === "LAPANGAN" ? "grid-cols-2 sm:grid-cols-5" : "grid-cols-1 sm:max-w-xs"}`}>
                   {pr
                     ? pr.tahap.map((t) => (
                         <BarTahap
@@ -321,7 +343,11 @@ export default function KegiatanProgresClient() {
   return (
     <div className="space-y-4">
       {bisaMonitoring && (
-        <div className="inline-flex gap-1 rounded-lg border border-gray-200 bg-white p-1 text-sm shadow-sm" role="tablist" aria-label="Tampilan halaman kegiatan">
+        <div
+          className="inline-flex gap-1 rounded-xl border border-gray-200 bg-gray-100/80 p-1 text-sm shadow-sm"
+          role="tablist"
+          aria-label="Tampilan halaman kegiatan"
+        >
           {(["daftar", "monitoring"] as const).map((m) => (
             <button
               key={m}
@@ -329,7 +355,9 @@ export default function KegiatanProgresClient() {
               role="tab"
               aria-selected={mode === m}
               onClick={() => pilih(m)}
-              className={`rounded-md px-4 py-1.5 ${mode === m ? "bg-blue-50 font-medium text-blue-700" : "text-gray-500 hover:bg-gray-100"}`}
+              className={`rounded-lg px-4 py-1.5 font-medium transition-colors ${
+                mode === m ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
+              }`}
             >
               {m === "daftar" ? "Daftar" : "Monitoring"}
             </button>

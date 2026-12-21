@@ -3,17 +3,16 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hariIniWib, INTERVAL_REFRESH_MS, ringkasKpi, statusTempo } from "@/lib/monitoring";
-import type { HasilTempo, KegiatanMonItem, KelompokKetuaTim, PengawasMon, PetugasMon, RiwayatPergantian, SebaranItem } from "@/lib/monitoring";
+import type { HasilTempo, KegiatanMonItem, KelompokKetuaTim } from "@/lib/monitoring";
 import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
-import { BadgeTempo, BarPersen, BarSebaran, DonutSampel, LegendaDonut } from "./MonitoringChart";
+import { BadgeTempo, BarPersen, BarTumpukSeratus, DonutSampel, LegendaDonut } from "./MonitoringChart";
+import type { ItemTumpukSeratus } from "./MonitoringChart";
 
 /**
  * P5.3e — Tab "Monitoring" di /kegiatan desktop (Aturan 18a–d): KPI + donut global + kelompok per Ketua Tim + bar per kegiatan.
  * Data: GET /api/kegiatan/monitoring?tab=aktif|arsip&q= (hanya GET; Viewer hanya-lihat). Fetch HANYA di sini; chart murni presentasi.
  * 403 dari route (Pengawas/Petugas murni) -> `onDitolak` (sakelar Monitoring disembunyikan oleh pemanggil).
- * P5.3f: klik baris kegiatan = buka panel drill-down (satu panel sekaligus): sebaran, bar per pengawas (lipat/buka) -> bar petugas
- * (maks 25/halaman per pengawas, terendah dulu), klik petugas = rincian sampel + riwayat pergantian.
- * Data panel: GET /api/kegiatan/[id]/sampel?lihat=monitoring[&tugas=<id>] (hanya GET; fetch tetap di file ini).
+ * Klik baris kegiatan mengarah ke halaman monitoring khusus `/kegiatan/[id]/monitoring`.
  */
 
 interface Respons {
@@ -81,441 +80,6 @@ function KartuKpi({ judul, nilai, ket, tone = "biasa" }: { judul: string; nilai:
   );
 }
 
-/* ------------------------------ P5.3f: drill-down kegiatan ------------------------------ */
-
-const MAKS_PER_HALAMAN = 25;
-
-interface RingkasGlobal {
-  utama: number;
-  ditangani: number;
-  persen: number;
-  non_respon: number;
-  dialihkan: number;
-  diganti: number;
-  belum: number;
-}
-interface ResponsKegiatan {
-  kegiatan: { kegiatan_id: string; nama_kegiatan: string; status_kegiatan: string; mode_cadangan: string; tgl_mulai?: string | null; tgl_selesai?: string | null };
-  hanya_lihat: boolean;
-  arsip: boolean;
-  global: RingkasGlobal;
-  per_petugas: PetugasMon[];
-  per_pengawas: PengawasMon[];
-  sebaran: SebaranItem[];
-}
-interface ItemSampel {
-  sampel_id: string;
-  jenis_sampel: string;
-  status_sampel: string;
-  nama_responden: string | null;
-  nama_kec: string;
-  nama_desa: string;
-  nks: string | null;
-  no_urut_ruta: string | null;
-  alasan_non_respon: string | null;
-  ditandai_habis: boolean;
-  diganti_oleh: string | null;
-  pengganti_untuk: string | null;
-  titipan_dari: string | null;
-  dialihkan_ke: string | null;
-}
-interface ResponsPetugas {
-  petugas: PetugasMon;
-  items: ItemSampel[];
-  total_items: number;
-  riwayat: RiwayatPergantian[];
-}
-
-const NAMA_STATUS: Record<string, string> = { BELUM: "Belum", BERHASIL: "Berhasil", NON_RESPON: "Non-respon", DIGANTI: "Diganti", TIDAK_DIGUNAKAN: "Tidak digunakan" };
-const KELAS_STATUS: Record<string, string> = {
-  BELUM: "bg-gray-100 text-gray-700",
-  BERHASIL: "bg-green-50 text-green-700",
-  NON_RESPON: "bg-amber-50 text-amber-700",
-  DIGANTI: "bg-blue-50 text-blue-700",
-  TIDAK_DIGUNAKAN: "bg-gray-100 text-gray-500",
-};
-const KETERANGAN_ARAH: Record<string, string> = { SENDIRI: "Diganti sendiri", DIALIHKAN_KELUAR: "Dialihkan ke petugas lain", TITIPAN_MASUK: "Titipan dari petugas lain" };
-
-function BadgeStatus({ status }: { status: string }) {
-  return <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${KELAS_STATUS[status] ?? "bg-gray-100 text-gray-700"}`}>{NAMA_STATUS[status] ?? status}</span>;
-}
-
-function Mini({ judul, nilai }: { judul: string; nilai: number }) {
-  return (
-    <div className="rounded-md border border-gray-200 bg-white px-2 py-1.5 text-center">
-      <p className="text-[10px] uppercase tracking-wide text-gray-500">{judul}</p>
-      <p className="text-sm font-semibold tabular-nums text-gray-900">{nilai}</p>
-    </div>
-  );
-}
-
-/** Rincian satu petugas: angka, riwayat pergantian, daftar sampel (maks 300 dari API). */
-function DetailPetugas({ kegiatanId, tugasId }: { kegiatanId: string; tugasId: string }) {
-  const [data, setData] = useState<ResponsPetugas | null>(null);
-  const [memuat, setMemuat] = useState(true);
-  const [galat, setGalat] = useState("");
-  const no = useRef(0);
-
-  const muat = useCallback(async () => {
-    const n = ++no.current;
-    setMemuat(true);
-    setGalat("");
-    try {
-      const r = await panggil(`/api/kegiatan/${kegiatanId}/sampel?lihat=monitoring&tugas=${encodeURIComponent(tugasId)}`);
-      if (n !== no.current) return;
-      if (!r.ok || !r.j) {
-        setGalat(r.j?.error ?? "Gagal memuat rincian petugas.");
-        setMemuat(false);
-        return;
-      }
-      setData(r.j as ResponsPetugas);
-    } catch {
-      if (n !== no.current) return;
-      setGalat("Gagal memuat rincian petugas. Periksa koneksi Anda.");
-    }
-    setMemuat(false);
-  }, [kegiatanId, tugasId]);
-
-  useEffect(() => {
-    void muat();
-  }, [muat]);
-
-  return (
-    <div className="space-y-3 border-t border-gray-100 bg-gray-50 px-4 py-3">
-      {memuat && !data && <p className="text-xs text-gray-500">Memuat rincian…</p>}
-      {galat && (
-        <p className="text-xs text-red-700" role="alert">
-          {galat}{" "}
-          <button type="button" onClick={() => void muat()} className="font-medium underline">
-            Coba lagi
-          </button>
-        </p>
-      )}
-      {data && (
-        <>
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-            <Mini judul="Utama" nilai={data.petugas.utama} />
-            <Mini judul="Sendiri" nilai={data.petugas.ditangani_sendiri} />
-            <Mini judul="Dialihkan" nilai={data.petugas.dialihkan} />
-            <Mini judul="Non-respon" nilai={data.petugas.non_respon} />
-            <Mini judul="Diganti" nilai={data.petugas.diganti} />
-            <Mini judul="Belum" nilai={data.petugas.belum} />
-          </div>
-
-          <div>
-            <p className="text-xs font-semibold text-gray-800">Riwayat pergantian ({data.riwayat.length})</p>
-            {data.riwayat.length === 0 ? (
-              <p className="mt-1 text-xs text-gray-500">Belum ada pergantian sampel.</p>
-            ) : (
-              <ul className="mt-1 divide-y divide-gray-200 rounded-md border border-gray-200 bg-white text-xs">
-                {data.riwayat.map((r) => (
-                  <li key={r.pengganti_id} className="space-y-0.5 px-3 py-2">
-                    <p className="text-gray-900">
-                      <span className="font-medium">{r.utama || "-"}</span> → <span className="font-medium">{r.pengganti || "-"}</span> <BadgeStatus status={r.status_pengganti} />
-                    </p>
-                    <p className="text-gray-500">
-                      {KETERANGAN_ARAH[r.arah] ?? r.arah}
-                      {r.dialihkan_dari ? ` (asal slot: ${r.dialihkan_dari})` : ""}
-                      {r.alasan ? ` · Alasan: ${r.alasan}` : ""}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div>
-            <p className="text-xs font-semibold text-gray-800">Sampel ({data.total_items})</p>
-            {data.items.length === 0 ? (
-              <p className="mt-1 text-xs text-gray-500">Belum ada sampel.</p>
-            ) : (
-              <div className="mt-1 max-h-72 overflow-auto rounded-md border border-gray-200 bg-white">
-                <table className="min-w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-gray-100 text-gray-600">
-                    <tr>
-                      <th className="px-2 py-1.5 font-medium">Jenis</th>
-                      <th className="px-2 py-1.5 font-medium">Status</th>
-                      <th className="px-2 py-1.5 font-medium">Responden</th>
-                      <th className="px-2 py-1.5 font-medium">Wilayah</th>
-                      <th className="px-2 py-1.5 font-medium">Keterangan</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {data.items.map((it) => {
-                      const ket = [
-                        it.alasan_non_respon ? `Alasan: ${it.alasan_non_respon}` : "",
-                        it.diganti_oleh ? `Diganti oleh ${it.diganti_oleh}` : "",
-                        it.pengganti_untuk ? `Pengganti ${it.pengganti_untuk}` : "",
-                        it.titipan_dari ? `Titipan dari ${it.titipan_dari}` : "",
-                        it.dialihkan_ke ? `Dialihkan ke ${it.dialihkan_ke}` : "",
-                        it.ditandai_habis ? "Cadangan habis" : "",
-                      ].filter(Boolean);
-                      return (
-                        <tr key={it.sampel_id}>
-                          <td className="px-2 py-1.5 text-gray-600">{it.jenis_sampel === "CADANGAN" ? "Cadangan" : "Utama"}</td>
-                          <td className="px-2 py-1.5">
-                            <BadgeStatus status={it.status_sampel} />
-                          </td>
-                          <td className="px-2 py-1.5 text-gray-900">{it.nama_responden || "-"}</td>
-                          <td className="px-2 py-1.5 text-gray-600">{[it.nama_desa, it.nama_kec].filter(Boolean).join(", ") || "-"}</td>
-                          <td className="px-2 py-1.5 text-gray-600">{ket.join(" · ") || "-"}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {data.total_items > data.items.length && (
-              <p className="mt-1 text-[11px] text-gray-500">Menampilkan {data.items.length} dari {data.total_items} sampel.</p>
-            )}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Panel drill-down satu kegiatan: ringkasan + sebaran + kelompok pengawas -> petugas. */
-function PanelKegiatan({ kegiatanId, hariIni, aktif = true }: { kegiatanId: string; hariIni: string; aktif?: boolean }) {
-  const [data, setData] = useState<ResponsKegiatan | null>(null);
-  const [memuat, setMemuat] = useState(true);
-  const [galat, setGalat] = useState("");
-  const [qNama, setQNama] = useState("");
-  const [hanyaTertinggal, setHanyaTertinggal] = useState(false);
-  const [pengawas, setPengawas] = useState("");
-  const [tertutup, setTertutup] = useState<Record<string, boolean>>({});
-  const [halaman, setHalaman] = useState<Record<string, number>>({});
-  const [petugasTerbuka, setPetugasTerbuka] = useState<string | null>(null);
-  const [diperbarui, setDiperbarui] = useState<Date | null>(null);
-  const akar = useRef<HTMLDivElement>(null);
-  const no = useRef(0);
-
-  const muat = useCallback(async () => {
-    const n = ++no.current;
-    setMemuat(true);
-    setGalat("");
-    try {
-      const r = await panggil(`/api/kegiatan/${kegiatanId}/sampel?lihat=monitoring`);
-      if (n !== no.current) return; // jawaban usang
-      if (!r.ok || !r.j) {
-        setGalat(r.j?.error ?? "Gagal memuat rincian kegiatan.");
-        setMemuat(false);
-        return;
-      }
-      setData(r.j as ResponsKegiatan);
-      setDiperbarui(new Date());
-    } catch {
-      if (n !== no.current) return;
-      setGalat("Gagal memuat rincian kegiatan. Periksa koneksi Anda.");
-    }
-    setMemuat(false);
-  }, [kegiatanId]);
-
-  useEffect(() => {
-    void muat();
-  }, [muat]);
-
-  // P5.3h: panel yang terbuka ikut disegarkan otomatis (rincian petugas `DetailPetugas` tidak: manual agar hemat egress).
-  useRefreshOtomatis({ muat, memuat, galat: !!galat, diperbarui, aktif, elemenRef: akar });
-
-  const kunciPengawas = (id: string | null | undefined) => id ?? KUNCI_TANPA;
-  const pengawasAktif = data?.per_pengawas.some((g) => kunciPengawas(g.pengawas_id) === pengawas) ? pengawas : "";
-  const qn = qNama.trim().toLowerCase();
-
-  const kelompok = useMemo(() => {
-    if (!data) return [];
-    return data.per_pengawas
-      .filter((g) => !pengawasAktif || kunciPengawas(g.pengawas_id) === pengawasAktif)
-      .map((g) => ({
-        g,
-        petugas: data.per_petugas
-          .filter((p) => (p.pengawas_id ?? null) === g.pengawas_id)
-          .filter((p) => !qn || p.nama.toLowerCase().includes(qn))
-          .filter((p) => !hanyaTertinggal || (p.utama > 0 && p.ditangani_sendiri < p.utama)),
-      }))
-      .filter((x) => x.petugas.length > 0);
-  }, [data, pengawasAktif, qn, hanyaTertinggal]);
-
-  const tempoDari = (persen: number, utama: number): HasilTempo | null => {
-    if (!data || utama <= 0 || data.kegiatan.status_kegiatan === "ARSIP") return null;
-    return statusTempo({ persen, tglMulai: data.kegiatan.tgl_mulai, tglSelesai: data.kegiatan.tgl_selesai, hariIni });
-  };
-
-  const g0 = data?.global;
-
-  return (
-    <div ref={akar} className="space-y-4 border-t border-gray-200 bg-gray-50/60 px-4 py-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-gray-500">
-          Rincian per pengawas dan petugas{data?.hanya_lihat ? " · Hanya-lihat" : ""}
-          {diperbarui ? ` · Diperbarui pukul ${fmtJam(diperbarui)} WIB` : ""}
-        </p>
-        <div className="flex items-center gap-2">
-          <Link href={`/kegiatan/${kegiatanId}`} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-50">
-            Buka halaman kegiatan
-          </Link>
-          <button type="button" onClick={() => void muat()} disabled={memuat} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-40">
-            {memuat ? "Memuat…" : "Segarkan"}
-          </button>
-        </div>
-      </div>
-
-      {galat && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
-          <span>{galat}</span>
-          <button type="button" onClick={() => void muat()} className="font-medium underline">
-            Coba lagi
-          </button>
-        </div>
-      )}
-
-      {!data && memuat && <div className="h-28 animate-pulse rounded-lg border border-gray-100 bg-gray-100" aria-busy="true" />}
-
-      {data && g0 && (
-        <>
-          <div className="flex flex-wrap items-start gap-6 rounded-lg border border-gray-200 bg-white p-3">
-            <DonutSampel utama={g0.utama} ditangani={g0.ditangani} nonRespon={g0.non_respon} persen={g0.persen} ukuran={96} tebal={11} judul={data.kegiatan.nama_kegiatan} />
-            <div className="min-w-[14rem] flex-1 space-y-2">
-              <LegendaDonut />
-              <p className="text-xs text-gray-600 tabular-nums">
-                {g0.utama > 0 ? `${g0.ditangani}/${g0.utama} sampel ditangani` : "Belum ada sampel"} · Non-respon {g0.non_respon} · Dialihkan {g0.dialihkan} · Diganti {g0.diganti}
-              </p>
-              <p className="text-[11px] text-gray-500">
-                Bar pengawas dan petugas memakai ditangani sendiri (tanpa yang dialihkan), jadi bisa berbeda dari donut di atas.
-              </p>
-            </div>
-            <div className="min-w-[15rem] flex-1">
-              <BarSebaran sebaran={data.sebaran} />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <input value={qNama} onChange={(e) => setQNama(e.target.value)} placeholder="Cari nama petugas…" className={`${input} w-full max-w-xs`} aria-label="Cari nama petugas" />
-            <select value={pengawasAktif} onChange={(e) => setPengawas(e.target.value)} className={input} aria-label="Filter pengawas" disabled={data.per_pengawas.length === 0}>
-              <option value="">Semua pengawas</option>
-              {data.per_pengawas.map((g) => (
-                <option key={kunciPengawas(g.pengawas_id)} value={kunciPengawas(g.pengawas_id)}>
-                  {g.pengawas_nama}
-                </option>
-              ))}
-            </select>
-            <label className="flex items-center gap-2 text-sm text-gray-700">
-              <input type="checkbox" checked={hanyaTertinggal} onChange={(e) => setHanyaTertinggal(e.target.checked)} />
-              Hanya yang tertinggal
-            </label>
-          </div>
-
-          {kelompok.length === 0 && (
-            <p className="rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-500">
-              {data.per_petugas.length === 0
-                ? "Belum ada petugas pada kegiatan ini."
-                : hanyaTertinggal && !qn && !pengawasAktif
-                  ? "Tidak ada petugas yang tertinggal."
-                  : "Tidak ada petugas yang cocok dengan filter."}
-            </p>
-          )}
-
-          {kelompok.map(({ g, petugas }) => {
-            const kunci = kunciPengawas(g.pengawas_id);
-            const lipat = tertutup[kunci] === true;
-            const jumlahHal = Math.max(1, Math.ceil(petugas.length / MAKS_PER_HALAMAN));
-            const hal = Math.min(halaman[kunci] ?? 0, jumlahHal - 1);
-            const awal = hal * MAKS_PER_HALAMAN;
-            const potong = petugas.slice(awal, awal + MAKS_PER_HALAMAN);
-            const tg = tempoDari(g.persen, g.utama);
-            return (
-              <section key={kunci} className="rounded-lg border border-gray-200 bg-white">
-                <button
-                  type="button"
-                  onClick={() => setTertutup((p) => ({ ...p, [kunci]: !lipat }))}
-                  aria-expanded={!lipat}
-                  className="block w-full px-4 py-3 text-left hover:bg-gray-50"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <h4 className="truncate text-sm font-semibold text-gray-900">{g.pengawas_nama}</h4>
-                      <p className="text-xs tabular-nums text-gray-500">
-                        {g.jumlah_petugas} petugas · {g.utama > 0 ? `${g.ditangani_sendiri}/${g.utama} sampel ditangani sendiri` : "Belum ada sampel"}
-                        {g.tertinggal > 0 && <span className="font-medium text-amber-700"> · {g.tertinggal} tertinggal</span>}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <BadgeTempo tempo={tg} />
-                      <span className="text-xs text-gray-400" aria-hidden="true">
-                        {lipat ? "▸ Buka" : "▾ Lipat"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="mt-2">
-                    <BarPersen persen={g.persen} target={tg?.target ?? null} tempo={tg?.status ?? null} label={`Progres binaan ${g.pengawas_nama}`} />
-                  </div>
-                </button>
-
-                {!lipat && (
-                  <div className="border-t border-gray-100">
-                    <ul className="divide-y divide-gray-100">
-                      {potong.map((p) => {
-                        const tp = tempoDari(p.persen, p.utama);
-                        const buka = petugasTerbuka === p.tugas_id;
-                        return (
-                          <li key={p.tugas_id}>
-                            <button
-                              type="button"
-                              onClick={() => setPetugasTerbuka(buka ? null : p.tugas_id)}
-                              aria-expanded={buka}
-                              className="block w-full px-4 py-2.5 text-left hover:bg-gray-50"
-                            >
-                              <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
-                                <p className="truncate text-sm text-gray-900">{p.nama || "-"}</p>
-                                <BarPersen persen={p.persen} target={tp?.target ?? null} tempo={tp?.status ?? null} label={`Progres ${p.nama}`} />
-                              </div>
-                              <p className="mt-1 text-xs tabular-nums text-gray-500">
-                                {p.utama > 0 ? `${p.ditangani_sendiri}/${p.utama} sendiri` : "Belum ada sampel"} · Non-respon {p.non_respon} · Dialihkan {p.dialihkan} · Diganti {p.diganti}
-                                <span className="text-gray-400"> · {buka ? "▾ Tutup rincian" : "▸ Rincian"}</span>
-                              </p>
-                            </button>
-                            {buka && <DetailPetugas kegiatanId={kegiatanId} tugasId={p.tugas_id} />}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    {jumlahHal > 1 && (
-                      <div className="flex items-center justify-between gap-2 border-t border-gray-100 px-4 py-2 text-xs text-gray-600">
-                        <span className="tabular-nums">
-                          Petugas {awal + 1}–{awal + potong.length} dari {petugas.length}
-                        </span>
-                        <span className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setHalaman((x) => ({ ...x, [kunci]: Math.max(0, hal - 1) }))}
-                            disabled={hal <= 0}
-                            className="rounded-lg border border-gray-300 px-2.5 py-1 hover:bg-gray-50 disabled:opacity-40"
-                          >
-                            Sebelumnya
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setHalaman((x) => ({ ...x, [kunci]: Math.min(jumlahHal - 1, hal + 1) }))}
-                            disabled={hal >= jumlahHal - 1}
-                            className="rounded-lg border border-gray-300 px-2.5 py-1 hover:bg-gray-50 disabled:opacity-40"
-                          >
-                            Berikutnya
-                          </button>
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </section>
-            );
-          })}
-        </>
-      )}
-    </div>
-  );
-}
-
 export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?: () => void; aktif?: boolean }) {
   const [tab, setTab] = useState<"aktif" | "arsip">("aktif");
   const [qInput, setQInput] = useState("");
@@ -527,7 +91,6 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
   const [galat, setGalat] = useState("");
   const [diperbarui, setDiperbarui] = useState<Date | null>(null);
   const [tertutup, setTertutup] = useState<Record<string, boolean>>({});
-  const [terbuka, setTerbuka] = useState<string | null>(null);
 
   const [penuh, setPenuh] = useState(false);
   const [bisaPenuh, setBisaPenuh] = useState(false);
@@ -623,33 +186,80 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
   const semuaTampil = useMemo(() => kelompokTampil.flatMap((k) => k.kegiatan), [kelompokTampil]);
   const kpi = useMemo(() => ringkasKpi(semuaTampil, hariIni), [semuaTampil, hariIni]);
 
+  const dataTumpukGlobal = useMemo<{ judul: string; items: ItemTumpukSeratus[] }>(() => {
+    if (kelompokTampil.length > 1) {
+      return {
+        judul: "Perbandingan proporsi sampel per Ketua Tim",
+        items: kelompokTampil.map((k) => {
+          const rk = ringkasKpi(k.kegiatan, hariIni);
+          const tangani = Math.max(0, Math.min(rk.ditangani, rk.utama));
+          const nonRespon = Math.max(0, Math.min(rk.non_respon, tangani));
+          const selesai = Math.max(0, tangani - nonRespon);
+          const belum = Math.max(0, rk.utama - tangani);
+          return {
+            id: k.ketua_tim_id ?? KUNCI_TANPA,
+            label: k.ketua_tim_nama,
+            sublabel: `${rk.kegiatan} keg · ${rk.utama}`,
+            selesai,
+            nonRespon,
+            belum,
+          };
+        }),
+      };
+    }
+    return {
+      judul: "Perbandingan proporsi sampel per kegiatan",
+      items: semuaTampil.map((x) => {
+        const tangani = Math.max(0, Math.min(x.ditangani, x.utama));
+        const nonRespon = Math.max(0, Math.min(x.non_respon, tangani));
+        const selesai = Math.max(0, tangani - nonRespon);
+        const belum = Math.max(0, x.utama - tangani);
+        return {
+          id: x.kegiatan_id,
+          label: x.nama_kegiatan,
+          sublabel: `${x.utama} sampel`,
+          selesai,
+          nonRespon,
+          belum,
+        };
+      }),
+    };
+  }, [kelompokTampil, semuaTampil, hariIni]);
+
   return (
     <section ref={akar} className={`space-y-4 ${penuh ? "overflow-y-auto bg-gray-50 p-4" : ""}`}>
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3 shadow-sm">
-        <div className="flex gap-1 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-gray-200 bg-white px-3 py-2.5 shadow-sm sm:px-4 sm:py-3">
+        <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs sm:text-sm">
           {(["aktif", "arsip"] as const).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setTab(t)}
-              className={`rounded-md px-3 py-1.5 ${tab === t ? "bg-blue-50 font-medium text-blue-700" : "text-gray-500 hover:bg-gray-100"}`}
+              className={`whitespace-nowrap rounded-full px-3 py-1 font-medium transition-colors ${
+                tab === t ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
+              }`}
             >
               {t === "aktif" ? `Kegiatan ${data?.tahun_aktif ?? ""}`.trim() : "Arsip"}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-3 text-xs text-gray-500">
-          {data?.hanya_lihat && <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700">Hanya-lihat</span>}
+        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+          {data?.hanya_lihat && (
+            <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200">
+              Hanya-lihat
+            </span>
+          )}
           {diperbarui && (
-            <span>
-              Diperbarui pukul {fmtJam(diperbarui)} WIB · {galat ? "penyegaran otomatis berhenti" : `otomatis tiap ${MENIT_REFRESH} menit`}
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-gray-50 px-2.5 py-0.5 ring-1 ring-inset ring-gray-200">
+              <span className={`h-1.5 w-1.5 rounded-full ${galat ? "bg-red-500" : "bg-emerald-500"}`} aria-hidden="true" />
+              {fmtJam(diperbarui)} WIB · {galat ? "otomatis berhenti" : `tiap ${MENIT_REFRESH} mnt`}
             </span>
           )}
           {bisaPenuh && (
             <button
               type="button"
               onClick={() => void ubahLayarPenuh()}
-              className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+              className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 sm:text-sm"
               aria-pressed={penuh}
             >
               {penuh ? "Keluar layar penuh" : "Layar penuh"}
@@ -659,15 +269,32 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
             type="button"
             onClick={() => void muat()}
             disabled={memuat}
-            className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+            className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-40 sm:text-sm"
           >
             {memuat ? "Memuat…" : "Segarkan"}
           </button>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3 shadow-sm">
-        <input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="Cari nama atau kode kegiatan…" className={`${input} w-full max-w-xs`} />
+      <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-gray-200 bg-white px-3 py-2.5 shadow-sm sm:gap-3 sm:px-4 sm:py-3">
+        <div className="relative min-w-0 flex-1 sm:max-w-xs lg:max-w-sm">
+          <input
+            value={qInput}
+            onChange={(e) => setQInput(e.target.value)}
+            placeholder="Cari nama atau kode kegiatan…"
+            className={`${input} w-full pr-8`}
+          />
+          {qInput && (
+            <button
+              type="button"
+              onClick={() => setQInput("")}
+              aria-label="Hapus pencarian kegiatan"
+              className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-gray-400 transition-colors hover:text-gray-700"
+            >
+              ×
+            </button>
+          )}
+        </div>
         <select value={ketuaAktif} onChange={(e) => setKetua(e.target.value)} className={input} aria-label="Filter Ketua Tim" disabled={opsiKetua.length === 0}>
           <option value="">Semua Ketua Tim</option>
           {opsiKetua.map((o) => (
@@ -723,16 +350,23 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
             <KartuKpi judul="Non-respon" nilai={kpi.utama > 0 ? `${kpi.rasio_non_respon}%` : "—"} ket={`${kpi.non_respon} sampel`} />
           </div>
 
-          <div className="flex flex-wrap items-center gap-6 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-            <DonutSampel utama={kpi.utama} ditangani={kpi.ditangani} nonRespon={kpi.non_respon} persen={kpi.persen} judul="Seluruh kegiatan yang tampil" />
-            <div className="min-w-0 flex-1 space-y-2 text-sm text-gray-700">
-              <p className="font-medium text-gray-900">Ringkasan seluruh kegiatan yang tampil</p>
-              <LegendaDonut />
-              <p className="text-xs text-gray-500">
-                Donut menghitung sampel yang dialihkan ke petugas lain sebagai ditangani; bar per petugas (rincian kegiatan) memakai ditangani sendiri, jadi
-                angkanya bisa berbeda.
-              </p>
+          <div className="grid gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] lg:items-center">
+            <div className="flex flex-wrap items-center gap-5">
+              <DonutSampel utama={kpi.utama} ditangani={kpi.ditangani} nonRespon={kpi.non_respon} persen={kpi.persen} judul="Seluruh kegiatan yang tampil" />
+              <div className="min-w-0 flex-1 space-y-2 text-sm text-gray-700">
+                <p className="font-medium text-gray-900">Ringkasan seluruh kegiatan yang tampil</p>
+                <LegendaDonut />
+                <p className="text-xs text-gray-500">
+                  Donut menghitung sampel yang dialihkan ke petugas lain sebagai ditangani; bar per petugas (rincian kegiatan) memakai ditangani sendiri, jadi
+                  angkanya bisa berbeda.
+                </p>
+              </div>
             </div>
+            {dataTumpukGlobal.items.length > 0 && (
+              <div className="border-t border-gray-100 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+                <BarTumpukSeratus items={dataTumpukGlobal.items} judul={dataTumpukGlobal.judul} />
+              </div>
+            )}
           </div>
 
           {kelompokTampil.length === 0 && !memuat && (
@@ -752,12 +386,12 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
             const lipat = tertutup[kunci] === true;
             const rk = ringkasKpi(k.kegiatan, hariIni);
             return (
-              <section key={kunci} className="rounded-lg border border-gray-200 bg-white shadow-sm">
+              <section key={kunci} className={`overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm ${!lipat ? "border-l-4 border-l-blue-500" : ""}`}>
                 <button
                   type="button"
                   onClick={() => setTertutup((p) => ({ ...p, [kunci]: !lipat }))}
                   aria-expanded={!lipat}
-                  className="flex w-full items-center gap-4 px-4 py-3 text-left hover:bg-gray-50"
+                  className={`flex w-full items-center gap-4 px-4 py-3 text-left transition-colors ${!lipat ? "bg-slate-50/70 hover:bg-slate-50" : "hover:bg-gray-50"}`}
                 >
                   <DonutSampel utama={rk.utama} ditangani={rk.ditangani} nonRespon={rk.non_respon} persen={rk.persen} ukuran={56} tebal={8} judul={k.ketua_tim_nama} />
                   <div className="min-w-0 flex-1">
@@ -773,16 +407,14 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
                 </button>
 
                 {!lipat && (
-                  <ul className="divide-y divide-gray-100 border-t border-gray-100">
+                  <ul className="divide-y divide-gray-100 border-t border-gray-200">
                     {k.kegiatan.map((x) => {
                       const tempo = tempoKegiatan(x, hariIni);
                       return (
                         <li key={x.kegiatan_id}>
-                          <button
-                            type="button"
-                            onClick={() => setTerbuka(terbuka === x.kegiatan_id ? null : x.kegiatan_id)}
-                            aria-expanded={terbuka === x.kegiatan_id}
-                            className="block w-full px-4 py-3 text-left hover:bg-gray-50"
+                          <Link
+                            href={`/kegiatan/${x.kegiatan_id}/monitoring`}
+                            className="block w-full px-4 py-3 text-left transition-colors hover:bg-gray-50"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="min-w-0 flex-1">
@@ -792,8 +424,8 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
                               <div className="flex items-center gap-2">
                                 {x.status_kegiatan === "ARSIP" && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">ARSIP</span>}
                                 <BadgeTempo tempo={tempo} />
-                                <span className="text-xs text-gray-400" aria-hidden="true">
-                                  {terbuka === x.kegiatan_id ? "▾ Rincian" : "▸ Rincian"}
+                                <span className="text-xs font-medium text-blue-700" aria-hidden="true">
+                                  Monitoring →
                                 </span>
                               </div>
                             </div>
@@ -804,8 +436,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
                                 <span className={x.perlu_perhatian > 0 ? "font-medium text-amber-700" : ""}>{x.perlu_perhatian} petugas perlu perhatian</span>
                               </p>
                             </div>
-                          </button>
-                          {terbuka === x.kegiatan_id && <PanelKegiatan key={x.kegiatan_id} kegiatanId={x.kegiatan_id} hariIni={hariIni} aktif={aktif} />}
+                          </Link>
                         </li>
                       );
                     })}
