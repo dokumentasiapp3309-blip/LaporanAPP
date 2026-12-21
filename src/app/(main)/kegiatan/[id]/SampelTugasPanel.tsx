@@ -73,12 +73,16 @@ interface Form {
   galat: string | null;
 }
 
+const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
+const INPUT =
+  "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
+
 const WARNA_STATUS: Record<string, string> = {
   BELUM: "bg-slate-100 text-slate-700",
   BERHASIL: "bg-emerald-100 text-emerald-800",
   NON_RESPON: "bg-amber-100 text-amber-800",
   DIGANTI: "bg-purple-100 text-purple-800",
-  TIDAK_DIGUNAKAN: "bg-slate-100 text-slate-400",
+  TIDAK_DIGUNAKAN: "bg-slate-100 text-slate-500",
 };
 
 export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: string; onUbah?: () => void }) {
@@ -230,45 +234,54 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
   const hanyaLihat = !!data && !data.peran.pengelola && !data.peran.petugas;
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="mb-3">
-        <h3 className="text-base font-semibold text-slate-800">{data?.peran.pengelola ? "Sampel Lapangan" : "Sampel Saya"}</h3>
-        <p className="text-xs text-slate-500">
-          {hanyaLihat
-            ? data?.peran.pengawas
-              ? "Daftar sampel petugas binaan Anda (hanya-lihat)."
-              : "Daftar sampel kegiatan (hanya-lihat)."
-            : "Perbarui hasil pendataan tiap sampel. Bila sampel utama tidak dapat didata, ganti dengan sampel cadangan."}
-        </p>
-        {data?.arsip && <p className="mt-1 text-xs text-amber-700">Kegiatan diarsipkan: hanya-lihat.</p>}
+    <section className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-gray-900">{data?.peran.pengelola ? "Sampel Lapangan" : "Sampel Saya"}</h2>
+        {(hanyaLihat || data?.arsip) && (
+          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+            {data?.arsip ? "Diarsipkan · Hanya-lihat" : "Hanya-lihat"}
+          </span>
+        )}
       </div>
+      <p className="mt-1 text-xs leading-relaxed text-gray-500">
+        {hanyaLihat
+          ? data?.peran.pengawas
+            ? "Daftar sampel petugas binaan Anda (hanya-lihat)."
+            : "Daftar sampel kegiatan (hanya-lihat)."
+          : "Perbarui hasil pendataan tiap sampel. Bila sampel utama tidak dapat didata, ganti dengan sampel cadangan."}
+      </p>
 
       {data && (data.peran.pengelola || data.peran.pengawas) && (
-        <AntreanPengalihanPanel
-          kegiatanId={kegiatanId}
-          versi={versi}
-          hanyaLihat={data.peran.viewer === true}
-          onUbah={() => {
-            void muatData();
-            onUbah?.();
-          }}
-        />
+        <div className="mt-3">
+          <AntreanPengalihanPanel
+            kegiatanId={kegiatanId}
+            versi={versi}
+            hanyaLihat={data.peran.viewer === true}
+            onUbah={() => {
+              void muatData();
+              onUbah?.();
+            }}
+          />
+        </div>
       )}
 
       {r && (
-        <div className="mb-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-slate-700">
+        <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-gray-700">
               Sampel utama ditangani {r.ditangani} / {r.utama}
             </span>
-            <span className="font-semibold text-slate-900">{r.persen_ditangani}%</span>
+            <span className={`font-semibold ${r.persen_ditangani === 100 ? "text-emerald-700" : "text-gray-900"}`}>{r.persen_ditangani}%</span>
           </div>
-          <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-            <div className={`h-full rounded-full ${r.persen_ditangani === 100 ? "bg-emerald-500" : "bg-blue-500"}`} style={{ width: `${r.persen_ditangani}%` }} />
+          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-gray-200/80">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${r.persen_ditangani === 100 ? "bg-emerald-500" : "bg-blue-600"}`}
+              style={{ width: `${r.persen_ditangani}%` }}
+            />
           </div>
-          <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+          <div className="mt-2.5 flex flex-wrap gap-1.5 text-xs">
             {Object.entries(r.per_status).map(([s, n]) => (
-              <span key={s} className={`rounded-full px-2 py-0.5 ${WARNA_STATUS[s] ?? "bg-slate-100 text-slate-700"}`}>
+              <span key={s} className={`rounded-full px-2 py-0.5 font-medium ${WARNA_STATUS[s] ?? "bg-slate-100 text-slate-700"}`}>
                 {NAMA_STATUS_SAMPEL[s] ?? s}: {n}
               </span>
             ))}
@@ -277,17 +290,19 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
       )}
 
       {data?.kegiatan.wajib_foto_sampel && (
-        <p className="mb-3 rounded-lg bg-blue-50 p-2 text-xs text-blue-800">Kegiatan ini mewajibkan foto sampel: unggah minimal 1 foto sebelum menandai sampel Berhasil.</p>
+        <p className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+          Kegiatan ini mewajibkan foto sampel: unggah minimal 1 foto sebelum menandai sampel Berhasil.
+        </p>
       )}
 
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <select
           value={status}
           onChange={(e) => {
             setStatus(e.target.value);
             setPage(1);
           }}
-          className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
+          className={INPUT}
           aria-label="Filter status"
         >
           <option value="">Semua status</option>
@@ -303,10 +318,10 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
             setJenis(e.target.value);
             setPage(1);
           }}
-          className="rounded-lg border border-slate-300 px-2 py-1 text-sm"
+          className={INPUT}
           aria-label="Filter jenis"
         >
-          <option value="">Utama & cadangan</option>
+          <option value="">Utama &amp; cadangan</option>
           <option value="UTAMA">Utama</option>
           <option value="CADANGAN">Cadangan</option>
         </select>
@@ -320,7 +335,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
             }
           }}
           placeholder="Cari nama / alamat / NKS"
-          className="min-w-[10rem] flex-1 rounded-lg border border-slate-300 px-2 py-1 text-sm"
+          className={`${INPUT} min-w-[10rem] flex-1`}
         />
         <button
           type="button"
@@ -328,58 +343,66 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
             setQ(qInput.trim());
             setPage(1);
           }}
-          className="rounded-lg border border-slate-300 px-3 py-1 text-sm text-slate-700 hover:bg-slate-50"
+          className="rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
         >
           Cari
         </button>
       </div>
 
-      {muat && !data && <p className="text-sm text-slate-500">Memuat…</p>}
-      {pesanGalat && <p className="mb-2 rounded-lg bg-red-50 p-2 text-sm text-red-700">{pesanGalat}</p>}
-      {pesanOk && <p className="mb-2 rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{pesanOk}</p>}
+      {muat && !data && <div className="mt-3 h-24 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />}
+      {pesanGalat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{pesanGalat}</p>}
+      {pesanOk && <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{pesanOk}</p>}
 
-      {data && data.items.length === 0 && !muat && <p className="text-sm text-slate-500">Tidak ada sampel yang cocok.</p>}
+      {data && data.items.length === 0 && !muat && (
+        <p className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center text-sm text-gray-500">
+          Tidak ada sampel yang cocok.
+        </p>
+      )}
 
-      <ul className="space-y-2">
+      <ul className="mt-3 space-y-2.5">
         {data?.items.map((i) => {
           const bisaStatus = i.bisa_ubah && periksaUbahStatus(i) === null;
           const aktif = form?.id === i.sampel_id ? form : null;
           const wajibFoto = !!data?.kegiatan.wajib_foto_sampel;
           const nFoto = jmlFoto[i.sampel_id] ?? i.jumlah_foto ?? 0;
           return (
-            <li key={i.sampel_id} className="rounded-lg border border-slate-200 p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
+            <li key={i.sampel_id} className="rounded-lg border border-gray-200 bg-gray-50/40 p-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium text-slate-800">{i.nama_responden}</span>
-                    <span className={`rounded px-1.5 py-0.5 text-[11px] ${i.jenis_sampel === "UTAMA" ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-700"}`}>
+                    <span className="text-sm font-semibold text-gray-900">{i.nama_responden}</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                        i.jenis_sampel === "UTAMA" ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-700"
+                      }`}
+                    >
                       {i.jenis_sampel === "UTAMA" ? "Utama" : "Cadangan"}
                     </span>
-                    <span className={`rounded px-1.5 py-0.5 text-[11px] ${WARNA_STATUS[i.status_sampel] ?? "bg-slate-100 text-slate-700"}`}>
+                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${WARNA_STATUS[i.status_sampel] ?? "bg-slate-100 text-slate-700"}`}>
                       {NAMA_STATUS_SAMPEL[i.status_sampel] ?? i.status_sampel}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-1 text-xs text-gray-500">
                     {[i.alamat, i.nama_desa, i.nama_kec].filter(Boolean).join(", ") || "-"}
                     {i.nks ? ` · NKS ${i.nks}` : ""}
                     {i.no_urut_ruta ? ` · Ruta ${i.no_urut_ruta}` : ""}
                   </p>
-                  {lihatPetugas && <p className="text-xs text-slate-500">Petugas: {i.petugas_nama || "belum dikaitkan"}</p>}
-                  {i.diganti_oleh && <p className="text-xs text-purple-700">Diganti oleh cadangan: {i.diganti_oleh}</p>}
-                  {i.pengganti_untuk && <p className="text-xs text-purple-700">Pengganti untuk: {i.pengganti_untuk}</p>}
-                  {i.alasan_non_respon && <p className="text-xs text-amber-700">Alasan: {i.alasan_non_respon}</p>}
-                  {i.titipan_dari && <p className="text-xs font-medium text-indigo-700">{labelTitipan(i.titipan_dari)}</p>}
-                  {i.dialihkan_ke && <p className="text-xs text-purple-700">Slot dialihkan ke cadangan milik: {i.dialihkan_ke}</p>}
-                  {punyaPenandaHabis(i.catatan_petugas) && <p className="text-xs font-medium text-red-700">Petugas menandai cadangannya habis.</p>}
-                  {hapusPenandaHabis(i.catatan_petugas) && <p className="text-xs text-slate-600">Catatan: {hapusPenandaHabis(i.catatan_petugas)}</p>}
-                  {i.keterangan && <p className="text-xs text-slate-400">{i.keterangan}</p>}
+                  {lihatPetugas && <p className="mt-0.5 text-xs text-gray-500">Petugas: {i.petugas_nama || "belum dikaitkan"}</p>}
+                  {i.diganti_oleh && <p className="mt-0.5 text-xs text-purple-700">Diganti oleh cadangan: {i.diganti_oleh}</p>}
+                  {i.pengganti_untuk && <p className="mt-0.5 text-xs text-purple-700">Pengganti untuk: {i.pengganti_untuk}</p>}
+                  {i.alasan_non_respon && <p className="mt-0.5 text-xs text-amber-700">Alasan: {i.alasan_non_respon}</p>}
+                  {i.titipan_dari && <p className="mt-0.5 text-xs font-medium text-indigo-700">{labelTitipan(i.titipan_dari)}</p>}
+                  {i.dialihkan_ke && <p className="mt-0.5 text-xs text-purple-700">Slot dialihkan ke cadangan milik: {i.dialihkan_ke}</p>}
+                  {punyaPenandaHabis(i.catatan_petugas) && <p className="mt-0.5 text-xs font-medium text-red-700">Petugas menandai cadangannya habis.</p>}
+                  {hapusPenandaHabis(i.catatan_petugas) && <p className="mt-0.5 text-xs text-gray-600">Catatan: {hapusPenandaHabis(i.catatan_petugas)}</p>}
+                  {i.keterangan && <p className="mt-0.5 text-xs text-gray-400">{i.keterangan}</p>}
                   {wajibFoto && !aktif && (nFoto > 0 || (i.bisa_ubah && !hanyaLihat && bisaStatus)) && (
-                    <button type="button" onClick={() => bukaForm(i, "FOTO")} className="mt-1 text-xs font-medium text-blue-700 underline">
+                    <button type="button" onClick={() => bukaForm(i, "FOTO")} className="mt-1.5 text-xs font-medium text-blue-700 hover:underline">
                       {nFoto > 0 ? `Foto (${nFoto})` : "Tambah foto"}
                     </button>
                   )}
                   {i.jenis_sampel === "CADANGAN" && !i.menggantikan_sampel_id && i.status_sampel === "BELUM" && (
-                    <p className="text-xs text-slate-400">Cadangan belum dipakai.</p>
+                    <p className="mt-0.5 text-xs text-gray-400">Cadangan belum dipakai.</p>
                   )}
                 </div>
 
@@ -387,26 +410,51 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   <div className="flex flex-wrap gap-1.5">
                     {bisaStatus && (
                       <>
-                        <button type="button" disabled={kirim} onClick={() => bukaForm(i, "BERHASIL")} className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+                        <button
+                          type="button"
+                          disabled={kirim}
+                          onClick={() => bukaForm(i, "BERHASIL")}
+                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                        >
                           {i.status_sampel === "BERHASIL" ? "Ubah catatan" : "Berhasil"}
                         </button>
-                        <button type="button" disabled={kirim} onClick={() => bukaForm(i, "NON_RESPON")} className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-600 disabled:opacity-50">
+                        <button
+                          type="button"
+                          disabled={kirim}
+                          onClick={() => bukaForm(i, "NON_RESPON")}
+                          className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-amber-600 disabled:opacity-50"
+                        >
                           {i.status_sampel === "NON_RESPON" ? "Ubah alasan" : "Non-respon"}
                         </button>
                         {i.status_sampel !== "BELUM" && (
-                          <button type="button" disabled={kirim} onClick={() => void aksiLangsung(i, "BELUM")} className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                          <button
+                            type="button"
+                            disabled={kirim}
+                            onClick={() => void aksiLangsung(i, "BELUM")}
+                            className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                          >
                             Reset
                           </button>
                         )}
                       </>
                     )}
                     {bisaDiganti(i) && (
-                      <button type="button" disabled={kirim} onClick={() => bukaForm(i, "GANTI")} className="rounded-lg border border-purple-300 px-2.5 py-1 text-xs text-purple-700 hover:bg-purple-50 disabled:opacity-50">
+                      <button
+                        type="button"
+                        disabled={kirim}
+                        onClick={() => bukaForm(i, "GANTI")}
+                        className="rounded-lg border border-purple-300 bg-white px-2.5 py-1.5 text-xs font-medium text-purple-700 hover:bg-purple-50 disabled:opacity-50"
+                      >
                         Ganti cadangan
                       </button>
                     )}
                     {bisaBatalGanti(i) && (
-                      <button type="button" disabled={kirim} onClick={() => void batalGanti(i)} className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                      <button
+                        type="button"
+                        disabled={kirim}
+                        onClick={() => void batalGanti(i)}
+                        className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                      >
                         Batalkan ganti
                       </button>
                     )}
@@ -415,21 +463,36 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
               </div>
 
               {aktif && (
-                <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3">
+                <div className="mt-3 space-y-2.5 rounded-lg border border-gray-200 bg-white p-3">
                   {aktif.jenis === "GANTI" && (
                     <div>
-                      <p className="mb-1 text-xs font-medium text-slate-700">Pilih sampel cadangan pengganti</p>
-                      {aktif.muatCad && <p className="text-xs text-slate-500">Memuat cadangan…</p>}
-                      {aktif.cadangan && aktif.cadangan.length === 0 && <p className="text-xs text-slate-500">Tidak ada sampel cadangan yang tersedia.</p>}
-                      <div className="max-h-48 space-y-1 overflow-y-auto">
+                      <p className="mb-1.5 text-xs font-medium text-gray-700">Pilih sampel cadangan pengganti</p>
+                      {aktif.muatCad && <p className="text-xs text-gray-500">Memuat cadangan…</p>}
+                      {aktif.cadangan && aktif.cadangan.length === 0 && <p className="text-xs text-gray-500">Tidak ada sampel cadangan yang tersedia.</p>}
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto">
                         {aktif.cadangan?.map((c) => (
-                          <label key={c.sampel_id} className={`flex cursor-pointer items-start gap-2 rounded border p-2 text-xs ${aktif.cadId === c.sampel_id ? "border-purple-400 bg-white" : "border-slate-200"}`}>
-                            <input type="radio" name={`cad-${i.sampel_id}`} checked={aktif.cadId === c.sampel_id} onChange={() => setForm({ ...aktif, cadId: c.sampel_id })} className="mt-0.5" />
+                          <label
+                            key={c.sampel_id}
+                            className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 text-xs transition-colors ${
+                              aktif.cadId === c.sampel_id ? "border-purple-400 bg-purple-50/40" : "border-gray-200 hover:bg-gray-50"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`cad-${i.sampel_id}`}
+                              checked={aktif.cadId === c.sampel_id}
+                              onChange={() => setForm({ ...aktif, cadId: c.sampel_id })}
+                              className="mt-0.5"
+                            />
                             <span>
-                              <span className="font-medium text-slate-800">{c.nama_responden}</span>
-                              {c.sama_desa ? <span className="ml-1 text-emerald-700">(satu desa)</span> : c.sama_kec ? <span className="ml-1 text-blue-700">(satu kecamatan)</span> : null}
+                              <span className="font-medium text-gray-900">{c.nama_responden}</span>
+                              {c.sama_desa ? (
+                                <span className="ml-1 text-emerald-700">(satu desa)</span>
+                              ) : c.sama_kec ? (
+                                <span className="ml-1 text-blue-700">(satu kecamatan)</span>
+                              ) : null}
                               <br />
-                              <span className="text-slate-500">
+                              <span className="text-gray-500">
                                 {[c.alamat, c.nama_desa, c.nama_kec].filter(Boolean).join(", ") || "-"}
                                 {c.nks ? ` · NKS ${c.nks}` : ""}
                               </span>
@@ -453,7 +516,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                       onChange={(e) => setForm({ ...aktif, alasan: e.target.value })}
                       maxLength={300}
                       placeholder={aktif.jenis === "GANTI" ? "Alasan penggantian (wajib)" : "Alasan non-respon (wajib)"}
-                      className="w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                      className={`${INPUT} w-full`}
                     />
                   )}
                   {(aktif.jenis === "BERHASIL" || aktif.jenis === "NON_RESPON") && (
@@ -463,20 +526,32 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                       maxLength={500}
                       rows={2}
                       placeholder="Catatan petugas (opsional)"
-                      className="w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                      className={`${INPUT} w-full`}
                     />
                   )}
                   {aktif.jenis === "BERHASIL" && wajibFoto && nFoto < 1 && (
-                    <p className="text-xs text-amber-700">Unggah minimal 1 foto untuk dapat menyimpan status Berhasil.</p>
+                    <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+                      Unggah minimal 1 foto untuk dapat menyimpan status Berhasil.
+                    </p>
                   )}
-                  {aktif.galat && <p className="rounded bg-red-50 p-1.5 text-xs text-red-700">{aktif.galat}</p>}
-                  <div className="flex gap-2">
+                  {aktif.galat && <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{aktif.galat}</p>}
+                  <div className="flex flex-wrap gap-2 pt-0.5">
                     {aktif.jenis !== "FOTO" && (
-                    <button type="button" disabled={kirim || (aktif.jenis === "BERHASIL" && wajibFoto && nFoto < 1)} onClick={() => void simpanForm()} className="rounded-lg bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-                      {kirim ? "Menyimpan…" : aktif.jenis === "GANTI" ? "Ganti sampel" : "Simpan"}
-                    </button>
+                      <button
+                        type="button"
+                        disabled={kirim || (aktif.jenis === "BERHASIL" && wajibFoto && nFoto < 1)}
+                        onClick={() => void simpanForm()}
+                        className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {kirim ? "Menyimpan…" : aktif.jenis === "GANTI" ? "Ganti sampel" : "Simpan"}
+                      </button>
                     )}
-                    <button type="button" disabled={kirim} onClick={() => setForm(null)} className="rounded-lg border border-slate-300 px-3 py-1 text-sm text-slate-700 hover:bg-white disabled:opacity-50">
+                    <button
+                      type="button"
+                      disabled={kirim}
+                      onClick={() => setForm(null)}
+                      className="rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    >
                       {aktif.jenis === "FOTO" ? "Tutup" : "Batal"}
                     </button>
                   </div>
@@ -488,15 +563,25 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
       </ul>
 
       {data && data.total > data.pageSize && (
-        <div className="mt-3 flex items-center justify-between text-xs text-slate-600">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
           <span>
             Halaman {data.page} / {totalHalaman} ({data.total.toLocaleString("id-ID")} sampel)
           </span>
           <div className="flex gap-2">
-            <button type="button" disabled={page <= 1 || muat} onClick={() => setPage((p) => Math.max(1, p - 1))} className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-50">
+            <button
+              type="button"
+              disabled={page <= 1 || muat}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            >
               Sebelumnya
             </button>
-            <button type="button" disabled={page >= totalHalaman || muat} onClick={() => setPage((p) => p + 1)} className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-50">
+            <button
+              type="button"
+              disabled={page >= totalHalaman || muat}
+              onClick={() => setPage((p) => p + 1)}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            >
               Berikutnya
             </button>
           </div>

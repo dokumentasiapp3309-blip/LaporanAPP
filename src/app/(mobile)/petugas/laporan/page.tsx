@@ -47,7 +47,7 @@ export default function PilihKegiatanLaporan() {
           className="block rounded-lg border border-gray-200 bg-white p-4 shadow-sm active:bg-gray-50"
         >
           <div className="font-medium text-gray-900">{it.nama_kegiatan}</div>
-          <div className="mt-1 text-xs text-gray-500">{formatTanggalKegiatan(it.tgl_mulai, it.tgl_selesai)}</div>
+          <div className="mt-1 text-xs text-gray-500">{formatTanggalKegiatan(it.tgl_mulai ?? "", it.tgl_selesai ?? "")}</div>
         </Link>
       ))}
     </div>

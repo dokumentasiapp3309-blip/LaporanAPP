@@ -52,7 +52,17 @@ interface DataAntrean {
 }
 
 /** P5.3g: `hanyaLihat` (Viewer) menyembunyikan tombol "Alihkan"; server tetap menolak PATCH (403). */
-export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah, hanyaLihat = false }: { kegiatanId: string; versi?: number; onUbah?: () => void; hanyaLihat?: boolean }) {
+export default function AntreanPengalihanPanel({
+  kegiatanId,
+  versi = 0,
+  onUbah,
+  hanyaLihat = false,
+}: {
+  kegiatanId: string;
+  versi?: number;
+  onUbah?: () => void;
+  hanyaLihat?: boolean;
+}) {
   const base = `/api/kegiatan/${kegiatanId}/sampel`;
   const [data, setData] = useState<DataAntrean | null>(null);
   const [sembunyi, setSembunyi] = useState(false);
@@ -127,54 +137,66 @@ export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah, 
   }
 
   if (sembunyi) return null;
-  if (!data) return galat ? <p className="mb-3 rounded-lg bg-red-50 p-2 text-sm text-red-700">{galat}</p> : null;
+  if (!data) {
+    return galat ? (
+      <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galat}</p>
+    ) : null;
+  }
 
   return (
-    <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-semibold text-amber-900">Perlu pengalihan ({data.total})</h4>
-        {(data.arsip || hanyaLihat) && <span className="text-xs text-amber-700">{data.arsip ? "Kegiatan diarsipkan: hanya-lihat." : "Hanya-lihat."}</span>}
+        {(data.arsip || hanyaLihat) && (
+          <span className="rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+            {data.arsip ? "Diarsipkan · Hanya-lihat" : "Hanya-lihat"}
+          </span>
+        )}
       </div>
-      <p className="mt-0.5 text-xs text-amber-800">
+      <p className="mt-1 text-xs leading-relaxed text-amber-800">
         Sampel utama non-respon yang petugasnya sudah tidak punya cadangan. Pilih cadangan milik petugas lain sebagai pengganti slot (cadangan tetap milik petugas tersebut).
       </p>
 
-      {galat && <p className="mt-2 rounded bg-red-50 p-1.5 text-xs text-red-700">{galat}</p>}
-      {pesanOk && <p className="mt-2 rounded bg-emerald-50 p-1.5 text-xs text-emerald-800">{pesanOk}</p>}
-      {data.total === 0 && <p className="mt-2 text-xs text-slate-600">Tidak ada sampel yang perlu dialihkan.</p>}
+      {galat && <p className="mt-2.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+      {pesanOk && <p className="mt-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{pesanOk}</p>}
+      {data.total === 0 && <p className="mt-2.5 text-xs text-amber-900/70">Tidak ada sampel yang perlu dialihkan.</p>}
       {data.total > data.items.length && (
-        <p className="mt-2 text-xs text-slate-600">
+        <p className="mt-2.5 text-xs text-gray-600">
           Menampilkan {data.items.length} dari {data.total.toLocaleString("id-ID")} sampel.
         </p>
       )}
 
-      <ul className="mt-2 space-y-2">
+      <ul className="mt-3 space-y-2.5">
         {data.items.map((it) => {
           const id = it.utama.sampel_id;
           const aktif = terbuka === id;
           return (
-            <li key={id} className="rounded-lg border border-amber-200 bg-white p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
+            <li key={id} className="rounded-lg border border-amber-200 bg-white p-3.5 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium text-slate-800">{it.utama.nama_responden}</span>
-                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">Non-respon</span>
-                    {it.ditandai_habis && <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] text-red-700">Petugas menandai cadangan habis</span>}
+                    <span className="text-sm font-semibold text-gray-900">{it.utama.nama_responden}</span>
+                    <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-amber-100 text-amber-800">Non-respon</span>
+                    {it.ditandai_habis && (
+                      <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-red-100 text-red-700">
+                        Petugas menandai cadangan habis
+                      </span>
+                    )}
                   </div>
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-1 text-xs text-gray-500">
                     {[it.utama.alamat, it.utama.nama_desa, it.utama.nama_kec].filter(Boolean).join(", ") || "-"}
                     {it.utama.nks ? ` · NKS ${it.utama.nks}` : ""}
                     {it.utama.no_urut_ruta ? ` · Ruta ${it.utama.no_urut_ruta}` : ""}
                   </p>
-                  <p className="text-xs text-slate-500">Petugas: {it.petugas_asal?.nama || "-"}</p>
-                  {it.utama.alasan_non_respon && <p className="text-xs text-amber-700">Alasan: {it.utama.alasan_non_respon}</p>}
+                  <p className="mt-0.5 text-xs text-gray-500">Petugas: {it.petugas_asal?.nama || "-"}</p>
+                  {it.utama.alasan_non_respon && <p className="mt-0.5 text-xs text-amber-700">Alasan: {it.utama.alasan_non_respon}</p>}
                 </div>
                 {!data.arsip && !hanyaLihat && (
                   <button
                     type="button"
                     disabled={kirim}
                     onClick={() => bukaItem(id)}
-                    className="rounded-lg border border-purple-300 px-2.5 py-1 text-xs text-purple-700 hover:bg-purple-50 disabled:opacity-50"
+                    className="shrink-0 rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-xs font-medium text-purple-700 hover:bg-purple-50 disabled:opacity-50"
                   >
                     {aktif ? "Tutup" : "Alihkan"}
                   </button>
@@ -182,30 +204,44 @@ export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah, 
               </div>
 
               {aktif && (
-                <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3">
-                  {it.rekomendasi.length === 0 && <p className="text-xs text-slate-500">Tidak ada cadangan petugas lain yang tersedia.</p>}
+                <div className="mt-3 space-y-2.5 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  {it.rekomendasi.length === 0 && (
+                    <p className="text-xs text-gray-500">Tidak ada cadangan petugas lain yang tersedia.</p>
+                  )}
                   {it.rekomendasi.map((t) => (
-                    <div key={t.tugas_id ?? "bebas"} className="rounded border border-slate-200 bg-white p-2">
-                      <p className="text-xs font-medium text-slate-800">
+                    <div key={t.tugas_id ?? "bebas"} className="rounded-lg border border-gray-200 bg-white p-2.5">
+                      <p className="text-xs font-semibold text-gray-900">
                         {t.petugas_nama || "Tanpa pemilik"}
-                        <span className="ml-1 font-normal text-slate-500">
+                        <span className="ml-1 font-normal text-gray-500">
                           · sisa cadangan {t.sisa}
                           {t.sama_desa > 0 ? ` · ${t.sama_desa} satu desa` : ""}
                           {t.sama_kec > 0 ? ` · ${t.sama_kec} satu kecamatan` : ""}
                         </span>
                       </p>
-                      <div className="mt-1 space-y-1">
+                      <div className="mt-2 space-y-1.5">
                         {t.cadangan.map((c) => (
                           <label
                             key={c.sampel_id}
-                            className={`flex cursor-pointer items-start gap-2 rounded border p-2 text-xs ${cadId === c.sampel_id ? "border-purple-400 bg-purple-50/40" : "border-slate-200"}`}
+                            className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 text-xs transition-colors ${
+                              cadId === c.sampel_id ? "border-purple-400 bg-purple-50/40" : "border-gray-200 hover:bg-gray-50"
+                            }`}
                           >
-                            <input type="radio" name={`alih-${id}`} checked={cadId === c.sampel_id} onChange={() => setCadId(c.sampel_id)} className="mt-0.5" />
+                            <input
+                              type="radio"
+                              name={`alih-${id}`}
+                              checked={cadId === c.sampel_id}
+                              onChange={() => setCadId(c.sampel_id)}
+                              className="mt-0.5"
+                            />
                             <span>
-                              <span className="font-medium text-slate-800">{c.nama_responden}</span>
-                              {c.sama_desa ? <span className="ml-1 text-emerald-700">(satu desa)</span> : c.sama_kec ? <span className="ml-1 text-blue-700">(satu kecamatan)</span> : null}
+                              <span className="font-medium text-gray-900">{c.nama_responden}</span>
+                              {c.sama_desa ? (
+                                <span className="ml-1 text-emerald-700">(satu desa)</span>
+                              ) : c.sama_kec ? (
+                                <span className="ml-1 text-blue-700">(satu kecamatan)</span>
+                              ) : null}
                               <br />
-                              <span className="text-slate-500">
+                              <span className="text-gray-500">
                                 {[c.alamat, c.nama_desa, c.nama_kec].filter(Boolean).join(", ") || "-"}
                                 {c.nks ? ` · NKS ${c.nks}` : ""}
                               </span>
@@ -221,14 +257,16 @@ export default function AntreanPengalihanPanel({ kegiatanId, versi = 0, onUbah, 
                             const c = t.cadangan.find((x) => x.sampel_id === cadId);
                             if (c) void alihkan(it, t, c);
                           }}
-                          className="mt-2 rounded-lg bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                          className="mt-2.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
                         >
                           {kirim ? "Menyimpan…" : "Alihkan ke cadangan ini"}
                         </button>
                       )}
                     </div>
                   ))}
-                  {galatForm && <p className="rounded bg-red-50 p-1.5 text-xs text-red-700">{galatForm}</p>}
+                  {galatForm && (
+                    <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{galatForm}</p>
+                  )}
                 </div>
               )}
             </li>

@@ -55,6 +55,9 @@ interface Props {
 }
 
 const BATAS_KOMPRES_BYTE = 2 * 1024 * 1024;
+const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
+const INPUT =
+  "rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
 
 function formatWaktu(iso: string | null): string {
   if (!iso) return "";
@@ -107,16 +110,29 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
   const aktifProgres = tahapProgres(tahap);
 
   return (
-    <section className="mt-4">
+    <section className="mt-4 space-y-4">
+      {!bisaUbah && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+          <span className="mt-0.5 inline-flex shrink-0 rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+            Hanya Lihat
+          </span>
+          <p className="leading-relaxed">
+            Anda membuka halaman ini dalam mode hanya-lihat. Perubahan data, pembuatan dokumen, dan unggah file tidak tersedia untuk akses Anda.
+          </p>
+        </div>
+      )}
+
       {progres && progres.persen_total !== null && (
-        <div className="mb-3 rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
-          <div className="flex items-center justify-between text-xs">
+        <div className={CARD}>
+          <div className="flex items-center justify-between gap-2 text-xs">
             <span className="font-medium text-gray-700">Kelengkapan keseluruhan</span>
-            <span className="font-semibold text-gray-900">{progres.persen_total}%</span>
+            <span className={`font-semibold ${progres.persen_total === 100 ? "text-green-700" : "text-gray-900"}`}>
+              {progres.persen_total}%
+            </span>
           </div>
-          <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-gray-100">
+          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-gray-100">
             <div
-              className={`h-full rounded-full ${progres.persen_total === 100 ? "bg-green-500" : "bg-blue-500"}`}
+              className={`h-full rounded-full transition-all duration-300 ${progres.persen_total === 100 ? "bg-green-500" : "bg-blue-600"}`}
               style={{ width: `${progres.persen_total}%` }}
             />
           </div>
@@ -128,22 +144,29 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
           <div className="flex min-w-max gap-1 border-b border-gray-200">
             {daftarTahap.map((t) => {
               const tp = tahapProgres(t);
+              const aktif = tahap === t;
               return (
                 <button
                   key={t}
                   type="button"
                   role="tab"
-                  aria-selected={tahap === t}
+                  aria-selected={aktif}
                   onClick={() => setTahap(t)}
-                  className={`flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium ${
-                    tahap === t
-                      ? "border-blue-600 text-blue-700"
-                      : "border-transparent text-gray-600 hover:text-gray-900"
+                  className={`flex items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                    aktif
+                      ? "border-blue-600 bg-blue-50/60 text-blue-700"
+                      : "border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900"
                   }`}
                 >
                   {tp && <span className={`inline-block h-2 w-2 rounded-full ${GAYA_STATUS[tp.status].titik}`} aria-hidden="true" />}
-                  {t}. {NAMA_TAHAP[t]}
-                  {tp && tp.persen !== null && <span className="text-xs font-normal text-gray-500">{tp.persen}%</span>}
+                  <span>
+                    {t}. {NAMA_TAHAP[t]}
+                  </span>
+                  {tp && tp.persen !== null && (
+                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${aktif ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-600"}`}>
+                      {tp.persen}%
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -152,10 +175,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
       )}
 
       {aktifProgres && (
-        <div className="mt-3 rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
-          <div className="mb-2 flex items-center justify-between gap-2">
+        <div className={CARD}>
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-gray-900">Kelengkapan Tahap {tahap}</h2>
-            <span className={`text-xs font-semibold ${GAYA_STATUS[aktifProgres.status].teks}`}>
+            <span className={`rounded-md bg-gray-50 px-2 py-0.5 text-xs font-semibold ${GAYA_STATUS[aktifProgres.status].teks}`}>
               {NAMA_STATUS_TAHAP[aktifProgres.status]}
               {aktifProgres.persen !== null ? ` · ${aktifProgres.persen}%` : ""}
             </span>
@@ -165,39 +188,34 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
       )}
 
       {tahap === 4 && tipeKegiatan === "LAPANGAN" && (
-        <>
+        <div className="space-y-4">
           <SpdPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} />
-          <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
+          <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
             Laporan perjalanan dinas diisi petugas lewat aplikasi (menu Laporan). Fitur SPD/Kwitansi lanjutan menyusul. Dokumen sudah bisa
             diunggah di sini sesuai daftar yang ditetapkan Admin.
           </p>
-        </>
+        </div>
       )}
 
       {tahap > 4 && (
-        <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
-          Fitur tahap ini (penilaian) menyusul. Dokumen sudah bisa diunggah di sini
-          sesuai daftar yang ditetapkan Admin.
+        <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
+          Fitur tahap ini (penilaian) menyusul. Dokumen sudah bisa diunggah di sini sesuai daftar yang ditetapkan Admin.
         </p>
       )}
 
       {tahap === 2 && tipeKegiatan === "LAPANGAN" && (
-        <>
+        <div className="space-y-4">
           <PenugasanPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
           <SuratTugasPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
-          <div className="mt-3">
-            <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
-          </div>
-          <p className="mt-3 rounded border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600">
+          <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
+          <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
             Dokumen sudah bisa diunggah di sini sesuai daftar yang ditetapkan Admin.
           </p>
-        </>
+        </div>
       )}
 
       {tahap === 3 && tipeKegiatan === "LAPANGAN" && (
-        <div className="mt-3">
-          <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
-        </div>
+        <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
       )}
 
       {tahap === 1 && bisaUbah && <DaftarHadirPanel kegiatanId={kegiatanId} />}
@@ -261,7 +279,7 @@ function DaftarHadirPanel({ kegiatanId }: { kegiatanId: string }) {
   }, [url]);
 
   // Hanya yang berhak mengubah kegiatan yang melihat panel ini.
-  if (galatMuat) return <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galatMuat}</p>;
+  if (galatMuat) return <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galatMuat}</p>;
   if (!data || !data.hak.bisaUbah) return null;
 
   const terpilih = new Set(pilih);
@@ -295,24 +313,24 @@ function DaftarHadirPanel({ kegiatanId }: { kegiatanId: string }) {
   const tombolMati = proses || !data.template_siap || (mode === "TERISI" && pilih.length === 0);
 
   return (
-    <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+    <div className={CARD}>
       <h2 className="text-base font-semibold text-gray-900">Daftar Hadir</h2>
-      <p className="mt-1 text-xs text-gray-500">
+      <p className="mt-1 text-xs leading-relaxed text-gray-500">
         Buat daftar hadir dari template (PDF &amp; DOCX). Hasil disimpan di folder Google Drive kegiatan, sub-folder Pelatihan.
       </p>
 
       {!data.template_siap && (
-        <p className="mt-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           Template DAFTAR_HADIR belum diisi Admin (menu Template &amp; Upload).
         </p>
       )}
 
-      <div className="mt-3 flex gap-4 text-sm" role="radiogroup" aria-label="Mode daftar hadir">
-        <label className="flex items-center gap-2">
+      <div className="mt-3 flex flex-wrap gap-4 text-sm" role="radiogroup" aria-label="Mode daftar hadir">
+        <label className="flex cursor-pointer items-center gap-2 text-gray-800">
           <input type="radio" name={`mode-${kegiatanId}`} checked={mode === "KOSONG"} onChange={() => setMode("KOSONG")} />
           Kosong (diisi tangan)
         </label>
-        <label className="flex items-center gap-2">
+        <label className="flex cursor-pointer items-center gap-2 text-gray-800">
           <input type="radio" name={`mode-${kegiatanId}`} checked={mode === "TERISI"} onChange={() => setMode("TERISI")} />
           Terisi nama peserta
         </label>
@@ -327,16 +345,16 @@ function DaftarHadirPanel({ kegiatanId }: { kegiatanId: string }) {
             max={data.baris_kosong.maks}
             value={jumlahBaris}
             onChange={(e) => setJumlahBaris(e.target.value)}
-            className="w-28 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className={`${INPUT} w-28`}
           />
         </div>
       ) : (
         <div className="mt-3">
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
             <span className="font-medium text-gray-700">
-              {pilih.length} peserta dipilih (maks {data.maks_peserta})
+              {pilih.length} peserta dipilih <span className="font-normal text-gray-500">(maks {data.maks_peserta})</span>
             </span>
-            <button type="button" onClick={() => setPilih(data.default_peserta_ids)} className="text-blue-700 hover:underline">
+            <button type="button" onClick={() => setPilih(data.default_peserta_ids)} className="font-medium text-blue-700 hover:underline">
               Pilih tim kegiatan
             </button>
             <button type="button" onClick={() => setPilih([])} className="text-gray-600 hover:underline">
@@ -347,31 +365,31 @@ function DaftarHadirPanel({ kegiatanId }: { kegiatanId: string }) {
             value={cari}
             onChange={(e) => setCari(e.target.value)}
             placeholder="Cari nama atau jabatan…"
-            className="mb-2 w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className={`${INPUT} mb-2 w-full max-w-xs`}
           />
-          <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200">
+          <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
             {tersaring.map((u) => (
-              <label key={u.user_id} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-gray-50">
+              <label key={u.user_id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-gray-50">
                 <input type="checkbox" checked={terpilih.has(u.user_id)} onChange={() => ganti(u.user_id)} />
-                <span className="min-w-0 flex-1 truncate">{u.nama_lengkap}</span>
+                <span className="min-w-0 flex-1 truncate text-gray-900">{u.nama_lengkap}</span>
                 <span className="truncate text-xs text-gray-400">{[u.jabatan, u.status_pegawai].filter((x) => x && x !== "-").join(" · ")}</span>
               </label>
             ))}
-            {tersaring.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
+            {tersaring.length === 0 && <p className="px-3 py-3 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
           </div>
         </div>
       )}
 
-      {galat && <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+      {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
 
       {hasil && (
-        <div className="mt-3 rounded border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800">
+        <div className="mt-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2.5 text-xs text-green-800">
           Daftar hadir {hasil.mode === "KOSONG" ? "kosong" : "terisi"} dibuat ({hasil.jumlah_baris} baris):{" "}
-          <a href={hasil.pdf_url} target="_blank" rel="noopener noreferrer" className="font-medium underline">
+          <a href={hasil.pdf_url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
             Buka PDF
           </a>
           {" · "}
-          <a href={hasil.docx_url} target="_blank" rel="noopener noreferrer" className="font-medium underline">
+          <a href={hasil.docx_url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
             Buka DOCX
           </a>
           {hasil.peringatan.map((w) => (
@@ -382,12 +400,12 @@ function DaftarHadirPanel({ kegiatanId }: { kegiatanId: string }) {
         </div>
       )}
 
-      <div className="mt-3">
+      <div className="mt-4">
         <button
           type="button"
           disabled={tombolMati}
           onClick={() => void buat()}
-          className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {proses ? "Membuat dokumen…" : "Buat daftar hadir"}
         </button>
@@ -526,18 +544,18 @@ function DokumenPanel({
 
   if (memuat) {
     return (
-      <div className="mt-4 space-y-3">
+      <div className="space-y-3">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="h-24 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
+          <div key={i} className="h-24 animate-pulse rounded-xl border border-gray-200 bg-white shadow-sm" />
         ))}
       </div>
     );
   }
   if (galatMuat || !data) {
     return (
-      <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+      <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
         {galatMuat ?? "Gagal memuat dokumen."}{" "}
-        <button type="button" onClick={() => { setMemuat(true); void muat(); }} className="font-medium underline">
+        <button type="button" onClick={() => { setMemuat(true); void muat(); }} className="font-semibold underline">
           Coba lagi
         </button>
       </div>
@@ -548,12 +566,12 @@ function DokumenPanel({
   const maksMb = DOKUMEN_MAX_BYTES / (1024 * 1024);
 
   return (
-    <div className="mt-4">
+    <div className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-gray-900">Dokumen {NAMA_TAHAP[tahap]}</h2>
         {ringkasan.wajibTotal > 0 && (
           <span
-            className={`rounded px-2 py-0.5 text-xs font-medium ${
+            className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${
               ringkasan.wajibTerpenuhi === ringkasan.wajibTotal
                 ? "bg-green-100 text-green-700"
                 : "bg-amber-100 text-amber-800"
@@ -563,13 +581,13 @@ function DokumenPanel({
           </span>
         )}
       </div>
-      <p className="mt-1 text-xs text-gray-500">
+      <p className="mt-1 text-xs leading-relaxed text-gray-500">
         Maksimal {maksMb} MB per file. Gambar JPG/PNG yang besar dikompres otomatis sebelum diunggah.
-        {!boleh && " Anda hanya dapat melihat dokumen."}
+        {!boleh && " Mode hanya-lihat aktif."}
       </p>
 
       {data.jenis.length === 0 ? (
-        <div className="mt-3 rounded-lg border border-gray-200 bg-white p-6 text-center text-sm text-gray-600 shadow-sm">
+        <div className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center text-sm text-gray-600">
           Admin belum menetapkan daftar dokumen untuk tahap ini (menu Template &amp; Upload → Jenis Upload).
         </div>
       ) : (
@@ -579,32 +597,32 @@ function DokumenPanel({
             const info = pesan[j.jenis_id];
             const izin = j.format_izin.split(",").filter(Boolean);
             return (
-              <li key={j.jenis_id} className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
+              <li key={j.jenis_id} className="rounded-lg border border-gray-200 bg-gray-50/40 p-3.5 sm:p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-medium text-gray-900">{j.nama_dokumen}</h3>
+                      <h3 className="text-sm font-semibold text-gray-900">{j.nama_dokumen}</h3>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-xs ${
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
                           j.is_wajib ? "bg-red-50 text-red-700" : "bg-gray-100 text-gray-600"
                         }`}
                       >
                         {j.is_wajib ? "Wajib" : "Opsional"}
                       </span>
                       {j.dokumen.length > 0 ? (
-                        <span className="rounded bg-green-50 px-1.5 py-0.5 text-xs text-green-700">
+                        <span className="rounded bg-green-50 px-1.5 py-0.5 text-[11px] font-medium text-green-700">
                           {j.dokumen.length} file
                         </span>
                       ) : (
-                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">Belum ada</span>
+                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500">Belum ada</span>
                       )}
                       {!j.berlaku && (
-                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">
+                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-800">
                           Tidak lagi berlaku untuk tipe kegiatan ini
                         </span>
                       )}
                     </div>
-                    <p className="mt-0.5 text-xs text-gray-500">Format: {izin.map((x) => x.toUpperCase()).join(", ")}</p>
+                    <p className="mt-1 text-xs text-gray-500">Format: {izin.map((x) => x.toUpperCase()).join(", ")}</p>
                   </div>
 
                   {boleh && j.berlaku && (
@@ -618,25 +636,27 @@ function DokumenPanel({
                 </div>
 
                 {info?.teks && (
-                  <p className={`mt-2 text-xs ${info.tipe === "err" ? "text-red-700" : "text-green-700"}`}>{info.teks}</p>
+                  <p className={`mt-2 rounded-md px-2.5 py-1.5 text-xs ${info.tipe === "err" ? "bg-red-50 text-red-700" : "bg-green-50 text-green-700"}`}>
+                    {info.teks}
+                  </p>
                 )}
 
                 {j.dokumen.length > 0 && (
-                  <ul className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
+                  <ul className="mt-3 divide-y divide-gray-200/70 rounded-lg border border-gray-200 bg-white">
                     {j.dokumen.map((d) => (
-                      <li key={d.doc_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <li key={d.doc_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
                         <div className="min-w-0">
                           {d.drive_url ? (
                             <a
                               href={d.drive_url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="break-all text-sm text-blue-700 hover:underline"
+                              className="break-all text-sm font-medium text-blue-700 hover:underline"
                             >
                               {d.judul_file}
                             </a>
                           ) : (
-                            <span className="break-all text-sm text-gray-900">{d.judul_file}</span>
+                            <span className="break-all text-sm font-medium text-gray-900">{d.judul_file}</span>
                           )}
                           <p className="text-xs text-gray-500">
                             {[d.uploaded_by_nama, formatWaktu(d.uploaded_at)].filter(Boolean).join(" · ")}
@@ -650,7 +670,7 @@ function DokumenPanel({
                                 type="button"
                                 disabled={sibukHapus === d.doc_id}
                                 onClick={() => void hapus(j.jenis_id, d.doc_id)}
-                                className="rounded bg-red-600 px-2 py-1 font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                                className="rounded-md bg-red-600 px-2.5 py-1 font-medium text-white hover:bg-red-700 disabled:opacity-50"
                               >
                                 {sibukHapus === d.doc_id ? "Menghapus…" : "Ya, hapus"}
                               </button>
@@ -658,7 +678,7 @@ function DokumenPanel({
                                 type="button"
                                 disabled={sibukHapus === d.doc_id}
                                 onClick={() => setKonfirmasiHapus(null)}
-                                className="rounded border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
+                                className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-gray-700 hover:bg-gray-50"
                               >
                                 Batal
                               </button>
@@ -667,7 +687,7 @@ function DokumenPanel({
                             <button
                               type="button"
                               onClick={() => setKonfirmasiHapus(d.doc_id)}
-                              className="text-xs text-red-600 hover:underline"
+                              className="text-xs font-medium text-red-600 hover:underline"
                             >
                               Hapus
                             </button>
@@ -706,7 +726,7 @@ function UnggahTombol(props: {
         type="button"
         disabled={props.disabled}
         onClick={() => ref.current?.click()}
-        className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className="shrink-0 rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {props.sibuk ? "Mengunggah…" : "Unggah file"}
       </button>

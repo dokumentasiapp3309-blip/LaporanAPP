@@ -48,18 +48,20 @@ interface Hasil {
 }
 type Mode = "PER_ORANG" | "LAMPIRAN";
 
-const inp = "rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
+const inp =
+  "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
 
 function TautanBerkas({ st }: { st: StInfo }) {
   return (
     <>
       {st.pdf_url && (
-        <a href={st.pdf_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">
+        <a href={st.pdf_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
           PDF
         </a>
       )}
       {st.docx_url && (
-        <a href={st.docx_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">
+        <a href={st.docx_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
           DOCX
         </a>
       )}
@@ -120,13 +122,13 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
     void muat();
   }, [muat]);
 
-  if (galatMuat) return <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galatMuat}</p>;
+  if (galatMuat) return <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galatMuat}</p>;
   if (!data) return null;
   if (data.items.length === 0) {
     return bisaUbahInduk && data.hak.bisaUbah ? (
-      <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 text-xs text-gray-600 shadow-sm">
+      <div className={CARD}>
         <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
-        <p className="mt-1">Belum ada penugasan petugas. Buat penugasan dulu, lalu surat tugas bisa dibuat di sini.</p>
+        <p className="mt-1 text-xs text-gray-600">Belum ada penugasan petugas. Buat penugasan dulu, lalu surat tugas bisa dibuat di sini.</p>
       </div>
     ) : null;
   }
@@ -260,10 +262,17 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   const kodeTemplate = lampiran ? "ST_LAMPIRAN" : "ST_INDIVIDU";
 
   return (
-    <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-      <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
+    <div className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
+        {!bisaUbah && (
+          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+            Hanya-lihat
+          </span>
+        )}
+      </div>
 
-      <div className="mt-2 inline-flex rounded-lg border border-gray-300 p-0.5 text-sm" role="tablist" aria-label="Mode surat tugas">
+      <div className="mt-3 inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1 text-sm" role="tablist" aria-label="Mode surat tugas">
         {(["PER_ORANG", "LAMPIRAN"] as const).map((m) => (
           <button
             key={m}
@@ -275,14 +284,16 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
               setGalat(null);
               setHasil(null);
             }}
-            className={`rounded-md px-3 py-1.5 font-medium ${mode === m ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-50"}`}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              mode === m ? "bg-blue-600 text-white shadow-sm" : "text-gray-700 hover:bg-white hover:text-gray-900"
+            }`}
           >
             {m === "PER_ORANG" ? "Per orang" : "Lampiran"}
           </button>
         ))}
       </div>
 
-      <p className="mt-2 text-xs text-gray-500">
+      <p className="mt-2.5 text-xs leading-relaxed text-gray-500">
         {lampiran
           ? "Satu surat tugas per status tugas (Pendataan / Pengawasan / Supervisi) dengan nomor berbeda per kategori; semua petugas berstatus itu dicantumkan di tabel lampiran (PDF & DOCX). Memilih kelompok yang sudah punya surat membuatnya ulang dengan daftar petugas terbaru."
           : "Satu surat tugas per petugas dengan nomor berbeda (PDF & DOCX). Memilih petugas yang sudah punya surat membuatnya ulang."}{" "}
@@ -290,13 +301,13 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
       </p>
 
       {bisaUbah && !templateSiap && (
-        <p className="mt-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           Template {kodeTemplate} belum diisi Admin (menu Template &amp; Upload).
         </p>
       )}
 
       {bisaUbah && (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="mt-3 grid gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium text-gray-700">Tanggal surat</label>
             <input type="date" value={tgl} onChange={(e) => setTgl(e.target.value)} className={`${inp} w-full`} />
@@ -320,7 +331,11 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
             <div className="flex flex-wrap gap-2">
               <input value={pola} onChange={(e) => setPola(e.target.value)} placeholder="B-{n}/33090/KP.01/12/2026" className={`${inp} min-w-0 flex-1`} />
               <input type="number" min={0} value={mulai} onChange={(e) => setMulai(e.target.value)} className={`${inp} w-24`} aria-label="Nomor awal" />
-              <button type="button" onClick={isiOtomatis} className="rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
+              <button
+                type="button"
+                onClick={isiOtomatis}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
                 Isi nomor
               </button>
             </div>
@@ -334,10 +349,10 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
             <span className="font-medium text-gray-700">{bisaUbah ? `${pilih.length} petugas dipilih` : `${data.items.length} petugas`}</span>
             {bisaUbah && (
               <>
-                <button type="button" onClick={() => setPilih(data.items.filter((i) => !i.st).map((i) => i.tugas_id))} className="text-blue-700 hover:underline">
+                <button type="button" onClick={() => setPilih(data.items.filter((i) => !i.st).map((i) => i.tugas_id))} className="font-medium text-blue-700 hover:underline">
                   Pilih yang belum punya surat
                 </button>
-                <button type="button" onClick={() => setPilih(data.items.filter(dapatDipilih).map((i) => i.tugas_id))} className="text-blue-700 hover:underline">
+                <button type="button" onClick={() => setPilih(data.items.filter(dapatDipilih).map((i) => i.tugas_id))} className="font-medium text-blue-700 hover:underline">
                   Pilih semua
                 </button>
                 <button type="button" onClick={() => setPilih([])} className="text-gray-600 hover:underline">
@@ -347,9 +362,9 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
             )}
           </div>
 
-          <div className="mt-2 max-h-80 overflow-y-auto rounded-lg border border-gray-200">
+          <div className="mt-2 max-h-80 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
             {data.items.map((i) => (
-              <div key={i.tugas_id} className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3 py-2 text-sm last:border-b-0">
+              <div key={i.tugas_id} className="flex flex-wrap items-center gap-2.5 px-3 py-2.5 text-sm hover:bg-gray-50/50">
                 {bisaUbah && <input type="checkbox" checked={terpilih.has(i.tugas_id)} disabled={!dapatDipilih(i)} onChange={() => ganti(i.tugas_id)} />}
                 <div className="min-w-0 flex-1 basis-40">
                   <div className="truncate font-medium text-gray-900">{i.nama}</div>
@@ -361,14 +376,14 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                     onChange={(e) => setNomor((n) => ({ ...n, [i.tugas_id]: e.target.value }))}
                     placeholder="Nomor surat"
                     maxLength={100}
-                    className={`${inp} w-56 py-1`}
+                    className={`${inp} w-56 py-1.5`}
                   />
                 )}
                 <div className="flex items-center gap-2 text-xs">
                   {i.st ? (
                     <>
                       {!bisaUbah && <span className="text-gray-600">{i.st.no_surat}</span>}
-                      {i.st.mode_cetak !== "PER_ORANG" && <span className="text-gray-500">Mode Lampiran</span>}
+                      {i.st.mode_cetak !== "PER_ORANG" && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-500">Mode Lampiran</span>}
                       <TautanBerkas st={i.st} />
                     </>
                   ) : (
@@ -380,12 +395,12 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           </div>
 
           {bisaUbah && (
-            <div className="mt-3 flex flex-wrap items-center gap-3">
+            <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => void buat()}
                 disabled={proses || !data.template_siap || pilih.length === 0}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {proses ? "Membuat…" : `Buat ${pilih.length} surat tugas`}
               </button>
@@ -404,11 +419,11 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                 <button
                   type="button"
                   onClick={() => setPilihLamp(data.kelompok.filter((k) => dapatDipilihLamp(k) && (!k.st || k.belum_masuk > 0)).map((k) => k.status_tugas))}
-                  className="text-blue-700 hover:underline"
+                  className="font-medium text-blue-700 hover:underline"
                 >
                   Pilih yang belum lengkap
                 </button>
-                <button type="button" onClick={() => setPilihLamp(data.kelompok.filter(dapatDipilihLamp).map((k) => k.status_tugas))} className="text-blue-700 hover:underline">
+                <button type="button" onClick={() => setPilihLamp(data.kelompok.filter(dapatDipilihLamp).map((k) => k.status_tugas))} className="font-medium text-blue-700 hover:underline">
                   Pilih semua
                 </button>
                 <button type="button" onClick={() => setPilihLamp([])} className="text-gray-600 hover:underline">
@@ -418,9 +433,9 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
             )}
           </div>
 
-          <div className="mt-2 rounded-lg border border-gray-200">
+          <div className="mt-2 rounded-lg border border-gray-200 divide-y divide-gray-100">
             {data.kelompok.map((k) => (
-              <div key={k.status_tugas} className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3 py-2 text-sm last:border-b-0">
+              <div key={k.status_tugas} className="flex flex-wrap items-center gap-2.5 px-3 py-2.5 text-sm hover:bg-gray-50/50">
                 {bisaUbah && (
                   <input type="checkbox" checked={terpilihLamp.has(k.status_tugas)} disabled={!dapatDipilihLamp(k)} onChange={() => gantiLamp(k.status_tugas)} />
                 )}
@@ -433,10 +448,10 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                     {k.nama.length > 4 ? `, +${k.nama.length - 4} lainnya` : ""}
                   </div>
                   {k.per_orang > 0 && (
-                    <div className="text-xs text-amber-700">{k.per_orang} petugas sudah punya surat per orang; tidak bisa dicampur dengan Lampiran.</div>
+                    <div className="mt-0.5 text-xs text-amber-700">{k.per_orang} petugas sudah punya surat per orang; tidak bisa dicampur dengan Lampiran.</div>
                   )}
                   {k.st && k.belum_masuk > 0 && k.per_orang === 0 && (
-                    <div className="text-xs text-amber-700">{k.belum_masuk} petugas belum tercantum di lampiran; buat ulang agar masuk.</div>
+                    <div className="mt-0.5 text-xs text-amber-700">{k.belum_masuk} petugas belum tercantum di lampiran; buat ulang agar masuk.</div>
                   )}
                 </div>
                 {bisaUbah && dapatDipilihLamp(k) && (
@@ -445,7 +460,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                     onChange={(e) => setNomorLamp((n) => ({ ...n, [k.status_tugas]: e.target.value }))}
                     placeholder="Nomor surat"
                     maxLength={100}
-                    className={`${inp} w-56 py-1`}
+                    className={`${inp} w-56 py-1.5`}
                   />
                 )}
                 <div className="flex items-center gap-2 text-xs">
@@ -463,12 +478,12 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           </div>
 
           {bisaUbah && (
-            <div className="mt-3 flex flex-wrap items-center gap-3">
+            <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => void buatLampiran()}
                 disabled={proses || !data.template_lampiran_siap || pilihLamp.length === 0}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {proses ? "Membuat…" : `Buat ${pilihLamp.length} surat tugas lampiran`}
               </button>
@@ -478,17 +493,17 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
         </>
       )}
 
-      {galat && <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+      {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
       {hasil && (
-        <div className="mt-3 space-y-1 text-xs">
-          {hasil.berhasil.length > 0 && <p className="rounded border border-green-200 bg-green-50 px-3 py-2 text-green-800">{hasil.berhasil.length} surat tugas berhasil dibuat.</p>}
+        <div className="mt-3 space-y-1.5 text-xs">
+          {hasil.berhasil.length > 0 && <p className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-green-800">{hasil.berhasil.length} surat tugas berhasil dibuat.</p>}
           {hasil.gagal.map((g, idx) => (
-            <p key={g.kunci ?? g.tugas_id ?? idx} className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-700">
+            <p key={g.kunci ?? g.tugas_id ?? idx} className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">
               {g.nama}: {g.error}
             </p>
           ))}
           {hasil.peringatan.map((p) => (
-            <p key={p} className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+            <p key={p} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
               {p}
             </p>
           ))}

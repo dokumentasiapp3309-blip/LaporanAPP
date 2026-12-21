@@ -56,7 +56,9 @@ const GAYA_STATUS: Record<string, string> = {
   REVISI: "bg-amber-50 text-amber-800",
   DISETUJUI: "bg-green-50 text-green-700",
 };
-const inp = "rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
+const inp =
+  "rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
 const tgl10 = (x: string | null | undefined) => String(x ?? "").slice(0, 10);
 const kunci = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 const rapikan = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -126,7 +128,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
   }, [muat]);
 
   if (sembunyi) return null;
-  if (galatMuat) return <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galatMuat}</p>;
+  if (galatMuat) return <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galatMuat}</p>;
   if (!data) return null;
   if (!data.peran.lihat_semua && !data.peran.pengelola) return null;
 
@@ -137,9 +139,11 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
 
   if (daftar.length === 0) {
     return (
-      <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 text-xs text-gray-600 shadow-sm">
+      <div className={CARD}>
         <h2 className="text-base font-semibold text-gray-900">Nomor SPD</h2>
-        <p className="mt-1">Belum ada laporan perjalanan dinas yang diajukan petugas. Nomor SPD bisa diisi setelah laporan diajukan.</p>
+        <p className="mt-1 text-xs text-gray-600">
+          Belum ada laporan perjalanan dinas yang diajukan petugas. Nomor SPD bisa diisi setelah laporan diajukan.
+        </p>
       </div>
     );
   }
@@ -263,50 +267,67 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-      <h2 className="text-base font-semibold text-gray-900">Nomor SPD</h2>
-      <p className="mt-1 text-xs text-gray-600">
+    <div className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-gray-900">Nomor SPD</h2>
+        {!bisaUbah && (
+          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+            Hanya-lihat
+          </span>
+        )}
+      </div>
+      <p className="mt-1 text-xs leading-relaxed text-gray-500">
         {bisaUbah
           ? "Isi nomor SPD, tanggal SPD, dan tanggal kwitansi untuk laporan yang sudah diajukan petugas. Nomor SPD harus unik dalam kegiatan ini."
-          : "Daftar nomor SPD laporan perjalanan dinas (hanya-lihat)."}
+          : "Daftar nomor SPD laporan perjalanan dinas."}
       </p>
 
       {bisaUbah && (
-        <div className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-gray-100 bg-gray-50 p-3">
-          <label className="text-xs text-gray-700">
+        <div className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+          <label className="text-xs font-medium text-gray-700">
             Pola nomor
-            <input className={`${inp} mt-1 block w-64`} placeholder="SPD-{n}/33090/2026" value={pola} onChange={(e) => setPola(e.target.value)} />
+            <input className={`${inp} mt-1 block w-full sm:w-64 font-normal`} placeholder="SPD-{n}/33090/2026" value={pola} onChange={(e) => setPola(e.target.value)} />
           </label>
-          <label className="text-xs text-gray-700">
+          <label className="text-xs font-medium text-gray-700">
             Mulai dari
-            <input type="number" min={0} className={`${inp} mt-1 block w-20`} value={mulai} onChange={(e) => setMulai(e.target.value)} />
+            <input type="number" min={0} className={`${inp} mt-1 block w-20 font-normal`} value={mulai} onChange={(e) => setMulai(e.target.value)} />
           </label>
-          <button type="button" onClick={isiNomor} disabled={proses} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+          <button
+            type="button"
+            onClick={isiNomor}
+            disabled={proses}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
             Isi nomor yang kosong
           </button>
-          <label className="text-xs text-gray-700">
+          <label className="text-xs font-medium text-gray-700">
             Tanggal (SPD &amp; kwitansi)
-            <input type="date" className={`${inp} mt-1 block`} value={tglMassal} onChange={(e) => setTglMassal(e.target.value)} />
+            <input type="date" className={`${inp} mt-1 block font-normal`} value={tglMassal} onChange={(e) => setTglMassal(e.target.value)} />
           </label>
-          <button type="button" onClick={isiTanggal} disabled={proses} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+          <button
+            type="button"
+            onClick={isiTanggal}
+            disabled={proses}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
             Isi tanggal yang kosong
           </button>
         </div>
       )}
 
-      <div className="mt-3 overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+      <div className="mt-3 overflow-x-auto rounded-lg border border-gray-200">
+        <table className="w-full min-w-[680px] text-left text-sm">
+          <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
             <tr>
-              <th className="px-3 py-2">Pelaksana</th>
-              <th className="px-3 py-2">Perjalanan</th>
-              <th className="px-3 py-2">No. SPD</th>
-              <th className="px-3 py-2">Tgl SPD</th>
-              <th className="px-3 py-2">Tgl Kwitansi</th>
-              {bisaUbah && <th className="px-3 py-2" />}
+              <th className="px-3 py-2.5 font-semibold">Pelaksana</th>
+              <th className="px-3 py-2.5 font-semibold">Perjalanan</th>
+              <th className="px-3 py-2.5 font-semibold">No. SPD</th>
+              <th className="px-3 py-2.5 font-semibold">Tgl SPD</th>
+              <th className="px-3 py-2.5 font-semibold">Tgl Kwitansi</th>
+              {bisaUbah && <th className="px-3 py-2.5 font-semibold">Cetak SPJ</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-gray-100 bg-white">
             {daftar.map((l) => {
               const b = edit[l.perjadin_id] ?? { no: "", tglSpd: "", tglKw: "" };
               const kotor = ubah(l);
@@ -314,63 +335,81 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
               const terakhir = dok[l.perjadin_id] ?? [];
               const dapatCetak = bolehCetak(l.status_laporan);
               return (
-                <tr key={l.perjadin_id} className="align-top">
-                  <td className="px-3 py-2">
+                <tr key={l.perjadin_id} className="align-top hover:bg-gray-50/50">
+                  <td className="px-3 py-2.5">
                     <div className="font-medium text-gray-900">{l.petugas_nama ?? "-"}</div>
-                    <div className="text-xs text-gray-500">
+                    <div className="mt-0.5 text-xs text-gray-500">
                       Perjalanan ke-{l.perjadin_ke}{" "}
-                      <span className={`ml-1 rounded px-1.5 py-0.5 text-[11px] ${GAYA_STATUS[l.status_laporan] ?? "bg-gray-100 text-gray-600"}`}>
+                      <span className={`ml-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${GAYA_STATUS[l.status_laporan] ?? "bg-gray-100 text-gray-600"}`}>
                         {NAMA_STATUS[l.status_laporan] ?? l.status_laporan}
                       </span>
                     </div>
                   </td>
-                  <td className="px-3 py-2 text-xs text-gray-700">
+                  <td className="px-3 py-2.5 text-xs text-gray-700">
                     <div>{rentang(l)} ({l.lama_hari} hari)</div>
-                    <div className="text-gray-500">{lokasi(l)}</div>
+                    <div className="mt-0.5 text-gray-500">{lokasi(l)}</div>
                   </td>
                   {bisaUbah ? (
                     <>
-                      <td className="px-3 py-2">
-                        <input className={`${inp} w-52`} value={b.no} maxLength={100} onChange={(e) => setBaris(l.perjadin_id, { no: e.target.value })} aria-label={`Nomor SPD ${l.petugas_nama ?? ""}`} />
+                      <td className="px-3 py-2.5">
+                        <input
+                          className={`${inp} w-52`}
+                          value={b.no}
+                          maxLength={100}
+                          onChange={(e) => setBaris(l.perjadin_id, { no: e.target.value })}
+                          aria-label={`Nomor SPD ${l.petugas_nama ?? ""}`}
+                        />
                       </td>
-                      <td className="px-3 py-2">
-                        <input type="date" className={inp} value={b.tglSpd} onChange={(e) => setBaris(l.perjadin_id, { tglSpd: e.target.value })} aria-label={`Tanggal SPD ${l.petugas_nama ?? ""}`} />
+                      <td className="px-3 py-2.5">
+                        <input
+                          type="date"
+                          className={inp}
+                          value={b.tglSpd}
+                          onChange={(e) => setBaris(l.perjadin_id, { tglSpd: e.target.value })}
+                          aria-label={`Tanggal SPD ${l.petugas_nama ?? ""}`}
+                        />
                       </td>
-                      <td className="px-3 py-2">
-                        <input type="date" className={inp} value={b.tglKw} onChange={(e) => setBaris(l.perjadin_id, { tglKw: e.target.value })} aria-label={`Tanggal kwitansi ${l.petugas_nama ?? ""}`} />
+                      <td className="px-3 py-2.5">
+                        <input
+                          type="date"
+                          className={inp}
+                          value={b.tglKw}
+                          onChange={(e) => setBaris(l.perjadin_id, { tglKw: e.target.value })}
+                          aria-label={`Tanggal kwitansi ${l.petugas_nama ?? ""}`}
+                        />
                       </td>
                     </>
                   ) : (
                     <>
-                      <td className="px-3 py-2">{l.no_spd || <span className="text-gray-400">belum diisi</span>}</td>
-                      <td className="px-3 py-2">{tglIndo(l.tgl_spd) || <span className="text-gray-400">-</span>}</td>
-                      <td className="px-3 py-2">{tglIndo(l.tgl_kwitansi) || <span className="text-gray-400">-</span>}</td>
+                      <td className="px-3 py-2.5 text-gray-800">{l.no_spd || <span className="text-gray-400">belum diisi</span>}</td>
+                      <td className="px-3 py-2.5 text-gray-700">{tglIndo(l.tgl_spd) || <span className="text-gray-400">-</span>}</td>
+                      <td className="px-3 py-2.5 text-gray-700">{tglIndo(l.tgl_kwitansi) || <span className="text-gray-400">-</span>}</td>
                     </>
                   )}
                   {bisaUbah && (
-                    <td className="px-3 py-2 text-xs">
+                    <td className="px-3 py-2.5 text-xs">
                       <button
                         type="button"
                         onClick={() => void cetak(l)}
                         disabled={!dapatCetak || kotor || proses || cetakId !== null}
                         title={!dapatCetak ? "Laporan berstatus Revisi belum bisa dicetak." : kotor ? "Simpan perubahan nomor dulu." : undefined}
-                        className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                        className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {cetakId === l.perjadin_id ? "Mencetak…" : terakhir.length ? "Cetak ulang" : "Cetak"}
                       </button>
-                      {typeof h === "string" && <p className="mt-1 max-w-[16rem] text-red-700">{h}</p>}
+                      {typeof h === "string" && <p className="mt-1.5 max-w-[16rem] text-red-700">{h}</p>}
                       {h && typeof h !== "string" && (
-                        <div className="mt-1 max-w-[16rem] space-y-0.5">
+                        <div className="mt-1.5 max-w-[16rem] space-y-0.5">
                           {h.berhasil.map((x) => (
                             <p key={x.kode} className="text-green-700">
                               {x.nama}:{" "}
                               {x.pdf_url && (
-                                <a href={x.pdf_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">
+                                <a href={x.pdf_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
                                   PDF
                                 </a>
                               )}{" "}
                               {x.docx_url && (
-                                <a href={x.docx_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">
+                                <a href={x.docx_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
                                   DOCX
                                 </a>
                               )}
@@ -389,12 +428,12 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
                         </div>
                       )}
                       {!h && terakhir.length > 0 && (
-                        <p className="mt-1 text-gray-500">
-                          Cetakan terakhir:{" "}
+                        <p className="mt-1.5 text-gray-500">
+                          Terakhir:{" "}
                           {terakhir.map((d) => (
-                            <span key={d.kode_template} className="mr-1">
+                            <span key={d.kode_template} className="mr-1.5">
                               {d.pdf_url ? (
-                                <a href={d.pdf_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">
+                                <a href={d.pdf_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
                                   {d.kode_template}
                                 </a>
                               ) : (
@@ -414,19 +453,19 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
       </div>
 
       {bisaUbah && (
-        <div className="mt-3 flex flex-wrap items-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={() => void simpan()}
             disabled={proses || berubah.length === 0}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {proses ? "Menyimpan…" : berubah.length ? `Simpan ${berubah.length} perubahan` : "Simpan"}
           </button>
           {info && <span className="text-xs text-green-700">{info}</span>}
         </div>
       )}
-      {galat && <p className="mt-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+      {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
     </div>
   );
 }

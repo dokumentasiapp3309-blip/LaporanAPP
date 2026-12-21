@@ -160,6 +160,9 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
 
   const [opsi, setOpsi] = useState<Opsi | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
+  const [formAwal, setFormAwal] = useState<FormState | null>(null);
+  const [konfTutupForm, setKonfTutupForm] = useState(false);
+  const [step, setStep] = useState(1);
   const [itemEdit, setItemEdit] = useState<Item | null>(null);
   const [errForm, setErrForm] = useState("");
   const [menyimpan, setMenyimpan] = useState(false);
@@ -172,6 +175,28 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
   const [errDup, setErrDup] = useState("");
   const [prosesDup, setProsesDup] = useState(false);
   const [menuAksiId, setMenuAksiId] = useState<string | null>(null);
+
+  const adaPerubahanForm = useMemo(() => {
+    if (!form || !formAwal) return false;
+    return JSON.stringify(form) !== JSON.stringify(formAwal);
+  }, [form, formAwal]);
+
+  const tutupFormPaksa = useCallback(() => {
+    setKonfTutupForm(false);
+    setForm(null);
+    setFormAwal(null);
+    setItemEdit(null);
+    setStep(1);
+  }, []);
+
+  const tutupForm = useCallback(() => {
+    if (menyimpan) return;
+    if (adaPerubahanForm) {
+      setKonfTutupForm(true);
+      return;
+    }
+    tutupFormPaksa();
+  }, [menyimpan, adaPerubahanForm, tutupFormPaksa]);
 
   useEffect(() => {
     if (!menuAksiId) return;
@@ -189,6 +214,20 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [menuAksiId]);
+
+  useEffect(() => {
+    if (!form) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      if (konfTutupForm) {
+        setKonfTutupForm(false);
+      } else if (!menyimpan) {
+        tutupForm();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [form, konfTutupForm, menyimpan, tutupForm]);
 
   useEffect(() => {
     if (!konfirmasi) return;
@@ -256,7 +295,11 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
     setPesan("");
     setItemEdit(null);
     setCariOperator("");
-    setForm({ ...FORM_KOSONG });
+    setKonfTutupForm(false);
+    setStep(1);
+    const awal: FormState = { ...FORM_KOSONG, operator_ids: [] };
+    setForm(awal);
+    setFormAwal(awal);
     await pastikanOpsi();
   }
 
@@ -265,7 +308,9 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
     setPesan("");
     setItemEdit(it);
     setCariOperator("");
-    setForm({
+    setKonfTutupForm(false);
+    setStep(1);
+    const awal: FormState = {
       kegiatan_id: it.kegiatan_id,
       tipe_kegiatan: it.tipe_kegiatan,
       kode_kegiatan: it.kode_kegiatan,
@@ -284,14 +329,53 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
       dasar_surat_perihal: it.dasar_surat_perihal ?? "",
       sebutan_tugas: it.sebutan_tugas ?? "",
       mode_cadangan: it.mode_cadangan === "GLOBAL_KAB" ? "GLOBAL_KAB" : "PER_PETUGAS",
-    });
+    };
+    setForm(awal);
+    setFormAwal(awal);
     await pastikanOpsi();
   }
 
-  function tutupForm() {
-    if (menyimpan) return;
-    setForm(null);
-    setItemEdit(null);
+  const totalStep = form?.tipe_kegiatan === "LAPANGAN" ? 3 : 2;
+  const stepAktif = Math.min(step, totalStep);
+  const daftarLangkah =
+    form?.tipe_kegiatan === "LAPANGAN"
+      ? [
+          { no: 1, judul: "Informasi Utama" },
+          { no: 2, judul: "Tim & Anggaran" },
+          { no: 3, judul: "Pengaturan Lapangan" },
+        ]
+      : [
+          { no: 1, judul: "Informasi Utama" },
+          { no: 2, judul: "Tim & Anggaran" },
+        ];
+
+  function lanjutStep() {
+    if (!form) return;
+    setErrForm("");
+    if (stepAktif === 1) {
+      if (!form.nama_kegiatan.trim()) {
+        setErrForm("Nama kegiatan wajib diisi.");
+        return;
+      }
+      if (!form.tgl_mulai || !form.tgl_selesai) {
+        setErrForm("Tanggal mulai dan tanggal selesai wajib diisi.");
+        return;
+      }
+      if (form.tgl_selesai < form.tgl_mulai) {
+        setErrForm("Tanggal selesai tidak boleh sebelum tanggal mulai.");
+        return;
+      }
+      if (!form.lokasi_pelatihan.trim()) {
+        setErrForm("Lokasi pelatihan / rapat wajib diisi.");
+        return;
+      }
+    }
+    setStep(Math.min(totalStep, stepAktif + 1));
+  }
+
+  function kembaliStep() {
+    setErrForm("");
+    setStep(Math.max(1, stepAktif - 1));
   }
 
   async function simpan() {
@@ -328,8 +412,7 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
       setErrForm(r.j?.error ?? "Gagal menyimpan.");
       return;
     }
-    setForm(null);
-    setItemEdit(null);
+    tutupFormPaksa();
     setPesan(edit ? "Kegiatan diperbarui." : `Kegiatan dibuat${r.j?.item?.kode_kegiatan ? ` (kode ${r.j.item.kode_kegiatan})` : ""}.`);
     if (tab !== "aktif") setTab("aktif");
     else await muat();
@@ -437,6 +520,13 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
   const ketuaBisaDipilih = edit ? kelolaTim : !!opsi?.is_admin;
   const jumlahHalaman = Math.max(1, Math.ceil(total / pageSize));
   const tahunOpsi = tahunAktif ? Array.from({ length: 8 }, (_, i) => tahunAktif - i) : [];
+
+  const namaKetuaRingkasan = useMemo(() => {
+    if (!form) return "-";
+    if (!ketuaBisaDipilih) return edit ? (itemEdit?.ketua_tim_nama ?? "-") : "Anda (pembuat kegiatan)";
+    if (!form.ketua_tim_id) return "Belum dipilih";
+    return daftarUser.find((u) => u.user_id === form.ketua_tim_id)?.nama ?? itemEdit?.ketua_tim_nama ?? "-";
+  }, [form, ketuaBisaDipilih, edit, itemEdit, daftarUser]);
 
   const STAT = [
     { label: "Kegiatan Aktif", nilai: kegiatanAktif, ket: tahunAktif ? `Status Aktif, tahun ${tahunAktif}` : "Tahun berjalan" },
@@ -808,7 +898,7 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
         )}
       </section>
 
-      {/* Modal form tambah / ubah */}
+      {/* Modal form tambah / ubah (Step-by-Step) */}
       {form && (
         <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
           <div className="absolute inset-0 bg-black/40" onClick={tutupForm} aria-hidden="true" />
@@ -817,193 +907,252 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
             aria-modal="true"
             className="relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-xl sm:rounded-2xl"
           >
-            {/* Header sticky */}
-            <div className="flex shrink-0 items-center justify-between border-b border-gray-200 bg-white px-4 py-3 sm:px-5">
-              <h2 className="text-base font-semibold text-gray-900">{edit ? "Ubah Kegiatan" : "Kegiatan Baru"}</h2>
-              <button
-                type="button"
-                onClick={tutupForm}
-                disabled={menyimpan}
-                aria-label="Tutup"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-xl leading-none text-gray-500 transition-colors hover:bg-gray-100 disabled:opacity-40"
-              >
-                ×
-              </button>
+            {/* Header sticky + Stepper */}
+            <div className="shrink-0 border-b border-gray-200 bg-white px-4 py-3 sm:px-5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-gray-900">{edit ? "Ubah Kegiatan" : "Kegiatan Baru"}</h2>
+                  <p className="text-xs text-gray-500">
+                    Langkah {stepAktif} dari {totalStep}: {daftarLangkah[stepAktif - 1]?.judul}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={tutupForm}
+                  disabled={menyimpan}
+                  aria-label="Tutup"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-xl leading-none text-gray-500 transition-colors hover:bg-gray-100 disabled:opacity-40"
+                >
+                  ×
+                </button>
+              </div>
+
+              <ol className="mt-3 flex items-center gap-2">
+                {daftarLangkah.map((s, idx) => {
+                  const aktif = stepAktif === s.no;
+                  const selesai = stepAktif > s.no;
+                  return (
+                    <li key={s.no} className="flex flex-1 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (edit || s.no < stepAktif) {
+                            setErrForm("");
+                            setStep(s.no);
+                          }
+                        }}
+                        className={`flex min-w-0 items-center gap-1.5 text-left ${
+                          edit || s.no < stepAktif ? "cursor-pointer" : "cursor-default"
+                        }`}
+                      >
+                        <span
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors ${
+                            aktif
+                              ? "bg-blue-600 text-white"
+                              : selesai
+                                ? "bg-blue-100 text-blue-700"
+                                : "bg-gray-100 text-gray-400"
+                          }`}
+                        >
+                          {selesai ? "✓" : s.no}
+                        </span>
+                        <span
+                          className={`hidden truncate text-xs font-medium sm:inline ${
+                            aktif ? "text-blue-700" : selesai ? "text-gray-700" : "text-gray-400"
+                          }`}
+                        >
+                          {s.judul}
+                        </span>
+                      </button>
+                      {idx < daftarLangkah.length - 1 && (
+                        <div className={`h-0.5 flex-1 rounded-full ${selesai ? "bg-blue-400" : "bg-gray-200"}`} />
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
             </div>
 
             {/* Body scrollable */}
-            <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-5">
+            <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
               {errForm && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{errForm}</div>}
 
-              {/* Section 1: Informasi Utama */}
-              <section className="space-y-3">
-                <h3 className="border-b border-gray-100 pb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                  1. Informasi Utama
-                </h3>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className={label}>Tipe kegiatan</label>
-                    <select
-                      value={form.tipe_kegiatan}
-                      disabled={edit}
-                      onChange={(e) => setForm({ ...form, tipe_kegiatan: e.target.value as Tipe })}
-                      className={input}
-                    >
-                      <option value="LAPANGAN">Lapangan (Tahap 1–5)</option>
-                      <option value="RAPAT_RUTIN">Rapat Rutin (hanya Tahap 1)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className={label}>Kode kegiatan {edit ? "" : "(kosongkan = otomatis)"}</label>
-                    <input
-                      value={form.kode_kegiatan}
-                      disabled={edit}
-                      onChange={(e) => setForm({ ...form, kode_kegiatan: e.target.value })}
-                      placeholder={form.tipe_kegiatan === "LAPANGAN" ? "mis. LP-2026-001" : "mis. RR-2026-001"}
-                      className={input}
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className={label}>Nama kegiatan</label>
-                    <input value={form.nama_kegiatan} onChange={(e) => setForm({ ...form, nama_kegiatan: e.target.value })} className={input} />
-                  </div>
-
-                  <div>
-                    <label className={label}>Tanggal mulai</label>
-                    <input type="date" value={form.tgl_mulai} onChange={(e) => setForm({ ...form, tgl_mulai: e.target.value })} className={input} />
-                  </div>
-                  <div>
-                    <label className={label}>Tanggal selesai</label>
-                    <input type="date" value={form.tgl_selesai} onChange={(e) => setForm({ ...form, tgl_selesai: e.target.value })} className={input} />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className={label}>Lokasi pelatihan / rapat</label>
-                    <input value={form.lokasi_pelatihan} onChange={(e) => setForm({ ...form, lokasi_pelatihan: e.target.value })} className={input} />
-                  </div>
-
-                  <div>
-                    <label className={label}>Tahun anggaran</label>
-                    <input value={itemEdit?.tahun_anggaran ?? opsi?.tahun_aktif ?? tahunAktif ?? ""} disabled className={input} />
-                  </div>
-                  <div>
-                    <label className={label}>Status</label>
-                    <select
-                      value={form.status_kegiatan}
-                      disabled={!kelolaTim}
-                      onChange={(e) => setForm({ ...form, status_kegiatan: e.target.value })}
-                      className={input}
-                    >
-                      <option value="DRAFT">Draft</option>
-                      <option value="AKTIF">Aktif</option>
-                      <option value="SELESAI">Selesai</option>
-                    </select>
-                  </div>
-                </div>
-              </section>
-
-              {/* Section 2: Tim & Anggaran */}
-              <section className="space-y-3">
-                <h3 className="border-b border-gray-100 pb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                  2. Tim &amp; Anggaran
-                </h3>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="sm:col-span-2">
-                    <label className={label}>Ketua Tim</label>
-                    {ketuaBisaDipilih ? (
+              {/* Langkah 1: Informasi Utama */}
+              {stepAktif === 1 && (
+                <section className="space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className={label}>Tipe kegiatan</label>
                       <select
-                        value={form.ketua_tim_id}
-                        onChange={(e) => setForm({ ...form, ketua_tim_id: e.target.value, operator_ids: form.operator_ids.filter((x) => x !== e.target.value) })}
+                        value={form.tipe_kegiatan}
+                        disabled={edit}
+                        onChange={(e) => setForm({ ...form, tipe_kegiatan: e.target.value as Tipe })}
                         className={input}
                       >
-                        <option value="">— Pilih Ketua Tim —</option>
-                        {daftarUser.map((u) => (
-                          <option key={u.user_id} value={u.user_id}>
-                            {u.nama}
-                            {u.ket ? ` (${u.ket})` : ""}
+                        <option value="LAPANGAN">Lapangan (Tahap 1–5)</option>
+                        <option value="RAPAT_RUTIN">Rapat Rutin (hanya Tahap 1)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className={label}>Kode kegiatan {edit ? "" : "(kosongkan = otomatis)"}</label>
+                      <input
+                        value={form.kode_kegiatan}
+                        disabled={edit}
+                        onChange={(e) => setForm({ ...form, kode_kegiatan: e.target.value })}
+                        placeholder={form.tipe_kegiatan === "LAPANGAN" ? "mis. LP-2026-001" : "mis. RR-2026-001"}
+                        className={input}
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className={label}>
+                        Nama kegiatan <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        value={form.nama_kegiatan}
+                        onChange={(e) => setForm({ ...form, nama_kegiatan: e.target.value })}
+                        className={input}
+                        autoFocus={!edit}
+                      />
+                    </div>
+
+                    <div>
+                      <label className={label}>
+                        Tanggal mulai <span className="text-red-500">*</span>
+                      </label>
+                      <input type="date" value={form.tgl_mulai} onChange={(e) => setForm({ ...form, tgl_mulai: e.target.value })} className={input} />
+                    </div>
+                    <div>
+                      <label className={label}>
+                        Tanggal selesai <span className="text-red-500">*</span>
+                      </label>
+                      <input type="date" value={form.tgl_selesai} min={form.tgl_mulai || undefined} onChange={(e) => setForm({ ...form, tgl_selesai: e.target.value })} className={input} />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className={label}>
+                        Lokasi pelatihan / rapat <span className="text-red-500">*</span>
+                      </label>
+                      <input value={form.lokasi_pelatihan} onChange={(e) => setForm({ ...form, lokasi_pelatihan: e.target.value })} className={input} />
+                    </div>
+
+                    <div>
+                      <label className={label}>Tahun anggaran</label>
+                      <input value={itemEdit?.tahun_anggaran ?? opsi?.tahun_aktif ?? tahunAktif ?? ""} disabled className={input} />
+                    </div>
+                    <div>
+                      <label className={label}>Status</label>
+                      <select
+                        value={form.status_kegiatan}
+                        disabled={!kelolaTim}
+                        onChange={(e) => setForm({ ...form, status_kegiatan: e.target.value })}
+                        className={input}
+                      >
+                        <option value="DRAFT">Draft</option>
+                        <option value="AKTIF">Aktif</option>
+                        <option value="SELESAI">Selesai</option>
+                      </select>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Langkah 2: Tim & Anggaran */}
+              {stepAktif === 2 && (
+                <section className="space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <label className={label}>Ketua Tim</label>
+                      {ketuaBisaDipilih ? (
+                        <select
+                          value={form.ketua_tim_id}
+                          onChange={(e) => setForm({ ...form, ketua_tim_id: e.target.value, operator_ids: form.operator_ids.filter((x) => x !== e.target.value) })}
+                          className={input}
+                        >
+                          <option value="">— Pilih Ketua Tim —</option>
+                          {daftarUser.map((u) => (
+                            <option key={u.user_id} value={u.user_id}>
+                              {u.nama}
+                              {u.ket ? ` (${u.ket})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input value={edit ? itemEdit?.ketua_tim_nama ?? "-" : "Anda (pembuat kegiatan)"} disabled className={input} />
+                      )}
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className={label}>Anggaran (opsional)</label>
+                      <select value={form.anggaran_id} onChange={(e) => setForm({ ...form, anggaran_id: e.target.value })} className={input}>
+                        <option value="">— Tanpa anggaran —</option>
+                        {daftarAnggaran.map((a) => (
+                          <option key={a.anggaran_id} value={a.anggaran_id}>
+                            {a.label_ringkas}
                           </option>
                         ))}
                       </select>
-                    ) : (
-                      <input value={edit ? itemEdit?.ketua_tim_nama ?? "-" : "Anda (pembuat kegiatan)"} disabled className={input} />
-                    )}
-                  </div>
+                    </div>
 
-                  <div className="sm:col-span-2">
-                    <label className={label}>Anggaran (opsional)</label>
-                    <select value={form.anggaran_id} onChange={(e) => setForm({ ...form, anggaran_id: e.target.value })} className={input}>
-                      <option value="">— Tanpa anggaran —</option>
-                      {daftarAnggaran.map((a) => (
-                        <option key={a.anggaran_id} value={a.anggaran_id}>
-                          {a.label_ringkas}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className={label}>Operator (boleh lebih dari satu){kelolaTim ? "" : " — hanya Ketua Tim/Admin yang dapat mengubah"}</label>
-                    {form.operator_ids.length > 0 && (
-                      <div className="mb-2 flex flex-wrap gap-1.5">
-                        {form.operator_ids.map((id) => {
-                          const u = daftarUser.find((x) => x.user_id === id);
-                          return (
-                            <span key={id} className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs text-blue-700">
-                              {u?.nama ?? id}
-                              {kelolaTim && (
-                                <button
-                                  type="button"
-                                  aria-label="Hapus operator"
-                                  onClick={() => setForm({ ...form, operator_ids: form.operator_ids.filter((x) => x !== id) })}
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {kelolaTim && (
-                      <>
-                        <input value={cariOperator} onChange={(e) => setCariOperator(e.target.value)} placeholder="Cari nama petugas…" className={`${input} mb-2`} />
-                        <div className="max-h-40 overflow-y-auto rounded-lg border border-gray-200">
-                          {!opsi && <p className="px-3 py-2 text-xs text-gray-500">Memuat…</p>}
-                          {operatorTersaring.map((u) => {
-                            const on = form.operator_ids.includes(u.user_id);
+                    <div className="sm:col-span-2">
+                      <label className={label}>Operator (boleh lebih dari satu){kelolaTim ? "" : " — hanya Ketua Tim/Admin yang dapat mengubah"}</label>
+                      {form.operator_ids.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-1.5">
+                          {form.operator_ids.map((id) => {
+                            const u = daftarUser.find((x) => x.user_id === id);
                             return (
-                              <label key={u.user_id} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-gray-50">
-                                <input
-                                  type="checkbox"
-                                  checked={on}
-                                  onChange={() =>
-                                    setForm({
-                                      ...form,
-                                      operator_ids: on ? form.operator_ids.filter((x) => x !== u.user_id) : [...form.operator_ids, u.user_id],
-                                    })
-                                  }
-                                />
-                                <span className="min-w-0 flex-1 truncate">{u.nama}</span>
-                                {u.ket && <span className="truncate text-xs text-gray-400">{u.ket}</span>}
-                              </label>
+                              <span key={id} className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs text-blue-700">
+                                {u?.nama ?? id}
+                                {kelolaTim && (
+                                  <button
+                                    type="button"
+                                    aria-label="Hapus operator"
+                                    onClick={() => setForm({ ...form, operator_ids: form.operator_ids.filter((x) => x !== id) })}
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </span>
                             );
                           })}
-                          {opsi && operatorTersaring.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
                         </div>
-                      </>
-                    )}
+                      )}
+                      {kelolaTim && (
+                        <>
+                          <input value={cariOperator} onChange={(e) => setCariOperator(e.target.value)} placeholder="Cari nama petugas…" className={`${input} mb-2`} />
+                          <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200">
+                            {!opsi && <p className="px-3 py-2 text-xs text-gray-500">Memuat…</p>}
+                            {operatorTersaring.map((u) => {
+                              const on = form.operator_ids.includes(u.user_id);
+                              return (
+                                <label key={u.user_id} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-gray-50">
+                                  <input
+                                    type="checkbox"
+                                    checked={on}
+                                    onChange={() =>
+                                      setForm({
+                                        ...form,
+                                        operator_ids: on ? form.operator_ids.filter((x) => x !== u.user_id) : [...form.operator_ids, u.user_id],
+                                      })
+                                    }
+                                  />
+                                  <span className="min-w-0 flex-1 truncate">{u.nama}</span>
+                                  {u.ket && <span className="truncate text-xs text-gray-400">{u.ket}</span>}
+                                </label>
+                              );
+                            })}
+                            {opsi && operatorTersaring.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
+                          </div>
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </section>
+                </section>
+              )}
 
-              {/* Section 3: Pengaturan Lapangan */}
-              {form.tipe_kegiatan === "LAPANGAN" && (
+              {/* Langkah 3: Pengaturan Lapangan */}
+              {stepAktif === 3 && form.tipe_kegiatan === "LAPANGAN" && (
                 <section className="space-y-3">
-                  <h3 className="border-b border-gray-100 pb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                    3. Pengaturan Lapangan
-                  </h3>
-
                   <fieldset className="grid gap-3 rounded-lg border border-gray-200 p-3 sm:grid-cols-2">
                     <legend className="px-1 text-xs font-semibold text-gray-700">Dasar Surat Tugas (kalimat “Menimbang”)</legend>
                     <p className="text-xs text-gray-500 sm:col-span-2">
@@ -1050,25 +1199,113 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
                   </label>
                 </section>
               )}
+
+              {/* Ringkasan / Konfirmasi sebelum Simpan di langkah terakhir */}
+              {stepAktif === totalStep && (
+                <section className="rounded-lg border border-blue-100 bg-blue-50/60 p-3.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-blue-800">
+                    Ringkasan sebelum simpan
+                  </h3>
+                  <dl className="mt-2.5 grid gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
+                    <div>
+                      <dt className="text-gray-500">Tipe</dt>
+                      <dd className="font-medium text-gray-900">{NAMA_TIPE[form.tipe_kegiatan]}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-500">Tanggal</dt>
+                      <dd className="font-medium text-gray-900">
+                        {form.tgl_mulai && form.tgl_selesai ? rentang(form.tgl_mulai, form.tgl_selesai) : "-"}
+                      </dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="text-gray-500">Lokasi</dt>
+                      <dd className="font-medium text-gray-900">{form.lokasi_pelatihan.trim() || "-"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-500">Ketua Tim</dt>
+                      <dd className="font-medium text-gray-900">{namaKetuaRingkasan}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-500">Jumlah Operator</dt>
+                      <dd className="font-medium text-gray-900">{form.operator_ids.length} orang</dd>
+                    </div>
+                  </dl>
+                </section>
+              )}
             </div>
 
             {/* Footer sticky */}
-            <div className="flex shrink-0 justify-end gap-2 border-t border-gray-200 bg-white px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-gray-200 bg-white px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
+              <div>
+                {stepAktif > 1 ? (
+                  <button
+                    type="button"
+                    onClick={kembaliStep}
+                    disabled={menyimpan}
+                    className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    ← Kembali
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={tutupForm}
+                    disabled={menyimpan}
+                    className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    Batal
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {stepAktif < totalStep ? (
+                  <button
+                    type="button"
+                    onClick={lanjutStep}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+                  >
+                    Lanjut →
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={simpan}
+                    disabled={menyimpan || (!edit && !opsi)}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {menyimpan ? "Menyimpan…" : "Simpan"}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Konfirmasi tutup modal form saat ada perubahan belum disimpan */}
+      {konfTutupForm && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setKonfTutupForm(false)} aria-hidden="true" />
+          <div role="alertdialog" aria-modal="true" className="relative w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+            <h2 className="text-base font-semibold text-gray-900">Tutup form tanpa menyimpan?</h2>
+            <p className="mt-2 text-sm text-gray-600">
+              Data yang sudah Anda ketik belum disimpan dan akan hilang jika form ditutup sekarang.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={tutupForm}
-                disabled={menyimpan}
-                className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                onClick={() => setKonfTutupForm(false)}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50"
               >
-                Batal
+                Lanjutkan isi
               </button>
               <button
                 type="button"
-                onClick={simpan}
-                disabled={menyimpan || (!edit && !opsi)}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
+                onClick={tutupFormPaksa}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700"
               >
-                {menyimpan ? "Menyimpan…" : "Simpan"}
+                Tutup &amp; buang
               </button>
             </div>
           </div>
