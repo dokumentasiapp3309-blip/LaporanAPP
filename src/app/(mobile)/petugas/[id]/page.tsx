@@ -87,6 +87,7 @@ export default function DetailSampelPetugas() {
   const [form, setForm] = useState<Form | null>(null);
   const [kirim, setKirim] = useState(false);
   const [jmlFoto, setJmlFoto] = useState<Record<string, number>>({});
+  const [lainnyaId, setLainnyaId] = useState<string | null>(null);
 
   const muatData = useCallback(async () => {
     try {
@@ -194,6 +195,7 @@ export default function DetailSampelPetugas() {
   }
 
   function bukaForm(i: Item, jenis: JenisForm) {
+    setLainnyaId(null);
     setPesanOk(null);
     setPesanGalat(null);
     setForm({
@@ -262,19 +264,23 @@ export default function DetailSampelPetugas() {
     <div className="space-y-3">
       <Link href="/petugas" className="inline-block text-sm font-medium text-blue-700">← Kegiatan</Link>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="rounded-2xl border border-slate-200 bg-white px-3.5 py-3 shadow-sm">
         <h1 className="text-base font-bold leading-snug text-slate-900">{meta?.nama_kegiatan || "Memuat…"}</h1>
         {meta && (
           <div className="mt-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-slate-700">{meta.utama > 0 ? `Ditangani ${meta.ditangani} / ${meta.utama} sampel` : "Belum ada sampel untuk Anda"}</span>
-              <span className="font-semibold text-slate-900">{persen}%</span>
+              <span className="font-semibold tabular-nums text-slate-900">{persen}%</span>
             </div>
-            <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-              <div className={`h-full rounded-full ${meta.utama > 0 && persen === 100 ? "bg-emerald-500" : "bg-blue-500"}`} style={{ width: `${persen}%` }} />
+            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+              <div className={`h-full rounded-full transition-all duration-300 ${meta.utama > 0 && persen === 100 ? "bg-emerald-500" : "bg-blue-500"}`} style={{ width: `${persen}%` }} />
             </div>
-            {meta.arsip && <p className="mt-2 text-xs text-amber-700">Kegiatan diarsipkan: hanya-lihat.</p>}
-            {meta.wajib_foto_sampel && <p className="mt-2 rounded-lg bg-blue-50 p-2 text-xs text-blue-800">Kegiatan ini mewajibkan foto sampel: unggah minimal 1 foto sebelum menandai sampel Berhasil.</p>}
+            {(meta.arsip || meta.wajib_foto_sampel) && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {meta.arsip && <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">Arsip · hanya-lihat</span>}
+                {meta.wajib_foto_sampel && <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800">Wajib foto (min. 1 sebelum Berhasil)</span>}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -294,16 +300,28 @@ export default function DetailSampelPetugas() {
         </div>
       )}
 
-      <div className="sticky top-[57px] z-10 -mx-4 bg-slate-50/95 px-4 py-2 backdrop-blur">
-        <input
-          type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Cari nama responden, alamat, NKS…"
-          aria-label="Cari sampel"
-          className="h-12 w-full rounded-xl border border-slate-300 bg-white px-4 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
-        />
-        <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+      <div className="sticky top-[52px] z-10 -mx-4 bg-slate-50/95 px-4 py-2 backdrop-blur-sm">
+        <div className="relative">
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Cari nama responden, alamat, NKS…"
+            aria-label="Cari sampel"
+            className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-3.5 pr-10 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {q && (
+            <button
+              type="button"
+              onClick={() => setQ("")}
+              aria-label="Hapus pencarian"
+              className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-lg leading-none text-slate-400 transition-colors hover:text-slate-700"
+            >
+              ×
+            </button>
+          )}
+        </div>
+        <label className="mt-1.5 flex items-center gap-2 text-xs text-slate-600">
           <input type="checkbox" checked={tampilCad} onChange={(e) => setTampilCad(e.target.checked)} className="h-4 w-4" />
           Tampilkan cadangan yang belum dipakai
         </label>
@@ -348,62 +366,122 @@ export default function DetailSampelPetugas() {
                       const aktif = form?.id === i.sampel_id ? form : null;
                       const wajibFoto = !!meta?.wajib_foto_sampel;
                       const nFoto = jmlFoto[i.sampel_id] ?? i.jumlah_foto ?? 0;
+                      const infoAlamat = [i.alamat, i.nks ? `NKS ${i.nks}` : "", i.no_urut_ruta ? `Ruta ${i.no_urut_ruta}` : ""].filter(Boolean).join(" · ");
+                      const adaReset = bisaStatus && i.status_sampel !== "BELUM";
+                      const adaGanti = bisaDiganti(i);
+                      const adaBatalGanti = bisaBatalGanti(i);
+                      const adaLainnya = adaReset || adaGanti || adaBatalGanti;
+                      const bukaLainnya = lainnyaId === i.sampel_id;
+                      const tampilTombolFoto = wajibFoto && !aktif && (nFoto > 0 || (i.bisa_ubah && bisaStatus));
+                      const catatanBersih = hapusPenandaHabis(i.catatan_petugas);
                       return (
-                        <li key={i.sampel_id} className="p-4">
+                        <li key={i.sampel_id} className="px-3.5 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-base font-semibold text-slate-900">{i.nama_responden}</span>
-                            <span className={`rounded px-1.5 py-0.5 text-[11px] ${i.jenis_sampel === "UTAMA" ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-700"}`}>
+                            <span className="text-[15px] font-semibold leading-snug text-slate-900">{i.nama_responden}</span>
+                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${i.jenis_sampel === "UTAMA" ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-700"}`}>
                               {i.jenis_sampel === "UTAMA" ? "Utama" : "Cadangan"}
                             </span>
-                            <span className={`rounded px-1.5 py-0.5 text-[11px] ${WARNA_STATUS[i.status_sampel] ?? "bg-slate-100 text-slate-700"}`}>
+                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${WARNA_STATUS[i.status_sampel] ?? "bg-slate-100 text-slate-700"}`}>
                               {NAMA_STATUS_SAMPEL[i.status_sampel] ?? i.status_sampel}
                             </span>
                           </div>
-                          <p className="mt-1 text-sm text-slate-600">
-                            {i.alamat || "-"}
-                            {i.nks ? ` · NKS ${i.nks}` : ""}
-                            {i.no_urut_ruta ? ` · Ruta ${i.no_urut_ruta}` : ""}
-                          </p>
-                          {i.diganti_oleh && <p className="text-xs text-purple-700">Diganti oleh cadangan: {i.diganti_oleh}</p>}
-                          {i.pengganti_untuk && <p className="text-xs text-purple-700">Pengganti untuk: {i.pengganti_untuk}</p>}
-                          {i.alasan_non_respon && <p className="text-xs text-amber-700">Alasan: {i.alasan_non_respon}</p>}
-                          {i.titipan_dari && <p className="text-xs font-medium text-indigo-700">{labelTitipan(i.titipan_dari)}</p>}
-                          {i.dialihkan_ke && <p className="text-xs text-purple-700">Slot dialihkan ke cadangan milik: {i.dialihkan_ke}</p>}
-                          {punyaPenandaHabis(i.catatan_petugas) && <p className="text-xs font-medium text-red-700">Anda sudah menandai cadangan habis.</p>}
-                          {hapusPenandaHabis(i.catatan_petugas) && <p className="text-xs text-slate-600">Catatan: {hapusPenandaHabis(i.catatan_petugas)}</p>}
-                          {i.keterangan && <p className="text-xs text-slate-400">{i.keterangan}</p>}
-                          {wajibFoto && !aktif && (nFoto > 0 || (i.bisa_ubah && bisaStatus)) && (
-                            <button type="button" onClick={() => bukaForm(i, "FOTO")} className={`${TOMBOL} mt-2 w-full border border-blue-300 text-blue-700`}>
-                              {nFoto > 0 ? `Foto (${nFoto})` : "Tambah foto"}
-                            </button>
-                          )}
+                          {infoAlamat && <p className="mt-0.5 text-xs text-slate-600">{infoAlamat}</p>}
+                          {i.diganti_oleh && <p className="mt-0.5 text-xs text-purple-700">Diganti oleh cadangan: {i.diganti_oleh}</p>}
+                          {i.pengganti_untuk && <p className="mt-0.5 text-xs text-purple-700">Pengganti untuk: {i.pengganti_untuk}</p>}
+                          {i.alasan_non_respon && <p className="mt-0.5 text-xs text-amber-700">Alasan: {i.alasan_non_respon}</p>}
+                          {i.titipan_dari && <p className="mt-0.5 text-xs font-medium text-indigo-700">{labelTitipan(i.titipan_dari)}</p>}
+                          {i.dialihkan_ke && <p className="mt-0.5 text-xs text-purple-700">Slot dialihkan ke cadangan milik: {i.dialihkan_ke}</p>}
+                          {punyaPenandaHabis(i.catatan_petugas) && <p className="mt-0.5 text-xs font-medium text-red-700">Anda sudah menandai cadangan habis.</p>}
+                          {catatanBersih && <p className="mt-0.5 text-xs text-slate-600">Catatan: {catatanBersih}</p>}
+                          {i.keterangan && <p className="mt-0.5 text-xs text-slate-400">{i.keterangan}</p>}
 
-                          {i.bisa_ubah && !aktif && (
-                            <div className="mt-3 flex flex-wrap gap-2">
-                              {bisaStatus && (
-                                <>
-                                  <button type="button" disabled={kirim} onClick={() => bukaForm(i, "BERHASIL")} className={`${TOMBOL} flex-1 bg-emerald-600 text-white`}>
-                                    {i.status_sampel === "BERHASIL" ? "Ubah catatan" : "Berhasil"}
+                          {!aktif && (tampilTombolFoto || (i.bisa_ubah && (bisaStatus || adaLainnya))) && (
+                            <div className="mt-2.5 space-y-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {i.bisa_ubah && bisaStatus && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={kirim}
+                                      onClick={() => bukaForm(i, "BERHASIL")}
+                                      className="min-h-10 flex-1 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
+                                    >
+                                      {i.status_sampel === "BERHASIL" ? "Ubah catatan" : "Berhasil"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={kirim}
+                                      onClick={() => bukaForm(i, "NON_RESPON")}
+                                      className="min-h-10 flex-1 rounded-xl bg-amber-500 px-3 text-xs font-semibold text-white transition-colors hover:bg-amber-600 disabled:opacity-50"
+                                    >
+                                      {i.status_sampel === "NON_RESPON" ? "Ubah alasan" : "Non-respon"}
+                                    </button>
+                                  </>
+                                )}
+                                {tampilTombolFoto && (
+                                  <button
+                                    type="button"
+                                    onClick={() => bukaForm(i, "FOTO")}
+                                    className="min-h-10 shrink-0 rounded-xl border border-blue-300 bg-white px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-50"
+                                  >
+                                    {nFoto > 0 ? `Foto (${nFoto})` : "Foto"}
                                   </button>
-                                  <button type="button" disabled={kirim} onClick={() => bukaForm(i, "NON_RESPON")} className={`${TOMBOL} flex-1 bg-amber-500 text-white`}>
-                                    {i.status_sampel === "NON_RESPON" ? "Ubah alasan" : "Non-respon"}
+                                )}
+                                {i.bisa_ubah && adaLainnya && (
+                                  <button
+                                    type="button"
+                                    aria-expanded={bukaLainnya}
+                                    onClick={() => setLainnyaId(bukaLainnya ? null : i.sampel_id)}
+                                    className={`min-h-10 shrink-0 rounded-xl border px-2.5 text-xs font-medium transition-colors ${
+                                      bukaLainnya
+                                        ? "border-slate-400 bg-slate-100 text-slate-900"
+                                        : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                                    }`}
+                                  >
+                                    {bukaLainnya ? "Tutup" : "Lainnya"}
                                   </button>
-                                  {i.status_sampel !== "BELUM" && (
-                                    <button type="button" disabled={kirim} onClick={() => void reset(i)} className={`${TOMBOL} border border-slate-300 text-slate-700`}>
+                                )}
+                              </div>
+
+                              {i.bisa_ubah && adaLainnya && bukaLainnya && (
+                                <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2">
+                                  {adaReset && (
+                                    <button
+                                      type="button"
+                                      disabled={kirim}
+                                      onClick={() => {
+                                        setLainnyaId(null);
+                                        void reset(i);
+                                      }}
+                                      className="min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                                    >
                                       Reset
                                     </button>
                                   )}
-                                </>
-                              )}
-                              {bisaDiganti(i) && (
-                                <button type="button" disabled={kirim} onClick={() => bukaForm(i, "GANTI")} className={`${TOMBOL} w-full border border-purple-300 text-purple-700`}>
-                                  Ganti dengan cadangan
-                                </button>
-                              )}
-                              {bisaBatalGanti(i) && (
-                                <button type="button" disabled={kirim} onClick={() => void batalGanti(i)} className={`${TOMBOL} w-full border border-slate-300 text-slate-700`}>
-                                  Batalkan penggantian
-                                </button>
+                                  {adaGanti && (
+                                    <button
+                                      type="button"
+                                      disabled={kirim}
+                                      onClick={() => bukaForm(i, "GANTI")}
+                                      className="min-h-9 flex-1 rounded-lg border border-purple-300 bg-white px-3 text-xs font-medium text-purple-700 hover:bg-purple-50 disabled:opacity-50"
+                                    >
+                                      Ganti dengan cadangan
+                                    </button>
+                                  )}
+                                  {adaBatalGanti && (
+                                    <button
+                                      type="button"
+                                      disabled={kirim}
+                                      onClick={() => {
+                                        setLainnyaId(null);
+                                        void batalGanti(i);
+                                      }}
+                                      className="min-h-9 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                                    >
+                                      Batalkan penggantian
+                                    </button>
+                                  )}
+                                </div>
                               )}
                             </div>
                           )}
