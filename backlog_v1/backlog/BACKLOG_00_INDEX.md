@@ -4,7 +4,7 @@ Pasangan ROADMAP_MASTER.md v7.0 + PETA_FILE.md + KONTEKS_RINGKAS.md. Satu task =
 ## Urutan & status (ubah kolom Status tiap selesai)
 | # | File | Isi | Status |
 |---|---|---|---|
-| 1 | 01_BUG | P7.3b bug (a)–(g) + tambahan T1, T2 | a–f selesai (diuji); g belum; berikutnya T1a → T1b → T2 → g1 → g2 |
+| 1 | 01_BUG | P7.3b bug (a)–(g) + tambahan T1, T2 | a–f, T1a, T1b lulus uji; T2, g1, g2 selesai & menunggu uji manual (thumbnail foto, urutan Daftar Hadir); backlog 01 tuntas kode |
 | 2 | 02_ROLE | Role Ketua Tim, gerbang menu, Operator | belum |
 | 3 | 03_UI | UI kecil, rename Pencacah | belum |
 | 4 | 04_PULSA | Bukti transfer pulsa (3 task) | belum |

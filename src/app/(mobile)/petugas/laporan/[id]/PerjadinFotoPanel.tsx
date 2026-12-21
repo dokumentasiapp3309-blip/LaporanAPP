@@ -1,7 +1,9 @@
 "use client";
 // P6.1 — Foto dokumentasi laporan perjadin (maks 5): ambil foto kamera / galeri, kompres di browser, unggah berurutan.
+// g2 — Thumbnail memakai FotoThumb (lazy, antrean, retry 429, fallback "Buka foto").
 import { useCallback, useEffect, useRef, useState } from "react";
 import { siapkanFotoSampel } from "@/lib/foto-client";
+import FotoThumb from "@/app/(main)/kegiatan/[id]/FotoThumb";
 
 interface Foto {
   foto_id: string;
@@ -105,8 +107,7 @@ export default function PerjadinFotoPanel({
       <div className="grid grid-cols-3 gap-2">
         {items.map((f) => (
           <div key={f.foto_id} className="relative overflow-hidden rounded-lg border border-gray-200 bg-gray-100">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={f.thumb_url} alt={`Foto ${f.urutan}`} className="aspect-square w-full object-cover" />
+            <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto ${f.urutan}`} label={`Foto ${f.urutan}`} />
             {bisaUbah && (
               <button
                 type="button"

@@ -22,11 +22,11 @@ T1 = Surat Tugas Lampiran ASN/Mitra (bentuk A). Bukan butir (d) di atas.
 
 | ID | Isi | File | Status |
 |---|---|---|---|
-| T1a | Logika & API Lampiran: default pisah Mitra/ASN per status tugas, opsi gabung | `api/kegiatan/[id]/surat-tugas/route.ts`, `lib/docgen.ts`; baca `schema.sql` + migrasi | belum |
-| T1b | UI pilihan "Gabungkan ASN & Mitra", uji buat & hapus ST | `SuratTugasPanel.tsx` | belum |
-| T2 | Urutan Daftar Hadir (KOSONG & TERISI): Pendataan, Pengawasan, Supervisi; lalu Mitra, ASN; lalu nama | `api/kegiatan/[id]/daftar-hadir/route.ts`, `lib/docgen.ts` | belum |
-| g1 | Thumbnail 429: `urlThumbFoto`, lazy load, retry, fallback, buka penuh (foto sampel) | `lib/drive.ts`, `lib/sampel-foto.ts`, `SampelFotoPanel.tsx` | belum |
-| g2 | Terapkan pola g1 ke foto perjadin | `PerjadinFotoPanel.tsx` + hasil g1 | belum |
+| T1a | Logika & API Lampiran: default pisah Mitra/ASN per status tugas, opsi gabung | `api/kegiatan/[id]/surat-tugas/route.ts`, `lib/docgen.ts`; baca `schema.sql` + migrasi | selesai, lulus uji |
+| T1b | UI pilihan "Gabungkan ASN & Mitra", uji buat & hapus ST | `SuratTugasPanel.tsx` | selesai, lulus uji |
+| T2 | Urutan Daftar Hadir (KOSONG & TERISI): Pendataan, Pengawasan, Supervisi; lalu Mitra, ASN; lalu nama | `api/kegiatan/[id]/daftar-hadir/route.ts`, `lib/docgen.ts` | selesai (g1/g2/T2: menunggu uji) |
+| g1 | Thumbnail 429: `urlThumbFoto`, lazy load, retry, fallback, buka penuh (foto sampel) | `lib/drive.ts`, `lib/sampel-foto.ts`, `SampelFotoPanel.tsx` | selesai (g1/g2/T2: menunggu uji) |
+| g2 | Terapkan pola g1 ke foto perjadin | `PerjadinFotoPanel.tsx` + hasil g1 | selesai (g1/g2/T2: menunggu uji) |
 
 Lulus uji manual: (a)–(f).
 Menunggu uji manual (tanpa chat baru kecuali gagal): urutan ST, saringan status tugas + ASN/Mitra.
