@@ -3,6 +3,8 @@
 // / PATCH {aksi:"AJUKAN"} (memesan perjadin_hari; 409 bila tanggal bentrok) / DELETE (draf saja).
 // tarif_rp/total_biaya hanya dikirim ke pengelola. no_spd/tgl_spd/tgl_kwitansi bukan isian petugas.
 // P6.1d: PATCH {aksi:"NOMOR_SPD", items:[{perjadin_id, no_spd, tgl_spd, tgl_kwitansi}]} (1..20 item) khusus pengelola (Ketua Tim/Operator/Admin).
+// P6.5: PATCH {aksi:"SETUJUI"|"REVISI", perjadin_id, catatan_verifikasi?} = verifikasi laporan DIAJUKAN oleh Pengawas binaan atau pengelola
+//  (REVISI wajib catatan; DISETUJUI -> REVISI hanya pengelola; bukan laporan milik sendiri). GET items memuat `aksi_verifikasi[]`.
 // Tanpa `export const dynamic` (lihat Bagian 10, cacheComponents).
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -20,6 +22,13 @@ import {
   periksaKuota,
   bolehUbahLaporan,
   periksaAjukan,
+  aksiVerifikasiValid,
+  aksiVerifikasiTersedia,
+  normalisasiCatatan,
+  periksaHakVerifikasi,
+  periksaVerifikasi,
+  statusSetelahVerifikasi,
+  type AksiVerifikasi,
   normJam,
   hariDalamRentang,
   tanggalBentrok,
@@ -257,6 +266,14 @@ export async function GET(req: Request, { params }: Params) {
     status_laporan: r.status_laporan,
     catatan_verifikasi: r.catatan_verifikasi ?? null,
     bisa_ubah: r.user_id === k.uid && !k.arsip && bolehUbahLaporan(r.status_laporan),
+    aksi_verifikasi: aksiVerifikasiTersedia({
+      status: r.status_laporan,
+      uidPemanggil: k.uid,
+      uidPemilik: r.user_id,
+      pengelola: k.pengelola,
+      binaan: k.tugasBinaan.includes(r.tugas_id),
+      arsip: k.arsip,
+    }),
     kegiatan: butirPer.get(r.perjadin_id) ?? [],
     foto: fotoPer.get(r.perjadin_id) ?? [],
   }));
@@ -572,6 +589,45 @@ async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
   return NextResponse.json({ ok: true, diubah: tersimpan, items: item });
 }
 
+/**
+ * P6.5 — Verifikasi laporan: SETUJUI (DIAJUKAN -> DISETUJUI) / REVISI (DIAJUKAN -> REVISI, atau DISETUJUI -> REVISI oleh pengelola).
+ * Hak: pengelola atau Pengawas binaan tugas laporan itu; bukan pemilik laporan (periksaHakVerifikasi). Catatan disimpan di
+ * `catatan_verifikasi` (SETUJUI tanpa catatan mengosongkannya). Pembaruan bersyarat status lama (409 bila berubah di tengah jalan).
+ */
+async function verifikasi(k: KonteksPerjadin, body: Record<string, unknown>) {
+  const aksi = body.aksi as AksiVerifikasi;
+  const perjadinId = body.perjadin_id;
+  if (typeof perjadinId !== "string" || !RE_UUID.test(perjadinId)) return galat(422, "perjadin_id tidak valid.");
+  const catatan = normalisasiCatatan(body.catatan_verifikasi);
+
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("laporan_perjadin")
+    .select("perjadin_id, tugas_id, user_id, status_laporan")
+    .eq("perjadin_id", perjadinId)
+    .eq("kegiatan_id", k.kegiatanId)
+    .maybeSingle();
+  if (error) return galat(500, "Gagal membaca laporan.");
+  const l = data as { perjadin_id: string; tugas_id: string; user_id: string; status_laporan: string } | null;
+  if (!l) return galat(404, "Laporan tidak ditemukan.");
+
+  const tolakHak = periksaHakVerifikasi({ uidPemanggil: k.uid, uidPemilik: l.user_id, pengelola: k.pengelola, binaan: k.tugasBinaan.includes(l.tugas_id) });
+  if (tolakHak) return galat(403, tolakHak);
+  const tolak = periksaVerifikasi({ status: l.status_laporan, aksi, catatan, pengelola: k.pengelola });
+  if (tolak) return galat(tolak.kode, tolak.pesan);
+
+  const baru = statusSetelahVerifikasi(aksi);
+  const { data: upd, error: errUpd } = await sb
+    .from("laporan_perjadin")
+    .update({ status_laporan: baru, catatan_verifikasi: catatan || null })
+    .eq("perjadin_id", l.perjadin_id)
+    .eq("status_laporan", l.status_laporan)
+    .select("perjadin_id");
+  if (errUpd) return galat(500, "Gagal menyimpan hasil verifikasi.");
+  if (!upd || upd.length === 0) return galat(409, "Status laporan berubah, muat ulang halaman.");
+  return NextResponse.json({ ok: true, status_laporan: baru, catatan_verifikasi: catatan || null });
+}
+
 // ---------------------------------------------------------------- PATCH
 export async function PATCH(req: Request, { params }: Params) {
   const a = await siap(req, params);
@@ -585,6 +641,7 @@ export async function PATCH(req: Request, { params }: Params) {
     return galat(400, "Body JSON tidak valid.");
   }
   if (body?.aksi === "NOMOR_SPD") return nomorSpd(k, body);
+  if (aksiVerifikasiValid(body?.aksi)) return verifikasi(k, body);
   if (body?.aksi !== "AJUKAN") return galat(422, "Aksi tidak dikenal.");
   const sb = getSupabaseAdmin();
   const l = await ambilLaporanSaya(sb, k, body.perjadin_id);

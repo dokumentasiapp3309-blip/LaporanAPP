@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { RekapNilai } from "@/lib/rekap-nilai";
+import RekapNilaiPanel from "./RekapNilaiPanel";
 
 /* P3.1 — Daftar kegiatan (Tahun Aktif / Arsip) + form tambah/ubah + arsipkan + hapus (Admin). */
 /* P3.4: tombol + modal "Duplikasi" (salin ke periode berikutnya, Aturan 14); sukses -> /kegiatan/<id baru>. */
 /* P3.3: judul kartu menaut ke halaman detail /kegiatan/[id] (P3.2/P3.3). */
 
+/* P7.2: kartu "Rata-rata Nilai" + panel rekap nilai (GET /api/kegiatan/nilai), mengikuti tab & tahun. */
 /* P5.4a: pilihan "Cara cadangan" (mode_cadangan) pada form kegiatan Lapangan. */
 
 type Tipe = "RAPAT_RUTIN" | "LAPANGAN";
@@ -279,6 +282,33 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
     muat();
   }, [muat]);
 
+  // P7.2 — null + tanpa galat = belum dimuat atau bukan pengelola (403).
+  const [nilai, setNilai] = useState<RekapNilai | null>(null);
+  const [galatNilai, setGalatNilai] = useState("");
+  const [nilaiDitolak, setNilaiDitolak] = useState(false);
+  const [versiNilai, setVersiNilai] = useState(0);
+
+  useEffect(() => {
+    let batal = false;
+    setNilai(null);
+    setGalatNilai("");
+    const p = new URLSearchParams({ tab });
+    if (tab === "arsip" && tahun) p.set("tahun", tahun);
+    panggil(`/api/kegiatan/nilai?${p.toString()}`)
+      .then((r) => {
+        if (batal) return;
+        setNilaiDitolak(r.status === 403);
+        if (r.ok && r.j) setNilai(r.j as RekapNilai);
+        else if (r.status !== 403) setGalatNilai(r.j?.error ?? "Gagal memuat rekap nilai.");
+      })
+      .catch(() => {
+        if (!batal) setGalatNilai("Gagal memuat rekap nilai.");
+      });
+    return () => {
+      batal = true;
+    };
+  }, [tab, tahun, versiNilai]);
+
   async function pastikanOpsi(): Promise<Opsi | null> {
     if (opsi) return opsi;
     const r = await panggil("/api/kegiatan/opsi");
@@ -479,6 +509,7 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
     }
     setKonfirmasi(null);
     setPesan(jenis === "arsip" ? "Kegiatan dipindahkan ke tab Arsip." : "Kegiatan dihapus permanen.");
+    setVersiNilai((v) => v + 1);
     await muat();
   }
 
@@ -532,7 +563,16 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
     { label: "Kegiatan Aktif", nilai: kegiatanAktif, ket: tahunAktif ? `Status Aktif, tahun ${tahunAktif}` : "Tahun berjalan" },
     { label: "Sampel Selesai", nilai: null, ket: "Terisi setelah modul Lapangan" },
     { label: "Perjadin Menunggu", nilai: null, ket: "Terisi setelah modul Perjadin" },
-    { label: "Rata-rata Nilai", nilai: null, ket: "Terisi setelah modul Penilaian" },
+    {
+      label: "Rata-rata Nilai",
+      nilai: nilai?.rata_petugas?.toLocaleString("id-ID") ?? null,
+      ket: nilaiDitolak
+        ? "Khusus pengelola kegiatan"
+        : nilai?.petugas.length
+          ? `Petugas dinilai: ${nilai.petugas.length} (skala 1–10)`
+          : "Belum ada nilai petugas",
+      siap: true,
+    },
   ];
 
   return (
@@ -551,7 +591,7 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
       {/* Tablet & Desktop: 4 kartu statistik dengan pembedaan aktif vs placeholder */}
       <section className="hidden gap-3 sm:grid sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
         {STAT.map((x) => {
-          const isPlaceholder = x.nilai === null;
+          const isPlaceholder = x.nilai === null && !("siap" in x);
           return (
             <div
               key={x.label}
@@ -897,6 +937,8 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
           </div>
         )}
       </section>
+
+      <RekapNilaiPanel data={nilai} galat={galatNilai} />
 
       {/* Modal form tambah / ubah (Step-by-Step) */}
       {form && (

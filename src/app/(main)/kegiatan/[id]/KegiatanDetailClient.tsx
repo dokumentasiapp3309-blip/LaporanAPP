@@ -9,6 +9,9 @@ import SuratTugasPanel from "./SuratTugasPanel";
 import SampelPanel from "./SampelPanel";
 import SampelTugasPanel from "./SampelTugasPanel";
 import SpdPanel from "./SpdPanel";
+import VerifikasiPanel from "./VerifikasiPanel";
+import RekapTranslokPanel from "./RekapTranslokPanel";
+import PenilaianPanel from "./PenilaianPanel";
 
 /**
  * P3.2 — Isi halaman detail kegiatan: tab per tahap (sama dengan sub-folder Drive)
@@ -18,6 +21,7 @@ import SpdPanel from "./SpdPanel";
  * P5.3g: Viewer hanya-lihat — `bisaUbah` (server) diteruskan ke semua panel tulis (PenugasanPanel, SuratTugasPanel, SampelPanel) dan
  * Daftar Hadir tidak dimuat bila `bisaUbah=false`; panel sampel petugas memakai `peran.viewer`/`hanyaLihat` sendiri.
  * P6.1d: Tahap 4 (Lapangan) memuat SpdPanel (nomor SPD oleh pengelola; Viewer hanya-lihat).
+ * P7.1: Tahap 5 (Lapangan) memuat PenilaianPanel (hak tulis ditentukan API penilaian, bukan `bisaUbah`).
  * P3.3: tab menampilkan progres tahap + checklist, panel Daftar Hadir (Tahap 1), dan ?tahap=N dari halaman /kegiatan.
  */
 
@@ -81,6 +85,7 @@ async function siapkanFile(file: File): Promise<File> {
 }
 
 export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah }: Props) {
+  const [versiVerifikasi, setVersiVerifikasi] = useState(0); // P6.5b: muat ulang panel SPD & Rekap
   const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5] : [1];
   const [tahap, setTahap] = useState(1);
   const [progres, setProgres] = useState<ProgresKegiatan | null>(null);
@@ -189,19 +194,24 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
       {tahap === 4 && tipeKegiatan === "LAPANGAN" && (
         <div className="space-y-4">
-          <SpdPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} />
+          <VerifikasiPanel
+            kegiatanId={kegiatanId}
+            sertakanMilikSaya
+            onUbah={() => {
+              setVersiVerifikasi((v) => v + 1);
+              void muatProgres();
+            }}
+          />
+          <SpdPanel key={`spd-${versiVerifikasi}`} kegiatanId={kegiatanId} bisaUbah={bisaUbah} />
+          <RekapTranslokPanel key={`rekap-${versiVerifikasi}`} kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
           <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
-            Laporan perjalanan dinas diisi petugas lewat aplikasi (menu Laporan). Fitur SPD/Kwitansi lanjutan menyusul. Dokumen sudah bisa
-            diunggah di sini sesuai daftar yang ditetapkan Admin.
+            Laporan perjalanan dinas diisi petugas lewat aplikasi (menu Laporan). Dokumen lain dapat diunggah
+            di sini sesuai daftar yang ditetapkan Admin.
           </p>
         </div>
       )}
 
-      {tahap > 4 && (
-        <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
-          Fitur tahap ini (penilaian) menyusul. Dokumen sudah bisa diunggah di sini sesuai daftar yang ditetapkan Admin.
-        </p>
-      )}
+      {tahap === 5 && tipeKegiatan === "LAPANGAN" && <PenilaianPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />}
 
       {tahap === 2 && tipeKegiatan === "LAPANGAN" && (
         <div className="space-y-4">

@@ -1,5 +1,6 @@
 // P6.1/P6.1b — Logika MURNI laporan perjalanan dinas (aman dipakai di client & server).
 // Tanpa import server. Aturan: Bagian 2 butir 10 & 20, Bagian 4 butir 17/18/18b/18c.
+// P6.5: alur verifikasi (SETUJUI/REVISI + catatan_verifikasi): AKSI_VERIFIKASI, periksaVerifikasi, periksaHakVerifikasi, aksiVerifikasiTersedia.
 // P6.1b (Aturan 20): petugas TIDAK lagi mengisi judul, lokasi teks, kendaraan dinas, no_spd/tgl_spd/tgl_kwitansi;
 // desa tujuan wajib; tgl_kembali opsional (default = tgl_berangkat).
 
@@ -223,4 +224,78 @@ export function validatePerjadinInput(raw: unknown): HasilValidasi {
   const f = normalisasiForm(raw);
   const errors = [...galatPerjalanan(f), ...galatKegiatan(f)];
   return errors.length ? { ok: false, errors } : { ok: true, data: f };
+}
+
+// ---------------------------------------------------------------- P6.5: verifikasi laporan
+
+export const AKSI_VERIFIKASI = ["SETUJUI", "REVISI"] as const;
+export type AksiVerifikasi = (typeof AKSI_VERIFIKASI)[number];
+export const MAKS_CATATAN_VERIFIKASI = 500;
+export const MIN_CATATAN_REVISI = 3;
+
+export function aksiVerifikasiValid(x: unknown): x is AksiVerifikasi {
+  return typeof x === "string" && (AKSI_VERIFIKASI as readonly string[]).includes(x);
+}
+
+/** Status hasil verifikasi: SETUJUI -> DISETUJUI, REVISI -> REVISI. */
+export function statusSetelahVerifikasi(aksi: AksiVerifikasi): StatusLaporan {
+  return aksi === "SETUJUI" ? "DISETUJUI" : "REVISI";
+}
+
+/** Catatan verifikasi dirapikan seperti isian teks lain (spasi tunggal); lebih dari MAKS terdeteksi (+1 karakter). */
+export function normalisasiCatatan(v: unknown): string {
+  return teks(v, MAKS_CATATAN_VERIFIKASI);
+}
+
+/**
+ * Hak memverifikasi (403 bila tidak): pengelola (Ketua Tim/Operator/Admin, bukan Viewer) atau Pengawas binaan laporan itu;
+ * tidak boleh memverifikasi laporan milik sendiri (pemisahan tugas). Supervisi/Viewer tidak memverifikasi.
+ */
+export function periksaHakVerifikasi(i: { uidPemanggil: string; uidPemilik: string; pengelola: boolean; binaan: boolean }): string | null {
+  if (i.uidPemanggil === i.uidPemilik) return "Anda tidak dapat memverifikasi laporan milik sendiri.";
+  if (!i.pengelola && !i.binaan) return "Hanya Pengawas petugas ini atau Ketua Tim/Operator yang boleh memverifikasi laporan.";
+  return null;
+}
+
+export interface GalatVerifikasi {
+  /** 403 = tidak berhak pada status ini; 409 = status laporan tidak memungkinkan; 422 = catatan tidak valid. */
+  kode: 403 | 409 | 422;
+  pesan: string;
+}
+
+/**
+ * Aturan transisi: DIAJUKAN -> DISETUJUI | REVISI. DISETUJUI hanya bisa dikembalikan ke REVISI oleh pengelola
+ * (koreksi persetujuan keliru). DRAFT/REVISI (`bolehUbahLaporan`) = masih di tangan petugas, belum bisa diverifikasi.
+ * REVISI wajib catatan (>= MIN_CATATAN_REVISI karakter); catatan maksimal MAKS_CATATAN_VERIFIKASI. null = boleh.
+ */
+export function periksaVerifikasi(p: { status: string; aksi: AksiVerifikasi; catatan: string; pengelola: boolean }): GalatVerifikasi | null {
+  if (p.status === "DISETUJUI") {
+    if (p.aksi === "SETUJUI") return { kode: 409, pesan: "Laporan ini sudah disetujui." };
+    if (!p.pengelola) return { kode: 403, pesan: "Laporan yang sudah disetujui hanya dapat dikembalikan untuk revisi oleh Ketua Tim/Operator." };
+  } else if (bolehUbahLaporan(p.status)) {
+    return {
+      kode: 409,
+      pesan: p.status === "DRAFT" ? "Laporan masih Draf: petugas belum mengajukannya." : "Laporan sedang direvisi petugas; tunggu sampai diajukan kembali.",
+    };
+  } else if (p.status !== "DIAJUKAN") {
+    return { kode: 409, pesan: "Status laporan tidak dikenal." };
+  }
+  if (p.catatan.length > MAKS_CATATAN_VERIFIKASI) return { kode: 422, pesan: `Catatan maksimal ${MAKS_CATATAN_VERIFIKASI} karakter.` };
+  if (p.aksi === "REVISI" && p.catatan.length < MIN_CATATAN_REVISI) {
+    return { kode: 422, pesan: `Catatan revisi wajib diisi (minimal ${MIN_CATATAN_REVISI} karakter) agar petugas tahu bagian yang harus diperbaiki.` };
+  }
+  return null;
+}
+
+/** Aksi yang boleh ditekan pemanggil untuk satu laporan (kosong = tidak ada tombol); dipakai GET untuk UI. */
+export function aksiVerifikasiTersedia(i: {
+  status: string;
+  uidPemanggil: string;
+  uidPemilik: string;
+  pengelola: boolean;
+  binaan: boolean;
+  arsip: boolean;
+}): AksiVerifikasi[] {
+  if (i.arsip || periksaHakVerifikasi(i)) return [];
+  return AKSI_VERIFIKASI.filter((aksi) => !periksaVerifikasi({ status: i.status, aksi, catatan: "x".repeat(MIN_CATATAN_REVISI), pengelola: i.pengelola }));
 }

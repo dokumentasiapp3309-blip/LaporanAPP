@@ -50,6 +50,11 @@ interface HasilCetak {
 }
 
 const MAKS_PER_PERMINTAAN = 20;
+const PAKET = [
+  ["LAP_PERJADIN", "PERNYATAAN_KENDARAAN"],
+  ["SPD_DEPAN", "SPD_BELAKANG"],
+  ["KWITANSI", "DP_RIIL"],
+];
 const NAMA_STATUS: Record<string, string> = { DRAFT: "Draf", DIAJUKAN: "Diajukan", REVISI: "Revisi", DISETUJUI: "Disetujui" };
 const GAYA_STATUS: Record<string, string> = {
   DIAJUKAN: "bg-blue-50 text-blue-700",
@@ -87,6 +92,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
   const [info, setInfo] = useState<string | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
   const [cetakId, setCetakId] = useState<string | null>(null);
+  const [langkah, setLangkah] = useState(0);
   const [hasil, setHasil] = useState<Record<string, HasilCetak | string>>({});
 
   const muatDok = useCallback(async () => {
@@ -236,33 +242,41 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
     setProses(false);
   }
 
+  // P6.5b: satu POST per pasangan `templates` agar tidak terpotong batas 60 detik.
   async function cetak(l: Laporan) {
-    setCetakId(l.perjadin_id);
+    const id = l.perjadin_id;
+    setCetakId(id);
     setGalat(null);
     setHasil((h) => {
       const baru = { ...h };
-      delete baru[l.perjadin_id];
+      delete baru[id];
       return baru;
     });
-    try {
-      const res = await fetch(urlSpj, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ perjadin_id: l.perjadin_id }),
-      });
-      const json = (await res.json().catch(() => null)) as (Partial<HasilCetak> & { ok?: boolean; error?: string }) | null;
-      if (!res.ok || !json?.ok) {
-        setHasil((h) => ({ ...h, [l.perjadin_id]: json?.error ?? "Gagal mencetak dokumen." }));
-      } else {
-        setHasil((h) => ({
-          ...h,
-          [l.perjadin_id]: { berhasil: json.berhasil ?? [], gagal: json.gagal ?? [], peringatan: json.peringatan ?? [] },
-        }));
-        await muatDok();
+    const total: HasilCetak = { berhasil: [], gagal: [], peringatan: [] };
+    for (let i = 0; i < PAKET.length; i++) {
+      setLangkah(i + 1);
+      let pesan: string | null = null;
+      try {
+        const res = await fetch(urlSpj, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ perjadin_id: id, templates: PAKET[i] }),
+        });
+        const json = (await res.json().catch(() => null)) as (Partial<HasilCetak> & { ok?: boolean; error?: string }) | null;
+        if (!res.ok || !json?.ok) pesan = json?.error ?? `Gagal mencetak ${PAKET[i].join(", ")}.`;
+        else {
+          total.berhasil.push(...(json.berhasil ?? []));
+          total.gagal.push(...(json.gagal ?? []));
+          total.peringatan.push(...(json.peringatan ?? []));
+        }
+      } catch {
+        pesan = `Gagal terhubung ke server saat mencetak ${PAKET[i].join(", ")}.`;
       }
-    } catch {
-      setHasil((h) => ({ ...h, [l.perjadin_id]: "Gagal terhubung ke server." }));
+      if (pesan) total.peringatan.push(pesan);
+      const salin = { berhasil: [...total.berhasil], gagal: [...total.gagal], peringatan: Array.from(new Set(total.peringatan)) };
+      setHasil((h) => ({ ...h, [id]: salin }));
     }
+    await muatDok();
     setCetakId(null);
   }
 
@@ -395,7 +409,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
                         title={!dapatCetak ? "Laporan berstatus Revisi belum bisa dicetak." : kotor ? "Simpan perubahan nomor dulu." : undefined}
                         className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {cetakId === l.perjadin_id ? "Mencetak…" : terakhir.length ? "Cetak ulang" : "Cetak"}
+                        {cetakId === l.perjadin_id ? `Mencetak ${langkah}/${PAKET.length}…` : terakhir.length ? "Cetak ulang" : "Cetak"}
                       </button>
                       {typeof h === "string" && <p className="mt-1.5 max-w-[16rem] text-red-700">{h}</p>}
                       {h && typeof h !== "string" && (

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 
 /**
  * P5.1b/P5.3c — Kerangka tampilan mobile.
- * Mode ditentukan dari alamat: /pengawas -> menu Monitoring · Laporan · Penilaian (dua terakhir "Segera": P6.x/P7.1) · Akun;
+ * Mode ditentukan dari alamat: /pengawas -> menu Monitoring · Laporan · Penilaian (Laporan = /pengawas/laporan, P6.5b; Penilaian = /pengawas/penilaian, P7.1) · Akun;
  * /petugas -> Kegiatan · Laporan (/petugas/laporan, P6.1) · Akun. /tampilan (pemilih) tanpa menu bawah.
  * Akun = lembar bawah: identitas, pindah tampilan (hanya bila `pilihan` > 1, Aturan 19c) dan Logout.
  */
@@ -75,6 +75,9 @@ export default function MobileShell({
   const aktifUtama = modePengawas ? modePengawas : pathname === "/petugas" || pathname.startsWith("/petugas/");
   const aktifLaporan = !modePengawas && pathname.startsWith("/petugas/laporan");
   const aktifKegiatan = aktifUtama && !aktifLaporan;
+  const aktifVerifikasi = pathname.startsWith("/pengawas/laporan");
+  const aktifPenilaian = pathname.startsWith("/pengawas/penilaian");
+  const aktifMonitoring = modePengawas && !aktifVerifikasi && !aktifPenilaian;
   const lainnya = pilihan.filter((p) => p !== saatIni);
   const bolehGanti = pilihan.length > 1;
 
@@ -108,7 +111,6 @@ export default function MobileShell({
   }
 
   const tab = "group flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors active:opacity-80";
-  const tabMati = `${tab} cursor-not-allowed text-slate-300`;
   const pillAktif = "flex items-center justify-center rounded-full bg-blue-50 px-3.5 py-1 transition-colors";
   const pillBiasa = "flex items-center justify-center rounded-full px-3.5 py-1 transition-colors group-hover:bg-slate-100";
 
@@ -130,26 +132,24 @@ export default function MobileShell({
           <div className="mx-auto flex max-w-xl">
             {modePengawas ? (
               <>
-                <Link href="/pengawas" aria-current={aktifUtama ? "page" : undefined} className={`${tab} ${aktifUtama ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
-                  <span className={aktifUtama ? pillAktif : pillBiasa}>
+                <Link href="/pengawas" aria-current={aktifMonitoring ? "page" : undefined} className={`${tab} ${aktifMonitoring ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifMonitoring ? pillAktif : pillBiasa}>
                     <Icon d={ICON.chart} className="h-5 w-5" />
                   </span>
                   <span>Monitoring</span>
                 </Link>
-                <span className={tabMati} title="Segera hadir (P6.x)">
-                  <span className="flex items-center justify-center rounded-full px-3.5 py-1">
+                <Link href="/pengawas/laporan" aria-current={aktifVerifikasi ? "page" : undefined} className={`${tab} ${aktifVerifikasi ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifVerifikasi ? pillAktif : pillBiasa}>
                     <Icon d={ICON.file} className="h-5 w-5" />
                   </span>
-                  <span className="leading-none">Laporan</span>
-                  <span className="text-[9px] font-normal leading-tight">Segera</span>
-                </span>
-                <span className={tabMati} title="Segera hadir (P7.1)">
-                  <span className="flex items-center justify-center rounded-full px-3.5 py-1">
+                  <span>Laporan</span>
+                </Link>
+                <Link href="/pengawas/penilaian" aria-current={aktifPenilaian ? "page" : undefined} className={`${tab} ${aktifPenilaian ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifPenilaian ? pillAktif : pillBiasa}>
                     <Icon d={ICON.star} className="h-5 w-5" />
                   </span>
-                  <span className="leading-none">Penilaian</span>
-                  <span className="text-[9px] font-normal leading-tight">Segera</span>
-                </span>
+                  <span>Penilaian</span>
+                </Link>
               </>
             ) : (
               <>

@@ -9,9 +9,14 @@ import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 
 export const KODE_SPJ_AKTIF = ["LAP_PERJADIN", "PERNYATAAN_KENDARAAN", "SPD_DEPAN", "SPD_BELAKANG", "KWITANSI", "DP_RIIL"] as const;
 export type KodeSpj = (typeof KODE_SPJ_AKTIF)[number];
-/** Kode lain di Bagian 5 yang dikerjakan task berikutnya (ditolak 422 dengan pesan jelas). */
-export const KODE_SPJ_MENYUSUL: Record<string, string> = {
-  REKAP_TRANSLOK: "P6.5",
+/** Kode lain di Bagian 5 yang dikerjakan task berikutnya (ditolak 422 dengan pesan jelas). Kosong sejak P6.5. */
+export const KODE_SPJ_MENYUSUL: Record<string, string> = {};
+/**
+ * P6.5: kode yang TIDAK dibuat lewat `POST .../spj` karena bersifat kumulatif per kegiatan (bukan per perjadin_id);
+ * ditolak 422 dengan pesan yang menunjuk route yang benar.
+ */
+export const KODE_SPJ_TERPISAH: Record<string, string> = {
+  REKAP_TRANSLOK: "Rekap Translok bersifat kumulatif per kegiatan: buat lewat menu Rekap Translok (api/kegiatan/[id]/rekap-translok), bukan lewat paket SPJ per laporan.",
 };
 export const NAMA_SPJ: Record<KodeSpj, string> = {
   LAP_PERJADIN: "Laporan Perjalanan Dinas",
@@ -209,6 +214,8 @@ export function validasiKodeSpj(x: unknown): { kode: KodeSpj[]; galat: string | 
     const k = String(v ?? "").trim().toUpperCase();
     if ((KODE_SPJ_AKTIF as readonly string[]).includes(k)) {
       if (!hasil.includes(k as KodeSpj)) hasil.push(k as KodeSpj);
+    } else if (KODE_SPJ_TERPISAH[k]) {
+      return { kode: [], galat: KODE_SPJ_TERPISAH[k] };
     } else if (KODE_SPJ_MENYUSUL[k]) {
       return { kode: [], galat: `Template ${k} belum tersedia (dikerjakan di ${KODE_SPJ_MENYUSUL[k]}).` };
     } else {

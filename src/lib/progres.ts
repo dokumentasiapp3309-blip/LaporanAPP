@@ -61,10 +61,10 @@ export const MODUL_TERSEDIA: Record<string, boolean> = {
   T3_SAMPEL: true, // P5.1 (selesai)
   T3_FOTO: true, // P5.2 (selesai)
   T4_LAPORAN: true, // P6.1
-  T4_DISETUJUI: false, // P6.5
-  T4_REKAP: false, // P6.5
-  T5_NILAI: false, // P7.1
-  T5_SUPERVISI: false, // P7.1
+  T4_DISETUJUI: true, // P6.5 (selesai)
+  T4_REKAP: true, // P6.5 (selesai)
+  T5_NILAI: true, // P7.1 (selesai)
+  T5_SUPERVISI: true, // P7.1 (selesai)
 };
 
 export function itemTersedia(kode: string): boolean {
@@ -160,6 +160,16 @@ export interface DataProgres {
 const TANGANI = new Set(["BERHASIL", "NON_RESPON"]);
 const MAKS_NAMA_KURANG = 8;
 
+/**
+ * P7.1 — user_id yang dinilai sebagai petugas: semua yang ditugaskan, kecuali yang hanya berperan
+ * sebagai pengawas (ia disupervisi, bukan dinilai). Pengawas yang juga punya pengawas tetap dihitung.
+ */
+export function daftarPetugasDinilai(tugas: { user_id: string; pengawas_id: string | null }[]): string[] {
+  const pengawas = new Set(tugas.map((t) => t.pengawas_id).filter(Boolean));
+  const binaan = new Set(tugas.filter((t) => t.pengawas_id).map((t) => t.user_id));
+  return [...new Set(tugas.map((t) => t.user_id))].filter((u) => binaan.has(u) || !pengawas.has(u));
+}
+
 /** Sampel UTAMA yang menjadi penyebut (TIDAK_DIGUNAKAN dikecualikan) + status "sudah ditangani". */
 export function analisisSampel(sampel: DataProgres["sampel"]) {
   const pengganti = new Map<string, DataProgres["sampel"]>();
@@ -219,7 +229,7 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
   const daftarTahap = d.tipe === "LAPANGAN" ? [1, 2, 3, 4, 5] : [1];
   const hasil: TahapProgres[] = [];
 
-  const tugasPetugas = new Set(d.tugas.map((t) => t.user_id));
+  const tugasPetugas = new Set(daftarPetugasDinilai(d.tugas));
   const pengawas = new Set(d.tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x));
   const petugasPerjadin = new Set(d.tugas.filter((t) => Number(t.max_perjadin ?? 0) > 0).map((t) => t.user_id));
   const laporanKirim = d.laporan.filter((l) => l.status_laporan !== "DRAFT");

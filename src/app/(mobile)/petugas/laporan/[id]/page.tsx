@@ -179,6 +179,11 @@ export default function LaporanKegiatanPage() {
           + Buat laporan baru
         </button>
       )}
+      {data.items.some((x) => x.milik_saya && x.status_laporan === "REVISI") && (
+        <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          Ada laporan yang perlu direvisi. Baca catatannya, tekan Revisi, perbaiki, lalu ajukan lagi.
+        </p>
+      )}
       {data.items.length === 0 && <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-600">Belum ada laporan.</p>}
 
       {data.items.map((it) => {
@@ -197,7 +202,12 @@ export default function LaporanKegiatanPage() {
               {formatTanggalKegiatan(it.tgl_berangkat, it.tgl_kembali)} · {it.lama_hari} hari
             </div>
             <div className="text-sm text-gray-800">{lokasi(it)}</div>
-            {it.status_laporan === "REVISI" && it.catatan_verifikasi && <p className="rounded bg-amber-50 p-2 text-xs text-amber-800">Catatan: {it.catatan_verifikasi}</p>}
+            {it.status_laporan === "REVISI" && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                <p className="font-medium">Catatan dari pemeriksa</p>
+                <p className="whitespace-pre-line">{it.catatan_verifikasi || "Tidak ada catatan. Hubungi Pengawas Anda."}</p>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-2">
               {it.bisa_ubah && data.opsi && (

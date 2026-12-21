@@ -1,0 +1,107 @@
+/**
+ * P7.1 — Aturan penilaian & supervisi (murni; aman di client & server).
+ *
+ * PENILAIAN = petugas dinilai (indikator target PETUGAS) oleh Pengawas binaannya atau Ketua Tim/Admin.
+ * SUPERVISI = pengawas disupervisi (indikator target PENGAWAS) oleh Supervisi atau Ketua Tim/Admin.
+ */
+
+export type KategoriNilai = "PENILAIAN" | "SUPERVISI";
+
+export const SKOR_MIN = 1;
+export const SKOR_MAKS = 10;
+export const MAKS_CATATAN = 500;
+
+export const NAMA_KATEGORI: Record<KategoriNilai, string> = {
+  PENILAIAN: "Penilaian petugas",
+  SUPERVISI: "Supervisi pengawas",
+};
+
+export const TARGET_PERAN: Record<KategoriNilai, "PETUGAS" | "PENGAWAS"> = {
+  PENILAIAN: "PETUGAS",
+  SUPERVISI: "PENGAWAS",
+};
+
+export interface IndikatorNilai {
+  indikator_id: string;
+  pertanyaan: string;
+}
+
+export interface NilaiSaya {
+  skor: Record<string, number>;
+  catatan_umum: string;
+  skor_rata_rata: number;
+  tgl_nilai: string;
+}
+
+export interface NilaiLain {
+  penilai_nama: string;
+  peran_penilai: string;
+  skor_rata_rata: number;
+  tgl_nilai: string;
+}
+
+export interface TargetNilai {
+  dinilai_id: string;
+  nama: string;
+  kategori: KategoriNilai;
+  /** Pemanggil boleh mengisi/mengubah nilai orang ini. */
+  boleh: boolean;
+  saya: NilaiSaya | null;
+  /** Nilai dari penilai lain; hanya dikirim kepada pengelola & Viewer. */
+  lainnya: NilaiLain[];
+}
+
+export interface DataPenilaian {
+  arsip: boolean;
+  indikator: Record<KategoriNilai, IndikatorNilai[]>;
+  target: TargetNilai[];
+}
+
+export interface InputNilai {
+  dinilai_id: string;
+  kategori: KategoriNilai;
+  skor: { indikator_id: string; skor: number }[];
+  catatan_umum: string;
+}
+
+const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function uuidValid(v: unknown): v is string {
+  return typeof v === "string" && RE_UUID.test(v);
+}
+
+export function validatePenilaianInput(body: unknown): { data: InputNilai } | { error: string } {
+  const b = (body ?? {}) as Record<string, unknown>;
+  if (!uuidValid(b.dinilai_id)) return { error: "Orang yang dinilai tidak valid." };
+  if (b.kategori !== "PENILAIAN" && b.kategori !== "SUPERVISI") return { error: "Kategori penilaian tidak valid." };
+  if (!Array.isArray(b.skor) || b.skor.length === 0 || b.skor.length > 100) return { error: "Skor belum diisi." };
+
+  const skor: InputNilai["skor"] = [];
+  const dipakai = new Set<string>();
+  for (const baris of b.skor as unknown[]) {
+    const s = (baris ?? {}) as Record<string, unknown>;
+    if (!uuidValid(s.indikator_id) || dipakai.has(s.indikator_id)) return { error: "Daftar indikator tidak valid." };
+    if (typeof s.skor !== "number" || !Number.isInteger(s.skor) || s.skor < SKOR_MIN || s.skor > SKOR_MAKS) {
+      return { error: `Setiap skor harus bilangan bulat ${SKOR_MIN} sampai ${SKOR_MAKS}.` };
+    }
+    dipakai.add(s.indikator_id);
+    skor.push({ indikator_id: s.indikator_id, skor: s.skor });
+  }
+
+  const catatan = typeof b.catatan_umum === "string" ? b.catatan_umum.trim() : "";
+  if (catatan.length > MAKS_CATATAN) return { error: `Catatan maksimal ${MAKS_CATATAN} karakter.` };
+  return { data: { dinilai_id: b.dinilai_id, kategori: b.kategori, skor, catatan_umum: catatan } };
+}
+
+/** Semua indikator aktif wajib diisi, dan hanya indikator aktif. */
+export function cocokIndikator(input: InputNilai, aktif: IndikatorNilai[]): boolean {
+  if (input.skor.length !== aktif.length) return false;
+  const ids = new Set(aktif.map((i) => i.indikator_id));
+  return input.skor.every((s) => ids.has(s.indikator_id));
+}
+
+/** Bobot sama; dibulatkan 2 desimal (kolom NUMERIC(4,2)). */
+export function rataRata(skor: number[]): number {
+  if (skor.length === 0) return 0;
+  return Math.round((skor.reduce((a, b) => a + b, 0) / skor.length) * 100) / 100;
+}

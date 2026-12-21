@@ -1,0 +1,191 @@
+"use client";
+
+/** P6.5b — Verifikasi laporan perjadin satu kegiatan (tab Tahap 4 & /pengawas/laporan). Tombol mengikuti `aksi_verifikasi[]` dari server. */
+import { useCallback, useEffect, useState } from "react";
+import type { ItemLaporan } from "@/app/(mobile)/petugas/laporan/[id]/LaporanWizard";
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
+import {
+  MAKS_CATATAN_VERIFIKASI,
+  MIN_CATATAN_REVISI,
+  NAMA_STATUS_LAPORAN,
+  type AksiVerifikasi,
+  type StatusLaporan,
+} from "@/lib/perjadin";
+
+type Item = ItemLaporan & { aksi_verifikasi?: AksiVerifikasi[] };
+
+const WARNA: Record<string, string> = {
+  DIAJUKAN: "bg-blue-100 text-blue-800",
+  DISETUJUI: "bg-green-100 text-green-800",
+  REVISI: "bg-amber-100 text-amber-800",
+};
+const tombol = "min-h-10 rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-50";
+
+export default function VerifikasiPanel({
+  kegiatanId,
+  judul = "Verifikasi laporan",
+  sertakanMilikSaya = false,
+  onUbah,
+}: {
+  kegiatanId: string;
+  judul?: string;
+  sertakanMilikSaya?: boolean;
+  onUbah?: () => void;
+}) {
+  const url = `/api/kegiatan/${kegiatanId}/perjadin`;
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [sembunyi, setSembunyi] = useState(false);
+  const [galat, setGalat] = useState("");
+  const [semua, setSemua] = useState(false);
+  const [buka, setBuka] = useState<string | null>(null);
+  const [revisi, setRevisi] = useState<{ id: string; catatan: string } | null>(null);
+  const [sibuk, setSibuk] = useState<string | null>(null);
+
+  const muat = useCallback(async () => {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (r.status === 403 || r.status === 404) return setSembunyi(true);
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.items) return setGalat(j?.error ?? "Gagal memuat laporan.");
+      setItems(j.items as Item[]);
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  async function kirim(it: Item, aksi: AksiVerifikasi, catatan?: string) {
+    if (aksi === "SETUJUI" && !window.confirm(`Setujui laporan ke-${it.perjadin_ke} ${it.petugas_nama ?? ""}?`)) return;
+    setSibuk(it.perjadin_id);
+    setGalat("");
+    try {
+      const r = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aksi, perjadin_id: it.perjadin_id, catatan_verifikasi: catatan }),
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) setGalat(j?.error ?? "Gagal menyimpan verifikasi.");
+      else {
+        setRevisi(null);
+        onUbah?.();
+      }
+      await muat();
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    }
+    setSibuk(null);
+  }
+
+  if (sembunyi) return null;
+  const dasar = (items ?? []).filter((i) => i.status_laporan !== "DRAFT" && (sertakanMilikSaya || !i.milik_saya));
+  const menunggu = dasar.filter((i) => i.status_laporan === "DIAJUKAN");
+  const daftar = semua ? dasar : menunggu;
+
+  return (
+    <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold text-gray-900">{judul}</h2>
+          {items && <p className="text-xs text-gray-500">{menunggu.length} menunggu persetujuan dari {dasar.length} laporan</p>}
+        </div>
+        <button type="button" onClick={() => setSemua(!semua)} className="shrink-0 text-xs font-medium text-blue-700">
+          {semua ? "Yang menunggu saja" : "Tampilkan semua"}
+        </button>
+      </div>
+      {galat && <p role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-xs text-red-700">{galat}</p>}
+      {!items && !galat && <p className="mt-2 text-sm text-gray-500">Memuat…</p>}
+      {items && daftar.length === 0 && (
+        <p className="mt-2 text-sm text-gray-500">{semua ? "Belum ada laporan yang diajukan." : "Tidak ada laporan yang menunggu."}</p>
+      )}
+
+      <ul className="divide-y divide-gray-100">
+        {daftar.map((it) => {
+          const aksi = it.aksi_verifikasi ?? [];
+          const kerja = sibuk === it.perjadin_id;
+          const isiRevisi = revisi?.id === it.perjadin_id ? revisi.catatan : null;
+          return (
+            <li key={it.perjadin_id} className="space-y-2 py-3 text-sm text-gray-700">
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-medium text-gray-900">{it.petugas_nama ?? "-"} · ke-{it.perjadin_ke}</p>
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${WARNA[it.status_laporan] ?? "bg-gray-100"}`}>
+                  {NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}
+                </span>
+              </div>
+              <p>
+                {formatTanggalKegiatan(it.tgl_berangkat, it.tgl_kembali)} · {it.lama_hari} hari ·{" "}
+                {it.desa_tujuan_nama ? `Desa ${it.desa_tujuan_nama}, ` : ""}Kec. {it.kec_tujuan_nama ?? "-"}
+              </p>
+              {it.catatan_verifikasi && <p className="rounded bg-amber-50 p-2 text-xs text-amber-800">Catatan: {it.catatan_verifikasi}</p>}
+              <button type="button" onClick={() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id)} className="text-xs font-medium text-blue-700">
+                {buka === it.perjadin_id ? "Tutup detail" : `Lihat detail (${it.kegiatan.length} butir, ${it.foto.length} foto)`}
+              </button>
+              {buka === it.perjadin_id && (
+                <div className="space-y-2">
+                  <p className="whitespace-pre-line">Dikunjungi: {it.nama_dikunjungi}</p>
+                  <ol className="list-decimal pl-5">
+                    {it.kegiatan.map((b) => (
+                      <li key={b.urutan}>{b.jam_mulai.slice(0, 5)}–{b.jam_selesai.slice(0, 5)} {b.uraian}</li>
+                    ))}
+                  </ol>
+                  <div className="grid max-w-md grid-cols-3 gap-2">
+                    {it.foto.map((f) => (
+                      <a key={f.foto_id} href={f.drive_url} target="_blank" rel="noreferrer">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={f.thumb_url} alt={`Foto ${f.urutan}`} className="aspect-square w-full rounded object-cover" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {isiRevisi !== null ? (
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium">
+                    Apa yang harus diperbaiki?
+                    <textarea
+                      rows={3}
+                      autoFocus
+                      maxLength={MAKS_CATATAN_VERIFIKASI}
+                      value={isiRevisi}
+                      onChange={(e) => setRevisi({ id: it.perjadin_id, catatan: e.target.value })}
+                      className="mt-1 block w-full rounded-lg border border-gray-300 p-2 text-sm font-normal"
+                    />
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={sibuk !== null || isiRevisi.replace(/\s+/g, " ").trim().length < MIN_CATATAN_REVISI}
+                      onClick={() => void kirim(it, "REVISI", isiRevisi)}
+                      className={`${tombol} bg-amber-600 text-white`}
+                    >
+                      {kerja ? "Mengirim…" : "Kirim revisi"}
+                    </button>
+                    <button type="button" disabled={kerja} onClick={() => setRevisi(null)} className={`${tombol} border border-gray-300`}>Batal</button>
+                  </div>
+                </div>
+              ) : (
+                aksi.length > 0 && (
+                  <div className="flex gap-2">
+                    {aksi.includes("SETUJUI") && (
+                      <button type="button" disabled={sibuk !== null} onClick={() => void kirim(it, "SETUJUI")} className={`${tombol} bg-green-600 text-white`}>
+                        {kerja ? "Menyimpan…" : "Setujui"}
+                      </button>
+                    )}
+                    {aksi.includes("REVISI") && (
+                      <button type="button" disabled={sibuk !== null} onClick={() => setRevisi({ id: it.perjadin_id, catatan: "" })} className={`${tombol} border border-amber-500 text-amber-800`}>
+                        {it.status_laporan === "DISETUJUI" ? "Kembalikan untuk revisi" : "Revisi"}
+                      </button>
+                    )}
+                  </div>
+                )
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
