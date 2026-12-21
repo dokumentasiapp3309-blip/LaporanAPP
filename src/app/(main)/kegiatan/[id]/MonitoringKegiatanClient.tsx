@@ -478,7 +478,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
       {/* Header kegiatan */}
       <header className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-64">
             <div className="flex flex-wrap items-center gap-2">
               {data && (
                 <span
@@ -496,7 +496,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
                 </span>
               )}
             </div>
-            <h1 className="mt-2 truncate text-lg font-semibold text-gray-900 sm:text-xl">
+            <h1 className="mt-2 break-words text-lg font-semibold text-gray-900 sm:text-xl">
               {data ? data.kegiatan.nama_kegiatan : "Monitoring Kegiatan"}
             </h1>
             <p className="mt-0.5 text-xs text-gray-500 sm:text-sm">
@@ -716,8 +716,8 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
                   className={`block w-full px-4 py-3 text-left transition-colors ${!lipat ? "bg-slate-50/70 hover:bg-slate-50" : "hover:bg-gray-50"}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <h2 className="truncate text-sm font-semibold text-gray-900">{g.pengawas_nama}</h2>
+                    <div className="min-w-0 flex-1 basis-48">
+                      <h2 className="break-words text-sm font-semibold text-gray-900">{g.pengawas_nama}</h2>
                       <p className="text-xs tabular-nums text-gray-500">
                         {g.jumlah_petugas} petugas · {g.utama > 0 ? `${g.ditangani_sendiri}/${g.utama} sampel ditangani sendiri` : "Belum ada sampel"}
                         {g.tertinggal > 0 && <span className="font-medium text-amber-700"> · {g.tertinggal} tertinggal</span>}
@@ -750,7 +750,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
                               className={`block w-full px-4 py-2.5 text-left transition-colors ${buka ? "bg-blue-50/40" : "hover:bg-blue-50/30"}`}
                             >
                               <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
-                                <p className="truncate text-sm text-gray-900">{p.nama || "-"}</p>
+                                <p className="break-words text-sm text-gray-900">{p.nama || "-"}</p>
                                 <BarPersen persen={p.persen} target={tp?.target ?? null} tempo={tp?.status ?? null} label={`Progres ${p.nama}`} />
                               </div>
                               <p className="mt-1 text-xs tabular-nums text-gray-500">

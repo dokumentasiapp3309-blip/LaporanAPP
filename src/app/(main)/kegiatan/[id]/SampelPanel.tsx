@@ -160,13 +160,29 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
 
       {bisaUbah && data && (
         <div className="space-y-3">
+          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs leading-relaxed text-slate-700">
+            <p className="font-semibold text-slate-800">Kolom wajib di file impor</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              <li>
+                <code>jenis_sampel</code>: UTAMA atau CADANGAN
+              </li>
+              <li>
+                <code>nama_responden</code>: nama responden / KRT
+              </li>
+              <li>
+                Wilayah: <code>id_sub_sls</code> (16 digit), <strong>atau</strong> <code>nama_kec</code> dan <code>nama_desa</code>
+              </li>
+            </ul>
+            <p className="mt-1">Kolom lain opsional. Penjelasan lengkap ada di sheet &quot;Petunjuk&quot; pada template.</p>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <input
               ref={inputRef}
               type="file"
               accept=".xlsx"
               onChange={(e) => setBerkas(e.target.files?.[0] ?? null)}
-              className="text-sm"
+              aria-label="File Excel sampel"
+              className="max-w-full text-sm text-slate-700 file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-blue-300 file:bg-blue-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-blue-700 hover:file:bg-blue-100 disabled:opacity-50"
               disabled={kirim}
             />
             <label className="flex items-center gap-1 text-sm text-slate-700">

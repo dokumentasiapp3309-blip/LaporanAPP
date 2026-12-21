@@ -410,22 +410,26 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   <div className="flex flex-wrap gap-1.5">
                     {bisaStatus && (
                       <>
-                        <button
-                          type="button"
-                          disabled={kirim}
-                          onClick={() => bukaForm(i, "BERHASIL")}
-                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-                        >
-                          {i.status_sampel === "BERHASIL" ? "Ubah catatan" : "Berhasil"}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={kirim}
-                          onClick={() => bukaForm(i, "NON_RESPON")}
-                          className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-amber-600 disabled:opacity-50"
-                        >
-                          {i.status_sampel === "NON_RESPON" ? "Ubah alasan" : "Non-respon"}
-                        </button>
+                        {i.status_sampel !== "NON_RESPON" && (
+                          <button
+                            type="button"
+                            disabled={kirim}
+                            onClick={() => bukaForm(i, "BERHASIL")}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            {i.status_sampel === "BERHASIL" ? "Ubah catatan" : "Berhasil"}
+                          </button>
+                        )}
+                        {i.status_sampel !== "BERHASIL" && (
+                          <button
+                            type="button"
+                            disabled={kirim}
+                            onClick={() => bukaForm(i, "NON_RESPON")}
+                            className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-amber-600 disabled:opacity-50"
+                          >
+                            {i.status_sampel === "NON_RESPON" ? "Ubah alasan" : "Non-respon"}
+                          </button>
+                        )}
                         {i.status_sampel !== "BELUM" && (
                           <button
                             type="button"

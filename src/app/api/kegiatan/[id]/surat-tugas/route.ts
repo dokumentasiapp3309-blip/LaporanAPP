@@ -13,6 +13,7 @@ import {
   bersihkanNamaFile,
   validateSuratTugasLampiran,
   validateSuratTugasPerOrang,
+  type JenisLampiran,
   type StatusTugas,
 } from "@/lib/validators";
 
@@ -24,7 +25,9 @@ import {
  *  POST (PER_ORANG) -> { tgl_surat, pejabat_ttd_id?, items:[{tugas_id, no_surat}] } (maks MAKS_ST_SEKALI)
  *          => { ok, berhasil[], gagal[], peringatan[] }. Penugasan yang sudah ber-ST PER_ORANG dibuat ulang
  *          (baris surat_tugas yang sama diperbarui, file Drive lama dipindah ke Sampah).
- *  POST (LAMPIRAN) -> { mode:"LAMPIRAN", tgl_surat, pejabat_ttd_id?, items:[{status_tugas, no_surat}] } (maks 3)
+ *  POST (LAMPIRAN) -> { mode:"LAMPIRAN", tgl_surat, pejabat_ttd_id?, gabung?:false, items:[{status_tugas, jenis:"MITRA"|"ASN", no_surat}] } (maks 6)
+ *          T1a: default satu surat per status tugas per jenis (Mitra/ASN, dari users.status_pegawai). gabung:true -> satu surat per status tugas (jenis dibaca "SEMUA", maks 3).
+ *          Surat Lampiran lama berpola lain (pisah <-> gabung) ditolak; pengguna menghapusnya dulu (DELETE).
  *          => { ok, berhasil[{kunci, nama, jumlah, no_surat, pdf_url, docx_url}], gagal[{kunci, nama, error}], peringatan[] }.
  *          Membuat ulang = baris surat_tugas kelompok itu diperbarui (st_id tetap), semua petugas kelompok diarahkan ke st_id itu.
  * P4.3b — Dasar Surat Tugas (Menimbang) dari kolom kegiatan.dasar_surat_* + sebutan_tugas, dikirim sebagai placeholder
@@ -76,6 +79,33 @@ interface StRow {
   status_tugas_group: string | null;
   drive_pdf_id: string | null;
   drive_docx_id: string | null;
+}
+
+/** Urutan surat tugas: status tugas (Pendataan, Pengawasan, Supervisi), lalu Mitra sebelum ASN, lalu nama. */
+const urutPegawai = (s: string | null | undefined) => (s === "MITRA" ? 0 : s === "ASN" ? 1 : 2);
+type KunciUrut = { status_tugas: StatusTugas; status_pegawai: string | null | undefined; nama: string };
+const bandingUrut = (a: KunciUrut, b: KunciUrut) =>
+  STATUS_TUGAS.indexOf(a.status_tugas) - STATUS_TUGAS.indexOf(b.status_tugas) ||
+  urutPegawai(a.status_pegawai) - urutPegawai(b.status_pegawai) ||
+  a.nama.localeCompare(b.nama, "id");
+
+/** T1a — jenis pegawai: bukan MITRA dianggap ASN. SEMUA = Mitra+ASN satu surat. */
+const jenisDari = (sp: string | null | undefined): "MITRA" | "ASN" => (sp === "MITRA" ? "MITRA" : "ASN");
+const cocokJenis = (j: JenisLampiran, sp: string | null | undefined) => j === "SEMUA" || jenisDari(sp) === j;
+const LABEL_JENIS: Record<JenisLampiran, string> = { MITRA: "Mitra", ASN: "ASN", SEMUA: "ASN & Mitra" };
+const namaKelompok = (status: StatusTugas, j: JenisLampiran) =>
+  j === "SEMUA" ? NAMA_STATUS_TUGAS[status] : `${NAMA_STATUS_TUGAS[status]} (${LABEL_JENIS[j]})`;
+/** Jenis tiap surat Lampiran = komposisi status_pegawai anggotanya saat ini. */
+function hitungJenisSt(rows: { st_id: string | null; status_pegawai: string | null | undefined }[]): Map<string, JenisLampiran> {
+  const m = new Map<string, Set<"MITRA" | "ASN">>();
+  for (const r of rows) {
+    if (!r.st_id) continue;
+    if (!m.has(r.st_id)) m.set(r.st_id, new Set());
+    m.get(r.st_id)!.add(jenisDari(r.status_pegawai));
+  }
+  const hasil = new Map<string, JenisLampiran>();
+  for (const [k, set] of m) hasil.set(k, set.size > 1 ? "SEMUA" : (Array.from(set)[0] as JenisLampiran));
+  return hasil;
 }
 
 const urlDrive = (id: string | null) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
@@ -197,10 +227,14 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     if (!lihatSemua) tugas = tugas.filter((t) => t.user_id === s.userId || t.pengawas_id === s.userId);
 
     const nama = new Map<string, string>();
+    const statusPegawai = new Map<string, string | null>();
     for (const bagian of potong(Array.from(new Set(tugas.map((t) => t.user_id))), 100)) {
-      const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
+      const { data, error } = await sb.from("users").select("user_id, nama_lengkap, status_pegawai").in("user_id", bagian);
       if (error) throw new Error(error.message);
-      for (const u of (data ?? []) as { user_id: string; nama_lengkap: string }[]) nama.set(u.user_id, u.nama_lengkap);
+      for (const u of (data ?? []) as { user_id: string; nama_lengkap: string; status_pegawai: string | null }[]) {
+        nama.set(u.user_id, u.nama_lengkap);
+        statusPegawai.set(u.user_id, u.status_pegawai);
+      }
     }
     const stMap = await bacaStByIds(tugas.map((t) => t.st_id).filter((x): x is string => !!x));
 
@@ -212,6 +246,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
           user_id: t.user_id,
           nama: nama.get(t.user_id) ?? "-",
           status_tugas: t.status_tugas,
+          status_pegawai: statusPegawai.get(t.user_id) ?? null,
           st: st
             ? {
                 st_id: st.st_id,
@@ -224,7 +259,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
             : null,
         };
       })
-      .sort((a, b) => a.nama.localeCompare(b.nama, "id"));
+      .sort(bandingUrut);
 
     let users: { user_id: string; nama_lengkap: string; jabatan: string }[] = [];
     let pejabatDefault: { user_id: string; nama: string } | null = null;
@@ -235,33 +270,50 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       pejabatDefault = await defaultPejabat();
     }
 
-    // Kelompok LAMPIRAN: satu per status tugas (hanya dari penugasan yang boleh dilihat pengguna).
-    const kelompok = STATUS_TUGAS.map((status) => {
-      const anggota = tugas.filter((t) => t.status_tugas === status);
-      if (anggota.length === 0) return null;
-      const stIds = anggota.map((t) => t.st_id).filter((x): x is string => !!x);
-      const st = stIds.map((x) => stMap.get(x)).find((x) => x && x.mode_cetak === "LAMPIRAN" && x.status_tugas_group === status) ?? null;
-      return {
-        status_tugas: status,
-        jumlah: anggota.length,
-        nama: anggota
-          .map((t) => nama.get(t.user_id) ?? "-")
-          .sort((a, b) => a.localeCompare(b, "id")),
-        // petugas yang belum tercantum di lampiran terbitan (ditambah sesudah ST dibuat, atau masih ber-ST lain)
-        belum_masuk: st ? anggota.filter((t) => t.st_id !== st.st_id).length : anggota.length,
-        per_orang: anggota.filter((t) => t.st_id && stMap.get(t.st_id)?.mode_cetak === "PER_ORANG").length,
-        st: st
-          ? {
-              st_id: st.st_id,
-              no_surat: st.no_surat,
-              tgl_surat: st.tgl_surat,
-              mode_cetak: st.mode_cetak,
-              pdf_url: urlDrive(st.drive_pdf_id),
-              docx_url: urlDrive(st.drive_docx_id),
-            }
-          : null,
-      };
-    }).filter((x) => x !== null);
+    // Kelompok LAMPIRAN (T1a): default per status tugas x jenis (Mitra/ASN); gabung = per status tugas saja.
+    const jenisPerSt = hitungJenisSt(tugas.map((t) => ({ st_id: t.st_id, status_pegawai: statusPegawai.get(t.user_id) })));
+    const bangunKelompok = (gabung: boolean) =>
+      STATUS_TUGAS.flatMap((status) =>
+        (gabung ? (["SEMUA"] as const) : (["MITRA", "ASN"] as const)).flatMap((jenis) => {
+          const anggota = tugas.filter((t) => t.status_tugas === status && cocokJenis(jenis, statusPegawai.get(t.user_id)));
+          if (anggota.length === 0) return [];
+          const stIds = Array.from(new Set(anggota.map((t) => t.st_id).filter((x): x is string => !!x)));
+          const st = stIds.map((x) => stMap.get(x)).find((x) => x && x.mode_cetak === "LAMPIRAN" && x.status_tugas_group === status && jenisPerSt.get(x.st_id) === jenis) ?? null;
+          return [
+            {
+              kunci: `${status}:${jenis}`,
+              status_tugas: status,
+              jenis,
+              nama_kelompok: namaKelompok(status, jenis),
+              jumlah: anggota.length,
+              nama: anggota
+                .map((t) => ({ status_tugas: t.status_tugas, status_pegawai: statusPegawai.get(t.user_id), nama: nama.get(t.user_id) ?? "-" }))
+                .sort(bandingUrut)
+                .map((x) => x.nama),
+              // petugas yang belum tercantum di lampiran terbitan (ditambah sesudah ST dibuat, atau masih ber-ST lain)
+              belum_masuk: st ? anggota.filter((t) => t.st_id !== st.st_id).length : anggota.length,
+              per_orang: anggota.filter((t) => t.st_id && stMap.get(t.st_id)?.mode_cetak === "PER_ORANG").length,
+              // petugas yang masih di surat Lampiran berpola lain (pisah <-> gabung): surat lama harus dihapus dulu
+              konflik: anggota.filter((t) => {
+                const x = t.st_id ? stMap.get(t.st_id) : null;
+                return !!x && x.mode_cetak === "LAMPIRAN" && jenisPerSt.get(x.st_id) !== jenis;
+              }).length,
+              st: st
+                ? {
+                    st_id: st.st_id,
+                    no_surat: st.no_surat,
+                    tgl_surat: st.tgl_surat,
+                    mode_cetak: st.mode_cetak,
+                    pdf_url: urlDrive(st.drive_pdf_id),
+                    docx_url: urlDrive(st.drive_docx_id),
+                  }
+                : null,
+            },
+          ];
+        }),
+      );
+    const kelompok = bangunKelompok(false);
+    const kelompokGabung = bangunKelompok(true);
 
     const templ = await bacaTemplate();
     const templLampiran = await bacaTemplate(KODE_TEMPLATE_LAMPIRAN);
@@ -271,6 +323,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       template_siap: !!templ,
       template_lampiran_siap: !!templLampiran,
       kelompok,
+      kelompok_gabung: kelompokGabung,
       pejabat_default: pejabatDefault,
       maks_sekali: MAKS_ST_SEKALI,
       users,
@@ -544,22 +597,42 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
       sb.from("surat_tugas").select(KOLOM_ST).eq("kegiatan_id", id).eq("mode_cetak", "LAMPIRAN").order("st_id").range(a, b),
     );
 
-    type Kelompok = { status: StatusTugas; no_surat: string; anggota: TugasRow[]; lama: StRow | null };
+    // Status pegawai SEMUA penugasan kegiatan (menentukan jenis kelompok & jenis surat lama).
+    const userMap = new Map<string, { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string; status_pegawai: string | null }>();
+    for (const bagian of potong(Array.from(new Set(semuaTugas.map((t) => t.user_id))), 100)) {
+      const { data, error } = await sb.from("users").select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan, status_pegawai").in("user_id", bagian);
+      if (error) throw new Error(error.message);
+      for (const u of (data ?? []) as { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string; status_pegawai: string | null }[]) userMap.set(u.user_id, u);
+    }
+    const jenisPerSt = hitungJenisSt(semuaTugas.map((t) => ({ st_id: t.st_id, status_pegawai: userMap.get(t.user_id)?.status_pegawai })));
+
+    type Kelompok = { status: StatusTugas; jenis: JenisLampiran; kunci: string; nama: string; no_surat: string; anggota: TugasRow[]; lama: StRow | null };
     const siap: Kelompok[] = [];
     const gagal: { kunci: string; nama: string; error: string }[] = [];
     for (const it of input.items) {
+      const kunci = `${it.status_tugas}:${it.jenis}`;
+      const nm = namaKelompok(it.status_tugas, it.jenis);
       const label = NAMA_STATUS_TUGAS[it.status_tugas];
-      const anggota = semuaTugas.filter((t) => t.status_tugas === it.status_tugas);
+      const anggota = semuaTugas.filter((t) => t.status_tugas === it.status_tugas && cocokJenis(it.jenis, userMap.get(t.user_id)?.status_pegawai));
       if (anggota.length === 0) {
-        gagal.push({ kunci: it.status_tugas, nama: label, error: `Belum ada penugasan berstatus ${label}.` });
+        gagal.push({ kunci, nama: nm, error: `Belum ada penugasan berstatus ${nm}.` });
         continue;
       }
       if (anggota.some((t) => t.st_id && stTugas.get(t.st_id)?.mode_cetak === "PER_ORANG")) {
-        gagal.push({ kunci: it.status_tugas, nama: label, error: `Ada petugas ${label} yang sudah punya surat tugas per orang; mode Lampiran tidak bisa dicampur dengan mode per orang untuk kelompok yang sama.` });
+        gagal.push({ kunci, nama: nm, error: `Ada petugas ${nm} yang sudah punya surat tugas per orang; mode Lampiran tidak bisa dicampur dengan mode per orang untuk kelompok yang sama.` });
         continue;
       }
-      const lama = stLampiran.find((x) => x.status_tugas_group === it.status_tugas) ?? null;
-      siap.push({ status: it.status_tugas, no_surat: it.no_surat, anggota, lama });
+      // Surat Lampiran lama berpola lain (pisah <-> gabung): ditolak, pengguna hapus dulu.
+      const berpolaLain = anggota.some((t) => {
+        const x = t.st_id ? stTugas.get(t.st_id) : null;
+        return !!x && x.mode_cetak === "LAMPIRAN" && jenisPerSt.get(x.st_id) !== it.jenis;
+      });
+      if (berpolaLain) {
+        gagal.push({ kunci, nama: nm, error: `Surat Lampiran ${label} yang sudah ada memakai pembagian berbeda (${it.jenis === "SEMUA" ? "dipisah Mitra/ASN" : "digabung Mitra+ASN"}). Hapus dulu surat lama tersebut, lalu buat ulang.` });
+        continue;
+      }
+      const lama = stLampiran.find((x) => x.status_tugas_group === it.status_tugas && jenisPerSt.get(x.st_id) === it.jenis) ?? null;
+      siap.push({ status: it.status_tugas, jenis: it.jenis, kunci, nama: nm, no_surat: it.no_surat, anggota, lama });
     }
 
     // Nomor tidak boleh bentrok dengan ST lain (selain yang sedang dibuat ulang).
@@ -579,12 +652,6 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
 
     // Data petugas + wilayah untuk semua anggota kelompok yang akan dibuat.
     const semuaAnggota = siap.flatMap((k) => k.anggota);
-    const userMap = new Map<string, { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string }>();
-    for (const bagian of potong(Array.from(new Set(semuaAnggota.map((t) => t.user_id))), 100)) {
-      const { data, error } = await sb.from("users").select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan").in("user_id", bagian);
-      if (error) throw new Error(error.message);
-      for (const u of (data ?? []) as { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string }[]) userMap.set(u.user_id, u);
-    }
     const kecNama = new Map<string, string>();
     const desaNama = new Map<string, string>();
     for (const bagian of potong(Array.from(new Set(semuaAnggota.map((t) => t.kec_id).filter((x): x is string => !!x))), 100)) {
@@ -619,6 +686,13 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
     for (const k of siap) {
       const label = NAMA_STATUS_TUGAS[k.status];
       const barisList = k.anggota
+        .slice()
+        .sort((a, b) =>
+          bandingUrut(
+            { status_tugas: a.status_tugas, status_pegawai: userMap.get(a.user_id)?.status_pegawai, nama: userMap.get(a.user_id)?.nama_lengkap ?? "" },
+            { status_tugas: b.status_tugas, status_pegawai: userMap.get(b.user_id)?.status_pegawai, nama: userMap.get(b.user_id)?.nama_lengkap ?? "" },
+          ),
+        )
         .map((t) => {
           const u = userMap.get(t.user_id);
           if (!u) return null;
@@ -636,11 +710,10 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
             lokasi,
           };
         })
-        .filter((x): x is NonNullable<typeof x> => x !== null)
-        .sort((a, b) => a.nama.localeCompare(b.nama, "id"));
+        .filter((x): x is NonNullable<typeof x> => x !== null);
 
       if (barisList.length !== k.anggota.length) {
-        gagal.push({ kunci: k.status, nama: label, error: "Data sebagian petugas tidak ditemukan." });
+        gagal.push({ kunci: k.kunci, nama: k.nama, error: "Data sebagian petugas tidak ditemukan." });
         continue;
       }
 
@@ -648,7 +721,7 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
       try {
         rendered = await renderDocFromTemplate({
           templateId: templ.google_doc_id,
-          outName: bersihkanNamaFile(`Surat Tugas Lampiran - ${label} - ${keg.kode_kegiatan}`, "Surat Tugas Lampiran"),
+          outName: bersihkanNamaFile(`Surat Tugas Lampiran - ${k.nama} - ${keg.kode_kegiatan}`, "Surat Tugas Lampiran"),
           folderId,
           dataMap: {
             no_surat_tugas: k.no_surat,
@@ -656,6 +729,7 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
             nama_kegiatan: keg.nama_kegiatan,
             nama_pejabat_ttd: pejabat.nama_lengkap,
             status_tugas: label,
+            jenis_petugas: LABEL_JENIS[k.jenis],
             ...dataDasar(keg),
             // Placeholder di badan surat (di luar tabel): nilai gabungan seluruh anggota kelompok.
             uraian_kegiatan: Array.from(new Set(k.anggota.map((t) => String(t.uraian_kegiatan ?? "").trim()).filter(Boolean))).join("; "),
@@ -718,13 +792,13 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
         }
         const pdl = peringatanDasar(rendered, KODE_TEMPLATE_LAMPIRAN);
         if (pdl) peringatan.add(pdl);
-        berhasil.push({ kunci: k.status, nama: label, jumlah: barisList.length, no_surat: k.no_surat, pdf_url: rendered.pdfUrl, docx_url: rendered.docxUrl });
+        berhasil.push({ kunci: k.kunci, nama: k.nama, jumlah: barisList.length, no_surat: k.no_surat, pdf_url: rendered.pdfUrl, docx_url: rendered.docxUrl });
       } catch (e) {
-        console.error("[surat-tugas lampiran] kelompok", k.status, e);
+        console.error("[surat-tugas lampiran] kelompok", k.kunci, e);
         if (rendered) {
           for (const fid of [rendered.pdfId, rendered.docxId]) await trashDriveFile(fid).catch(() => undefined);
         }
-        gagal.push({ kunci: k.status, nama: label, error: "Gagal membuat surat tugas. Pastikan template ST_LAMPIRAN benar dan dapat diakses akun Drive penyimpan." });
+        gagal.push({ kunci: k.kunci, nama: k.nama, error: "Gagal membuat surat tugas. Pastikan template ST_LAMPIRAN benar dan dapat diakses akun Drive penyimpan." });
       }
     }
 
@@ -732,5 +806,52 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
   } catch (e) {
     console.error("[surat-tugas POST lampiran]", e);
     return NextResponse.json({ ok: false, error: "Gagal membuat surat tugas." }, { status: 500 });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* DELETE ?st_id= : hapus satu surat tugas (kedua mode)                */
+/* ------------------------------------------------------------------ */
+
+export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+  const stId = req.nextUrl.searchParams.get("st_id") ?? "";
+  if (!RE_UUID.test(id) || !RE_UUID.test(stId)) return galat("Surat tugas tidak ditemukan.", 404);
+
+  try {
+    const akses = await getKegiatanHak(s.userId, id);
+    if (!akses) return galat("Kegiatan tidak ditemukan.", 404);
+    const keg = await bacaKegiatan(id);
+    if (!keg) return galat("Kegiatan tidak ditemukan.", 404);
+    if (keg.status_kegiatan === "ARSIP") return galat("Kegiatan sudah diarsipkan (hanya-lihat).", 409);
+    if (!akses.hak.bisaUbah) return galat("Anda tidak berhak menghapus surat tugas kegiatan ini.", 403);
+
+    const sb = getSupabaseAdmin();
+    const { data, error } = await sb.from("surat_tugas").select(KOLOM_ST).eq("st_id", stId).eq("kegiatan_id", id).maybeSingle();
+    if (error) throw new Error(error.message);
+    const st = data as StRow | null;
+    if (!st) return galat("Surat tugas tidak ditemukan. Muat ulang halaman.", 404);
+
+    // Lepas tautan penugasan dulu; bila baris surat gagal dihapus, tautan dipulihkan.
+    const { data: lepas, error: e1 } = await sb.from("penugasan_petugas").update({ st_id: null }).eq("st_id", stId).select("tugas_id");
+    if (e1) throw new Error(e1.message);
+    const { error: e2 } = await sb.from("surat_tugas").delete().eq("st_id", stId);
+    if (e2) {
+      for (const bagian of potong(((lepas ?? []) as { tugas_id: string }[]).map((t) => t.tugas_id), 100)) {
+        await sb.from("penugasan_petugas").update({ st_id: stId }).in("tugas_id", bagian);
+      }
+      throw new Error(e2.message);
+    }
+
+    for (const fid of [st.drive_pdf_id, st.drive_docx_id]) {
+      if (fid) await trashDriveFile(fid).catch((e) => console.error("[surat-tugas] trash hapus", e));
+    }
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    console.error("[surat-tugas DELETE]", e);
+    return galat("Gagal menghapus surat tugas.", 500);
   }
 }

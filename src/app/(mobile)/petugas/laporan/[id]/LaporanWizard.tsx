@@ -62,6 +62,24 @@ const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "
 const kelasInput = "w-full rounded-lg border border-gray-300 bg-white px-3 py-3 text-base text-gray-900";
 const kelasLabel = "mb-1 block text-sm font-medium text-gray-700";
 
+/** "1330" -> "13:30". Angka pertama di atas 2 dianggap jam satu digit ("830" -> "08:30"). */
+function ketikJam(v: string): string {
+  let d = v.replace(/\D/g, "");
+  if (d && d[0] > "2") d = `0${d}`;
+  d = d.slice(0, 4);
+  return d.length > 2 ? `${d.slice(0, 2)}:${d.slice(2)}` : d;
+}
+
+/** Satu kotak jam 24 jam (nilai "HH:MM"), tidak bergantung setelan AM/PM perangkat. */
+function PilihJam({ label, nilai, onUbah }: { label: string; nilai: string; onUbah: (v: string) => void }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-xs text-gray-600">{label.startsWith("Jam mulai") ? "Mulai" : "Selesai"}</span>
+      <input type="text" inputMode="numeric" maxLength={5} placeholder="00:00" aria-label={label} className={kelasInput} value={nilai} onChange={(e) => onUbah(ketikJam(e.target.value))} />
+    </label>
+  );
+}
+
 function tambahHari(iso: string, n: number): string {
   const t = Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) + n * 86400000;
   return new Date(t).toISOString().slice(0, 10);
@@ -435,8 +453,8 @@ export default function LaporanWizard({
                   )}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <input type="time" aria-label={`Jam mulai butir ${i + 1}`} className={kelasInput} value={b.jam_mulai} onChange={(e) => setButir(i, "jam_mulai", e.target.value)} />
-                  <input type="time" aria-label={`Jam selesai butir ${i + 1}`} className={kelasInput} value={b.jam_selesai} onChange={(e) => setButir(i, "jam_selesai", e.target.value)} />
+                  <PilihJam label={`Jam mulai butir ${i + 1}`} nilai={b.jam_mulai} onUbah={(v) => setButir(i, "jam_mulai", v)} />
+                  <PilihJam label={`Jam selesai butir ${i + 1}`} nilai={b.jam_selesai} onUbah={(v) => setButir(i, "jam_selesai", v)} />
                 </div>
                 <textarea rows={2} maxLength={300} placeholder="Uraian kegiatan" className={kelasInput} value={b.uraian} onChange={(e) => setButir(i, "uraian", e.target.value)} />
               </div>

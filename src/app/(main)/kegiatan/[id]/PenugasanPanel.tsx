@@ -64,7 +64,7 @@ function formatTgl(a: string, b: string): string {
 }
 
 /** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
-export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true }: { kegiatanId: string; onUbah: () => void; bisaUbah?: boolean }) {
+export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, versi = 0 }: { kegiatanId: string; onUbah: () => void; bisaUbah?: boolean; versi?: number }) {
   const url = `/api/kegiatan/${kegiatanId}/penugasan`;
   const [data, setData] = useState<Data | null>(null);
   const [galatMuat, setGalatMuat] = useState<string | null>(null);
@@ -97,7 +97,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
 
   useEffect(() => {
     void muat();
-  }, [muat]);
+  }, [muat, versi]);
 
   async function kirim(method: string, body: unknown, target = url): Promise<{ ok: boolean; json: Record<string, unknown> | null }> {
     setProses(true);

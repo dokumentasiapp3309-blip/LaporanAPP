@@ -20,6 +20,14 @@ const BARIS_KOSONG_MAKS = 100;
 const PESERTA_MAKS = 300;
 const USERS_MAKS = 3000;
 
+/** Urutan Daftar Hadir: status tugas (Pendataan, Pengawasan, Supervisi), lalu Mitra, ASN, lalu nama. */
+const URUTAN_TUGAS = ["PENDATAAN", "PENGAWASAN", "SUPERVISI"];
+const URUTAN_PEGAWAI = ["MITRA", "ASN"];
+const rankDari = (daftar: string[], nilai: string | null | undefined) => {
+  const i = daftar.indexOf(String(nilai ?? "").toUpperCase());
+  return i === -1 ? daftar.length : i;
+};
+
 interface KegRow {
   kegiatan_id: string;
   kode_kegiatan: string;
@@ -191,7 +199,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       );
     }
 
-    // Baris tabel: kosong = baris bernomor tanpa isi; terisi = peserta urut nama.
+    // Baris tabel: kosong = baris bernomor tanpa isi; terisi = peserta urut status tugas, Mitra/ASN, lalu nama.
     let rows: Record<string, string>[] = [];
     if (mode === "KOSONG") {
       rows = Array.from({ length: jumlahBaris }, () => ({ nama: "", nip_id: "", jabatan: "", status_pegawai: "" }));
@@ -209,7 +217,22 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       if (ditemukan.length !== pesertaIds.length) {
         return NextResponse.json({ ok: false, error: "Sebagian peserta tidak ditemukan. Muat ulang halaman lalu coba lagi." }, { status: 422 });
       }
-      ditemukan.sort((p, q) => p.nama_lengkap.localeCompare(q.nama_lengkap, "id"));
+      // Status tugas per peserta di kegiatan ini (bila bertugas ganda, dipakai yang paling awal urutannya).
+      const tugas = await ambilSemua<{ user_id: string; status_tugas: string }>((a, b) =>
+        sb.from("penugasan_petugas").select("user_id, status_tugas").eq("kegiatan_id", id).order("tugas_id").range(a, b),
+      );
+      const rankTugas = new Map<string, number>();
+      for (const tg of tugas) {
+        const r = rankDari(URUTAN_TUGAS, tg.status_tugas);
+        rankTugas.set(tg.user_id, Math.min(rankTugas.get(tg.user_id) ?? URUTAN_TUGAS.length, r));
+      }
+      const rt = (uid: string) => rankTugas.get(uid) ?? URUTAN_TUGAS.length;
+      ditemukan.sort(
+        (p, q) =>
+          rt(p.user_id) - rt(q.user_id) ||
+          rankDari(URUTAN_PEGAWAI, p.status_pegawai) - rankDari(URUTAN_PEGAWAI, q.status_pegawai) ||
+          p.nama_lengkap.localeCompare(q.nama_lengkap, "id"),
+      );
       rows = ditemukan.map((u) => ({
         nama: u.nama_lengkap,
         nip_id: u.id_pegawai,

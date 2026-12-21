@@ -24,27 +24,27 @@
 | B6 | Petugas: laporan perjadin, foto, Ajukan | Status Diajukan, tanpa nominal | OK | jam sekarang dalam waktu AM PM?gunakan format 24 jam
 | B7 | Pengawas: Revisi; Petugas perbaiki; Pengawas Setujui | Status mengikuti | OK | Sudah Jalan. Tapi seharusnya yang mengkonfirmasi adalah operator atau ketua tim. Pengawas, Pendata, Supervisi bisa mengirimkan laporan masing masing untuk di periksa Operator atau ketua tim. untuk persetujuan ketua tim sudah ok
 | B8 | Pengelola: nomor SPD, cetak SPJ, Rekap Translok PDF/DOCX/XLSX | Semua terbuka, angka benar | OK | Apa bisa di beri pilihan nomor dan tanggalnya di buat sama semua jadi tidak memakai {{n}}
-| B9 | Pengawas menilai Petugas; Supervisi menilai Pengawas; KetuaA menilai Petugas | Tersimpan, Tahap 5 lengkap | OK | Untuk penilaian Pengawas hanya menilai petugas yang di awasi kan?kalau supervisor ini bisa mengawasi petugas siapa saja sebenarnya. tapi kalau di tampilkan semua kelihatannya akan memakan tempat ya?
-| B10 | Dashboard KetuaA | Kartu "Rata-rata Nilai" dan panel "Rekap nilai" sesuai B9 (rata-rata antar penilai) | |
-| B11 | Dashboard Petugas, Pengawas, Supervisi | Kartu "—", tanpa panel rekap | |
-| B12 | Dashboard di layar HP | Panel terbaca, tidak melebar | |
+| B9 | Pengawas menilai Petugas; Supervisi menilai Pengawas; KetuaA menilai Petugas | Tersimpan, Tahap 5 lengkap | OK | Untuk penilaian Pengawas hanya menilai petugas yang di awasi kan?kalau supervisor ini bisa mengawasi petugas siapa saja sebenarnya. tapi kalau di tampilkan semua kelihatannya akan memakan tempat ya?jadi supervisi bukan menilai pengawas tapi menilai pendata
+| B10 | Dashboard KetuaA | Kartu "Rata-rata Nilai" dan panel "Rekap nilai" sesuai B9 (rata-rata antar penilai) | OK |
+| B11 | Dashboard Petugas, Pengawas, Supervisi | Kartu "—", tanpa panel rekap | ok | mungkin di hilangkan rekap penilaian per orang di dashboard, cuma nilai rata rata saja di tampilkan dalam nilai 2 angka di belakang koma. dan kalau bisa di beri animali bintang penuh 10 dengan grafik nilainya warna kuning yang kosong abu abu. misal nilai rata2 8 maka 8 bintang berwarna 2 bintang abu2. atau di buat 5 bintang saja ya biar irit tempat. jadi bertumpuk 5 bintang pertama warna kuning nanti kalau lebih dari 5 maka warnanya hijau sesuai dengan nilai rata2nya. kamu paham?mungkin di Dashboard di tampilkan saja progres pml menilai dalam bentuk bar. agar bisa melihat PML yang belum menilai. untuk penilaian ini sebenarnya hanya untuk mitra. untuk asn tidak di nilai. tapi kadang mitra juga ada yang jadi pengawas. kalau pengawas mitra seharusnya yang menilai Ketua Tim
+| B12 | Dashboard di layar HP | Panel terbaca, tidak melebar | OK | Monitoring sudah aman dalam tampilan HP. hanya yang card bagian atas. yang judul kegiatan dan periode terpotong kebawah jadi memanjang ke bawah. mungkin terdorong tombol layar penuh dan segarkan
 | **C. Isolasi 2 Ketua Tim** (A punya kegiatan A, B punya kegiatan B) ||||
-| C1 | Dashboard, /kegiatan, tab Monitoring, Rekap nilai milik KetuaB | Tidak ada data A | |
-| C2 | KetuaB membuka /kegiatan/ID-A | 404 | |
-| C3 | Login KetuaB, jalankan skrip konsol di bawah | Semua 403/404; progres `items` kosong; nilai tanpa A | |
-| C4 | Ulangi C1–C3 dibalik (KetuaA terhadap B) | Sama | |
-| C5 | Operator hanya di A; Viewer | Operator hanya A; Viewer semua, tanpa tombol tulis | |
+| C1 | Dashboard, /kegiatan, tab Monitoring, Rekap nilai milik KetuaB | Tidak ada data A | OK |
+| C2 | KetuaB membuka /kegiatan/ID-A | 404 | OK |
+| C3 | Login KetuaB, jalankan skrip konsol di bawah | Semua 403/404; progres `items` kosong; nilai tanpa A | OK |
+| C4 | Ulangi C1–C3 dibalik (KetuaA terhadap B) | Sama | OK |
+| C5 | Operator hanya di A; Viewer | Operator hanya A; Viewer semua, tanpa tombol tulis | OK |
 | **D. Ganti tahun / arsip** ||||
-| D1 | KetuaA arsipkan 1 kegiatan | Pindah ke tab Arsip; rekap tab Aktif ikut berubah | |
-| D2 | Admin "Arsipkan Tahun Sebelumnya" (tahun + 1) | Semua kegiatan lama ARSIP, Tahun Aktif berubah | |
-| D3 | Tab Arsip + filter tahun | Daftar dan rekap nilai tahun itu tampil | |
-| D4 | Pada kegiatan ARSIP: unggah, ubah sampel, ajukan laporan, simpan nilai | Ditolak (409), hanya-lihat | |
-| D5 | Buat kegiatan baru | Tahun = Tahun Aktif baru, kode mulai dari 001 | |
-| D6 | KetuaB membuka arsip | Tetap hanya milik B | |
+| D1 | KetuaA arsipkan 1 kegiatan | Pindah ke tab Arsip; rekap tab Aktif ikut berubah | OK |
+| D2 | Admin "Arsipkan Tahun Sebelumnya" (tahun + 1) | Semua kegiatan lama ARSIP, Tahun Aktif berubah | OK |
+| D3 | Tab Arsip + filter tahun | Daftar dan rekap nilai tahun itu tampil | OK |
+| D4 | Pada kegiatan ARSIP: unggah, ubah sampel, ajukan laporan, simpan nilai | Ditolak (409), hanya-lihat | OK |
+| D5 | Buat kegiatan baru | Tahun = Tahun Aktif baru, kode mulai dari 001 | OK |
+| D6 | KetuaB membuka arsip | Tetap hanya milik B | OK |
 
 | **E. RLS (setelah p7-3)** ||||
-| E1 | Jalankan skrip PowerShell E1 di bawah (anon / publishable key) | Tiap tabel 0 baris atau ditolak (401/403) | |
-| E2 | Login Admin, buka Petugas, Sub SLS, Tarif & Anggaran, Template, Indikator | Data tetap tampil; simpan 1 perubahan berhasil | |
+| E1 | Jalankan skrip PowerShell E1 di bawah (anon / publishable key) | Tiap tabel 0 baris atau ditolak (401/403) | OK | 401
+| E2 | Login Admin, buka Petugas, Sub SLS, Tarif & Anggaran, Template, Indikator | Data tetap tampil; simpan 1 perubahan berhasil | OK |
 
 ## Skrip PowerShell E1
 Isi URL dan key dari dashboard Supabase. Pakai **anon / publishable key**, JANGAN service_role, dan jangan simpan key ini di `.env` aplikasi.
@@ -73,14 +73,15 @@ console.log(await (await fetch(`/api/kegiatan/nilai`)).json());
 
 
 Catatan tambahan :
-- Tulisan yang di ketikkan saat login abu abu. jadi kurang kelihatan
+- Tulisan yang di ketikkan saat login abu abu. jadi kurang kelihatan (hanya di beberapa broser. saya pindah komputer aman)
 - saat pertama login di mobile habis ganti password loping di 
 ws://localhost:3000/_next/hmr?id=wokSoMieJFq6CAcBLYfki
 Request method
 GET
 Status code
 101 Switching Protocols
-- saat login biasa di mobile tampilan awal langsung pop up user jadi tidak bisa di klik apa apa 
+(hanya di beberapa broser. saya pindah komputer aman)
+- saat login biasa di mobile tampilan awal langsung pop up user jadi tidak bisa di klik apa apa (hanya di beberapa broser. saya pindah komputer aman)
 - review foto dari google sering memberikan respon seperti ini
 Request URL
 https://lh3.googleusercontent.com/d/1mWCgrle6bdVYxjJPYuZZQn-nC0IaUnED=w320
@@ -90,3 +91,6 @@ Status code
 429 Too Many Requests
 Referrer policy
 strict-origin-when-cross-origin
+- untuk tampilan petugas apakah bisa di buat dinamis jika di buat di mobile atau destop?jadi jika di destop kan lebih lebar, layoutnya bisa menyesuaikan.
+- misal bisa di beri menu sendiri di side bar untuk monitoring
+- apa bisa pemilihan Tahap 1 - 5 di buat opsional tergantung kebutuhan?

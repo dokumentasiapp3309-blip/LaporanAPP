@@ -799,13 +799,19 @@ export function validateSuratTugasPerOrang(raw: unknown): ValidationResult<Surat
 /* P4.3 — Surat Tugas mode LAMPIRAN (nomor ST beda per status tugas)   */
 /* ------------------------------------------------------------------ */
 
-/** Satu ST per status tugas (PENDATAAN, PENGAWASAN, SUPERVISI) => maks. 3 per permintaan. */
-export const MAKS_ST_LAMPIRAN_SEKALI = STATUS_TUGAS.length;
+/**
+ * T1a — default: satu ST per status tugas DAN per jenis pegawai (MITRA / ASN) => maks. 6 per permintaan.
+ * gabung=true: satu ST per status tugas (jenis "SEMUA", Mitra+ASN dalam satu surat) => maks. 3.
+ */
+export const JENIS_LAMPIRAN = ["MITRA", "ASN", "SEMUA"] as const;
+export type JenisLampiran = (typeof JENIS_LAMPIRAN)[number];
+export const MAKS_ST_LAMPIRAN_SEKALI = STATUS_TUGAS.length * 2;
 
 export interface SuratTugasLampiranInput {
   tgl_surat: string; // YYYY-MM-DD
   pejabat_ttd_id: string | null; // null = pakai default pengaturan_instansi
-  items: { status_tugas: StatusTugas; no_surat: string }[];
+  gabung: boolean; // true = Mitra+ASN satu surat per status tugas
+  items: { status_tugas: StatusTugas; jenis: JenisLampiran; no_surat: string }[];
 }
 
 export function validateSuratTugasLampiran(raw: unknown): ValidationResult<SuratTugasLampiranInput> {
@@ -818,27 +824,33 @@ export function validateSuratTugasLampiran(raw: unknown): ValidationResult<Surat
   const pj = teks(r.pejabat_ttd_id);
   if (pj && !RE_UUID.test(pj)) errors.push("Pejabat penandatangan tidak valid.");
 
+  const gabung = r.gabung === true || r.gabung === "true";
+  const maks = gabung ? STATUS_TUGAS.length : MAKS_ST_LAMPIRAN_SEKALI;
+
   const arr = Array.isArray(r.items) ? (r.items as unknown[]) : [];
   if (arr.length === 0) errors.push("Pilih minimal 1 kelompok tugas.");
-  if (arr.length > MAKS_ST_LAMPIRAN_SEKALI) errors.push(`Maksimal ${MAKS_ST_LAMPIRAN_SEKALI} surat tugas per permintaan.`);
+  if (arr.length > maks) errors.push(`Maksimal ${maks} surat tugas per permintaan.`);
 
-  const items: { status_tugas: StatusTugas; no_surat: string }[] = [];
-  const statusSet = new Set<string>();
+  const items: { status_tugas: StatusTugas; jenis: JenisLampiran; no_surat: string }[] = [];
+  const kunciSet = new Set<string>();
   const noSet = new Set<string>();
-  arr.slice(0, MAKS_ST_LAMPIRAN_SEKALI).forEach((x, i) => {
+  arr.slice(0, maks).forEach((x, i) => {
     const o = (x ?? {}) as Record<string, unknown>;
     const status = teks(o.status_tugas).toUpperCase();
     const no_surat = teks(o.no_surat).replace(/\s+/g, " ");
+    const jenis = (gabung ? "SEMUA" : teks(o.jenis).toUpperCase()) as JenisLampiran;
     if (!(STATUS_TUGAS as readonly string[]).includes(status)) return void errors.push(`Baris ${i + 1}: status tugas tidak valid.`);
+    if (!gabung && jenis !== "MITRA" && jenis !== "ASN") return void errors.push(`Baris ${i + 1}: jenis harus MITRA atau ASN.`);
     if (!no_surat) return void errors.push(`Baris ${i + 1}: nomor surat wajib diisi.`);
     if (no_surat.length > MAKS_NO_SURAT) return void errors.push(`Baris ${i + 1}: nomor surat maks. ${MAKS_NO_SURAT} karakter.`);
-    if (statusSet.has(status)) return void errors.push(`Baris ${i + 1}: kelompok ${status} dobel.`);
-    if (noSet.has(no_surat.toLowerCase())) return void errors.push(`Baris ${i + 1}: nomor surat "${no_surat}" dobel (nomor ST harus beda per kategori tugas).`);
-    statusSet.add(status);
+    const kunci = `${status}:${jenis}`;
+    if (kunciSet.has(kunci)) return void errors.push(`Baris ${i + 1}: kelompok ${status} (${jenis}) dobel.`);
+    if (noSet.has(no_surat.toLowerCase())) return void errors.push(`Baris ${i + 1}: nomor surat "${no_surat}" dobel (tiap surat harus bernomor sendiri).`);
+    kunciSet.add(kunci);
     noSet.add(no_surat.toLowerCase());
-    items.push({ status_tugas: status as StatusTugas, no_surat });
+    items.push({ status_tugas: status as StatusTugas, jenis, no_surat });
   });
 
   if (errors.length) return { ok: false, errors };
-  return { ok: true, data: { tgl_surat: tgl, pejabat_ttd_id: pj || null, items } };
+  return { ok: true, data: { tgl_surat: tgl, pejabat_ttd_id: pj || null, gabung, items } };
 }

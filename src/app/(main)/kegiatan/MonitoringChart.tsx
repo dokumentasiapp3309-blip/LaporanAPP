@@ -350,8 +350,8 @@ export function BarTumpukSeratus({
           <div className="flex flex-1 gap-3 px-1 sm:gap-4">
             {items.map((it) => (
               <div key={it.id} className="w-[4.5rem] shrink-0 text-center sm:w-20" title={it.label}>
-                <p className="truncate text-[11px] font-medium text-gray-700">{it.label}</p>
-                {it.sublabel && <p className="truncate text-[10px] tabular-nums text-gray-400">{it.sublabel}</p>}
+                <p className="line-clamp-3 break-words text-[11px] font-medium leading-tight text-gray-700">{it.label}</p>
+                {it.sublabel && <p className="break-words text-[10px] tabular-nums text-gray-400">{it.sublabel}</p>}
               </div>
             ))}
           </div>

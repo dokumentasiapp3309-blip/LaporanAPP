@@ -56,3 +56,25 @@ export function namaFileFoto(s: { nks: string | null; no_urut_ruta: string | nul
 export function urlThumbFoto(driveFileId: string, lebar = 320): string {
   return `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w${lebar}`;
 }
+
+/** Ambil id file Drive dari URL (".../d/<id>/..." atau "?id=<id>"); null bila tak ada. */
+export function idDariUrlDrive(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const m = url.match(/\/d\/([\w-]+)/) ?? url.match(/[?&]id=([\w-]+)/);
+  return m ? m[1] : null;
+}
+
+/** Thumbnail alternatif (host lain) dipakai sebagai cadangan saat drive.google.com/thumbnail kena 429. */
+export function urlThumbAlternatif(driveFileId: string, lebar = 320): string {
+  return `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveFileId)}=w${lebar}`;
+}
+
+/** Daftar sumber thumbnail berurutan (utama, lalu alternatif) untuk satu foto; tanpa duplikat. */
+export function daftarSumberThumb(thumbUrl: string | null | undefined, fileUrl: string | null | undefined, lebar = 320): string[] {
+  const id = idDariUrlDrive(thumbUrl) ?? idDariUrlDrive(fileUrl);
+  const hasil: string[] = [];
+  if (thumbUrl) hasil.push(thumbUrl);
+  else if (id) hasil.push(urlThumbFoto(id, lebar));
+  if (id) hasil.push(urlThumbAlternatif(id, lebar));
+  return Array.from(new Set(hasil));
+}

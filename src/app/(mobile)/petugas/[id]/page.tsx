@@ -433,24 +433,28 @@ export default function DetailSampelPetugas() {
                               <div className="flex shrink-0 items-center gap-1 pt-0.5">
                                 {i.bisa_ubah && bisaStatus && (
                                   <>
-                                    <button
-                                      type="button"
-                                      disabled={kirim}
-                                      onClick={() => bukaForm(i, "BERHASIL")}
-                                      title={i.status_sampel === "BERHASIL" ? "Ubah catatan" : "Tandai Berhasil"}
-                                      className="min-h-9 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
-                                    >
-                                      {i.status_sampel === "BERHASIL" ? "Cat" : "OK"}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={kirim}
-                                      onClick={() => bukaForm(i, "NON_RESPON")}
-                                      title={i.status_sampel === "NON_RESPON" ? "Ubah alasan" : "Tandai Non-respon"}
-                                      className="min-h-9 rounded-lg bg-amber-500 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-amber-600 disabled:opacity-50"
-                                    >
-                                      NR
-                                    </button>
+                                    {i.status_sampel !== "NON_RESPON" && (
+                                      <button
+                                        type="button"
+                                        disabled={kirim}
+                                        onClick={() => bukaForm(i, "BERHASIL")}
+                                        title={i.status_sampel === "BERHASIL" ? "Ubah catatan" : "Tandai Berhasil"}
+                                        className="min-h-9 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
+                                      >
+                                        {i.status_sampel === "BERHASIL" ? "Cat" : "OK"}
+                                      </button>
+                                    )}
+                                    {i.status_sampel !== "BERHASIL" && (
+                                      <button
+                                        type="button"
+                                        disabled={kirim}
+                                        onClick={() => bukaForm(i, "NON_RESPON")}
+                                        title={i.status_sampel === "NON_RESPON" ? "Ubah alasan" : "Tandai Non-respon"}
+                                        className="min-h-9 rounded-lg bg-amber-500 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-amber-600 disabled:opacity-50"
+                                      >
+                                        NR
+                                      </button>
+                                    )}
                                   </>
                                 )}
                                 {tampilTombolFoto && (

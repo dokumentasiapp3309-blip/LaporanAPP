@@ -86,6 +86,8 @@ async function siapkanFile(file: File): Promise<File> {
 
 export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah }: Props) {
   const [versiVerifikasi, setVersiVerifikasi] = useState(0); // P6.5b: muat ulang panel SPD & Rekap
+  const [versiTugas, setVersiTugas] = useState(0);
+  const [versiSt, setVersiSt] = useState(0);
   const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5] : [1];
   const [tahap, setTahap] = useState(1);
   const [progres, setProgres] = useState<ProgresKegiatan | null>(null);
@@ -215,8 +217,24 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
       {tahap === 2 && tipeKegiatan === "LAPANGAN" && (
         <div className="space-y-4">
-          <PenugasanPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
-          <SuratTugasPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
+          <PenugasanPanel
+            kegiatanId={kegiatanId}
+            bisaUbah={bisaUbah}
+            versi={versiSt}
+            onUbah={() => {
+              setVersiTugas((v) => v + 1);
+              void muatProgres();
+            }}
+          />
+          <SuratTugasPanel
+            kegiatanId={kegiatanId}
+            bisaUbah={bisaUbah}
+            versi={versiTugas}
+            onUbah={() => {
+              setVersiSt((v) => v + 1);
+              void muatProgres();
+            }}
+          />
           <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
           <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
             Dokumen sudah bisa diunggah di sini sesuai daftar yang ditetapkan Admin.

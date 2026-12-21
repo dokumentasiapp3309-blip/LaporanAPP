@@ -81,6 +81,20 @@ export default function MobileShell({
   const lainnya = pilihan.filter((p) => p !== saatIni);
   const bolehGanti = pilihan.length > 1;
 
+  // Lembar Akun tidak boleh tersisa terbuka/terkunci: saat halaman disembunyikan (cacheComponents menyimpan state)
+  // atau dipulihkan lewat tombol Kembali (bfcache), lapisan itu menutupi layar dan memblokir klik.
+  useEffect(() => {
+    const reset = () => {
+      setAkun(false);
+      setProses(null);
+    };
+    window.addEventListener("pageshow", reset);
+    return () => {
+      window.removeEventListener("pageshow", reset);
+      reset();
+    };
+  }, []);
+
   useEffect(() => {
     if (!akun) return;
     function onKeyDown(e: KeyboardEvent) {

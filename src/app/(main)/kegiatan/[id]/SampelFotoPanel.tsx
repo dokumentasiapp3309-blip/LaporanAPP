@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { siapkanFotoSampel } from "@/lib/foto-client";
+import FotoThumb from "./FotoThumb";
 import { FOTO_MAKS_BYTE, FOTO_MAKS_PER_SAMPEL, periksaFileFoto } from "@/lib/sampel-foto";
 
 /**
@@ -137,14 +138,7 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
         <ul className="grid grid-cols-3 gap-2">
           {items.map((f, n) => (
             <li key={f.foto_id} className="relative overflow-hidden rounded-lg border border-slate-200 bg-white">
-              <a href={f.drive_url ?? undefined} target="_blank" rel="noopener noreferrer" className="block aspect-square bg-slate-100">
-                {f.thumb_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={f.thumb_url} alt={`Foto sampel ${n + 1}`} loading="lazy" className="h-full w-full object-cover" />
-                ) : (
-                  <span className="flex h-full items-center justify-center text-xs text-slate-500">Foto {n + 1}</span>
-                )}
-              </a>
+              <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto sampel ${n + 1}`} label={`Foto ${n + 1}`} />
               {bisaDiubah && (
                 <button
                   type="button"

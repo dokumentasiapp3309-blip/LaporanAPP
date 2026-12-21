@@ -395,7 +395,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
                 >
                   <DonutSampel utama={rk.utama} ditangani={rk.ditangani} nonRespon={rk.non_respon} persen={rk.persen} ukuran={56} tebal={8} judul={k.ketua_tim_nama} />
                   <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-sm font-semibold text-gray-900">{k.ketua_tim_nama}</h3>
+                    <h3 className="break-words text-sm font-semibold text-gray-900">{k.ketua_tim_nama}</h3>
                     <p className="text-xs text-gray-500">
                       {rk.kegiatan} kegiatan · {rk.ditangani}/{rk.utama} sampel ditangani
                       {rk.kegiatan_tertinggal > 0 && <span className="text-red-600"> · {rk.kegiatan_tertinggal} tertinggal</span>}
@@ -417,8 +417,8 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
                             className="block w-full px-4 py-3 text-left transition-colors hover:bg-gray-50"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-medium text-gray-900">{x.nama_kegiatan}</p>
+                              <div className="min-w-0 flex-1 basis-48">
+                                <p className="break-words text-sm font-medium text-gray-900">{x.nama_kegiatan}</p>
                                 <p className="text-xs text-gray-500">{rentang(x.tgl_mulai, x.tgl_selesai)}</p>
                               </div>
                               <div className="flex items-center gap-2">

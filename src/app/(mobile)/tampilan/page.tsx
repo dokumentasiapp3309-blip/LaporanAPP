@@ -41,6 +41,9 @@ export default function PemilihTampilan() {
 
   useEffect(() => {
     let batal = false;
+    // Kembali ke halaman ini (bfcache / state tersimpan): aktifkan lagi tombol yang terkunci.
+    const reset = () => setProses(null);
+    window.addEventListener("pageshow", reset);
     (async () => {
       try {
         const res = await fetch("/api/petugas/tampilan", { cache: "no-store" });
@@ -59,6 +62,8 @@ export default function PemilihTampilan() {
     })();
     return () => {
       batal = true;
+      window.removeEventListener("pageshow", reset);
+      reset();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
