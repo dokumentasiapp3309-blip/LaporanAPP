@@ -56,3 +56,7 @@ Masalah: Pencacah masih bisa dipilih sebagai PML, dan orang yang sudah menjadi P
 * File: `AlokasiForm.tsx`.
 
 Urutan kerja: (1) AL.9, AL.3, AL.6; (2) AL.4, AL.5, AL.7; (3) AL.8. Tanpa migrasi.
+
+### Status akhir
+* AL.1–AL.9 lulus uji manual. AL.8 direvisi: baris PML menjadi judul kelompok, kolom Pengawas dihapus.
+* Alokasi sampel UI: ditutup, tidak diperlukan. BACKLOG 05 TUNTAS.

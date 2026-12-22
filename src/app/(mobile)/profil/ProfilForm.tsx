@@ -1,0 +1,229 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { JENIS_KELAMIN, PENDIDIKAN, STATUS_KAWIN, kolomBelumLengkap, type ProfilMitra } from "@/lib/mitra";
+
+type Opsi = { kode: string; nama: string };
+
+const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+const KELAS = "mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base text-slate-900 disabled:bg-slate-100";
+
+function Isian({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block text-sm font-medium text-slate-700">
+      {label}
+      {children}
+    </label>
+  );
+}
+
+const pilihan = (o: Record<string, string>) =>
+  Object.entries(o).map(([k, v]) => (
+    <option key={k} value={k}>
+      {v}
+    </option>
+  ));
+
+export default function ProfilForm({
+  awal,
+  url = "/api/mitra/profil",
+  onTersimpan,
+}: {
+  awal: ProfilMitra | null;
+  url?: string; // Admin: /api/mitra/{id}
+  onTersimpan?: () => void;
+}) {
+  const router = useRouter();
+  const [thn0 = "", bln0 = "", hari0 = ""] = awal?.tgl_lahir?.split("-") ?? [];
+  const luar = awal?.domisili_dalam === false;
+  const [f, setF] = useState({
+    domisili: awal?.domisili_dalam == null ? "" : awal.domisili_dalam ? "dalam" : "luar",
+    kec_kode: awal?.kec_kode ?? "",
+    desa_kode: awal?.desa_kode ?? "",
+    prov_nama: luar ? (awal?.prov_nama ?? "") : "",
+    kab_nama: luar ? (awal?.kab_nama ?? "") : "",
+    kec_nama: luar ? (awal?.kec_nama ?? "") : "",
+    desa_nama: luar ? (awal?.desa_nama ?? "") : "",
+    alamat_detail: awal?.alamat_detail ?? "",
+    tempat_lahir: awal?.tempat_lahir ?? "",
+    hari: hari0,
+    bulan: bln0,
+    tahun: thn0,
+    jenis_kelamin: awal?.jenis_kelamin ?? "",
+    status_kawin: awal?.status_kawin ?? "",
+    pendidikan: awal?.pendidikan ?? "",
+    pekerjaan: awal?.pekerjaan ?? "",
+    no_telp: awal?.no_telp ?? "",
+  });
+  const [kec, setKec] = useState<Opsi[]>([]);
+  const [desa, setDesa] = useState<{ kec: string; items: Opsi[] }>({ kec: "", items: [] });
+  const [galatWilayah, setGalatWilayah] = useState(false);
+  const [proses, setProses] = useState(false);
+  const [pesan, setPesan] = useState<{ ok: boolean; teks: string } | null>(null);
+  const [kurang, setKurang] = useState(() => kolomBelumLengkap(awal));
+
+  const ubah = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+    const v = e.target.value;
+    setF((x) => ({ ...x, [k]: v, ...(k === "kec_kode" ? { desa_kode: "" } : {}) }));
+    setPesan(null);
+  };
+
+  async function muat(url: string): Promise<Opsi[]> {
+    const j = await (await fetch(url)).json();
+    if (!j.ok) throw new Error(j.error);
+    return j.items;
+  }
+
+  const dalam = f.domisili === "dalam";
+
+  useEffect(() => {
+    if (!dalam || kec.length) return;
+    muat("/api/mitra/wilayah")
+      .then((items) => {
+        setKec(items);
+        setGalatWilayah(false);
+      })
+      .catch(() => setGalatWilayah(true));
+  }, [dalam, kec.length]);
+
+  useEffect(() => {
+    if (!dalam || !f.kec_kode) return;
+    let batal = false;
+    muat(`/api/mitra/wilayah?kec=${encodeURIComponent(f.kec_kode)}`)
+      .then((items) => {
+        if (batal) return;
+        setDesa({ kec: f.kec_kode, items });
+        setGalatWilayah(false);
+      })
+      .catch(() => !batal && setGalatWilayah(true));
+    return () => {
+      batal = true;
+    };
+  }, [dalam, f.kec_kode]);
+
+  async function simpan(e: React.FormEvent) {
+    e.preventDefault();
+    setProses(true);
+    setPesan(null);
+    const { domisili, hari, bulan, tahun, ...isi } = f;
+    const tgl_lahir = `${tahun}-${bulan}-${hari.padStart(2, "0")}`;
+    try {
+      const r = await fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...isi, domisili_dalam: domisili === "" ? null : domisili === "dalam", tgl_lahir }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error);
+      setPesan({ ok: true, teks: "Profil tersimpan." });
+      setKurang([]);
+      if (onTersimpan) onTersimpan();
+      else router.refresh();
+    } catch (err) {
+      setPesan({ ok: false, teks: err instanceof Error && err.message ? err.message : "Gagal menyimpan. Coba lagi." });
+    } finally {
+      setProses(false);
+    }
+  }
+
+  const teks = (k: keyof typeof f, label: string, maks: number, wajib = true) => (
+    <Isian label={label}>
+      <input className={`${KELAS} uppercase`} value={f[k]} onChange={ubah(k)} maxLength={maks} required={wajib} />
+    </Isian>
+  );
+
+  return (
+    <form onSubmit={simpan} className="max-w-xl space-y-4">
+      {kurang.length > 0 && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Belum lengkap: {kurang.join(", ")}.</p>}
+
+      <Isian label="Domisili">
+        <select className={KELAS} value={f.domisili} onChange={ubah("domisili")} required>
+          <option value="">Pilih</option>
+          <option value="dalam">Di Kabupaten Boyolali</option>
+          <option value="luar">Di luar Boyolali</option>
+        </select>
+      </Isian>
+
+      {dalam && (
+        <>
+          <Isian label="Kecamatan">
+            <select className={KELAS} value={f.kec_kode} onChange={ubah("kec_kode")} required disabled={!kec.length}>
+              <option value="">{kec.length ? "Pilih" : "Memuat…"}</option>
+              {kec.map((o) => (
+                <option key={o.kode} value={o.kode}>({o.kode}) {o.nama}</option>
+              ))}
+            </select>
+          </Isian>
+          <Isian label="Desa/Kelurahan">
+            <select className={KELAS} value={desa.kec === f.kec_kode ? f.desa_kode : ""} onChange={ubah("desa_kode")} required disabled={!f.kec_kode || desa.kec !== f.kec_kode}>
+              <option value="">{f.kec_kode && desa.kec !== f.kec_kode ? "Memuat…" : "Pilih"}</option>
+              {desa.items.map((o) => (
+                <option key={o.kode} value={o.kode}>({o.kode}) {o.nama}</option>
+              ))}
+            </select>
+          </Isian>
+          {galatWilayah && <p role="alert" className="text-sm text-red-700">Daftar wilayah gagal dimuat. Muat ulang halaman.</p>}
+        </>
+      )}
+      {f.domisili === "luar" && (
+        <>
+          {teks("prov_nama", "Provinsi", 60)}
+          {teks("kab_nama", "Kabupaten/Kota", 60)}
+          {teks("kec_nama", "Kecamatan", 60)}
+          {teks("desa_nama", "Desa/Kelurahan", 60)}
+        </>
+      )}
+      <Isian label="Alamat detail (opsional)">
+        <textarea className={`${KELAS} uppercase`} rows={2} maxLength={200} value={f.alamat_detail} onChange={ubah("alamat_detail")} />
+      </Isian>
+
+      {teks("tempat_lahir", "Tempat lahir (opsional)", 60, false)}
+      <fieldset>
+        <legend className="text-sm font-medium text-slate-700">Tanggal lahir (tanggal, bulan, tahun)</legend>
+        <div className="grid grid-cols-[1fr_2fr_1.3fr] gap-2">
+          <input aria-label="Tanggal" className={KELAS} inputMode="numeric" pattern="0?[1-9]|[12][0-9]|3[01]" maxLength={2} placeholder="Tgl" value={f.hari} onChange={ubah("hari")} required />
+          <select aria-label="Bulan" className={KELAS} value={f.bulan} onChange={ubah("bulan")} required>
+            <option value="">Bulan</option>
+            {BULAN.map((b, i) => (
+              <option key={b} value={String(i + 1).padStart(2, "0")}>{b}</option>
+            ))}
+          </select>
+          <input aria-label="Tahun" className={KELAS} inputMode="numeric" pattern="(19|20)[0-9]{2}" maxLength={4} placeholder="Tahun" value={f.tahun} onChange={ubah("tahun")} required />
+        </div>
+      </fieldset>
+
+      <Isian label="Jenis kelamin">
+        <select className={KELAS} value={f.jenis_kelamin} onChange={ubah("jenis_kelamin")} required>
+          <option value="">Pilih</option>
+          {pilihan(JENIS_KELAMIN)}
+        </select>
+      </Isian>
+      <Isian label="Status kawin">
+        <select className={KELAS} value={f.status_kawin} onChange={ubah("status_kawin")} required>
+          <option value="">Pilih</option>
+          {pilihan(STATUS_KAWIN)}
+        </select>
+      </Isian>
+      <Isian label="Pendidikan">
+        <select className={KELAS} value={f.pendidikan} onChange={ubah("pendidikan")} required>
+          <option value="">Pilih</option>
+          {pilihan(PENDIDIKAN)}
+        </select>
+      </Isian>
+      {teks("pekerjaan", "Pekerjaan", 100)}
+      <Isian label="No. telepon">
+        <input className={KELAS} type="tel" inputMode="tel" maxLength={25} value={f.no_telp} onChange={ubah("no_telp")} required />
+      </Isian>
+
+      {pesan && (
+        <p role={pesan.ok ? "status" : "alert"} className={`rounded-xl p-3 text-sm ${pesan.ok ? "bg-green-50 text-green-800" : "bg-red-50 text-red-700"}`}>
+          {pesan.teks}
+        </p>
+      )}
+      <button type="submit" disabled={proses} className="min-h-11 w-full rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-60">
+        {proses ? "Menyimpan…" : "Simpan profil"}
+      </button>
+    </form>
+  );
+}

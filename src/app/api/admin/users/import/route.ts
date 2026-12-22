@@ -1,3 +1,4 @@
+import { namaProper } from "@/lib/nama";
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { requireAdmin, DEFAULT_PASSWORD } from "@/lib/auth";
@@ -94,7 +95,7 @@ export async function POST(req: Request) {
     const toProfile = (r: Record<string, string | null>) => ({
       id_pegawai: r.id_pegawai as string,
       nik: r.nik ?? "-",
-      nama_lengkap: r.nama_lengkap as string,
+      nama_lengkap: r.status_pegawai === "MITRA" ? namaProper(r.nama_lengkap as string) : (r.nama_lengkap as string),
       status_pegawai: r.status_pegawai as string,
       pangkat: r.pangkat ?? "-",
       golongan: r.golongan ?? "-",

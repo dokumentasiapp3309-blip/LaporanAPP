@@ -24,6 +24,7 @@ const ICON = {
   star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z",
   swap: "M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4",
   close: "M6 6l12 12M18 6L6 18",
+  idCard: "M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM8.5 12a2 2 0 100-4 2 2 0 000 4zM5.5 16c.4-1.5 1.6-2.3 3-2.3s2.6.8 3 2.3M14 10h4M14 14h4",
   pulsa: "M8 2h8a1 1 0 011 1v18a1 1 0 01-1 1H8a1 1 0 01-1-1V3a1 1 0 011-1zM11 18h2",
 };
 
@@ -59,11 +60,13 @@ export default function MobileShell({
   nama,
   idPegawai,
   pilihan,
+  mitra,
   children,
 }: {
   nama: string;
   idPegawai: string;
   pilihan: TampilanMobile[];
+  mitra: boolean;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -77,6 +80,7 @@ export default function MobileShell({
 
   const modePengawas = pathname === "/pengawas" || pathname.startsWith("/pengawas/");
   const modePemilih = pathname === "/tampilan";
+  const modeProfil = pathname === "/profil";
   const saatIni: TampilanMobile = modePengawas ? "pengawas" : "petugas";
   const aktifUtama = modePengawas ? modePengawas : pathname === "/petugas" || pathname.startsWith("/petugas/");
   const aktifLaporan = !modePengawas && pathname.startsWith("/petugas/laporan");
@@ -84,8 +88,9 @@ export default function MobileShell({
   const aktifVerifikasi = pathname.startsWith("/pengawas/laporan");
   const aktifPenilaian = pathname.startsWith("/pengawas/penilaian");
   const aktifMonitoring = modePengawas && !aktifVerifikasi && !aktifPenilaian;
-  const lainnya = pilihan.filter((p) => p !== saatIni);
-  const bolehGanti = pilihan.length > 1;
+  // Di /profil semua tampilan ditawarkan, supaya pengguna bisa kembali ke mana pun.
+  const lainnya = modeProfil ? pilihan : pilihan.filter((p) => p !== saatIni);
+  const bolehGanti = modeProfil ? lainnya.length > 0 : pilihan.length > 1;
 
   // Lembar Akun tidak boleh tersisa terbuka/terkunci: saat halaman disembunyikan (cacheComponents menyimpan state)
   // atau dipulihkan lewat tombol Kembali (bfcache), lapisan itu menutupi layar dan memblokir klik.
@@ -139,11 +144,13 @@ export default function MobileShell({
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className={`sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm ${modePemilih ? "" : "lg:pl-64"}`}>
         <span className="min-w-0 truncate text-sm font-semibold text-slate-900">
-          {modePemilih ? "Pilih Tampilan" : modePengawas ? "Pengawasan Lapangan" : "Kegiatan Lapangan"}
+          {modePemilih ? "Pilih Tampilan" : modeProfil ? "Profil Saya" : modePengawas ? "Pengawasan Lapangan" : "Kegiatan Lapangan"}
         </span>
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
-          {inisial}
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
+            {inisial}
+          </span>
+        </div>
       </header>
 
       <div className={modePemilih ? "" : "lg:pl-56"}>
@@ -269,6 +276,17 @@ export default function MobileShell({
                     </button>
                   ))}
                 </div>
+              )}
+              {mitra && (
+                <Link
+                  href="/profil"
+                  onClick={() => setAkun(false)}
+                  aria-current={modeProfil ? "page" : undefined}
+                  className={`flex min-h-11 w-full items-center gap-3 rounded-xl border border-slate-200 px-3.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 active:bg-slate-100 ${proses !== null ? "pointer-events-none opacity-60" : ""}`}
+                >
+                  <Icon d={ICON.idCard} className="h-5 w-5 text-slate-600" />
+                  <span>Lihat Profil</span>
+                </Link>
               )}
               <button
                 type="button"

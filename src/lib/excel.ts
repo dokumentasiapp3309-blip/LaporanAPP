@@ -774,3 +774,12 @@ export function exportRekapTranslokExcel(input: RekapTranslokExcelInput): Buffer
   XLSX.utils.book_append_sheet(wb, ws, "Rekap Translok");
   return toBuffer(wb);
 }
+
+/** Unduhan hasil Cari Mitra (satu sheet). */
+export function exportMitraExcel(judul: string[], baris: unknown[][]): Buffer {
+  const ws = XLSX.utils.aoa_to_sheet([judul, ...baris]);
+  ws["!cols"] = judul.map((j) => ({ wch: Math.max(12, j.length + 2) }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Mitra");
+  return XLSX.write(wb, { bookType: "xlsx", type: "buffer" }) as Buffer;
+}

@@ -9,6 +9,7 @@ interface NavItem {
   href: string;
   icon: string; // path SVG 24x24 (stroke)
   soon?: boolean; // belum tersedia (menu kerangka)
+  cariMitra?: boolean; // hanya Admin, Viewer, Ketua Tim
 }
 
 interface NavGroup {
@@ -27,6 +28,7 @@ const ICON = {
   file: "M7 3h7l5 5v12a1 1 0 01-1 1H7a1 1 0 01-1-1V4a1 1 0 011-1zM14 3v5h5M9 13h6M9 17h6",
   star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z",
   logout: "M15 17l5-5-5-5M20 12H9M12 21H5a1 1 0 01-1-1V4a1 1 0 011-1h7",
+  search: "M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-5-5",
   menu: "M4 6h16M4 12h16M4 18h16",
   close: "M6 6l12 12M18 6L6 18",
   phone: "M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1zM11 18h2",
@@ -37,6 +39,7 @@ const JUDUL_HALAMAN: { prefix: string; title: string }[] = [
   { prefix: "/dashboard", title: "Dashboard" },
   { prefix: "/kegiatan", title: "Kegiatan" },
   { prefix: "/monitoring", title: "Monitoring" },
+  { prefix: "/mitra", title: "Cari Mitra" },
   { prefix: "/admin/instansi", title: "Instansi" },
   { prefix: "/admin/users", title: "Petugas" },
   { prefix: "/admin/sub-sls", title: "Sub SLS" },
@@ -57,6 +60,7 @@ const NAV: NavGroup[] = [
       { label: "Dashboard", href: "/dashboard", icon: ICON.home },
       { label: "Kegiatan", href: "/kegiatan", icon: ICON.calendar },
       { label: "Monitoring", href: "/monitoring", icon: ICON.chart },
+      { label: "Cari Mitra", href: "/mitra", icon: ICON.search, cariMitra: true },
     ],
   },
   {
@@ -90,14 +94,14 @@ function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
   );
 }
 
-function Menu({ isAdmin, pathname }: { isAdmin: boolean; pathname: string }) {
+function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: boolean; pathname: string }) {
   return (
     <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
       {NAV.filter((g) => !g.adminOnly || isAdmin).map((g) => (
         <div key={g.title}>
           <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">{g.title}</p>
           <ul className="space-y-0.5">
-            {g.items.map((it) => {
+            {g.items.filter((it) => !it.cariMitra || cariMitra).map((it) => {
               const aktif = pathname === it.href || pathname.startsWith(it.href + "/");
               const base = "flex items-center gap-3 rounded-lg px-3 py-2 text-sm";
               if (it.soon) {
@@ -137,11 +141,13 @@ export default function AppShell({
   idPegawai,
   isAdmin,
   adaTugasPetugas = false,
+  cariMitra = false,
   children,
 }: {
   nama: string;
   idPegawai: string;
   isAdmin: boolean;
+  cariMitra?: boolean;
   /** P5.1b: tampilkan tombol pindah ke tampilan mobile Petugas (peran ganda). P5.3c: tombol Petugas/Pengawasan juga muncul dari `GET /api/petugas/tampilan`. */
   adaTugasPetugas?: boolean;
   children: React.ReactNode;
@@ -265,7 +271,7 @@ export default function AppShell({
       {/* Sidebar desktop */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-gray-200 bg-white lg:flex">
         {brand}
-        <Menu isAdmin={isAdmin} pathname={pathname} />
+        <Menu isAdmin={isAdmin} cariMitra={cariMitra} pathname={pathname} />
         {profil}
       </aside>
 
@@ -300,7 +306,7 @@ export default function AppShell({
                 <Icon d={ICON.close} />
               </button>
             </div>
-            <Menu isAdmin={isAdmin} pathname={pathname} />
+            <Menu isAdmin={isAdmin} cariMitra={cariMitra} pathname={pathname} />
             {profil}
           </aside>
         </div>

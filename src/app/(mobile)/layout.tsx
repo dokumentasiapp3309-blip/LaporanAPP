@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { verifySession } from "@/lib/auth";
 import { ambilPeranTampilan, daftarPilihanTampilan } from "@/lib/tampilan";
+import { adalahMitra } from "@/lib/mitra-data";
 import MobileShell from "./MobileShell";
 
 /** P5.1b — Layout tampilan mobile (Aturan 16): TANPA AppShell. Pola Suspense sama dengan (main)/layout.tsx (cacheComponents). */
@@ -11,9 +12,10 @@ async function Terautentikasi({ children }: { children: React.ReactNode }) {
   if (s.mustChange) redirect("/ganti-password");
   const peran = await ambilPeranTampilan(s.userId);
   if (!peran) redirect("/login");
+  const mitra = await adalahMitra(s.userId);
 
   return (
-    <MobileShell nama={s.nama} idPegawai={s.idPegawai} pilihan={daftarPilihanTampilan(peran)}>
+    <MobileShell nama={s.nama} idPegawai={s.idPegawai} pilihan={daftarPilihanTampilan(peran)} mitra={mitra}>
       {children}
     </MobileShell>
   );

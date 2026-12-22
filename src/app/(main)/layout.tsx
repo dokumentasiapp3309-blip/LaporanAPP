@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { verifySession } from "@/lib/auth";
 import { ambilPeranTampilan } from "@/lib/tampilan";
+import { bolehMenuCariMitra } from "@/lib/mitra-data";
 import AppShell from "./AppShell";
 
 async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
@@ -15,8 +16,10 @@ async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   }
   const adaTugasPetugas = peran?.petugas ?? false;
 
+  const cariMitra = await bolehMenuCariMitra(s.userId);
+
   return (
-    <AppShell nama={s.nama} idPegawai={s.idPegawai} isAdmin={s.role === "ADMIN"} adaTugasPetugas={adaTugasPetugas}>
+    <AppShell nama={s.nama} idPegawai={s.idPegawai} isAdmin={s.role === "ADMIN"} cariMitra={cariMitra} adaTugasPetugas={adaTugasPetugas}>
       {children}
     </AppShell>
   );

@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import MitraImporPanel from "./MitraImporPanel";
+import JabatanMassal from "./JabatanMassal";
 
 type RoleGlobal = "ADMIN" | "KETUA_TIM" | "USER" | "VIEWER";
 
@@ -377,6 +379,10 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
           </div>
         )}
       </section>
+
+      <JabatanMassal onSelesai={() => void muat()} />
+
+      <MitraImporPanel onSelesai={() => (page === 1 ? void muat() : setPage(1))} />
 
       <section className="space-y-3">
         <form onSubmit={cari} className="flex flex-wrap items-center gap-2">

@@ -1,0 +1,22 @@
+import { Suspense } from "react";
+import { notFound, redirect } from "next/navigation";
+import { verifySession } from "@/lib/auth";
+import { adalahMitra, ambilProfil } from "@/lib/mitra-data";
+import ProfilForm from "./ProfilForm";
+
+/** MT.2a — "Profil Saya": hanya Mitra, selalu milik sesi sendiri. */
+async function Isi() {
+  const s = await verifySession();
+  if (!s) redirect("/login");
+  if (s.mustChange) redirect("/ganti-password");
+  if (!(await adalahMitra(s.userId))) notFound();
+  return <ProfilForm awal={await ambilProfil(s.userId)} />;
+}
+
+export default function HalamanProfil() {
+  return (
+    <Suspense fallback={<p className="text-sm text-slate-500">Memuat…</p>}>
+      <Isi />
+    </Suspense>
+  );
+}

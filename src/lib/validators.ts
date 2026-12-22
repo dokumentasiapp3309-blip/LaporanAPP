@@ -1,3 +1,4 @@
+import { namaProper } from "@/lib/nama";
 /**
  * validators.ts — Helper validasi murni (tanpa dependensi, aman di server & client).
  * Dibuat pertama kali di P2.2 (validasi input petugas / users). P2.5: jenis upload, template Docs, indikator.
@@ -79,7 +80,7 @@ export function validateUserInput(raw: unknown): ValidationResult<UserInput> {
     data: {
       id_pegawai,
       nik,
-      nama_lengkap,
+      nama_lengkap: status === "MITRA" ? namaProper(nama_lengkap) : nama_lengkap,
       status_pegawai: status as StatusPegawai,
       pangkat,
       golongan,
