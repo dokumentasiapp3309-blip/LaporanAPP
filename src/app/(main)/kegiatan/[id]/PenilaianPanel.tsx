@@ -13,7 +13,19 @@ import {
 } from "@/lib/penilaian";
 
 /** P7.1 — Daftar orang + formulir bintang 1–10. Dipakai tab Tahap 5 (desktop) dan /pengawas/penilaian. */
-export default function PenilaianPanel({ kegiatanId, judul, onUbah }: { kegiatanId: string; judul?: string; onUbah?: () => void }) {
+export default function PenilaianPanel({
+  kegiatanId,
+  judul,
+  onUbah,
+  lebar = false,
+}: {
+  kegiatanId: string;
+  judul?: string;
+  onUbah?: () => void;
+  /** UI.7: baris bergaya tabel (halaman Pengawas di desktop). Tab Tahap 5 tidak memakainya. */
+  lebar?: boolean;
+}) {
+  const [hanyaBelum, setHanyaBelum] = useState(false);
   const [data, setData] = useState<DataPenilaian | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
   const [buka, setBuka] = useState<string | null>(null);
@@ -51,6 +63,12 @@ export default function PenilaianPanel({ kegiatanId, judul, onUbah }: { kegiatan
           </button>
         </p>
       )}
+      {lebar && data && data.target.length > 0 && (
+        <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
+          <input type="checkbox" checked={hanyaBelum} onChange={(e) => setHanyaBelum(e.target.checked)} />
+          Tampilkan yang belum saya nilai saja
+        </label>
+      )}
       {!data && !galat && <p className="mt-2 text-sm text-gray-500">Memuat…</p>}
       {data?.arsip && <p className="mt-2 text-xs text-gray-500">Kegiatan diarsipkan, nilai hanya bisa dilihat.</p>}
       {data && data.target.length === 0 && (
@@ -77,34 +95,45 @@ export default function PenilaianPanel({ kegiatanId, judul, onUbah }: { kegiatan
                 </p>
               )}
               <ul className="mt-2 divide-y divide-gray-100 rounded-lg border border-gray-200">
-                {daftar.map((t) => {
+                {lebar && (
+                  <li className={`${KOLOM} bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500`}>
+                    <span>Nama</span>
+                    <span>Nilai Anda</span>
+                    <span>Penilai lain</span>
+                    <span className="text-right">Aksi</span>
+                  </li>
+                )}
+                {daftar.filter((t) => !(lebar && hanyaBelum && t.saya && buka !== `${kategori}:${t.dinilai_id}`)).map((t) => {
                   const kunci = `${kategori}:${t.dinilai_id}`;
                   return (
                     <li key={kunci} className="px-3 py-2.5">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
+                      <div className={lebar ? KOLOM : "flex items-center justify-between gap-3"}>
+                        <div className={lebar ? "contents" : "min-w-0"}>
                           <p className="truncate text-sm font-medium text-gray-900">{t.nama}</p>
-                          <p className="text-xs text-gray-500">
-                            {t.saya ? `Nilai Anda ${t.saya.skor_rata_rata.toFixed(2)}` : "Belum Anda nilai"}
+                          <p className={lebar ? `text-sm ${t.saya ? "font-semibold text-gray-900" : "text-amber-700"}` : "text-xs text-gray-500"}>
+                            {t.saya ? `${lebar ? "★" : "Nilai Anda"} ${t.saya.skor_rata_rata.toFixed(2)}` : "Belum Anda nilai"}
                           </p>
+                          <div className={lebar ? undefined : "contents"}>
                           {t.lainnya.map((l, i) => (
                             <p key={i} className="text-xs text-gray-500">
                               {l.penilai_nama} ({l.peran_penilai === "KETUA_TIM" ? "Ketua Tim" : l.peran_penilai === "SUPERVISI" ? "Supervisor" : "Pengawas"}): {l.skor_rata_rata.toFixed(2)}
                             </p>
                           ))}
+                          </div>
                         </div>
                         {t.boleh && indikator.length > 0 && (
                           <button
                             type="button"
                             aria-expanded={buka === kunci}
                             onClick={() => setBuka(buka === kunci ? null : kunci)}
-                            className="min-h-9 shrink-0 rounded-lg border border-blue-200 px-3 text-sm font-medium text-blue-700 hover:bg-blue-50"
+                            className="col-start-4 min-h-9 shrink-0 justify-self-end rounded-lg border border-blue-200 px-3 text-sm font-medium text-blue-700 hover:bg-blue-50"
                           >
                             {buka === kunci ? "Tutup" : t.saya ? "Ubah nilai" : "Beri nilai"}
                           </button>
                         )}
                       </div>
                       {buka === kunci && (
+                        <div className={lebar ? "max-w-3xl" : undefined}>
                         <Formulir
                           url={url}
                           target={t}
@@ -115,6 +144,7 @@ export default function PenilaianPanel({ kegiatanId, judul, onUbah }: { kegiatan
                             onUbah?.();
                           }}
                         />
+                        </div>
                       )}
                     </li>
                   );
@@ -126,6 +156,8 @@ export default function PenilaianPanel({ kegiatanId, judul, onUbah }: { kegiatan
     </div>
   );
 }
+
+const KOLOM = "grid grid-cols-[minmax(0,1.2fr)_180px_minmax(0,1.5fr)_130px] items-center gap-4";
 
 function Formulir({
   url,

@@ -122,7 +122,12 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
         )}
       </section>
 
-      <KegiatanDetailClient kegiatanId={id} tipeKegiatan={tipe} bisaUbah={hak.bisaUbah} />
+      <KegiatanDetailClient kegiatanId={id} tipeKegiatan={tipe} bisaUbah={hak.bisaUbah}
+        adaPulsa={
+          (kegiatan.pulsa_pelatihan === true || kegiatan.pulsa_lapangan === true) &&
+          hak.peranSaya.some((p) => ["Admin", "Viewer", "Ketua Tim", "Pembuat", "Operator"].includes(p))
+        }
+      />
     </main>
   );
 }

@@ -30,7 +30,7 @@ function galatAuth(e: unknown): NextResponse | null {
 }
 
 const KOLOM =
-  "kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, ketua_tim_id, created_by, anggaran_id, tgl_mulai, tgl_selesai, lokasi_pelatihan, wajib_foto_sampel, status_kegiatan, archived_at, created_at, dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas, mode_cadangan";
+  "kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, ketua_tim_id, created_by, anggaran_id, tgl_mulai, tgl_selesai, lokasi_pelatihan, wajib_foto_sampel, status_kegiatan, archived_at, created_at, dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas, mode_cadangan, pulsa_pelatihan, pulsa_pelatihan_tugas, pulsa_pelatihan_pegawai, pulsa_lapangan, pulsa_lapangan_tugas, pulsa_lapangan_pegawai";
 
 export async function GET(req: Request) {
   try {
@@ -225,6 +225,12 @@ export async function POST(req: Request) {
           dasar_surat_perihal: d.dasar_surat_perihal,
           sebutan_tugas: d.sebutan_tugas,
           mode_cadangan: d.mode_cadangan,
+          pulsa_pelatihan: d.pulsa_pelatihan,
+          pulsa_pelatihan_tugas: d.pulsa_pelatihan_tugas,
+          pulsa_pelatihan_pegawai: d.pulsa_pelatihan_pegawai,
+          pulsa_lapangan: d.pulsa_lapangan,
+          pulsa_lapangan_tugas: d.pulsa_lapangan_tugas,
+          pulsa_lapangan_pegawai: d.pulsa_lapangan_pegawai,
         })
         .select("kegiatan_id, kode_kegiatan")
         .single();

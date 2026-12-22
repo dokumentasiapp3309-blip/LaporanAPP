@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { RekapNilai } from "@/lib/rekap-nilai";
 import RekapNilaiPanel from "./RekapNilaiPanel";
+import PulsaPengaturan, { ambilNilaiPulsa, type NilaiPulsa } from "./PulsaPengaturan";
 
 /* P3.1 — Daftar kegiatan (Tahun Aktif / Arsip) + form tambah/ubah + arsipkan + hapus (Admin). */
 /* P3.4: tombol + modal "Duplikasi" (salin ke periode berikutnya, Aturan 14); sukses -> /kegiatan/<id baru>. */
@@ -46,6 +47,12 @@ interface Item {
   dasar_surat_perihal: string | null;
   sebutan_tugas: string | null;
   mode_cadangan?: ModeCadangan;
+  pulsa_pelatihan?: boolean;
+  pulsa_pelatihan_tugas?: string[];
+  pulsa_pelatihan_pegawai?: string[];
+  pulsa_lapangan?: boolean;
+  pulsa_lapangan_tugas?: string[];
+  pulsa_lapangan_pegawai?: string[];
   operators: { user_id: string; nama: string }[];
   operator_ids: string[];
   peran_saya: string[];
@@ -78,6 +85,7 @@ interface FormState {
   dasar_surat_perihal: string;
   sebutan_tugas: string;
   mode_cadangan: ModeCadangan;
+  pulsa: NilaiPulsa;
 }
 
 interface DupState {
@@ -109,6 +117,7 @@ const FORM_KOSONG: FormState = {
   dasar_surat_perihal: "",
   sebutan_tugas: "",
   mode_cadangan: "PER_PETUGAS",
+  pulsa: ambilNilaiPulsa(),
 };
 
 const NAMA_TIPE: Record<Tipe, string> = { RAPAT_RUTIN: "Rapat Rutin", LAPANGAN: "Lapangan" };
@@ -359,6 +368,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       dasar_surat_perihal: it.dasar_surat_perihal ?? "",
       sebutan_tugas: it.sebutan_tugas ?? "",
       mode_cadangan: it.mode_cadangan === "GLOBAL_KAB" ? "GLOBAL_KAB" : "PER_PETUGAS",
+      pulsa: ambilNilaiPulsa(it),
     };
     setForm(awal);
     setFormAwal(awal);
@@ -431,6 +441,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       dasar_surat_perihal: form.dasar_surat_perihal,
       sebutan_tugas: form.sebutan_tugas,
       mode_cadangan: form.tipe_kegiatan === "LAPANGAN" ? form.mode_cadangan : "PER_PETUGAS",
+      ...form.pulsa,
     };
     const r = await panggil(edit ? `/api/kegiatan/${form.kegiatan_id}` : "/api/kegiatan", {
       method: edit ? "PUT" : "POST",
@@ -1201,6 +1212,14 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               )}
 
               {/* Langkah 3: Pengaturan Lapangan */}
+              {stepAktif === 2 && (
+                <PulsaPengaturan
+                  nilai={form.pulsa}
+                  lapangan={form.tipe_kegiatan === "LAPANGAN"}
+                  ubah={(p) => setForm({ ...form, pulsa: { ...form.pulsa, ...p } })}
+                />
+              )}
+
               {stepAktif === 3 && form.tipe_kegiatan === "LAPANGAN" && (
                 <section className="space-y-3">
                   <fieldset className="grid gap-3 rounded-lg border border-gray-200 p-3 sm:grid-cols-2">

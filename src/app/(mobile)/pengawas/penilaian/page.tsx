@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import PenilaianPanel from "@/app/(main)/kegiatan/[id]/PenilaianPanel";
+import { useDesktop } from "../../useDesktop";
 
 /** P7.1 — Menu Penilaian: Pengawas menilai petugas binaan, Supervisi menyupervisi pengawas. */
 interface Kegiatan {
@@ -10,6 +11,7 @@ interface Kegiatan {
 }
 
 export default function PenilaianPengawasPage() {
+  const desktop = useDesktop();
   const [items, setItems] = useState<Kegiatan[] | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
 
@@ -42,7 +44,7 @@ export default function PenilaianPengawasPage() {
       )}
       {!items && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
       {items?.length === 0 && <p className="text-sm text-slate-600">Belum ada kegiatan tempat Anda menjadi Pengawas atau Supervisi.</p>}
-      {items?.map((k) => <PenilaianPanel key={k.kegiatan_id} kegiatanId={k.kegiatan_id} judul={k.nama_kegiatan} />)}
+      {items?.map((k) => <PenilaianPanel key={k.kegiatan_id} lebar={desktop === true} kegiatanId={k.kegiatan_id} judul={k.nama_kegiatan} />)}
     </div>
   );
 }

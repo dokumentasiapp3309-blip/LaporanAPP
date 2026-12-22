@@ -462,6 +462,13 @@ export interface KegiatanInput {
   sebutan_tugas: string | null;
   /** P5.4a — hanya LAPANGAN; RAPAT_RUTIN selalu PER_PETUGAS; kosong = PER_PETUGAS. */
   mode_cadangan: ModeCadangan;
+  /** PL.1 — bukti pulsa per termin (default mati). */
+  pulsa_pelatihan: boolean;
+  pulsa_pelatihan_tugas: string[];
+  pulsa_pelatihan_pegawai: string[];
+  pulsa_lapangan: boolean;
+  pulsa_lapangan_tugas: string[];
+  pulsa_lapangan_pegawai: string[];
 }
 
 /**
@@ -549,10 +556,29 @@ export function validateKegiatanInput(raw: unknown): ValidationResult<KegiatanIn
   }
   const modeCadangan: ModeCadangan = lapangan && modeMentah === "GLOBAL_KAB" ? "GLOBAL_KAB" : "PER_PETUGAS";
 
+  // PL.1 — pulsa: termin lapangan hanya untuk LAPANGAN.
+  const pilih = (x: unknown, sah: readonly string[], def: string) =>
+    Array.isArray(x) ? sah.filter((s) => x.includes(s)) : [def];
+  const pulsa = {
+    pulsa_pelatihan: bool(b.pulsa_pelatihan, false),
+    pulsa_pelatihan_tugas: pilih(b.pulsa_pelatihan_tugas, ["PENDATAAN", "PENGAWASAN", "SUPERVISI"], "PENDATAAN"),
+    pulsa_pelatihan_pegawai: pilih(b.pulsa_pelatihan_pegawai, STATUS_PEGAWAI, "MITRA"),
+    pulsa_lapangan: lapangan && bool(b.pulsa_lapangan, false),
+    pulsa_lapangan_tugas: pilih(b.pulsa_lapangan_tugas, ["PENDATAAN", "PENGAWASAN", "SUPERVISI"], "PENDATAAN"),
+    pulsa_lapangan_pegawai: pilih(b.pulsa_lapangan_pegawai, STATUS_PEGAWAI, "MITRA"),
+  };
+  if (pulsa.pulsa_pelatihan && (!pulsa.pulsa_pelatihan_tugas.length || !pulsa.pulsa_pelatihan_pegawai.length)) {
+    errors.push("Pulsa pelatihan: pilih minimal satu tugas dan satu jenis pegawai.");
+  }
+  if (pulsa.pulsa_lapangan && (!pulsa.pulsa_lapangan_tugas.length || !pulsa.pulsa_lapangan_pegawai.length)) {
+    errors.push("Pulsa lapangan: pilih minimal satu tugas dan satu jenis pegawai.");
+  }
+
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
     data: {
+      ...pulsa,
       dasar_surat_pengirim: dPengirim || null,
       dasar_surat_nomor: dNomor || null,
       dasar_surat_tanggal: dTanggal || null,

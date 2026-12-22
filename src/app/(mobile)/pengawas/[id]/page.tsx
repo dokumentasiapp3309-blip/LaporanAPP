@@ -230,6 +230,7 @@ export default function MonitoringPengawas() {
     <div className="space-y-3">
       <Link href="/pengawas" className="inline-block text-sm font-medium text-blue-700">← Monitoring</Link>
 
+      <div className="space-y-3 lg:grid lg:grid-cols-2 lg:items-stretch lg:gap-3 lg:space-y-0">
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-1.5">
           {data?.peran.pengawas && <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-800">Pengawas</span>}
@@ -271,6 +272,7 @@ export default function MonitoringPengawas() {
           <BarSebaran sebaran={data.sebaran} />
         </div>
       )}
+      </div>
 
       {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
       {!data && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
@@ -297,7 +299,7 @@ export default function MonitoringPengawas() {
                 }}
                 placeholder="Cari nama petugas…"
                 aria-label="Cari nama petugas"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 lg:w-80"
               />
               <label className="flex items-center gap-2 text-sm text-slate-700">
                 <input
@@ -321,15 +323,19 @@ export default function MonitoringPengawas() {
 
           {petugasTampil.length > 0 && (
             <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <table className="min-w-full text-left text-xs">
+              <table className="min-w-full text-left text-xs lg:text-sm">
                 <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
                   <tr>
                     <th className="px-3 py-2">Petugas</th>
+                    <th className="hidden px-2 py-2 lg:table-cell">Progres</th>
+                    <th className="hidden px-2 py-2 lg:table-cell">Status jadwal</th>
                     <th className="px-2 py-2 text-right">Selesai</th>
+                    <th className="hidden px-2 py-2 text-right lg:table-cell">Belum</th>
                     <th className="px-2 py-2 text-right">Non-respon</th>
                     <th className="px-2 py-2 text-right">Dialihkan</th>
                     <th className="px-2 py-2 text-right">Diganti</th>
                     <th className="px-3 py-2 text-right">%</th>
+                    <th className="hidden w-24 px-3 py-2 text-right lg:table-cell">Rincian</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -392,17 +398,21 @@ function FragmenBaris({
       <tr onClick={onKlik} className={`cursor-pointer active:bg-slate-50 ${aktif ? "bg-blue-50/50" : ""}`}>
         <td className="px-3 py-3 text-sm font-medium text-slate-900">
           {p.nama}
-          <div className="mt-1 w-28"><BarPersen persen={p.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} tanpaAngka label={`Progres ${p.nama}`} /></div>
+          <div className="mt-1 w-28 lg:hidden"><BarPersen persen={p.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} tanpaAngka label={`Progres ${p.nama}`} /></div>
         </td>
+        <td className="hidden w-64 px-2 py-3 lg:table-cell"><BarPersen persen={p.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} tanpaAngka label={`Progres ${p.nama}`} /></td>
+        <td className="hidden px-2 py-3 lg:table-cell">{tempo ? <BadgeTempo tempo={tempo} /> : <span className="text-slate-400">-</span>}</td>
         <td className="px-2 py-3 text-right tabular-nums">{p.ditangani_sendiri}/{p.utama}</td>
+        <td className="hidden px-2 py-3 text-right tabular-nums lg:table-cell">{p.belum}</td>
         <td className="px-2 py-3 text-right tabular-nums text-amber-700">{p.non_respon}</td>
         <td className="px-2 py-3 text-right tabular-nums text-purple-700">{p.dialihkan}</td>
         <td className="px-2 py-3 text-right tabular-nums text-purple-700">{p.diganti}</td>
         <td className="px-3 py-3 text-right text-sm font-semibold tabular-nums">{p.persen}%</td>
+        <td className="hidden px-3 py-3 text-right text-xs font-medium text-blue-700 lg:table-cell">{aktif ? "Tutup" : "Lihat"}</td>
       </tr>
       {aktif && (
         <tr>
-          <td colSpan={6} className="bg-slate-50 px-3 py-3">
+          <td colSpan={10} className="bg-slate-50 px-3 py-3">
             {muat && <p className="text-sm text-slate-500">Memuat rincian…</p>}
             {galat && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{galat}</p>}
             {rinci && <Rincian rinci={rinci} />}
@@ -444,9 +454,9 @@ function Rincian({ rinci }: { rinci: Rinci }) {
           Sampel{typeof rinci.total_items === "number" && rinci.total_items > rinci.items.length ? ` (menampilkan ${rinci.items.length} dari ${rinci.total_items})` : ` (${rinci.items.length})`}
         </h3>
         {rinci.items.length === 0 && <p className="mt-1 text-xs text-slate-500">Tidak ada sampel.</p>}
-        <ul className="mt-1 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+        <ul className="mt-1 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white lg:grid lg:grid-cols-2 lg:divide-y-0 lg:gap-px lg:overflow-hidden lg:bg-slate-200">
           {rinci.items.map((i) => (
-            <li key={i.sampel_id} className="p-2.5">
+            <li key={i.sampel_id} className="p-2.5 lg:bg-white">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-sm font-semibold text-slate-900">{i.nama_responden}</span>
                 <span className={`rounded px-1.5 py-0.5 text-[11px] ${i.jenis_sampel === "UTAMA" ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-700"}`}>

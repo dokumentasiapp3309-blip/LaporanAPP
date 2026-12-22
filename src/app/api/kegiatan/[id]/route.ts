@@ -125,6 +125,12 @@ export async function PUT(req: Request, ctx: Ctx) {
       wajib_foto_sampel: k.wajib_foto_sampel,
       status_kegiatan: k.status_kegiatan,
       operator_ids: opLama,
+      pulsa_pelatihan: k.pulsa_pelatihan,
+      pulsa_pelatihan_tugas: k.pulsa_pelatihan_tugas,
+      pulsa_pelatihan_pegawai: k.pulsa_pelatihan_pegawai,
+      pulsa_lapangan: k.pulsa_lapangan,
+      pulsa_lapangan_tugas: k.pulsa_lapangan_tugas,
+      pulsa_lapangan_pegawai: k.pulsa_lapangan_pegawai,
       dasar_surat_pengirim: dasarLama.dasar_surat_pengirim,
       dasar_surat_nomor: dasarLama.dasar_surat_nomor,
       dasar_surat_tanggal: dasarLama.dasar_surat_tanggal ? tgl(dasarLama.dasar_surat_tanggal) : null,
@@ -188,6 +194,12 @@ export async function PUT(req: Request, ctx: Ctx) {
         dasar_surat_perihal: d.dasar_surat_perihal,
         sebutan_tugas: d.sebutan_tugas,
         mode_cadangan: d.mode_cadangan,
+        pulsa_pelatihan: d.pulsa_pelatihan,
+        pulsa_pelatihan_tugas: d.pulsa_pelatihan_tugas,
+        pulsa_pelatihan_pegawai: d.pulsa_pelatihan_pegawai,
+        pulsa_lapangan: d.pulsa_lapangan,
+        pulsa_lapangan_tugas: d.pulsa_lapangan_tugas,
+        pulsa_lapangan_pegawai: d.pulsa_lapangan_pegawai,
       })
       .eq("kegiatan_id", id)
       .neq("status_kegiatan", "ARSIP")
@@ -288,6 +300,7 @@ const TABEL_TURUNAN = [
   "laporan_perjadin",
   "dokumen_spj",
   "penilaian_header",
+  "pulsa_bukti",
 ] as const;
 
 export async function DELETE(_req: Request, ctx: Ctx) {

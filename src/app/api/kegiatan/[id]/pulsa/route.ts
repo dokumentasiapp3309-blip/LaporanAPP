@@ -1,0 +1,196 @@
+// PL.1 — Bukti transfer pulsa.
+// GET -> {aktif, saya, monitoring?}   POST multipart {file, termin} (milik sendiri, maks 3)
+// PUT {termin, user_id, ikut: true|false|null} (pengelola)   DELETE ?bukti_id= (pengelola)
+import { NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua } from "@/lib/supabase-util";
+import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { periksaFileFoto, urlThumbFoto } from "@/lib/sampel-foto";
+import { RE_UUID } from "@/lib/validators";
+import { MAKS_FOTO_PULSA, TERMIN_PULSA, hitungWajib, pengaturanTermin, type TerminPulsa } from "@/lib/pulsa";
+
+type Ctx = { params: Promise<{ id: string }> };
+type Bukti = { bukti_id: string; user_id: string; termin: string; urutan: number; drive_file_id: string; drive_url: string };
+
+const galat = (status: number, error: string) => NextResponse.json({ error }, { status });
+const terminSah = (v: unknown): v is TerminPulsa => (TERMIN_PULSA as readonly unknown[]).includes(v);
+
+async function siap(ctx: Ctx) {
+  const s = await requireSession();
+  const { id } = await ctx.params;
+  const h = RE_UUID.test(id) ? await getKegiatanHak(s.userId, id) : null;
+  if (!h) throw new Error("NOT_FOUND");
+  // Pemantau: Admin, Viewer, Ketua Tim/pembuat, Operator (juga saat ARSIP). Pengawas/Supervisi tidak.
+  const pantau = h.isAdmin || h.isViewer || h.hak.peranSaya.some((p) => ["Ketua Tim", "Pembuat", "Operator"].includes(p));
+  return { id, uid: s.userId, h, pantau, arsip: h.kegiatan.status_kegiatan === "ARSIP", db: getSupabaseAdmin() };
+}
+
+function tangani(e: unknown) {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return galat(401, "Sesi berakhir. Silakan login ulang.");
+  if (m === "MUST_CHANGE_PASSWORD") return galat(403, "Anda wajib mengganti password dulu.");
+  if (m === "FORBIDDEN") return galat(403, "Akses ditolak.");
+  if (m === "NOT_FOUND") return galat(404, "Kegiatan tidak ditemukan.");
+  console.error("[pulsa]", e);
+  return galat(500, "Terjadi kesalahan server.");
+}
+
+/** Penugasan, pegawai, dan pengecualian satu kegiatan (opsional hanya satu user). */
+async function dataWajib(id: string, hanyaUid?: string) {
+  const db = getSupabaseAdmin();
+  const penugasan = await ambilSemua<{ user_id: string; status_tugas: string | null }>((a, b) => {
+    let q = db.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", id);
+    if (hanyaUid) q = q.eq("user_id", hanyaUid);
+    return q.order("tugas_id").range(a, b);
+  });
+  const ids = Array.from(new Set(penugasan.map((p) => p.user_id)));
+  const users = new Map<string, { nama: string; pegawai: string }>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await db.from("users").select("user_id, nama_lengkap, status_pegawai").in("user_id", ids.slice(i, i + 200));
+    if (error) throw error;
+    for (const u of data ?? []) users.set(String(u.user_id), { nama: String(u.nama_lengkap), pegawai: String(u.status_pegawai) });
+  }
+  const { data: manual, error } = await db.from("pulsa_peserta").select("termin, user_id, ikut").eq("kegiatan_id", id);
+  if (error) throw error;
+  const pegawai = new Map([...users].map(([k, v]) => [k, v.pegawai]));
+  const wajib = (k: Record<string, unknown>, t: TerminPulsa) =>
+    hitungWajib(
+      pengaturanTermin(k, t),
+      penugasan,
+      pegawai,
+      new Map((manual ?? []).filter((m) => m.termin === t).map((m) => [String(m.user_id), m.ikut === true])),
+    );
+  return { penugasan, users, manual: manual ?? [], wajib };
+}
+
+const foto = (f: Bukti) => ({ bukti_id: f.bukti_id, urutan: f.urutan, drive_url: f.drive_url, thumb_url: urlThumbFoto(f.drive_file_id) });
+
+export async function GET(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    if (new URL(req.url).searchParams.has("saya")) a.pantau = false; // tampilan HP: data sendiri saja
+    const k = a.h.kegiatan;
+    const aktif = TERMIN_PULSA.filter((t) => pengaturanTermin(k, t).aktif);
+    if (!aktif.length) return NextResponse.json({ aktif, saya: {}, monitoring: null });
+    const d = await dataWajib(a.id, a.pantau ? undefined : a.uid);
+    const bukti = await ambilSemua<Bukti>((x, y) => {
+      let q = a.db.from("pulsa_bukti").select("bukti_id, user_id, termin, urutan, drive_file_id, drive_url").eq("kegiatan_id", a.id);
+      if (!a.pantau) q = q.eq("user_id", a.uid);
+      return q.order("bukti_id").range(x, y);
+    });
+    const milik = (t: string, u: string) => bukti.filter((f) => f.termin === t && f.user_id === u).sort((p, q) => p.urutan - q.urutan).map(foto);
+    const saya = Object.fromEntries(aktif.map((t) => [t, { wajib: d.wajib(k, t).has(a.uid), foto: milik(t, a.uid) }]));
+    const monitoring = a.pantau
+      ? Object.fromEntries(
+          aktif.map((t) => {
+            const w = d.wajib(k, t);
+            const orang = Array.from(new Set(d.penugasan.map((p) => p.user_id))).map((u) => ({
+              user_id: u,
+              nama: d.users.get(u)?.nama ?? "-",
+              pegawai: d.users.get(u)?.pegawai ?? "-",
+              tugas: Array.from(new Set(d.penugasan.filter((p) => p.user_id === u).map((p) => p.status_tugas))),
+              wajib: w.has(u),
+              manual: d.manual.find((m) => m.termin === t && m.user_id === u)?.ikut ?? null,
+              foto: milik(t, u),
+            }));
+            orang.sort((p, q) => p.nama.localeCompare(q.nama, "id"));
+            return [t, { total: w.size, sudah: orang.filter((o) => o.wajib && o.foto.length).length, orang }];
+          }),
+        )
+      : null;
+    return NextResponse.json({ aktif, saya, monitoring, bisa_kelola: a.h.hak.bisaUbah, arsip: a.arsip, maks: MAKS_FOTO_PULSA });
+  } catch (e) {
+    return tangani(e);
+  }
+}
+
+export async function POST(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    if (a.arsip) return galat(409, "Kegiatan diarsipkan.");
+    const form = await req.formData().catch(() => null);
+    const termin = form?.get("termin");
+    const file = form?.get("file");
+    if (!terminSah(termin)) return galat(422, "Termin tidak valid.");
+    if (!(file instanceof File)) return galat(422, "File foto wajib dikirim.");
+    const pesan = periksaFileFoto(file.name, file.size);
+    if (pesan) return galat(422, pesan);
+    const kg = a.h.kegiatan;
+    const d = await dataWajib(a.id, a.uid);
+    if (!d.wajib(kg, termin).has(a.uid)) return galat(403, "Anda tidak terdaftar sebagai penerima pulsa termin ini.");
+
+    const { data: ada, error: eAda } = await a.db.from("pulsa_bukti").select("urutan").eq("kegiatan_id", a.id).eq("termin", termin).eq("user_id", a.uid);
+    if (eAda) throw eAda;
+    const urutan = [1, 2, 3].find((n) => !(ada ?? []).some((f) => f.urutan === n));
+    if (!urutan) return galat(409, `Foto maksimal ${MAKS_FOTO_PULSA} per termin.`);
+
+    const tree = await ensureDriveFolderTree({
+      tahunAnggaran: kg.tahun_anggaran as number,
+      kodeKegiatan: String(kg.kode_kegiatan),
+      namaKegiatan: String(kg.nama_kegiatan),
+      kegiatanFolderId: (kg.folder_drive_id as string | null) ?? undefined,
+    });
+    if (tree.kegiatanFolderId !== kg.folder_drive_id) {
+      await a.db.from("kegiatan").update({ folder_drive_id: tree.kegiatanFolderId }).eq("kegiatan_id", a.id);
+    }
+    const png = file.name.toLowerCase().endsWith(".png");
+    const up = await uploadFileToDrive({
+      buffer: Buffer.from(await file.arrayBuffer()),
+      fileName: `pulsa_${termin.toLowerCase()}_${a.uid.slice(0, 8)}_${urutan}_${Date.now()}.${png ? "png" : "jpg"}`,
+      mimeType: png ? "image/png" : "image/jpeg",
+      folderId: await ensureSubfolder(tree.kegiatanFolderId, "Bukti Pulsa"),
+    });
+    const { data, error } = await a.db
+      .from("pulsa_bukti")
+      .insert({ kegiatan_id: a.id, user_id: a.uid, termin, urutan, drive_file_id: up.fileId, drive_url: up.url })
+      .select("bukti_id, user_id, termin, urutan, drive_file_id, drive_url")
+      .single();
+    if (error) {
+      await trashDriveFile(up.fileId).catch(() => {});
+      if (error.code === "23505") return galat(409, "Foto bentrok dengan unggahan lain, coba lagi.");
+      throw error;
+    }
+    return NextResponse.json({ item: foto(data as Bukti) }, { status: 201 });
+  } catch (e) {
+    return tangani(e);
+  }
+}
+
+export async function PUT(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    if (!a.h.hak.bisaUbah) return galat(403, "Hanya pengelola kegiatan.");
+    const b = (await req.json().catch(() => null)) as { termin?: unknown; user_id?: unknown; ikut?: unknown } | null;
+    const termin = b?.termin;
+    const uid = String(b?.user_id ?? "");
+    const ikut = b?.ikut;
+    if (!terminSah(termin) || !RE_UUID.test(uid) || !(ikut === null || typeof ikut === "boolean")) return galat(422, "Data tidak valid.");
+    const d = await dataWajib(a.id, uid);
+    if (!d.penugasan.length) return galat(422, "Orang ini tidak punya penugasan di kegiatan ini.");
+    const { error } =
+      ikut === null
+        ? await a.db.from("pulsa_peserta").delete().eq("kegiatan_id", a.id).eq("termin", termin).eq("user_id", uid)
+        : await a.db.from("pulsa_peserta").upsert({ kegiatan_id: a.id, termin, user_id: uid, ikut });
+    if (error) throw error;
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return tangani(e);
+  }
+}
+
+export async function DELETE(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    if (!a.h.hak.bisaUbah) return galat(403, "Hanya pengelola kegiatan yang boleh menghapus foto.");
+    const buktiId = new URL(req.url).searchParams.get("bukti_id") ?? "";
+    if (!RE_UUID.test(buktiId)) return galat(422, "bukti_id tidak valid.");
+    const { data, error } = await a.db.from("pulsa_bukti").delete().eq("bukti_id", buktiId).eq("kegiatan_id", a.id).select("drive_file_id");
+    if (error) throw error;
+    if (!data?.length) return galat(404, "Foto tidak ditemukan.");
+    const driveDihapus = await trashDriveFile(String(data[0].drive_file_id)).then(() => true, () => false);
+    return NextResponse.json({ ok: true, driveDihapus });
+  } catch (e) {
+    return tangani(e);
+  }
+}

@@ -2,6 +2,7 @@
 // P6.5b — /pengawas/laporan : verifikasi laporan perjalanan dinas petugas binaan.
 import { useEffect, useState } from "react";
 import VerifikasiPanel from "@/app/(main)/kegiatan/[id]/VerifikasiPanel";
+import { useDesktop } from "../../useDesktop";
 
 interface Keg {
   kegiatan_id: string;
@@ -9,6 +10,7 @@ interface Keg {
 }
 
 export default function LaporanPengawasPage() {
+  const desktop = useDesktop();
   const [items, setItems] = useState<Keg[] | null>(null);
   const [galat, setGalat] = useState("");
 
@@ -31,8 +33,9 @@ export default function LaporanPengawasPage() {
 
   return (
     <div className="space-y-3">
+      <h1 className="hidden text-lg font-semibold text-slate-900 lg:block">Verifikasi Laporan</h1>
       {items.map((k) => (
-        <VerifikasiPanel key={k.kegiatan_id} kegiatanId={k.kegiatan_id} judul={k.nama_kegiatan} />
+        <VerifikasiPanel key={k.kegiatan_id} lebar={desktop === true} kegiatanId={k.kegiatan_id} judul={k.nama_kegiatan} />
       ))}
     </div>
   );

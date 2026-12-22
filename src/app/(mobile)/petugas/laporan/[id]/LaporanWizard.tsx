@@ -129,7 +129,7 @@ function Kalender({
               disabled={mati}
               onClick={() => onPilih(iso)}
               aria-pressed={dipilih}
-              className={`aspect-square rounded-md text-sm ${
+              className={`aspect-square rounded-md text-sm lg:aspect-auto lg:h-9 lg:hover:ring-1 lg:hover:ring-blue-400 ${
                 dipilih ? "bg-blue-600 font-semibold text-white" : dalam ? "bg-blue-100 text-blue-900" : mati ? "text-gray-300 line-through" : "text-gray-900 active:bg-gray-100"
               }`}
             >
@@ -311,8 +311,48 @@ export default function LaporanWizard({
 
   const nomor = awal?.perjadin_ke ?? (kegiatanId === kegiatanAwal ? nomorKe : null);
 
+  const ringkasan = [
+    ["Tanggal", f.tgl_berangkat ? `${formatTanggalKegiatan(f.tgl_berangkat, kembaliEfektif)} (${lama ?? "-"} hari)` : "-"],
+    ["Tujuan", f.desa_tujuan_id ? `Desa ${namaDesa}, Kec. ${namaKec}` : "-"],
+    ["Dikunjungi", f.nama_dikunjungi || "-"],
+    ["Butir kegiatan", String(f.kegiatan.filter((b) => b.uraian.trim()).length)],
+    ["Foto", String(jumlahFoto)],
+  ];
+
   return (
-    <div className="space-y-4">
+    <div className="lg:grid lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-5">
+      {/* Desktop: langkah (bisa diklik untuk mundur) + ringkasan isian */}
+      <aside className="hidden space-y-4 lg:sticky lg:top-[68px] lg:block">
+        <ol className="space-y-1 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
+          {NAMA_LANGKAH.map((n, i) => (
+            <li key={n}>
+              <button
+                type="button"
+                disabled={sibuk || i >= langkah}
+                aria-current={i === langkah ? "step" : undefined}
+                onClick={() => {
+                  setGalat("");
+                  setLangkah(i);
+                }}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm ${i === langkah ? "bg-blue-50 font-semibold text-blue-700" : i < langkah ? "text-slate-800 hover:bg-slate-50" : "text-slate-400"}`}
+              >
+                <span className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${i <= langkah ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-500"}`}>{i < langkah ? "✓" : i + 1}</span>
+                {n}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <dl className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 text-sm shadow-sm">
+          {ringkasan.map(([label, isi]) => (
+            <div key={label}>
+              <dt className="text-xs text-slate-500">{label}</dt>
+              <dd className="whitespace-pre-line break-words text-slate-900">{isi}</dd>
+            </div>
+          ))}
+        </dl>
+      </aside>
+
+    <div className="space-y-4 lg:rounded-2xl lg:border lg:border-slate-200 lg:bg-white lg:p-5 lg:shadow-sm">
       <div>
         <div className="flex items-center justify-between text-sm text-gray-600">
           <span>{nomor ? `Laporan ke-${nomor}` : "Laporan baru"} · Langkah {langkah + 1}/4</span>
@@ -320,7 +360,7 @@ export default function LaporanWizard({
             Tutup
           </button>
         </div>
-        <div className="mt-2 flex gap-1" aria-hidden>
+        <div className="mt-2 flex gap-1 lg:hidden" aria-hidden>
           {NAMA_LANGKAH.map((n, i) => (
             <div key={n} className={`h-1.5 flex-1 rounded-full ${i <= langkah ? "bg-blue-600" : "bg-gray-200"}`} />
           ))}
@@ -333,9 +373,9 @@ export default function LaporanWizard({
       )}
 
       {langkah === 0 && (
-        <div className="space-y-4">
+        <div className="space-y-4 lg:grid lg:grid-cols-[320px_minmax(0,1fr)] lg:items-start lg:gap-6 lg:space-y-0">
           {tampilDropdown && (
-            <div>
+            <div className="lg:col-span-2">
               <label className={kelasLabel}>Kegiatan</label>
               <select className={kelasInput} value={kegiatanId} onChange={(e) => setKegiatanId(e.target.value)}>
                 {pilihanKegiatan.map((k) => (
@@ -347,6 +387,7 @@ export default function LaporanWizard({
             </div>
           )}
 
+          <div className="space-y-4">
           <div>
             <label className={kelasLabel}>{banyakHari ? "Tanggal berangkat" : "Tanggal perjalanan"}</label>
             <Kalender
@@ -391,6 +432,8 @@ export default function LaporanWizard({
             </div>
           )}
 
+          </div>
+          <div className="space-y-4">
           {perluAsal && (
             <div>
               <label className={kelasLabel}>Kecamatan asal</label>
@@ -431,6 +474,7 @@ export default function LaporanWizard({
             Lama perjalanan: <b>{lama ?? "-"}</b> hari
             {!tarifAda && <div className="mt-1 text-amber-800">Tarif untuk kecamatan ini belum tersedia; minta Admin membuatnya sebelum laporan disimpan.</div>}
           </div>
+          </div>
         </div>
       )}
 
@@ -443,8 +487,8 @@ export default function LaporanWizard({
           <div className="space-y-2">
             <span className={kelasLabel}>Urutan kegiatan (berjam)</span>
             {f.kegiatan.map((b, i) => (
-              <div key={i} className="space-y-2 rounded-lg border border-gray-200 bg-white p-3">
-                <div className="flex items-center justify-between text-sm text-gray-600">
+              <div key={i} className="space-y-2 rounded-lg border border-gray-200 bg-white p-3 lg:grid lg:grid-cols-[110px_220px_minmax(0,1fr)] lg:items-end lg:gap-3 lg:space-y-0">
+                <div className="flex items-center justify-between text-sm text-gray-600 lg:flex-col lg:items-start lg:justify-center lg:self-center">
                   <span>Butir {i + 1}</span>
                   {f.kegiatan.length > 1 && (
                     <button type="button" className="text-red-600" onClick={() => set("kegiatan", f.kegiatan.filter((_, j) => j !== i))}>
@@ -491,7 +535,7 @@ export default function LaporanWizard({
 
       {galat && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
 
-      <div className="flex gap-2">
+      <div className="flex gap-2 lg:ml-auto lg:max-w-md lg:border-t lg:border-slate-100 lg:pt-4">
         {langkah > 0 && (
           <button type="button" disabled={sibuk} onClick={() => { setGalat(""); setLangkah((l) => l - 1); }} className="flex-1 rounded-lg border border-gray-300 px-3 py-3 text-sm font-medium text-gray-700 disabled:opacity-50">
             Kembali
@@ -513,6 +557,7 @@ export default function LaporanWizard({
           </>
         )}
       </div>
+    </div>
     </div>
   );
 }

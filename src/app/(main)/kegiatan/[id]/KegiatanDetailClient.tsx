@@ -12,6 +12,7 @@ import SpdPanel from "./SpdPanel";
 import VerifikasiPanel from "./VerifikasiPanel";
 import RekapTranslokPanel from "./RekapTranslokPanel";
 import PenilaianPanel from "./PenilaianPanel";
+import PulsaPanel from "./PulsaPanel";
 
 /**
  * P3.2 — Isi halaman detail kegiatan: tab per tahap (sama dengan sub-folder Drive)
@@ -56,8 +57,11 @@ interface Props {
   tipeKegiatan: "RAPAT_RUTIN" | "LAPANGAN";
   /** Dari server (hak.bisaUbah); server tetap memeriksa ulang di setiap permintaan. */
   bisaUbah: boolean;
+  /** PL.3 — sakelar pulsa hidup dan user boleh memantau. */
+  adaPulsa: boolean;
 }
 
+const TAB_PULSA = 6; // bukan tahap; tidak masuk progres
 const BATAS_KOMPRES_BYTE = 2 * 1024 * 1024;
 const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
 const INPUT =
@@ -84,7 +88,7 @@ async function siapkanFile(file: File): Promise<File> {
   }
 }
 
-export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah }: Props) {
+export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah, adaPulsa }: Props) {
   const [versiVerifikasi, setVersiVerifikasi] = useState(0); // P6.5b: muat ulang panel SPD & Rekap
   const [versiTugas, setVersiTugas] = useState(0);
   const [versiSt, setVersiSt] = useState(0);
@@ -146,7 +150,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         </div>
       )}
 
-      {daftarTahap.length > 1 && (
+      {(daftarTahap.length > 1 || adaPulsa) && (
         <div className="overflow-x-auto" role="tablist" aria-label="Tahap kegiatan">
           <div className="flex min-w-max gap-1 border-b border-gray-200">
             {daftarTahap.map((t) => {
@@ -177,6 +181,19 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                 </button>
               );
             })}
+            {adaPulsa && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tahap === TAB_PULSA}
+                onClick={() => setTahap(TAB_PULSA)}
+                className={`whitespace-nowrap rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                  tahap === TAB_PULSA ? "border-blue-600 bg-blue-50/60 text-blue-700" : "border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                }`}
+              >
+                Pulsa
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -248,7 +265,11 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
       {tahap === 1 && bisaUbah && <DaftarHadirPanel kegiatanId={kegiatanId} />}
 
-      <DokumenPanel key={tahap} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
+      {tahap === TAB_PULSA ? (
+        <PulsaPanel kegiatanId={kegiatanId} />
+      ) : (
+        <DokumenPanel key={tahap} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
+      )}
     </section>
   );
 }

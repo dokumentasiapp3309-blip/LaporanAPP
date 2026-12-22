@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import PulsaKartu from "../../PulsaKartu";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, periksaUbahStatus } from "@/lib/sampel-status";
@@ -286,6 +287,8 @@ export default function DetailSampelPetugas() {
     <div className="space-y-3">
       <Link href="/petugas" className="inline-block text-sm font-medium text-blue-700">← Kegiatan</Link>
 
+      <PulsaKartu kegiatanId={params.id} />
+
       <div className="rounded-2xl border border-slate-200 bg-white px-3.5 py-3 shadow-sm">
         <h1 className="text-base font-bold leading-snug text-slate-900">{meta?.nama_kegiatan || "Memuat…"}</h1>
         {meta && (
@@ -359,8 +362,8 @@ export default function DetailSampelPetugas() {
       )}
 
       {kelompok.map((kec) => (
-        <section key={kec.nama_kec} className="space-y-2 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3 lg:space-y-0">
-          <h2 className="px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500 lg:col-span-2">Kecamatan {kec.nama_kec}</h2>
+        <section key={kec.nama_kec} className="space-y-2">
+          <h2 className="px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Kecamatan {kec.nama_kec}</h2>
           {kec.desa.map((d) => {
             const terbuka = pencarian ? true : buka[d.kunci] ?? d.belum > 0;
             const itemsTerurut = [...d.items].sort(bandingRuta);
@@ -411,8 +414,8 @@ export default function DetailSampelPetugas() {
 
                       return (
                         <li key={i.sampel_id} className={aktif ? "bg-slate-50/70" : "hover:bg-slate-50/60"}>
-                          <div className="flex items-start justify-between gap-2 px-3 py-2">
-                            <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2 px-3 py-2 lg:items-center lg:px-4">
+                            <div className="min-w-0 flex-1 lg:grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] lg:items-center lg:gap-4">
                               <div className="flex flex-wrap items-center gap-1">
                                 <span className="text-[11px] font-medium tabular-nums text-slate-400">
                                   {!ruta.kosong ? `R${ruta.teks}` : `${idx + 1}.`}
@@ -425,8 +428,8 @@ export default function DetailSampelPetugas() {
                                   {NAMA_STATUS_SAMPEL[i.status_sampel] ?? i.status_sampel}
                                 </span>
                               </div>
-                              {infoAlamat && <p className="mt-0.5 truncate pl-4 text-[11px] text-slate-500">{infoAlamat}</p>}
-                              {konteks.length > 0 && <p className="mt-0.5 pl-4 text-[11px] text-slate-600">{konteks.join(" · ")}</p>}
+                              {infoAlamat ? <p className="mt-0.5 truncate pl-4 text-[11px] text-slate-500 lg:mt-0 lg:pl-0 lg:text-xs">{infoAlamat}</p> : <span className="hidden lg:block" />}
+                              {konteks.length > 0 && <p className="mt-0.5 pl-4 text-[11px] text-slate-600 lg:mt-0 lg:pl-0 lg:text-xs">{konteks.join(" · ")}</p>}
                             </div>
 
                             {!aktif && (tampilTombolFoto || (i.bisa_ubah && (bisaStatus || adaLainnya))) && (
@@ -441,7 +444,8 @@ export default function DetailSampelPetugas() {
                                         title={i.status_sampel === "BERHASIL" ? "Ubah catatan" : "Tandai Berhasil"}
                                         className="min-h-9 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
                                       >
-                                        {i.status_sampel === "BERHASIL" ? "Cat" : "OK"}
+                                        <span className="lg:hidden">{i.status_sampel === "BERHASIL" ? "Cat" : "OK"}</span>
+                                        <span className="hidden lg:inline">{i.status_sampel === "BERHASIL" ? "Catatan" : "Berhasil"}</span>
                                       </button>
                                     )}
                                     {i.status_sampel !== "BERHASIL" && (
@@ -452,7 +456,8 @@ export default function DetailSampelPetugas() {
                                         title={i.status_sampel === "NON_RESPON" ? "Ubah alasan" : "Tandai Non-respon"}
                                         className="min-h-9 rounded-lg bg-amber-500 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-amber-600 disabled:opacity-50"
                                       >
-                                        NR
+                                        <span className="lg:hidden">NR</span>
+                                        <span className="hidden lg:inline">Non-respon</span>
                                       </button>
                                     )}
                                   </>
@@ -528,7 +533,7 @@ export default function DetailSampelPetugas() {
                           )}
 
                           {aktif && (
-                            <div className="mx-3 mb-3 space-y-3 rounded-xl border border-slate-200 bg-white p-3">
+                            <div className="mx-3 mb-3 space-y-3 rounded-xl border border-slate-200 bg-white p-3 lg:ml-auto lg:max-w-2xl">
                               {aktif.jenis === "GANTI" && (
                                 <div>
                                   <p className="mb-1 text-sm font-medium text-slate-700">Pilih sampel cadangan pengganti</p>

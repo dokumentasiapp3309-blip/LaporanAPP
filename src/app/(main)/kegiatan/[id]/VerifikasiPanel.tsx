@@ -19,6 +19,7 @@ const WARNA: Record<string, string> = {
   DISETUJUI: "bg-green-100 text-green-800",
   REVISI: "bg-amber-100 text-amber-800",
 };
+const KOLOM = "grid grid-cols-[minmax(0,1.2fr)_minmax(0,1.8fr)_150px_180px_minmax(180px,auto)] items-center gap-x-4 gap-y-2";
 const tombol = "min-h-10 rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-50";
 
 export default function VerifikasiPanel({
@@ -26,11 +27,14 @@ export default function VerifikasiPanel({
   judul = "Verifikasi laporan",
   sertakanMilikSaya = false,
   onUbah,
+  lebar = false,
 }: {
   kegiatanId: string;
   judul?: string;
   sertakanMilikSaya?: boolean;
   onUbah?: () => void;
+  /** UI.7: baris bergaya tabel (halaman Pengawas di desktop). Tab Tahap 4 tidak memakainya. */
+  lebar?: boolean;
 }) {
   const url = `/api/kegiatan/${kegiatanId}/perjadin`;
   const [items, setItems] = useState<Item[] | null>(null);
@@ -102,36 +106,45 @@ export default function VerifikasiPanel({
         <p className="mt-2 text-sm text-gray-500">{semua ? "Belum ada laporan yang diajukan." : "Tidak ada laporan yang menunggu."}</p>
       )}
 
+      {lebar && daftar.length > 0 && (
+        <div className={`mt-3 ${KOLOM} rounded-t-lg bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500`}>
+          <span>Petugas</span>
+          <span>Perjalanan</span>
+          <span>Status</span>
+          <span>Isi laporan</span>
+          <span className="text-right">Aksi</span>
+        </div>
+      )}
       <ul className="divide-y divide-gray-100">
         {daftar.map((it) => {
           const aksi = it.aksi_verifikasi ?? [];
           const kerja = sibuk === it.perjadin_id;
           const isiRevisi = revisi?.id === it.perjadin_id ? revisi.catatan : null;
           return (
-            <li key={it.perjadin_id} className="space-y-2 py-3 text-sm text-gray-700">
-              <div className="flex items-start justify-between gap-2">
+            <li key={it.perjadin_id} className={`text-sm text-gray-700 ${lebar ? `${KOLOM} px-3 py-3 hover:bg-slate-50/60` : "space-y-2 py-3"}`}>
+              <div className={lebar ? "contents" : "flex items-start justify-between gap-2"}>
                 <p className="font-medium text-gray-900">{it.petugas_nama ?? "-"} · ke-{it.perjadin_ke}</p>
-                <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${WARNA[it.status_laporan] ?? "bg-gray-100"}`}>
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${lebar ? "order-3 justify-self-start" : ""} ${WARNA[it.status_laporan] ?? "bg-gray-100"}`}>
                   {NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}
                 </span>
               </div>
-              <p>
+              <p className={lebar ? "order-2" : undefined}>
                 {formatTanggalKegiatan(it.tgl_berangkat, it.tgl_kembali)} · {it.lama_hari} hari ·{" "}
                 {it.desa_tujuan_nama ? `Desa ${it.desa_tujuan_nama}, ` : ""}Kec. {it.kec_tujuan_nama ?? "-"}
               </p>
-              {it.catatan_verifikasi && <p className="rounded bg-amber-50 p-2 text-xs text-amber-800">Catatan: {it.catatan_verifikasi}</p>}
-              <button type="button" onClick={() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id)} className="text-xs font-medium text-blue-700">
+              {it.catatan_verifikasi && <p className={`rounded bg-amber-50 p-2 text-xs text-amber-800 ${lebar ? "order-6 col-span-full" : ""}`}>Catatan: {it.catatan_verifikasi}</p>}
+              <button type="button" onClick={() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id)} className={`text-xs font-medium text-blue-700 ${lebar ? "order-4 justify-self-start" : ""}`}>
                 {buka === it.perjadin_id ? "Tutup detail" : `Lihat detail (${it.kegiatan.length} butir, ${it.foto.length} foto)`}
               </button>
               {buka === it.perjadin_id && (
-                <div className="space-y-2">
+                <div className={`space-y-2 ${lebar ? "order-7 col-span-full rounded-lg bg-slate-50 p-3" : ""}`}>
                   <p className="whitespace-pre-line">Dikunjungi: {it.nama_dikunjungi}</p>
                   <ol className="list-decimal pl-5">
                     {it.kegiatan.map((b) => (
                       <li key={b.urutan}>{b.jam_mulai.slice(0, 5)}–{b.jam_selesai.slice(0, 5)} {b.uraian}</li>
                     ))}
                   </ol>
-                  <div className="grid max-w-md grid-cols-3 gap-2">
+                  <div className={`grid gap-2 ${lebar ? "grid-cols-6" : "max-w-md grid-cols-3"}`}>
                     {it.foto.map((f) => (
                       <a key={f.foto_id} href={f.drive_url} target="_blank" rel="noreferrer">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -142,7 +155,7 @@ export default function VerifikasiPanel({
                 </div>
               )}
               {isiRevisi !== null ? (
-                <div className="space-y-2">
+                <div className={`space-y-2 ${lebar ? "order-8 col-span-full ml-auto w-full max-w-xl" : ""}`}>
                   <label className="block text-xs font-medium">
                     Apa yang harus diperbaiki?
                     <textarea
@@ -168,7 +181,7 @@ export default function VerifikasiPanel({
                 </div>
               ) : (
                 aksi.length > 0 && (
-                  <div className="flex gap-2">
+                  <div className={`flex gap-2 ${lebar ? "order-5 flex-wrap justify-end" : ""}`}>
                     {aksi.includes("SETUJUI") && (
                       <button type="button" disabled={sibuk !== null} onClick={() => void kirim(it, "SETUJUI")} className={`${tombol} bg-green-600 text-white`}>
                         {kerja ? "Menyimpan…" : "Setujui"}

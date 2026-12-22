@@ -74,14 +74,14 @@
 ### A8. Mobile (Petugas & Pengawas)
 | Fitur | File |
 |---|---|
-| Kerangka mobile | `app/(mobile)/layout.tsx`, `(mobile)/MobileShell.tsx` |
+| Kerangka mobile (desktop: menu samping) | `app/(mobile)/layout.tsx`, `(mobile)/MobileShell.tsx`, `(mobile)/useDesktop.ts` |
 | Pemilih tampilan + cookie `app_tampilan` | `(mobile)/tampilan/page.tsx`, `api/petugas/tampilan`, `lib/tampilan.ts` |
 | Daftar & detail tugas petugas | `(mobile)/petugas/{page,[id]/page}.tsx`, `api/petugas/kegiatan`, `lib/sampel-mobile.ts` |
 
 ### A9. Tahap 4 — Laporan perjadin, SPJ, verifikasi
 | Fitur | File |
 |---|---|
-| Wizard laporan 4 langkah (jam, desa, kendaraan, foto) | `(mobile)/petugas/laporan/{page,[id]/page,[id]/LaporanWizard,[id]/PerjadinFotoPanel}.tsx` (thumbnail via `kegiatan/[id]/FotoThumb.tsx`), `api/kegiatan/[id]/perjadin`, `.../perjadin/foto`, `lib/perjadin.ts`, `lib/perjadin-akses.ts`, `lib/foto-client.ts` |
+| Wizard laporan 4 langkah (jam, desa, kendaraan, foto) | `(mobile)/petugas/laporan/{page,LaporanKegiatan,[id]/page,[id]/LaporanWizard,[id]/PerjadinFotoPanel}.tsx` (thumbnail via `kegiatan/[id]/FotoThumb.tsx`), `api/kegiatan/[id]/perjadin`, `.../perjadin/foto`, `lib/perjadin.ts`, `lib/perjadin-akses.ts`, `lib/foto-client.ts` |
 | No/tgl SPD (pengelola) | `kegiatan/[id]/SpdPanel.tsx`, `api/kegiatan/[id]/perjadin` |
 | Cetak SPJ (Lap. Perjadin, Pernyataan, SPD, Kwitansi, DP Riil) | `api/kegiatan/[id]/spj`, `lib/spj.ts`, `lib/docgen.ts` |
 | Rekap Translok (PDF/DOCX/XLSX) | `kegiatan/[id]/RekapTranslokPanel.tsx`, `api/kegiatan/[id]/rekap-translok`, `lib/rekap-translok.ts`, `lib/excel.ts` |
@@ -133,7 +133,7 @@ Akar: `.env.local` (rahasia) · `.gitignore` · `AGENTS.md` (instruksi agen Next
 `src/`: `middleware.ts` · `app/favicon.ico` · `app/globals.css` · `app/layout.tsx` · `app/page.tsx`.
 `src/app/(auth)/`: `ganti-password/page.tsx` · `login/page.tsx`.
 `src/app/(main)/`: `AppShell.tsx` · `layout.tsx` · `admin/{anggaran,indikator,instansi,sub-sls,template,users}/` (tiap folder `page.tsx` + klien: `AnggaranClient` · `IndikatorClient` · `InstansiForm` · `SubSlsClient` · `TemplateClient` · `UsersClient`) · `dashboard/{DashboardClient,page,RekapNilaiPanel}` · `monitoring/page.tsx` · `kegiatan/{KegiatanProgresClient,MonitoringChart,MonitoringTab,page,ProgresKomponen}` · `kegiatan/[id]/{AntreanPengalihanPanel,KegiatanDetailClient,MonitoringKegiatanClient,page,FotoThumb,PenilaianPanel,PenugasanPanel,RekapTranslokPanel,SampelFotoPanel,SampelPanel,SampelTugasPanel,SpdPanel,SuratTugasPanel,VerifikasiPanel}` · `kegiatan/[id]/monitoring/page.tsx`.
-`src/app/(mobile)/`: `layout.tsx` · `MobileShell.tsx` · `pengawas/{page,laporan/page,penilaian/page,[id]/page}` · `petugas/{page,[id]/page,laporan/page,laporan/[id]/{LaporanWizard,page,PerjadinFotoPanel}}` · `tampilan/page.tsx`.
+`src/app/(mobile)/`: `layout.tsx` · `MobileShell.tsx` · `useDesktop.ts` · `pengawas/{page,laporan/page,penilaian/page,[id]/page}` · `petugas/{page,[id]/page,laporan/page,laporan/LaporanKegiatan,laporan/[id]/{LaporanWizard,page,PerjadinFotoPanel}}` · `tampilan/page.tsx`.
 `src/app/api/`: `admin/{anggaran(+import,template),arsip-tahun,indikator,instansi,jenis-upload,sub-sls(+import,template),tarif,template,users(+import,template)}` · `auth/{change-password,login,logout,reset-password}` · `kegiatan/{route,monitoring,nilai,opsi,progres}` · `kegiatan/[id]/{route,daftar-hadir,dokumen,duplikasi,penilaian,penugasan,perjadin(+foto),rekap-translok,sampel(+foto,import,template),spj,surat-tugas}` · `pengawas/kegiatan` · `petugas/{kegiatan,tampilan}` (semua `route.ts`).
 `src/lib/`: `auth` · `docgen` · `drive` · `excel` · `format-tanggal` · `foto-client` · `kegiatan-baru` · `kegiatan-duplikasi` · `data-kolom-petugas` · `kolom-petugas` · `monitoring` · `penilaian` · `perjadin-akses` · `perjadin` · `progres-data` · `progres` · `refresh-otomatis` · `rekap-nilai` · `rekap-translok` · `sampel-alih` · `sampel-foto` · `sampel-import` · `sampel-mobile` · `sampel-status` · `spj` · `supabase-util` · `supabase` · `tampilan` · `validators` (semua `.ts`).
 

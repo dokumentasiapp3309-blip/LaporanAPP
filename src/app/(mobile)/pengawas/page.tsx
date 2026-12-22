@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import PulsaBeranda from "../PulsaBeranda";
 import { useEffect, useState } from "react";
 
 /** P5.3c — /pengawas: kegiatan Lapangan tempat saya Pengawas (binaan) dan/atau Supervisi (semua petugas), dengan progres pendataan. */
@@ -45,16 +46,18 @@ export default function PengawasBeranda() {
   }, []);
 
   return (
-    <div className="space-y-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3 lg:space-y-0">
+    <div className="space-y-3">
       <div className="lg:col-span-2">
         <h1 className="text-lg font-bold text-slate-900">Monitoring Kegiatan</h1>
         <p className="text-xs text-slate-500">Pilih kegiatan untuk melihat progres pendataan petugas.</p>
       </div>
 
-      {galat && <p role="alert" className="lg:col-span-2 rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
-      {!items && !galat && <p className="text-sm text-slate-500 lg:col-span-2">Memuat…</p>}
+      <PulsaBeranda />
+
+      {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {!items && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
       {items && items.length === 0 && (
-        <p className="lg:col-span-2 rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
+        <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
           Belum ada kegiatan lapangan yang Anda awasi atau supervisi.
         </p>
       )}
@@ -63,7 +66,8 @@ export default function PengawasBeranda() {
         const p = k.progres;
         const selesai = p.utama > 0 && p.persen === 100;
         return (
-          <Link key={k.kegiatan_id} href={`/pengawas/${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm active:bg-slate-50">
+          <Link key={k.kegiatan_id} href={`/pengawas/${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm active:bg-slate-50 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_200px] lg:items-center lg:gap-8 lg:hover:border-blue-300">
+            <div>
             <div className="flex flex-wrap items-center gap-1.5">
               {k.peran.map((r) => (
                 <span key={r} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${r === "SUPERVISI" ? "bg-indigo-100 text-indigo-800" : "bg-blue-100 text-blue-800"}`}>
@@ -77,7 +81,8 @@ export default function PengawasBeranda() {
               {" · "}
               {k.jumlah_petugas} petugas
             </p>
-            <div className="mt-3">
+            </div>
+            <div className="mt-3 lg:mt-0">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-slate-700">{p.utama > 0 ? `Ditangani ${p.ditangani} / ${p.utama} sampel` : "Belum ada sampel"}</span>
                 <span className="font-semibold text-slate-900">{p.persen}%</span>
@@ -86,7 +91,7 @@ export default function PengawasBeranda() {
                 <div className={`h-full rounded-full ${selesai ? "bg-emerald-500" : "bg-blue-500"}`} style={{ width: `${p.persen}%` }} />
               </div>
             </div>
-            <p className="mt-3 text-right text-sm font-medium text-blue-700">Lihat monitoring →</p>
+            <p className="mt-3 text-right text-sm font-medium text-blue-700 lg:mt-0">Lihat monitoring →</p>
           </Link>
         );
       })}

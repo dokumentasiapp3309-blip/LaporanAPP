@@ -132,7 +132,7 @@ export default function MobileShell({
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className={`sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm ${modePemilih ? "" : "lg:pl-60"}`}>
+      <header className={`sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm ${modePemilih ? "" : "lg:pl-64"}`}>
         <span className="min-w-0 truncate text-sm font-semibold text-slate-900">
           {modePemilih ? "Pilih Tampilan" : modePengawas ? "Pengawasan Lapangan" : "Kegiatan Lapangan"}
         </span>
@@ -142,7 +142,7 @@ export default function MobileShell({
       </header>
 
       <div className={modePemilih ? "" : "lg:pl-56"}>
-        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-24 lg:max-w-5xl lg:px-6 lg:pb-10 lg:pt-5"}`}>{children}</main>
+        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-24 lg:mx-0 lg:max-w-[1600px] lg:px-8 lg:pb-10 lg:pt-5"}`}>{children}</main>
       </div>
 
       {!modePemilih && (

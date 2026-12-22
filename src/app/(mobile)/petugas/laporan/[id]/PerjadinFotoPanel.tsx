@@ -104,7 +104,7 @@ export default function PerjadinFotoPanel({
       <div className="text-sm text-gray-600">
         Foto dokumentasi ({items.length}/{maks}). Minimal 1 foto untuk mengajukan laporan.
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-3 gap-2 lg:grid-cols-5">
         {items.map((f) => (
           <div key={f.foto_id} className="relative overflow-hidden rounded-lg border border-gray-200 bg-gray-100">
             <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto ${f.urutan}`} label={`Foto ${f.urutan}`} />
@@ -123,14 +123,14 @@ export default function PerjadinFotoPanel({
         ))}
       </div>
       {bisaUbah && (
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 lg:flex">
           <input ref={kamera} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => unggah(e.target.files)} />
           <input ref={galeri} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => unggah(e.target.files)} />
           <button
             type="button"
             disabled={sibuk || penuh}
             onClick={() => kamera.current?.click()}
-            className="rounded-lg bg-blue-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50"
+            className="rounded-lg bg-blue-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50 lg:hidden"
           >
             Ambil foto
           </button>
@@ -140,7 +140,8 @@ export default function PerjadinFotoPanel({
             onClick={() => galeri.current?.click()}
             className="rounded-lg border border-blue-600 px-3 py-3 text-sm font-medium text-blue-700 disabled:opacity-50"
           >
-            Pilih dari galeri
+            <span className="lg:hidden">Pilih dari galeri</span>
+            <span className="hidden lg:inline">Pilih foto dari komputer</span>
           </button>
         </div>
       )}

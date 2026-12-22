@@ -1,0 +1,154 @@
+"use client";
+/** PL.3 — Monitoring bukti pulsa per termin. Tombol ubah/hapus hanya bila `bisa_kelola` (server). */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
+import { BarPersen } from "../MonitoringChart";
+import FotoThumb from "./FotoThumb";
+
+interface Orang {
+  user_id: string;
+  nama: string;
+  pegawai: string;
+  tugas: string[];
+  wajib: boolean;
+  manual: boolean | null;
+  foto: { bukti_id: string; urutan: number; drive_url: string; thumb_url: string }[];
+}
+interface Data {
+  aktif: string[];
+  monitoring: Record<string, { total: number; sudah: number; orang: Orang[] }> | null;
+  bisa_kelola?: boolean;
+}
+
+const TERMIN: Record<string, string> = { PELATIHAN: "Pelatihan", LAPANGAN: "Lapangan" };
+const TUGAS: Record<string, string> = { PENDATAAN: "Pencacah", PENGAWASAN: "Pengawas", SUPERVISI: "Supervisor" };
+const TOMBOL = "rounded-md border border-gray-300 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50";
+
+export default function PulsaPanel({ kegiatanId }: { kegiatanId: string }) {
+  const [data, setData] = useState<Data | null>(null);
+  const [pilihan, setPilihan] = useState("");
+  const [memuat, setMemuat] = useState(true);
+  const [sibuk, setSibuk] = useState(false);
+  const [galat, setGalat] = useState("");
+  const [diperbarui, setDiperbarui] = useState<Date | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const url = `/api/kegiatan/${kegiatanId}/pulsa`;
+
+  const muat = useCallback(async () => {
+    setMemuat(true);
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(j?.error);
+      setData(j);
+      setDiperbarui(new Date());
+      setGalat("");
+    } catch (e) {
+      setGalat((e as Error).message || "Gagal memuat data pulsa.");
+    } finally {
+      setMemuat(false);
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+  useRefreshOtomatis({ muat, memuat, galat: !!galat, diperbarui, elemenRef: ref });
+
+  async function tulis(alamat: string, init: RequestInit) {
+    setSibuk(true);
+    try {
+      const r = await fetch(alamat, init);
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(j?.error ?? "Perubahan gagal disimpan.");
+      await muat();
+    } catch (e) {
+      setGalat((e as Error).message);
+    } finally {
+      setSibuk(false);
+    }
+  }
+
+  const termin = data?.aktif.includes(pilihan) ? pilihan : (data?.aktif[0] ?? "");
+  const m = data?.monitoring?.[termin];
+  const kelola = !!data?.bisa_kelola;
+
+  const ubah = (user_id: string, ikut: boolean | null) =>
+    tulis(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ termin, user_id, ikut }) });
+
+  function hapus(o: Orang, buktiId: string) {
+    if (window.confirm(`Hapus foto bukti milik ${o.nama}?`)) void tulis(`${url}?bukti_id=${buktiId}`, { method: "DELETE" });
+  }
+
+  const daftar = (judul: string, orang: Orang[], buka: boolean) => (
+    <details open={buka} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <summary className="cursor-pointer text-sm font-semibold text-gray-900">
+        {judul} ({orang.length})
+      </summary>
+      <ul className="mt-2 divide-y divide-gray-100">
+        {orang.map((o) => (
+          <li key={o.user_id} className="py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm text-gray-900">
+                {o.nama}
+                <span className="ml-2 text-xs text-gray-500">
+                  {o.tugas.map((t) => TUGAS[t] ?? t).join(", ")}, {o.pegawai === "MITRA" ? "Mitra" : o.pegawai}
+                  {o.manual !== null && (o.manual ? ", ditambahkan manual" : ", dikeluarkan manual")}
+                </span>
+              </div>
+              {kelola && (
+                <button type="button" disabled={sibuk} className={TOMBOL} onClick={() => void ubah(o.user_id, o.manual !== null ? null : !o.wajib)}>
+                  {o.manual !== null ? "Ikuti aturan" : o.wajib ? "Keluarkan" : "Tambahkan"}
+                </button>
+              )}
+            </div>
+            {o.foto.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {o.foto.map((f) => (
+                  <div key={f.bukti_id} className="w-24 space-y-1">
+                    <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Bukti ${o.nama} ${f.urutan}`} label={`Foto ${f.urutan}`} />
+                    {kelola && (
+                      <button type="button" disabled={sibuk} className="text-xs text-red-700 hover:underline" onClick={() => hapus(o, f.bukti_id)}>
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+
+  return (
+    <div ref={ref} className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {data?.aktif.map((t) => (
+          <button key={t} type="button" aria-pressed={t === termin} onClick={() => setPilihan(t)} className={`${TOMBOL} ${t === termin ? "border-blue-600 bg-blue-50 font-semibold text-blue-700" : ""}`}>
+            {TERMIN[t] ?? t}
+          </button>
+        ))}
+        <button type="button" className={`${TOMBOL} ml-auto`} disabled={memuat} onClick={() => void muat()}>
+          {memuat ? "Memuat…" : "Muat ulang"}
+        </button>
+      </div>
+      {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {data && !data.monitoring && <p className="text-sm text-gray-500">Tidak ada data pulsa yang bisa Anda lihat.</p>}
+      {m && (
+        <>
+          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="mb-2 text-sm text-gray-900">
+              {m.total ? `${m.sudah} dari ${m.total} penerima sudah mengunggah` : "Belum ada penerima. Cek penugasan dan pengaturan pulsa."}
+            </p>
+            <BarPersen persen={m.total ? Math.round((m.sudah / m.total) * 100) : 0} label="Bukti pulsa terunggah" />
+          </div>
+          {daftar("Belum mengunggah", m.orang.filter((o) => o.wajib && !o.foto.length), true)}
+          {daftar("Sudah mengunggah", m.orang.filter((o) => o.wajib && o.foto.length), false)}
+          {daftar("Bukan penerima", m.orang.filter((o) => !o.wajib), false)}
+        </>
+      )}
+    </div>
+  );
+}

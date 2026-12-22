@@ -35,6 +35,11 @@ Desktop sudah hijau. Tinggal cek tampilan HP; bila sesuai, tandai selesai.
 * Lebarkan kerangka mobile di layar besar (mis. daftar dua kolom, navigasi samping).
 * `(mobile)/layout.tsx`, `MobileShell.tsx`, halaman petugas/pengawas. Aturan hak tampilan tidak berubah.
 
+## UI.7b — Rombak desktop (permintaan 22 Des 2026)
+* Laporan: semua kegiatan sebagai tabel + saringan status. Formulir: langkah & ringkasan di kiri. Kegiatan & sampel: baris lebar.
+* Pengawas: monitoring per kegiatan (tabel + rincian), verifikasi laporan, penilaian. `VerifikasiPanel`/`PenilaianPanel` pakai prop `lebar` (dashboard Tahap 4/5 tidak berubah).
+* HP tidak berubah; hak tampilan tidak berubah. Status: selesai kode, menunggu uji manual.
+
 ## Dipindahkan
 UI.5 (alokasi sampel lewat UI) → backlog 05_ALOKASI. Salin butir ini saat backlog 05 dibuka:
 alokasi sampel tanpa impor ulang (`SampelPanel.tsx`, `SampelTugasPanel.tsx`, `api/.../sampel`, `lib/sampel-*.ts`).

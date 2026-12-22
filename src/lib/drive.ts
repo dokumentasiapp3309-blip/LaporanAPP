@@ -279,3 +279,9 @@ export async function trashDriveFile(fileId: string): Promise<void> {
     throw err;
   }
 }
+
+
+/** PL.1 — sub-folder di luar daftar standar, dibuat hanya saat dipakai. */
+export async function ensureSubfolder(parentId: string, nama: string): Promise<string> {
+  return findOrCreateFolder(getDriveClient(), nama, parentId);
+}
