@@ -1,10 +1,8 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [idPegawai, setIdPegawai] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -35,8 +33,8 @@ export default function LoginPage() {
         /* abaikan */
       }
       const tujuan = data.redirectTo ?? "/dashboard";
-      router.replace(keTampilan && tujuan === "/dashboard" ? "/tampilan" : tujuan);
-      router.refresh();
+      // Muat halaman penuh agar cookie sesi baru dipakai dan cache navigasi sebelum login terbuang.
+      window.location.replace(keTampilan && tujuan === "/dashboard" ? "/tampilan" : tujuan);
     } catch {
       setError("Tidak dapat terhubung ke server.");
     } finally {

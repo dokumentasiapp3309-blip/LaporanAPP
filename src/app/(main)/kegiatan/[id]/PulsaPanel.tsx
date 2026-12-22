@@ -18,6 +18,7 @@ interface Data {
   aktif: string[];
   monitoring: Record<string, { total: number; sudah: number; orang: Orang[] }> | null;
   bisa_kelola?: boolean;
+  dikirim?: Record<string, string | null>;
 }
 
 const TERMIN: Record<string, string> = { PELATIHAN: "Pelatihan", LAPANGAN: "Lapangan" };
@@ -75,6 +76,16 @@ export default function PulsaPanel({ kegiatanId }: { kegiatanId: string }) {
 
   const ubah = (user_id: string, ikut: boolean | null) =>
     tulis(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ termin, user_id, ikut }) });
+
+  const dikirim = data?.dikirim?.[termin] ?? null;
+  const adaFoto = !!m?.orang.some((o) => o.foto.length);
+
+  function tandai(nilai: boolean) {
+    const tanya = nilai
+      ? `Tandai pulsa ${TERMIN[termin]} sudah dikirim? Penerima akan diminta mengunggah bukti.`
+      : "Batalkan tanda dikirim? Permintaan bukti ke penerima akan hilang.";
+    if (window.confirm(tanya)) void tulis(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ termin, dikirim: nilai }) });
+  }
 
   function hapus(o: Orang, buktiId: string) {
     if (window.confirm(`Hapus foto bukti milik ${o.nama}?`)) void tulis(`${url}?bukti_id=${buktiId}`, { method: "DELETE" });
@@ -138,6 +149,23 @@ export default function PulsaPanel({ kegiatanId }: { kegiatanId: string }) {
       {data && !data.monitoring && <p className="text-sm text-gray-500">Tidak ada data pulsa yang bisa Anda lihat.</p>}
       {m && (
         <>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="text-sm text-gray-900">
+              {dikirim
+                ? `Pulsa ditandai dikirim ${new Date(dikirim).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" })}`
+                : "Pulsa belum ditandai dikirim. Penerima belum diminta mengunggah bukti."}
+            </p>
+            {kelola && !dikirim && (
+              <button type="button" disabled={sibuk} onClick={() => tandai(true)} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+                Pulsa sudah dikirim
+              </button>
+            )}
+            {kelola && dikirim && !adaFoto && (
+              <button type="button" disabled={sibuk} onClick={() => tandai(false)} className={TOMBOL}>
+                Batalkan tanda
+              </button>
+            )}
+          </div>
           <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
             <p className="mb-2 text-sm text-gray-900">
               {m.total ? `${m.sudah} dari ${m.total} penerima sudah mengunggah` : "Belum ada penerima. Cek penugasan dan pengaturan pulsa."}

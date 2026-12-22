@@ -1,6 +1,6 @@
 // PL.1 — Bukti transfer pulsa.
 // GET -> {aktif, saya, monitoring?}   POST multipart {file, termin} (milik sendiri, maks 3)
-// PUT {termin, user_id, ikut: true|false|null} (pengelola)   DELETE ?bukti_id= (pengelola)
+// PUT {termin, user_id, ikut: true|false|null} (pengelola)   PATCH {termin, dikirim: boolean} (pengelola)   DELETE ?bukti_id= (pengelola)
 import { NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -8,7 +8,7 @@ import { ambilSemua } from "@/lib/supabase-util";
 import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { periksaFileFoto, urlThumbFoto } from "@/lib/sampel-foto";
 import { RE_UUID } from "@/lib/validators";
-import { MAKS_FOTO_PULSA, TERMIN_PULSA, hitungWajib, pengaturanTermin, type TerminPulsa } from "@/lib/pulsa";
+import { MAKS_FOTO_PULSA, TERMIN_PULSA, dikirimPada, hitungWajib, kolomDikirim, pengaturanTermin, type TerminPulsa } from "@/lib/pulsa";
 
 type Ctx = { params: Promise<{ id: string }> };
 type Bukti = { bukti_id: string; user_id: string; termin: string; urutan: number; drive_file_id: string; drive_url: string };
@@ -80,7 +80,7 @@ export async function GET(req: Request, ctx: Ctx) {
       return q.order("bukti_id").range(x, y);
     });
     const milik = (t: string, u: string) => bukti.filter((f) => f.termin === t && f.user_id === u).sort((p, q) => p.urutan - q.urutan).map(foto);
-    const saya = Object.fromEntries(aktif.map((t) => [t, { wajib: d.wajib(k, t).has(a.uid), foto: milik(t, a.uid) }]));
+    const saya = Object.fromEntries(aktif.map((t) => [t, { wajib: !!dikirimPada(k, t) && d.wajib(k, t).has(a.uid), foto: milik(t, a.uid) }]));
     const monitoring = a.pantau
       ? Object.fromEntries(
           aktif.map((t) => {
@@ -99,7 +99,8 @@ export async function GET(req: Request, ctx: Ctx) {
           }),
         )
       : null;
-    return NextResponse.json({ aktif, saya, monitoring, bisa_kelola: a.h.hak.bisaUbah, arsip: a.arsip, maks: MAKS_FOTO_PULSA });
+    const dikirim = Object.fromEntries(aktif.map((t) => [t, dikirimPada(k, t)]));
+    return NextResponse.json({ aktif, saya, monitoring, dikirim, bisa_kelola: a.h.hak.bisaUbah, arsip: a.arsip, maks: MAKS_FOTO_PULSA });
   } catch (e) {
     return tangani(e);
   }
@@ -117,6 +118,7 @@ export async function POST(req: Request, ctx: Ctx) {
     const pesan = periksaFileFoto(file.name, file.size);
     if (pesan) return galat(422, pesan);
     const kg = a.h.kegiatan;
+    if (!dikirimPada(kg, termin)) return galat(409, "Pulsa termin ini belum ditandai dikirim.");
     const d = await dataWajib(a.id, a.uid);
     if (!d.wajib(kg, termin).has(a.uid)) return galat(403, "Anda tidak terdaftar sebagai penerima pulsa termin ini.");
 
@@ -172,6 +174,30 @@ export async function PUT(req: Request, ctx: Ctx) {
       ikut === null
         ? await a.db.from("pulsa_peserta").delete().eq("kegiatan_id", a.id).eq("termin", termin).eq("user_id", uid)
         : await a.db.from("pulsa_peserta").upsert({ kegiatan_id: a.id, termin, user_id: uid, ikut });
+    if (error) throw error;
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return tangani(e);
+  }
+}
+
+export async function PATCH(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    if (!a.h.hak.bisaUbah) return galat(403, "Hanya pengelola kegiatan.");
+    const b = (await req.json().catch(() => null)) as { termin?: unknown; dikirim?: unknown } | null;
+    const termin = b?.termin;
+    if (!terminSah(termin) || typeof b?.dikirim !== "boolean") return galat(422, "Data tidak valid.");
+    if (!pengaturanTermin(a.h.kegiatan, termin).aktif) return galat(409, "Pulsa termin ini tidak diaktifkan.");
+    if (!b.dikirim) {
+      const { count, error } = await a.db.from("pulsa_bukti").select("bukti_id", { count: "exact", head: true }).eq("kegiatan_id", a.id).eq("termin", termin);
+      if (error) throw error;
+      if (count) return galat(409, "Sudah ada foto bukti, tanda tidak bisa dibatalkan.");
+    }
+    const { error } = await a.db
+      .from("kegiatan")
+      .update({ [kolomDikirim(termin)]: b.dikirim ? new Date().toISOString() : null })
+      .eq("kegiatan_id", a.id);
     if (error) throw error;
     return NextResponse.json({ ok: true });
   } catch (e) {

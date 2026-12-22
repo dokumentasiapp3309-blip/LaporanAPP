@@ -736,7 +736,7 @@ export function validatePenugasanInput(raw: unknown): ValidationResult<Penugasan
   if (desa && !kec) errors.push("Pilih kecamatan sebelum memilih desa.");
   const pengawas = idOpsional(b.pengawas_id, "Pengawas");
 
-  let maks = 1;
+  let maks = 0;
   const m = teks(b.max_perjadin);
   if (m !== "") {
     const n = Number(m);

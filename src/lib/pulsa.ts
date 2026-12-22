@@ -12,6 +12,11 @@ export function pengaturanTermin(k: Record<string, unknown>, termin: TerminPulsa
   };
 }
 
+export const kolomDikirim = (t: TerminPulsa) => (t === "PELATIHAN" ? "pulsa_pelatihan_dikirim_at" : "pulsa_lapangan_dikirim_at");
+
+/** Waktu pengelola menekan "Pulsa sudah dikirim"; null = petugas belum boleh unggah. */
+export const dikirimPada = (k: Record<string, unknown>, t: TerminPulsa) => (k[kolomDikirim(t)] as string | null) ?? null;
+
 /**
  * user_id yang wajib unggah. Orang dengan beberapa tugas cukup satu yang cocok.
  * Pengecualian hanya berlaku bagi orang yang punya penugasan.

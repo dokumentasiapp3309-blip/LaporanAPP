@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import PulsaKartu from "../../PulsaKartu";
+import PulsaBeranda from "../../PulsaBeranda";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, periksaUbahStatus } from "@/lib/sampel-status";
@@ -287,7 +287,7 @@ export default function DetailSampelPetugas() {
     <div className="space-y-3">
       <Link href="/petugas" className="inline-block text-sm font-medium text-blue-700">← Kegiatan</Link>
 
-      <PulsaKartu kegiatanId={params.id} />
+      <PulsaBeranda kegiatanId={String(params.id)} />
 
       <div className="rounded-2xl border border-slate-200 bg-white px-3.5 py-3 shadow-sm">
         <h1 className="text-base font-bold leading-snug text-slate-900">{meta?.nama_kegiatan || "Memuat…"}</h1>

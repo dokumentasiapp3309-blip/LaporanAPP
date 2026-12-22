@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import AlokasiForm from "./AlokasiForm";
+import { BlokIsian, bedaDari, isianBawaan, isianLengkap, type Isian } from "./isian-tugas";
 import { NAMA_STATUS_TUGAS, STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
 
 /**
@@ -78,6 +80,10 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   const [proses, setProses] = useState(false);
   const [galat, setGalat] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [alokasi, setAlokasi] = useState(false);
+  const [disentuh, setDisentuh] = useState<string[]>([]); // kolom yang diketik manual
+  const [ubahPml, setUbahPml] = useState<Partial<Isian>>({});
+  const [terapkan, setTerapkan] = useState(false);
 
   const muat = useCallback(async () => {
     try {
@@ -139,20 +145,21 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
     setCariPengawas("");
     setGalat(null);
     setInfo(null);
+    setDisentuh([]);
+    setUbahPml({});
     setForm({
       status_tugas: "PENDATAAN",
-      uraian_kegiatan: "",
-      tgl_mulai_tugas: data!.kegiatan.tgl_mulai,
-      tgl_selesai_tugas: data!.kegiatan.tgl_selesai,
+      ...isianBawaan(data!.items, "PENDATAAN", data!.kegiatan.tgl_mulai, data!.kegiatan.tgl_selesai),
       kec_id: "",
       desa_id: "",
       pengawas_id: "",
-      max_perjadin: "1",
     });
   }
 
   function bukaUbah(i: Item) {
     setEditId(i.tugas_id);
+    setUbahPml({});
+    setTerapkan(false);
     setCariPengawas("");
     setGalat(null);
     setInfo(null);
@@ -170,13 +177,18 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
 
   async function simpan() {
     if (!form) return;
-    const bidang = { ...form };
+    const bidang = { ...form, pengawas: pmlIsian };
+    const lamaEdit = data!.items.find((i) => i.tugas_id === editId);
+    const berubah =
+      terapkan && lamaEdit && lamaEdit.status_tugas === form.status_tugas
+        ? (["uraian_kegiatan", "tgl_mulai_tugas", "tgl_selesai_tugas", "max_perjadin"] as const).filter((k) => String(lamaEdit[k]) !== form[k])
+        : [];
     const r = editId
-      ? await kirim("PUT", { tugas_id: editId, ...bidang })
+      ? await kirim("PUT", { tugas_id: editId, ...bidang, terapkan_semua: berubah })
       : await kirim("POST", { user_ids: pilihPetugas, ...bidang });
     if (r.ok) {
       const w = Array.isArray(r.json?.peringatan) ? (r.json?.peringatan as string[]) : [];
-      setInfo(editId ? `Penugasan diperbarui. ${w.join(" ")}`.trim() : `${String(r.json?.dibuat ?? "")} penugasan dibuat.`);
+      setInfo(editId ? `Penugasan diperbarui${Number(r.json?.diterapkan) ? `, juga diterapkan ke ${r.json?.diterapkan} lainnya` : ""}. ${w.join(" ")}`.trim() : `${String(r.json?.dibuat ?? "")} penugasan dibuat.`);
       setForm(null);
       setEditId(null);
     }
@@ -189,7 +201,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   }
 
   async function terapkanPengawas() {
-    const r = await kirim("PATCH", { tugas_ids: centang, pengawas_id: pengawasMassal || null });
+    const r = await kirim("PATCH", { tugas_ids: centang, pengawas_id: pengawasMassal || null, pengawas: pmlIsian });
     if (r.ok) {
       setInfo(`Pengawas diatur untuk ${String(r.json?.diubah ?? "")} penugasan.`);
       setCentang([]);
@@ -201,21 +213,124 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
     .filter((u) => !kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata))
     .slice(0, 100);
   const kataP = cariPengawas.trim().toLowerCase();
-  const pengawasPilihan = (opsi?.users ?? [])
-    .filter((u) => u.user_id === form?.pengawas_id || !kataP || u.nama_lengkap.toLowerCase().includes(kataP))
-    .slice(0, 100);
+  const pengawasPilihan = (opsi?.users ?? []).filter((u) => u.user_id === form?.pengawas_id || !kataP || u.nama_lengkap.toLowerCase().includes(kataP));
   const desaPilihan = (opsi?.desa ?? []).filter((d) => d.kec_id === form?.kec_id);
   const itemEdit = editId ? data.items.find((i) => i.tugas_id === editId) : null;
 
-  const selectPengawas = (nilai: string, setNilai: (v: string) => void, daftar: UserOpsi[], disabled?: boolean) => (
-    <select value={nilai} onChange={(e) => setNilai(e.target.value)} disabled={disabled} className={`${INPUT} w-full max-w-xs`}>
-      <option value="">— tanpa pengawas —</option>
-      {daftar.map((u) => (
-        <option key={u.user_id} value={u.user_id}>
-          {u.nama_lengkap}
-        </option>
-      ))}
+  // AL.3/AL.6 — satu orang satu peran; server memeriksa ulang.
+  const statusDari = new Map(data.items.map((i) => [i.user_id, i.status_tugas]));
+  const sudahPml = new Set(data.items.flatMap((i) => (i.pengawas_id && i.pengawas_id !== i.user_id ? [i.pengawas_id] : [])));
+  const bolehPml = (u: string) => (statusDari.get(u) ?? "PENGAWASAN") === "PENGAWASAN";
+  // AL.8 — tiap penugasan masuk tepat satu kelompok. Kunci "~" = bukan kelompok PML.
+  const kelompok = new Map<string, { nama: string; items: Item[] }>();
+  for (const i of data.items) {
+    const [kunci, nama] =
+      i.status_tugas === "PENGAWASAN"
+        ? [i.user_id, i.nama_petugas]
+        : i.status_tugas === "SUPERVISI"
+          ? ["~2", "Supervisor"]
+          : i.pengawas_id
+            ? [i.pengawas_id, i.nama_pengawas ?? "-"]
+            : ["~1", "Pencacah tanpa PML"];
+    const g = kelompok.get(kunci) ?? { nama, items: [] };
+    // Baris PML sendiri di urutan pertama kelompoknya.
+    if (i.user_id === kunci) g.items.unshift(i);
+    else g.items.push(i);
+    kelompok.set(kunci, g);
+  }
+  const grup = Array.from(kelompok, ([kunci, g]) => ({ kunci, ...g })).sort((a, b) => {
+    const urutA = a.kunci.startsWith("~") ? a.kunci : "";
+    const urutB = b.kunci.startsWith("~") ? b.kunci : "";
+    return urutA.localeCompare(urutB) || a.nama.localeCompare(b.nama, "id");
+  });
+
+  const bawaan = (status: string) => isianBawaan(data.items, status, data.kegiatan.tgl_mulai, data.kegiatan.tgl_selesai);
+  const pmlIsian: Isian = { ...bawaan("PENGAWASAN"), ...ubahPml };
+  const pmlBaruForm = !!form && form.status_tugas === "PENDATAAN" && !!form.pengawas_id && !statusDari.has(form.pengawas_id);
+  const pmlBaruMassal = !!pengawasMassal && !statusDari.has(pengawasMassal);
+
+  function gantiStatus(status: StatusTugas) {
+    if (!form) return;
+    // Tambah: isian mengikuti status baru, kecuali yang sudah diketik manual.
+    const otomatis = editId ? [] : Object.entries(bawaan(status)).filter(([k]) => !disentuh.includes(k));
+    setForm({ ...form, ...Object.fromEntries(otomatis), status_tugas: status });
+  }
+  function ubahIsian(u: Partial<Isian>) {
+    setForm((f) => (f ? { ...f, ...u } : f));
+    setDisentuh((d) => [...d, ...Object.keys(u)]);
+  }
+  const centangBukanPencacah = data.items.some((i) => centang.includes(i.tugas_id) && i.status_tugas !== "PENDATAAN");
+  const peringatan = (i: Item): string[] => {
+    const w: string[] = [];
+    if (i.status_tugas === "PENDATAAN") {
+      if (!i.pengawas_id) w.push("Belum ada pengawas");
+      else if (!bolehPml(i.pengawas_id)) w.push("Pengawasnya bukan berstatus Pengawas");
+    } else if (i.pengawas_id) w.push("Seharusnya tanpa pengawas");
+    if (i.status_tugas !== "PENGAWASAN" && sudahPml.has(i.user_id)) w.push("Juga menjadi PML");
+    return w;
+  };
+
+  const selectPengawas = (nilai: string, setNilai: (v: string) => void, daftar: UserOpsi[], kecuali: string[]) => (
+    <select value={nilai} onChange={(e) => setNilai(e.target.value)} className={`${INPUT} w-full max-w-xs`}>
+      <option value="">— pilih pengawas —</option>
+      {daftar
+        .filter((u) => u.user_id === nilai || (bolehPml(u.user_id) && !kecuali.includes(u.user_id)))
+        // Yang sudah berstatus Pengawas di urutan atas.
+        .sort((a, b) => Number(statusDari.has(b.user_id)) - Number(statusDari.has(a.user_id)))
+        .slice(0, 100)
+        .map((u) => (
+          <option key={u.user_id} value={u.user_id}>
+            {u.nama_lengkap}
+            {statusDari.has(u.user_id) ? "" : " (belum bertugas)"}
+          </option>
+        ))}
     </select>
+  );
+
+  /** `ppl` terisi = baris PML sebagai judul kelompok. */
+  const barisTugas = (i: Item, ppl: number | null) => (
+                <tr key={i.tugas_id} className={`align-top ${ppl === null ? "border-b border-gray-100" : "border-b border-t-2 border-b-blue-200 border-t-blue-600 bg-blue-100"}`}>
+                  {bisaUbah && (
+                    <td className="py-2 pl-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Pilih ${i.nama_petugas}`}
+                        checked={centang.includes(i.tugas_id)}
+                        onChange={() => setCentang((c) => (c.includes(i.tugas_id) ? c.filter((x) => x !== i.tugas_id) : [...c, i.tugas_id]))}
+                      />
+                    </td>
+                  )}
+                  <td className="py-2 pr-2">
+                    <div className={ppl === null ? "font-medium text-gray-900" : "font-semibold text-blue-900"}>
+                      {ppl === null ? i.nama_petugas : `PML: ${i.nama_petugas}`}
+                      {ppl !== null && <span className="ml-2 rounded bg-blue-600 px-1.5 py-0.5 text-xs font-medium text-white">{ppl} PPL</span>}
+                    </div>
+                    {i.jabatan && i.jabatan !== "-" && <div className="text-xs text-gray-500">{i.jabatan}</div>}
+                  </td>
+                  <td className="py-2 pr-2">
+                    <span className={`rounded ${ppl === null ? "bg-blue-50" : "bg-white"} px-1.5 py-0.5 text-xs font-medium text-blue-700`}>{NAMA_STATUS_TUGAS[i.status_tugas as StatusTugas] ?? i.status_tugas}</span>
+                    <div className="mt-1 max-w-xs text-xs text-gray-600">{i.uraian_kegiatan}</div>
+                    {bisaUbah && peringatan(i).map((w) => <div key={w} className="mt-0.5 text-xs text-amber-700">{w}</div>)}
+                    {data.hak.lihat_semua && bedaDari(data.items, i).length > 0 && (
+                      <span className="mt-0.5 inline-block rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">beda: {bedaDari(data.items, i).join(", ")}</span>
+                    )}
+                    {i.sudah_st && <div className="mt-0.5 text-xs text-green-700">Sudah ada ST</div>}
+                  </td>
+                  <td className="whitespace-nowrap py-2 pr-2 text-xs text-gray-700">{formatTgl(i.tgl_mulai_tugas, i.tgl_selesai_tugas)}</td>
+                  <td className="py-2 pr-2 text-xs text-gray-700">{[i.nama_desa, i.nama_kec].filter(Boolean).join(", ") || "-"}</td>
+                  <td className="py-2 pr-2 text-right text-xs text-gray-700">{i.max_perjadin}</td>
+                  {bisaUbah && (
+                    <td className="whitespace-nowrap py-2 pr-2 text-right text-xs">
+                      <button type="button" disabled={proses} onClick={() => bukaUbah(i)} className="text-blue-700 hover:underline disabled:opacity-50">
+                        Ubah
+                      </button>
+                      {" · "}
+                      <button type="button" disabled={proses} onClick={() => void hapus(i)} className="text-red-700 hover:underline disabled:opacity-50">
+                        Hapus
+                      </button>
+                    </td>
+                  )}
+                </tr>
   );
 
   return (
@@ -227,15 +342,43 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
             {data.items.length} penugasan{!data.hak.lihat_semua ? " (hanya yang terkait Anda)" : ""}. Satu petugas satu penugasan per kegiatan.
           </p>
         </div>
-        {bisaUbah && !form && (
-          <button type="button" onClick={bukaTambah} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
-            + Tambah penugasan
-          </button>
+        {bisaUbah && !form && !alokasi && (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => { setGalat(null); setInfo(null); setAlokasi(true); }} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
+              Alokasi PML–PPL
+            </button>
+            <button type="button" onClick={bukaTambah} className={`${BTN} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
+              + Tambah penugasan
+            </button>
+          </div>
         )}
       </div>
 
       {galat && <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
       {info && <p className="mt-3 rounded border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800">{info}</p>}
+
+      {bisaUbah && alokasi && opsi && (
+        <AlokasiForm
+          kegiatanId={kegiatanId}
+          users={opsi.users}
+          items={data.items}
+          kecamatan={opsi.kecamatan}
+          desa={opsi.desa}
+          tglMulai={data.kegiatan.tgl_mulai}
+          tglSelesai={data.kegiatan.tgl_selesai}
+          maksPerjadin={data.maks_perjadin}
+          maksSekali={data.maks_sekali}
+          proses={proses}
+          onBatal={() => setAlokasi(false)}
+          onSimpan={async (body) => {
+            const r = await kirim("POST", body);
+            if (!r.ok) return;
+            const w = Array.isArray(r.json?.peringatan) ? (r.json.peringatan as string[]).join(" ") : "";
+            setInfo(`Alokasi disimpan: ${r.json?.dibuat} PPL baru, ${r.json?.dipasangkan} PPL lama diberi PML, ${r.json?.pml_dibuat} penugasan PML baru. ${w}`.trim());
+            setAlokasi(false);
+          }}
+        />
+      )}
 
       {bisaUbah && form && opsi && (
         <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
@@ -254,7 +397,8 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
               <input value={cariPetugas} onChange={(e) => setCariPetugas(e.target.value)} placeholder="Cari nama atau jabatan…" className={`${INPUT} mb-2 w-full max-w-xs`} />
               <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white">
                 {petugasTersaring.map((u) => {
-                  const ditugaskan = sudahDitugaskan.has(u.user_id);
+                  const kunciPml = form.status_tugas !== "PENGAWASAN" && sudahPml.has(u.user_id);
+                  const ditugaskan = sudahDitugaskan.has(u.user_id) || kunciPml;
                   return (
                     <label key={u.user_id} className={`flex items-center gap-2 px-3 py-1.5 text-sm ${ditugaskan ? "opacity-50" : "cursor-pointer hover:bg-gray-50"}`}>
                       <input
@@ -264,7 +408,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                         onChange={() => setPilihPetugas((p) => (p.includes(u.user_id) ? p.filter((x) => x !== u.user_id) : [...p, u.user_id]))}
                       />
                       <span className="min-w-0 flex-1 truncate">{u.nama_lengkap}</span>
-                      <span className="truncate text-xs text-gray-400">{ditugaskan ? "sudah ditugaskan" : [u.jabatan, u.status_pegawai].filter((x) => x && x !== "-").join(" · ")}</span>
+                      <span className="truncate text-xs text-gray-400">{ditugaskan ? (kunciPml ? "sudah PML" : "sudah ditugaskan") : [u.jabatan, u.status_pegawai].filter((x) => x && x !== "-").join(" · ")}</span>
                     </label>
                   );
                 })}
@@ -276,7 +420,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="text-xs font-medium text-gray-700">
               Status tugas
-              <select value={form.status_tugas} onChange={(e) => setForm({ ...form, status_tugas: e.target.value as StatusTugas })} className={`${INPUT} mt-1 block w-full`}>
+              <select value={form.status_tugas} onChange={(e) => gantiStatus(e.target.value as StatusTugas)} className={`${INPUT} mt-1 block w-full`}>
                 {STATUS_TUGAS.map((s) => (
                   <option key={s} value={s}>
                     {NAMA_STATUS_TUGAS[s]}
@@ -284,22 +428,9 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                 ))}
               </select>
             </label>
-            <label className="text-xs font-medium text-gray-700">
-              Maks. perjadin (0–{data.maks_perjadin})
-              <input type="number" min={0} max={data.maks_perjadin} value={form.max_perjadin} onChange={(e) => setForm({ ...form, max_perjadin: e.target.value })} className={`${INPUT} mt-1 block w-full`} />
-            </label>
-            <label className="text-xs font-medium text-gray-700 sm:col-span-2">
-              Uraian kegiatan
-              <textarea rows={2} maxLength={500} value={form.uraian_kegiatan} onChange={(e) => setForm({ ...form, uraian_kegiatan: e.target.value })} className={`${INPUT} mt-1 block w-full`} />
-            </label>
-            <label className="text-xs font-medium text-gray-700">
-              Tanggal mulai tugas
-              <input type="date" value={form.tgl_mulai_tugas} onChange={(e) => setForm({ ...form, tgl_mulai_tugas: e.target.value })} className={`${INPUT} mt-1 block w-full`} />
-            </label>
-            <label className="text-xs font-medium text-gray-700">
-              Tanggal selesai tugas
-              <input type="date" value={form.tgl_selesai_tugas} onChange={(e) => setForm({ ...form, tgl_selesai_tugas: e.target.value })} className={`${INPUT} mt-1 block w-full`} />
-            </label>
+            <div className="sm:col-span-2">
+              <BlokIsian nilai={form} maks={data.maks_perjadin} onUbah={ubahIsian} />
+            </div>
             <label className="text-xs font-medium text-gray-700">
               Kecamatan (opsional)
               <select value={form.kec_id} onChange={(e) => setForm({ ...form, kec_id: e.target.value, desa_id: "" })} className={`${INPUT} mt-1 block w-full`}>
@@ -322,15 +453,29 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                 ))}
               </select>
             </label>
-            <div className="text-xs font-medium text-gray-700 sm:col-span-2">
-              Pengawas (opsional)
-              <input value={cariPengawas} onChange={(e) => setCariPengawas(e.target.value)} placeholder="Cari nama pengawas…" className={`${INPUT} mb-1 mt-1 block w-full max-w-xs`} />
-              {selectPengawas(form.pengawas_id, (v) => setForm({ ...form, pengawas_id: v }), pengawasPilihan)}
-            </div>
+            {form.status_tugas === "PENDATAAN" && (
+              <div className="text-xs font-medium text-gray-700 sm:col-span-2">
+                Pengawas (wajib)
+                <input value={cariPengawas} onChange={(e) => setCariPengawas(e.target.value)} placeholder="Cari nama pengawas…" className={`${INPUT} mb-1 mt-1 block w-full max-w-xs`} />
+                {selectPengawas(form.pengawas_id, (v) => setForm({ ...form, pengawas_id: v }), pengawasPilihan, editId ? [itemEdit?.user_id ?? ""] : pilihPetugas)}
+                {pmlBaruForm && (
+                  <div className="mt-3 rounded-lg border border-gray-200 bg-white p-3">
+                    <BlokIsian judul="Penugasan Pengawas untuk orang ini (dibuat otomatis)" nilai={pmlIsian} maks={data.maks_perjadin} onUbah={(u) => setUbahPml((l) => ({ ...l, ...u }))} />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
+          {editId && itemEdit?.status_tugas === form.status_tugas && (
+            <label className="mt-3 flex items-start gap-2 text-xs text-gray-700">
+              <input type="checkbox" checked={terapkan} onChange={(e) => setTerapkan(e.target.checked)} />
+              <span>Terapkan juga ke semua {NAMA_STATUS_TUGAS[form.status_tugas]}. Hanya uraian, tanggal, dan maks. perjadin yang Anda ubah.</span>
+            </label>
+          )}
+
           <div className="mt-3 flex gap-2">
-            <button type="button" disabled={proses || (!editId && pilihPetugas.length === 0)} onClick={() => void simpan()} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
+            <button type="button" disabled={proses || (!editId && pilihPetugas.length === 0) || (form.status_tugas === "PENDATAAN" && !form.pengawas_id) || !isianLengkap(form) || (pmlBaruForm && !isianLengkap(pmlIsian))} onClick={() => void simpan()} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
               {proses ? "Menyimpan…" : editId ? "Simpan perubahan" : `Simpan${pilihPetugas.length ? ` (${pilihPetugas.length})` : ""}`}
             </button>
             <button type="button" disabled={proses} onClick={() => { setForm(null); setEditId(null); }} className={`${BTN} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
@@ -347,14 +492,21 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
           {selectPengawas(
             pengawasMassal,
             setPengawasMassal,
-            opsi.users.filter((u) => u.user_id === pengawasMassal || !cariPengawas.trim() || u.nama_lengkap.toLowerCase().includes(cariPengawas.trim().toLowerCase())).slice(0, 100),
+            opsi.users.filter((u) => u.user_id === pengawasMassal || !cariPengawas.trim() || u.nama_lengkap.toLowerCase().includes(cariPengawas.trim().toLowerCase())),
+            data.items.filter((i) => centang.includes(i.tugas_id)).map((i) => i.user_id),
           )}
-          <button type="button" disabled={proses} onClick={() => void terapkanPengawas()} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
+          {centangBukanPencacah && <span className="text-red-700">Pilih Pencacah saja.</span>}
+          <button type="button" disabled={proses || !pengawasMassal || centangBukanPencacah || (pmlBaruMassal && !isianLengkap(pmlIsian))} onClick={() => void terapkanPengawas()} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
             Terapkan
           </button>
           <button type="button" onClick={() => setCentang([])} className="text-gray-600 hover:underline">
             Batal pilih
           </button>
+          {pmlBaruMassal && (
+            <div className="w-full rounded-lg border border-gray-200 bg-white p-3">
+              <BlokIsian judul="Penugasan Pengawas untuk orang ini (dibuat otomatis)" nilai={pmlIsian} maks={data.maks_perjadin} onUbah={(u) => setUbahPml((l) => ({ ...l, ...u }))} />
+            </div>
+          )}
         </div>
       )}
 
@@ -362,7 +514,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
         <p className="mt-3 text-sm text-gray-500">Belum ada penugasan.</p>
       ) : (
         <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
+          <table className="w-full min-w-[640px] text-left text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-xs text-gray-500">
                 {bisaUbah && (
@@ -379,51 +531,32 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                 <th className="py-2 pr-2">Tugas</th>
                 <th className="py-2 pr-2">Tanggal</th>
                 <th className="py-2 pr-2">Wilayah</th>
-                <th className="py-2 pr-2">Pengawas</th>
                 <th className="py-2 pr-2 text-right">Perjadin</th>
                 {bisaUbah && <th className="py-2" />}
               </tr>
             </thead>
-            <tbody>
-              {data.items.map((i) => (
-                <tr key={i.tugas_id} className="border-b border-gray-100 align-top">
-                  {bisaUbah && (
-                    <td className="py-2">
-                      <input
-                        type="checkbox"
-                        aria-label={`Pilih ${i.nama_petugas}`}
-                        checked={centang.includes(i.tugas_id)}
-                        onChange={() => setCentang((c) => (c.includes(i.tugas_id) ? c.filter((x) => x !== i.tugas_id) : [...c, i.tugas_id]))}
-                      />
-                    </td>
+            {grup.map((g) => {
+              // Baris penugasan PML menjadi judul kelompoknya, jadi tidak diulang di daftar PPL.
+              const kepala = g.items[0]?.user_id === g.kunci && g.items[0].status_tugas === "PENGAWASAN" ? g.items[0] : null;
+              const anggota = kepala ? g.items.slice(1) : g.items;
+              const bukanPml = g.kunci.startsWith("~");
+              const jumlahPpl = g.items.filter((i) => i.status_tugas === "PENDATAAN").length;
+              return (
+                <tbody key={g.kunci}>
+                  {kepala ? (
+                    barisTugas(kepala, jumlahPpl)
+                  ) : (
+                    <tr className="border-b border-t-2 border-b-blue-200 border-t-blue-600 bg-blue-100">
+                      <th colSpan={bisaUbah ? 7 : 5} scope="rowgroup" className="px-2 py-2 text-left text-sm font-semibold text-blue-900">
+                        {bukanPml ? g.nama : `PML: ${g.nama}`}
+                        <span className="ml-2 text-xs font-normal text-blue-800">{bukanPml ? `${g.items.length} orang` : `${jumlahPpl} PPL`}</span>
+                      </th>
+                    </tr>
                   )}
-                  <td className="py-2 pr-2">
-                    <div className="font-medium text-gray-900">{i.nama_petugas}</div>
-                    {i.jabatan && i.jabatan !== "-" && <div className="text-xs text-gray-400">{i.jabatan}</div>}
-                  </td>
-                  <td className="py-2 pr-2">
-                    <span className="rounded bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-700">{NAMA_STATUS_TUGAS[i.status_tugas as StatusTugas] ?? i.status_tugas}</span>
-                    <div className="mt-1 max-w-xs text-xs text-gray-600">{i.uraian_kegiatan}</div>
-                    {i.sudah_st && <div className="mt-0.5 text-xs text-green-700">Sudah ada ST</div>}
-                  </td>
-                  <td className="whitespace-nowrap py-2 pr-2 text-xs text-gray-700">{formatTgl(i.tgl_mulai_tugas, i.tgl_selesai_tugas)}</td>
-                  <td className="py-2 pr-2 text-xs text-gray-700">{[i.nama_desa, i.nama_kec].filter(Boolean).join(", ") || "-"}</td>
-                  <td className="py-2 pr-2 text-xs text-gray-700">{i.nama_pengawas ?? "-"}</td>
-                  <td className="py-2 pr-2 text-right text-xs text-gray-700">{i.max_perjadin}</td>
-                  {bisaUbah && (
-                    <td className="whitespace-nowrap py-2 text-right text-xs">
-                      <button type="button" disabled={proses} onClick={() => bukaUbah(i)} className="text-blue-700 hover:underline disabled:opacity-50">
-                        Ubah
-                      </button>
-                      {" · "}
-                      <button type="button" disabled={proses} onClick={() => void hapus(i)} className="text-red-700 hover:underline disabled:opacity-50">
-                        Hapus
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
+                  {anggota.map((i) => barisTugas(i, null))}
+                </tbody>
+              );
+            })}
           </table>
         </div>
       )}

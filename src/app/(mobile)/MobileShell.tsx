@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { usePulsa } from "./usePulsa";
 
 /**
  * P5.1b/P5.3c — Kerangka tampilan mobile.
@@ -23,6 +24,7 @@ const ICON = {
   star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z",
   swap: "M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4",
   close: "M6 6l12 12M18 6L6 18",
+  pulsa: "M8 2h8a1 1 0 011 1v18a1 1 0 01-1 1H8a1 1 0 01-1-1V3a1 1 0 011-1zM11 18h2",
 };
 
 const NAMA_TAMPILAN: Record<TampilanMobile, string> = {
@@ -67,6 +69,9 @@ export default function MobileShell({
   const pathname = usePathname();
   const router = useRouter();
   const [akun, setAkun] = useState(false);
+  const pulsa = usePulsa();
+  const adaPulsa = pulsa.items.length > 0;
+  const aktifPulsa = pathname === "/petugas/pulsa";
   const [proses, setProses] = useState<null | "keluar" | TampilanMobile>(null);
   const inisial = (nama || "?").trim().charAt(0).toUpperCase();
 
@@ -75,7 +80,7 @@ export default function MobileShell({
   const saatIni: TampilanMobile = modePengawas ? "pengawas" : "petugas";
   const aktifUtama = modePengawas ? modePengawas : pathname === "/petugas" || pathname.startsWith("/petugas/");
   const aktifLaporan = !modePengawas && pathname.startsWith("/petugas/laporan");
-  const aktifKegiatan = aktifUtama && !aktifLaporan;
+  const aktifKegiatan = aktifUtama && !aktifLaporan && !aktifPulsa;
   const aktifVerifikasi = pathname.startsWith("/pengawas/laporan");
   const aktifPenilaian = pathname.startsWith("/pengawas/penilaian");
   const aktifMonitoring = modePengawas && !aktifVerifikasi && !aktifPenilaian;
@@ -184,6 +189,16 @@ export default function MobileShell({
                   <span>Laporan</span>
                 </Link>
               </>
+            )}
+            {adaPulsa && (
+              <Link href="/petugas/pulsa" aria-current={aktifPulsa ? "page" : undefined} className={`${tab} ${aktifPulsa ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                <span className={`relative ${aktifPulsa ? pillAktif : pillBiasa}`}>
+                  <Icon d={ICON.pulsa} />
+                  {pulsa.perlu > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white lg:hidden">{pulsa.perlu}</span>}
+                </span>
+                <span>Pulsa</span>
+                {pulsa.perlu > 0 && <span className="ml-auto hidden rounded-full bg-red-600 lg:inline px-2 py-0.5 text-xs font-bold text-white">{pulsa.perlu}</span>}
+              </Link>
             )}
             <button type="button" onClick={() => setAkun(true)} className={`${tab} ${akun ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
               <span className={akun ? pillAktif : pillBiasa}>

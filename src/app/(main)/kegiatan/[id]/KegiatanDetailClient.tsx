@@ -62,6 +62,7 @@ interface Props {
 }
 
 const TAB_PULSA = 6; // bukan tahap; tidak masuk progres
+const TAB_ALOKASI = 7; // AL.2: tampil sebelum Tahap 1; bukan tahap, tidak masuk progres
 const BATAS_KOMPRES_BYTE = 2 * 1024 * 1024;
 const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
 const INPUT =
@@ -153,6 +154,19 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
       {(daftarTahap.length > 1 || adaPulsa) && (
         <div className="overflow-x-auto" role="tablist" aria-label="Tahap kegiatan">
           <div className="flex min-w-max gap-1 border-b border-gray-200">
+            {tipeKegiatan === "LAPANGAN" && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tahap === TAB_ALOKASI}
+                onClick={() => setTahap(TAB_ALOKASI)}
+                className={`whitespace-nowrap rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                  tahap === TAB_ALOKASI ? "border-blue-600 bg-blue-50/60 text-blue-700" : "border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                }`}
+              >
+                Alokasi
+              </button>
+            )}
             {daftarTahap.map((t) => {
               const tp = tahapProgres(t);
               const aktif = tahap === t;
@@ -232,17 +246,20 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
       {tahap === 5 && tipeKegiatan === "LAPANGAN" && <PenilaianPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />}
 
+      {tahap === TAB_ALOKASI && (
+        <PenugasanPanel
+          kegiatanId={kegiatanId}
+          bisaUbah={bisaUbah}
+          versi={versiSt}
+          onUbah={() => {
+            setVersiTugas((v) => v + 1);
+            void muatProgres();
+          }}
+        />
+      )}
+
       {tahap === 2 && tipeKegiatan === "LAPANGAN" && (
         <div className="space-y-4">
-          <PenugasanPanel
-            kegiatanId={kegiatanId}
-            bisaUbah={bisaUbah}
-            versi={versiSt}
-            onUbah={() => {
-              setVersiTugas((v) => v + 1);
-              void muatProgres();
-            }}
-          />
           <SuratTugasPanel
             kegiatanId={kegiatanId}
             bisaUbah={bisaUbah}
@@ -254,7 +271,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
           />
           <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
           <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
-            Dokumen sudah bisa diunggah di sini sesuai daftar yang ditetapkan Admin.
+            Penugasan petugas diatur di tab Alokasi. Dokumen diunggah di sini sesuai daftar yang ditetapkan Admin.
           </p>
         </div>
       )}
@@ -267,7 +284,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
       {tahap === TAB_PULSA ? (
         <PulsaPanel kegiatanId={kegiatanId} />
-      ) : (
+      ) : tahap === TAB_ALOKASI ? null : (
         <DokumenPanel key={tahap} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
       )}
     </section>

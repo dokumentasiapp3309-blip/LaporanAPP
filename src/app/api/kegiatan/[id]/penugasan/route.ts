@@ -18,6 +18,8 @@ import {
  *  PUT    -> { tugas_id, ...bidang yang sama tanpa user_ids }  (ubah satu penugasan)
  *  PATCH  -> { tugas_ids[], pengawas_id | null }               (set pengawas massal)
  *  DELETE -> ?tugas_id=
+ *  POST   -> { mode: "alokasi", alokasi: [{ pengawas_id, user_ids[] }], ...bidang bersama }  (AL.1, form PML–PPL)
+ *  GET    ?salin=<kegiatan_id> -> { pasangan: [{ pengawas_id, user_ids[] }] }  (pasangan PML–PPL kegiatan lain)
  * Satu petugas satu penugasan per kegiatan (dijaga di kode). Penulisan butuh hak.bisaUbah (ARSIP = hanya-lihat).
  */
 
@@ -110,13 +112,165 @@ async function bacaBody(req: NextRequest): Promise<Record<string, unknown> | nul
   }
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+/* AL.3/AL.6 — satu orang satu peran; hanya Pencacah yang ber-pengawas. Data lama yang melanggar tidak diubah otomatis. */
+type BarisTim = { tugas_id: string; user_id: string; status_tugas: string; pengawas_id: string | null };
+
+const bacaTim = (kegiatanId: string) =>
+  ambilSemua<BarisTim>((a, b) =>
+    getSupabaseAdmin().from("penugasan_petugas").select("tugas_id, user_id, status_tugas, pengawas_id").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
+  );
+/** PML hanya boleh berstatus Pengawas atau belum bertugas. */
+const bisaJadiPml = (tim: BarisTim[], u: string) => tim.every((r) => r.user_id !== u || r.status_tugas === "PENGAWASAN");
+const punyaPpl = (tim: BarisTim[], u: string) => tim.some((r) => r.pengawas_id === u && r.user_id !== u);
+const punyaBaris = (tim: BarisTim[], u: string) => tim.some((r) => r.user_id === u);
+const GALAT_PML = "Pencacah atau Supervisor tidak boleh menjadi pengawas.";
+const GALAT_SUDAH_PML = "sudah menjadi PML, jadi hanya boleh berstatus Pengawas.";
+
+/** Baris penugasan Pengawas untuk PML yang belum bertugas (wilayah tidak diisi karena membawahi banyak PPL). */
+function barisPml(kegiatanId: string, pmlId: string, d: { uraian_kegiatan: string; tgl_mulai_tugas: string; tgl_selesai_tugas: string; max_perjadin: number }) {
+  return {
+    kegiatan_id: kegiatanId,
+    user_id: pmlId,
+    status_tugas: "PENGAWASAN",
+    uraian_kegiatan: d.uraian_kegiatan,
+    tgl_mulai_tugas: d.tgl_mulai_tugas,
+    tgl_selesai_tugas: d.tgl_selesai_tugas,
+    max_perjadin: d.max_perjadin,
+    pengawas_id: null,
+    kec_id: null,
+    desa_id: null,
+  };
+}
+
+/** AL.4 — isian penugasan Pengawas yang dibuat otomatis (blok "pengawas" pada body). */
+const isianPml = (raw: unknown) =>
+  validatePenugasanInput({ ...(raw && typeof raw === "object" ? raw : {}), status_tugas: "PENGAWASAN", kec_id: null, desa_id: null, pengawas_id: null });
+const galatPml = (errors: string[]) => galat(`Isian Pengawas: ${errors.join(" ")}`, 422);
+
+/** AL.7 — maks. perjadin yang diturunkan tidak boleh di bawah jumlah laporan yang sudah dibuat. */
+async function laporanMelebihi(tugasIds: string[], maks: number): Promise<number> {
+  const jumlah = new Map<string, number>();
+  for (const bagian of potong(tugasIds, 100)) {
+    const rows = await ambilSemua<{ tugas_id: string }>((a, b) =>
+      getSupabaseAdmin().from("laporan_perjadin").select("tugas_id").in("tugas_id", bagian).order("tugas_id").range(a, b),
+    );
+    for (const r of rows) jumlah.set(r.tugas_id, (jumlah.get(r.tugas_id) ?? 0) + 1);
+  }
+  return Array.from(jumlah.values()).filter((n) => n > maks).length;
+}
+const BIDANG_SERENTAK = ["uraian_kegiatan", "tgl_mulai_tugas", "tgl_selesai_tugas", "max_perjadin"] as const;
+
+/** AL.1 — pasangan PML–PPL dari kegiatan sumber; hanya untuk pengelola/Viewer kegiatan itu. */
+async function bacaPasangan(userId: string, sumberId: string): Promise<NextResponse> {
+  if (!RE_UUID.test(sumberId)) return galat("Kegiatan sumber tidak valid.", 422);
+  const k = await getKegiatanHak(userId, sumberId);
+  if (!k || !(k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p) || p === "Viewer"))) {
+    return galat("Anda tidak berhak menyalin dari kegiatan itu.", 403);
+  }
+  const sb = getSupabaseAdmin();
+  const rows = await ambilSemua<{ user_id: string; pengawas_id: string | null; status_tugas: string }>((a, b) =>
+    sb.from("penugasan_petugas").select("user_id, pengawas_id, status_tugas").eq("kegiatan_id", sumberId).order("tugas_id").range(a, b),
+  );
+  const peta = new Map<string, string[]>();
+  for (const r of rows) {
+    if (r.status_tugas !== "PENDATAAN" || !r.pengawas_id) continue;
+    peta.set(r.pengawas_id, [...(peta.get(r.pengawas_id) ?? []), r.user_id]);
+  }
+  return NextResponse.json({ pasangan: Array.from(peta, ([pengawas_id, user_ids]) => ({ pengawas_id, user_ids })) });
+}
+
+/**
+ * AL.1 — simpan alokasi. PPL tanpa penugasan dibuatkan (Pencacah); Pencacah tanpa PML hanya diisi pengawasnya;
+ * penugasan lain tidak disentuh (ditolak). PML tanpa penugasan dibuatkan penugasan Pengawas.
+ */
+async function simpanAlokasi(userId: string, id: string, body: Record<string, unknown>): Promise<NextResponse> {
+  const v = validatePenugasanInput({ ...body, status_tugas: "PENDATAAN", pengawas_id: null });
+  if (!v.ok) return galat(v.errors.join(" "), 422);
+  const d = v.data;
+
+  const pmlDari = new Map<string, string>(); // PPL -> PML
+  for (const g of Array.isArray(body.alokasi) ? (body.alokasi as Record<string, unknown>[]) : []) {
+    const pml = String(g?.pengawas_id ?? "");
+    for (const u of Array.isArray(g?.user_ids) ? (g.user_ids as unknown[]) : []) {
+      const ppl = String(u);
+      if (!RE_UUID.test(pml) || !RE_UUID.test(ppl)) return galat("Data alokasi tidak valid.", 422);
+      if (pmlDari.has(ppl)) return galat("Satu PPL hanya boleh berada di bawah satu PML.", 422);
+      pmlDari.set(ppl, pml);
+    }
+  }
+  const ppl = Array.from(pmlDari.keys());
+  const pmls = Array.from(new Set(pmlDari.values()));
+  if (ppl.length === 0) return galat("Pilih minimal satu PPL.", 422);
+  if (ppl.length > MAKS_PETUGAS_SEKALI) return galat(`Maksimal ${MAKS_PETUGAS_SEKALI} PPL sekali simpan.`, 422);
+  if (pmls.some((p) => pmlDari.has(p))) return galat("Seorang PML tidak boleh sekaligus menjadi PPL.", 422);
+
+  const k = await getKegiatanHak(userId, id);
+  if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+  const tolak = tolakTulis(k);
+  if (tolak) return tolak;
+
+  const pengguna = await bacaUsers([...ppl, ...pmls]);
+  if ([...ppl, ...pmls].some((u) => !pengguna.get(u)?.is_aktif)) return galat("Ada PML/PPL yang tidak ditemukan atau nonaktif. Muat ulang halaman.", 422);
+  const eWil = await periksaWilayah(d.kec_id, d.desa_id);
+  if (eWil) return galat(eWil, 422);
+
+  const sb = getSupabaseAdmin();
+  const ada = await ambilSemua<{ tugas_id: string; user_id: string; status_tugas: string; pengawas_id: string | null; st_id: string | null }>((a, b) =>
+    sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas, pengawas_id, st_id").eq("kegiatan_id", id).order("tugas_id").range(a, b),
+  );
+  const terkunci = ada.filter((r) => pmlDari.has(r.user_id) && (r.status_tugas !== "PENDATAAN" || r.pengawas_id));
+  if (terkunci.length) {
+    const nama = terkunci.slice(0, 5).map((r) => pengguna.get(r.user_id)?.nama_lengkap ?? "-");
+    return galat(`Sudah punya PML atau bertugas lain: ${nama.join(", ")}. Muat ulang halaman.`, 409);
+  }
+
+  if (pmls.some((u) => !bisaJadiPml(ada, u))) return galat(GALAT_PML, 409);
+  const sudahPml = ppl.find((u) => punyaPpl(ada, u));
+  if (sudahPml) return galat(`${pengguna.get(sudahPml)?.nama_lengkap} ${GALAT_SUDAH_PML}`, 409);
+
+  const punya = new Set(ada.map((r) => r.user_id));
+  const pplBaru = ppl.filter((u) => !punya.has(u));
+  const pmlBaru = pmls.filter((u) => !punya.has(u));
+  const vp = pmlBaru.length ? isianPml(body.pengawas) : null;
+  if (vp && !vp.ok) return galatPml(vp.errors);
+  const baris = [
+    ...pplBaru.map((u) => ({ ...d, kegiatan_id: id, user_id: u, pengawas_id: pmlDari.get(u)! })),
+    ...(vp?.ok ? pmlBaru.map((u) => barisPml(id, u, vp.data)) : []),
+  ];
+  if (baris.length) {
+    const { error } = await sb.from("penugasan_petugas").insert(baris);
+    if (error) throw new Error(error.message);
+  }
+
+  const lama = ada.filter((r) => pmlDari.has(r.user_id));
+  for (const pml of pmls) {
+    const ids = lama.filter((r) => pmlDari.get(r.user_id) === pml).map((r) => r.tugas_id);
+    for (const bagian of potong(ids, 100)) {
+      const { error } = await sb.from("penugasan_petugas").update({ pengawas_id: pml }).eq("kegiatan_id", id).is("pengawas_id", null).in("tugas_id", bagian);
+      if (error) throw new Error(error.message);
+    }
+  }
+  return NextResponse.json(
+    {
+      ok: true,
+      dibuat: pplBaru.length,
+      dipasangkan: lama.length,
+      pml_dibuat: pmlBaru.length,
+      peringatan: lama.some((r) => r.st_id) ? ["Ada PPL yang surat tugasnya sudah dibuat; buat ulang agar sesuai."] : [],
+    },
+    { status: 201 },
+  );
+}
+
+export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const s = await sesiAtauGalat();
   if (s instanceof NextResponse) return s;
   if (!RE_UUID.test(id)) return galat("Kegiatan tidak ditemukan.", 404);
 
   try {
+    const salin = req.nextUrl.searchParams.get("salin");
+    if (salin !== null) return await bacaPasangan(s.userId, salin);
     const k = await getKegiatanHak(s.userId, id);
     if (!k) return galat("Kegiatan tidak ditemukan.", 404);
     const kg = k.kegiatan;
@@ -210,11 +364,21 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   const body = await bacaBody(req);
   if (!body) return galat("Body harus berupa JSON.", 422);
+  if (body.mode === "alokasi") {
+    try {
+      return await simpanAlokasi(s.userId, id, body);
+    } catch (e) {
+      console.error("[penugasan alokasi]", e);
+      return galat("Gagal menyimpan alokasi.", 500);
+    }
+  }
   const daftar = validateDaftarId(body.user_ids, "petugas", MAKS_PETUGAS_SEKALI);
   if (!daftar.ok) return galat(daftar.errors.join(" "), 422);
   const v = validatePenugasanInput(body);
   if (!v.ok) return galat(v.errors.join(" "), 422);
   const d = v.data;
+  if (d.status_tugas !== "PENDATAAN") d.pengawas_id = null;
+  else if (!d.pengawas_id) return galat("Pengawas wajib dipilih untuk Pencacah.", 422);
 
   try {
     const k = await getKegiatanHak(s.userId, id);
@@ -251,10 +415,23 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return galat(`Sudah punya penugasan di kegiatan ini: ${ganda.slice(0, 5).join(", ")}${ganda.length > 5 ? ` dan ${ganda.length - 5} lainnya` : ""}. Ubah penugasan yang ada.`, 409);
     }
 
+    const tim = await bacaTim(id);
+    if (d.status_tugas !== "PENGAWASAN") {
+      const sudahPml = daftar.data.find((u) => punyaPpl(tim, u));
+      if (sudahPml) return galat(`${pengguna.get(sudahPml)?.nama_lengkap} ${GALAT_SUDAH_PML}`, 409);
+    }
+    if (d.pengawas_id && !bisaJadiPml(tim, d.pengawas_id)) return galat(GALAT_PML, 409);
+    const pmlBaru: ReturnType<typeof barisPml>[] = [];
+    if (d.pengawas_id && !punyaBaris(tim, d.pengawas_id)) {
+      const vp = isianPml(body.pengawas);
+      if (!vp.ok) return galatPml(vp.errors);
+      pmlBaru.push(barisPml(id, d.pengawas_id, vp.data));
+    }
+
     const baris = daftar.data.map((u) => ({ kegiatan_id: id, user_id: u, ...d }));
-    const { error } = await sb.from("penugasan_petugas").insert(baris);
+    const { error } = await sb.from("penugasan_petugas").insert([...pmlBaru, ...baris]);
     if (error) throw new Error(error.message);
-    return NextResponse.json({ ok: true, dibuat: baris.length }, { status: 201 });
+    return NextResponse.json({ ok: true, dibuat: baris.length, pml_dibuat: pmlBaru.length }, { status: 201 });
   } catch (e) {
     console.error("[penugasan POST]", e);
     return galat("Gagal menyimpan penugasan.", 500);
@@ -274,6 +451,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   const v = validatePenugasanInput(body);
   if (!v.ok) return galat(v.errors.join(" "), 422);
   const d = v.data;
+  if (d.status_tugas !== "PENDATAAN") d.pengawas_id = null;
+  else if (!d.pengawas_id) return galat("Pengawas wajib dipilih untuk Pencacah.", 422);
 
   try {
     const k = await getKegiatanHak(s.userId, id);
@@ -284,7 +463,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     const sb = getSupabaseAdmin();
     const { data: lama, error: eBaca } = await sb
       .from("penugasan_petugas")
-      .select("tugas_id, user_id, st_id")
+      .select("tugas_id, user_id, st_id, status_tugas, pengawas_id, max_perjadin")
       .eq("tugas_id", tugasId)
       .eq("kegiatan_id", id)
       .maybeSingle();
@@ -316,11 +495,62 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     const eWil = await periksaWilayah(d.kec_id, d.desa_id);
     if (eWil) return galat(eWil, 422);
 
+    // Hanya perubahan yang diperiksa, agar data lama yang melanggar masih bisa diperbaiki.
+    const tim = await bacaTim(id);
+    if (d.status_tugas !== lama.status_tugas && d.status_tugas !== "PENGAWASAN" && punyaPpl(tim, lama.user_id)) {
+      return galat("Masih membina PPL. Pindahkan PPL-nya dulu sebelum mengganti status.", 409);
+    }
+    // AL.7 — "Terapkan juga ke semua <status>": hanya kolom yang diubah, hanya bila statusnya tetap.
+    const diminta = Array.isArray(body.terapkan_semua) ? (body.terapkan_semua as unknown[]) : [];
+    const bidang = d.status_tugas === lama.status_tugas ? BIDANG_SERENTAK.filter((f) => diminta.includes(f)) : [];
+    let lain: { tugas_id: string; tgl_mulai_tugas: string; tgl_selesai_tugas: string; max_perjadin: number; st_id: string | null }[] = [];
+    if (bidang.length) {
+      lain = await ambilSemua<(typeof lain)[number]>((a, b) =>
+        sb
+          .from("penugasan_petugas")
+          .select("tugas_id, tgl_mulai_tugas, tgl_selesai_tugas, max_perjadin, st_id")
+          .eq("kegiatan_id", id)
+          .eq("status_tugas", d.status_tugas)
+          .neq("tugas_id", tugasId)
+          .order("tugas_id")
+          .range(a, b),
+      );
+    }
+    const terbalik = lain.filter((o) => {
+      const mulai = bidang.includes("tgl_mulai_tugas") ? d.tgl_mulai_tugas : String(o.tgl_mulai_tugas).slice(0, 10);
+      const selesai = bidang.includes("tgl_selesai_tugas") ? d.tgl_selesai_tugas : String(o.tgl_selesai_tugas).slice(0, 10);
+      return selesai < mulai;
+    }).length;
+    if (terbalik) return galat(`Tanggal selesai jadi sebelum tanggal mulai pada ${terbalik} penugasan lain. Ubah kedua tanggal.`, 409);
+    const turun = [
+      ...(d.max_perjadin < Number(lama.max_perjadin) ? [tugasId] : []),
+      ...(bidang.includes("max_perjadin") ? lain.filter((o) => d.max_perjadin < o.max_perjadin).map((o) => o.tugas_id) : []),
+    ];
+    const lebih = await laporanMelebihi(turun, d.max_perjadin);
+    if (lebih) return galat(`Maks. perjadin ${d.max_perjadin} di bawah jumlah laporan yang sudah dibuat pada ${lebih} penugasan.`, 409);
+
+    if (d.pengawas_id) {
+      if (d.pengawas_id !== lama.pengawas_id && !bisaJadiPml(tim, d.pengawas_id)) return galat(GALAT_PML, 409);
+      if (!punyaBaris(tim, d.pengawas_id)) {
+        const vp = isianPml(body.pengawas);
+        if (!vp.ok) return galatPml(vp.errors);
+        const { error: ePml } = await sb.from("penugasan_petugas").insert(barisPml(id, d.pengawas_id, vp.data));
+        if (ePml) throw new Error(ePml.message);
+      }
+    }
+
     const { error } = await sb.from("penugasan_petugas").update(d).eq("tugas_id", tugasId).eq("kegiatan_id", id);
     if (error) throw new Error(error.message);
+    const patch = Object.fromEntries(bidang.map((f) => [f, d[f]]));
+    for (const bagian of potong(lain.map((o) => o.tugas_id), 100)) {
+      const { error: eSerentak } = await sb.from("penugasan_petugas").update(patch).eq("kegiatan_id", id).in("tugas_id", bagian);
+      if (eSerentak) throw new Error(eSerentak.message);
+    }
+    const adaSt = !!lama.st_id || lain.some((o) => o.st_id);
     return NextResponse.json({
       ok: true,
-      peringatan: lama.st_id ? ["Surat tugas untuk petugas ini sudah dibuat; buat ulang agar sesuai perubahan."] : [],
+      diterapkan: lain.length,
+      peringatan: adaSt ? ["Ada surat tugas yang sudah dibuat; buat ulang agar sesuai perubahan."] : [],
     });
   } catch (e) {
     console.error("[penugasan PUT]", e);
@@ -339,7 +569,8 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   const daftar = validateDaftarId(body.tugas_ids, "penugasan", 500);
   if (!daftar.ok) return galat(daftar.errors.join(" "), 422);
   const pengawasId = body.pengawas_id === null || body.pengawas_id === "" || body.pengawas_id === undefined ? null : String(body.pengawas_id);
-  if (pengawasId !== null && !RE_UUID.test(pengawasId)) return galat("Pengawas tidak valid.", 422);
+  if (pengawasId === null) return galat("Pilih pengawas.", 422);
+  if (!RE_UUID.test(pengawasId)) return galat("Pengawas tidak valid.", 422);
 
   try {
     const k = await getKegiatanHak(s.userId, id);
@@ -348,9 +579,9 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     if (tolak) return tolak;
 
     const sb = getSupabaseAdmin();
-    const rows: { tugas_id: string; user_id: string }[] = [];
+    const rows: { tugas_id: string; user_id: string; status_tugas: string }[] = [];
     for (const bagian of potong(daftar.data, 100)) {
-      const { data, error } = await sb.from("penugasan_petugas").select("tugas_id, user_id").eq("kegiatan_id", id).in("tugas_id", bagian);
+      const { data, error } = await sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", id).in("tugas_id", bagian);
       if (error) throw new Error(error.message);
       rows.push(...((data ?? []) as typeof rows));
     }
@@ -359,6 +590,15 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       if (rows.some((r) => r.user_id === pengawasId)) return galat("Pengawas tidak boleh sama dengan petugas yang dipilih.", 422);
       const e = await periksaPengawas(pengawasId);
       if (e) return galat(e, 422);
+    }
+    if (rows.some((r) => r.status_tugas !== "PENDATAAN")) return galat("Pengawas hanya bisa diatur untuk Pencacah.", 422);
+    const tim = await bacaTim(id);
+    if (!bisaJadiPml(tim, pengawasId)) return galat(GALAT_PML, 409);
+    if (!punyaBaris(tim, pengawasId)) {
+      const vp = isianPml(body.pengawas);
+      if (!vp.ok) return galatPml(vp.errors);
+      const { error } = await sb.from("penugasan_petugas").insert(barisPml(id, pengawasId, vp.data));
+      if (error) throw new Error(error.message);
     }
 
     for (const bagian of potong(daftar.data, 100)) {
@@ -389,13 +629,18 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     const sb = getSupabaseAdmin();
     const { data: t, error: eBaca } = await sb
       .from("penugasan_petugas")
-      .select("tugas_id, st_id")
+      .select("tugas_id, st_id, user_id, status_tugas")
       .eq("tugas_id", tugasId)
       .eq("kegiatan_id", id)
       .maybeSingle();
     if (eBaca) throw new Error(eBaca.message);
     if (!t) return galat("Penugasan tidak ditemukan.", 404);
     if (t.st_id) return galat("Penugasan sudah tercantum di surat tugas dan tidak dapat dihapus.", 409);
+
+    const tim = await bacaTim(id);
+    if (t.status_tugas === "PENGAWASAN" && punyaPpl(tim, t.user_id) && !tim.some((r) => r.user_id === t.user_id && r.tugas_id !== tugasId && r.status_tugas === "PENGAWASAN")) {
+      return galat("Masih membina PPL. Pindahkan PPL-nya ke PML lain dulu.", 409);
+    }
 
     const hitung = async (tabel: "sampel_lapangan" | "laporan_perjadin") => {
       const { count, error } = await sb.from(tabel).select("tugas_id", { count: "exact", head: true }).eq("tugas_id", tugasId);
