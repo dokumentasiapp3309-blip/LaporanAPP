@@ -48,6 +48,7 @@ export interface LaporanRekap {
   perjadin_id: string;
   perjadin_ke: number;
   user_id: string;
+  tugas_id: string;
   tgl_berangkat: string;
   tgl_kembali?: string | null;
   lama_hari: number | string | null;
@@ -65,6 +66,8 @@ export interface PelaksanaRekap {
 }
 
 export interface BarisRekap {
+  tugas_id: string;
+  user_id: string;
   nama: string;
   nik_nip: string;
   asal_tujuan: string;
@@ -125,6 +128,8 @@ export function susunBarisRekap(
     const tujuan = (l.kec_tujuan_id && ref.namaKec.get(l.kec_tujuan_id)) || "-";
     total += nominal;
     baris.push({
+      tugas_id: l.tugas_id,
+      user_id: l.user_id,
       nama,
       nik_nip: p ? nipAtauNik(p) : "-",
       asal_tujuan: `${asal} - ${tujuan}`,
@@ -247,6 +252,8 @@ export function bangunDataRekap(i: {
   ppk: PejabatRekap;
   bendahara: PejabatRekap;
   pembuat: PejabatRekap;
+  /** Kolom petugas global per tugas_id untuk baris tabel; kolom rekap menang bila namanya sama. */
+  kolom?: Map<string, Record<string, string>>;
 }): HasilRekap {
   const a = i.anggaran;
   const kepala = {
@@ -276,6 +283,7 @@ export function bangunDataRekap(i: {
       {
         marker: "nama",
         rows: i.baris.map((b) => ({
+          ...i.kolom?.get(b.tugas_id),
           nama: b.nama,
           nik_nip: b.nik_nip,
           asal_tujuan: b.asal_tujuan,
@@ -288,7 +296,7 @@ export function bangunDataRekap(i: {
     kunciWajib: [...KUNCI_WAJIB_REKAP],
     excel: {
       ...kepala,
-      rows: i.baris.map((b) => ({ ...b })),
+      rows: i.baris.map(({ nama, nik_nip, asal_tujuan, tgl_berangkat, lama, biaya }) => ({ nama, nik_nip, asal_tujuan, tgl_berangkat, lama, biaya })),
       ...ttd,
     },
   };

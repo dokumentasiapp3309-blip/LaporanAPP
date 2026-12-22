@@ -8,7 +8,8 @@
  */
 
 export const STATUS_PEGAWAI = ["ASN", "MITRA"] as const;
-export const ROLE_GLOBAL = ["ADMIN", "USER", "VIEWER"] as const; // P5.3b: VIEWER = hanya-lihat semua kegiatan (Aturan 18)
+// P5.3b: VIEWER = hanya-lihat semua kegiatan (Aturan 18). RL.1: KETUA_TIM = boleh membuat kegiatan.
+export const ROLE_GLOBAL = ["ADMIN", "KETUA_TIM", "USER", "VIEWER"] as const;
 
 export type StatusPegawai = (typeof STATUS_PEGAWAI)[number];
 export type RoleGlobalInput = (typeof ROLE_GLOBAL)[number];
@@ -62,7 +63,7 @@ export function validateUserInput(raw: unknown): ValidationResult<UserInput> {
 
   const role = teks(b.role_global).toUpperCase() || "USER";
   if (!(ROLE_GLOBAL as readonly string[]).includes(role)) {
-    errors.push("Role harus ADMIN, USER, atau VIEWER.");
+    errors.push("Role harus ADMIN, KETUA_TIM, USER, atau VIEWER.");
   }
 
   const pangkat = teks(b.pangkat) || "-";
@@ -210,28 +211,28 @@ export const KODE_TEMPLATE_STANDAR: KodeTemplateStandar[] = [
   {
     kode: "SPD_DEPAN",
     nama: "SPD Halaman Depan",
-    placeholder: ["no_spd", "nama_instansi", "nama_pelaksana", "maksud_perjadin", "tempat_berangkat", "tempat_tujuan", "lama_perjadin", "tgl_berangkat", "tgl_kembali", "program", "kegiatan_anggaran", "komponen", "mata_anggaran"],
+    placeholder: ["no_spd", "nama_instansi", "nama_pelaksana", "maksud_perjadin", "tempat_berangkat", "tempat_tujuan", "lama_perjadin", "tgl_berangkat", "tgl_kembali", "program", "kegiatan_anggaran", "komponen", "mata_anggaran", "nama", "nip_id", "pangkat_gol", "jabatan", "status_pegawai", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
   },
-  { kode: "SPD_BELAKANG", nama: "SPD Halaman Belakang", placeholder: ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan"] },
+  { kode: "SPD_BELAKANG", nama: "SPD Halaman Belakang", placeholder: ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan", "nama", "nip_id", "pangkat_gol", "jabatan", "status_pegawai", "status_tugas", "uraian_kegiatan", "periode", "lokasi"] },
   {
     kode: "KWITANSI",
     nama: "Kwitansi",
-    placeholder: ["nominal_angka", "nominal_terbilang", "untuk_pembayaran", "kec_asal", "kec_tujuan", "tgl_kwitansi", "nama_bendahara", "nip_bendahara", "nama_ppk", "nip_ppk", "nama_pelaksana", "nip_nik_pelaksana"],
+    placeholder: ["nominal_angka", "nominal_terbilang", "untuk_pembayaran", "kec_asal", "kec_tujuan", "tgl_kwitansi", "nama_bendahara", "nip_bendahara", "nama_ppk", "nip_ppk", "nama_pelaksana", "nip_nik_pelaksana", "nama", "nip_id", "pangkat_gol", "jabatan", "status_pegawai", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
   },
   {
     kode: "DP_RIIL",
     nama: "Daftar Pengeluaran Riil",
-    placeholder: ["nama_pelaksana", "nip_nik_pelaksana", "tgl_spd", "no_spd", "nominal_angka", "nominal_terbilang", "nama_ppk", "nip_ppk"],
+    placeholder: ["nama_pelaksana", "nip_nik_pelaksana", "tgl_spd", "no_spd", "nominal_angka", "nominal_terbilang", "nama_ppk", "nip_ppk", "nama", "nip_id", "pangkat_gol", "jabatan", "status_pegawai", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
   },
   {
     kode: "PERNYATAAN_KENDARAAN",
     nama: "Pernyataan Kendaraan Dinas",
-    placeholder: ["nama_pelaksana", "nip_nik_pelaksana", "pangkat_golongan", "jabatan", "no_surat_tugas", "tgl_surat_tugas", "tgl_perjalanan"],
+    placeholder: ["nama_pelaksana", "nip_nik_pelaksana", "pangkat_golongan", "jabatan", "no_surat_tugas", "tgl_surat_tugas", "tgl_perjalanan", "nama", "nip_id", "pangkat_gol", "status_pegawai", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
   },
   {
     kode: "REKAP_TRANSLOK",
     nama: "Rekap Transport Lokal",
-    placeholder: ["program", "kegiatan_anggaran", "output", "komponen", "akun", "kabupaten", "total_biaya", "no", "nama", "nik_nip", "asal_tujuan", "tgl_berangkat", "lama", "biaya", "nama_ppk", "nip_ppk", "nama_bendahara", "nip_bendahara", "nama_pembuat_daftar", "nip_pembuat_daftar"],
+    placeholder: ["program", "kegiatan_anggaran", "output", "komponen", "akun", "kabupaten", "total_biaya", "no", "nama", "nik_nip", "asal_tujuan", "tgl_berangkat", "lama", "biaya", "nama_ppk", "nip_ppk", "nama_bendahara", "nip_bendahara", "nama_pembuat_daftar", "nip_pembuat_daftar", "nip_id", "pangkat_gol", "jabatan", "status_pegawai", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
   },
   {
     kode: "ST_INDIVIDU",
@@ -246,9 +247,9 @@ export const KODE_TEMPLATE_STANDAR: KodeTemplateStandar[] = [
   {
     kode: "LAP_PERJADIN",
     nama: "Laporan Perjalanan Dinas",
-    placeholder: ["nama_pelaksana", "lokasi_tujuan", "jadwal", "kode_anggaran", "judul_kegiatan", "jam", "uraian", "nama_dikunjungi", "foto_1", "foto_2", "foto_3", "foto_4", "foto_5"],
+    placeholder: ["nama_pelaksana", "lokasi_tujuan", "jadwal", "kode_anggaran", "judul_kegiatan", "jam", "uraian", "nama_dikunjungi", "foto_1", "foto_2", "foto_3", "foto_4", "foto_5", "nama", "nip_id", "pangkat_gol", "jabatan", "status_pegawai", "status_tugas", "uraian_kegiatan", "periode", "lokasi"],
   },
-  { kode: "DAFTAR_HADIR", nama: "Daftar Hadir", placeholder: ["nama_kegiatan", "tgl_kegiatan", "lokasi_pelatihan", "no", "nama"] },
+  { kode: "DAFTAR_HADIR", nama: "Daftar Hadir", placeholder: ["nama_kegiatan", "tgl_kegiatan", "lokasi_pelatihan", "no", "nama", "nip_id", "pangkat_gol", "jabatan", "status_pegawai", "status_tugas", "uraian_kegiatan", "periode", "lokasi", "ttd_kiri", "ttd_kanan"] },
 ];
 
 const RE_DOC_ID = /^[A-Za-z0-9_-]{20,200}$/;
@@ -658,9 +659,9 @@ export function periksaFileUpload(i: { namaFile: string; ukuranByte: number; for
 export const STATUS_TUGAS = ["PENDATAAN", "PENGAWASAN", "SUPERVISI"] as const;
 export type StatusTugas = (typeof STATUS_TUGAS)[number];
 export const NAMA_STATUS_TUGAS: Record<StatusTugas, string> = {
-  PENDATAAN: "Pendataan",
-  PENGAWASAN: "Pengawasan",
-  SUPERVISI: "Supervisi",
+  PENDATAAN: "Pencacah",
+  PENGAWASAN: "Pengawas",
+  SUPERVISI: "Supervisor",
 };
 /** Batas jumlah perjadin per petugas dan jumlah petugas yang ditambahkan sekali kirim. */
 export const MAKS_PERJADIN = 50;

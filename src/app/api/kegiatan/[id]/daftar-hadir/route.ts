@@ -6,6 +6,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
+import { kolomPetugas, type OrangKolom, type TugasKolom } from "@/lib/kolom-petugas";
 
 /**
  * P3.3 — Daftar Hadir (template Google Docs kode DAFTAR_HADIR).
@@ -21,6 +22,14 @@ const PESERTA_MAKS = 300;
 const USERS_MAKS = 3000;
 
 /** Urutan Daftar Hadir: status tugas (Pendataan, Pengawasan, Supervisi), lalu Mitra, ASN, lalu nama. */
+/** Tanda tangan selang-seling: nomor ganjil di kolom kiri, genap di kolom kanan. */
+const TITIK_TTD = " . . . . . . . . . .";
+const barisTtd = (rows: Record<string, string>[]) =>
+  rows.map((row, i) => {
+    const teks = `${i + 1}${TITIK_TTD}`;
+    return { ...row, ttd_kiri: i % 2 === 0 ? teks : "", ttd_kanan: i % 2 === 0 ? "" : teks };
+  });
+
 const URUTAN_TUGAS = ["PENDATAAN", "PENGAWASAN", "SUPERVISI"];
 const URUTAN_PEGAWAI = ["MITRA", "ASN"];
 const rankDari = (daftar: string[], nilai: string | null | undefined) => {
@@ -202,14 +211,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // Baris tabel: kosong = baris bernomor tanpa isi; terisi = peserta urut status tugas, Mitra/ASN, lalu nama.
     let rows: Record<string, string>[] = [];
     if (mode === "KOSONG") {
-      rows = Array.from({ length: jumlahBaris }, () => ({ nama: "", nip_id: "", jabatan: "", status_pegawai: "" }));
+      rows = Array.from({ length: jumlahBaris }, () => ({ nama: "" }));
     } else {
       const sb = getSupabaseAdmin();
-      const ditemukan: { user_id: string; id_pegawai: string; nama_lengkap: string; jabatan: string; status_pegawai: string }[] = [];
+      const ditemukan: (OrangKolom & { user_id: string; status_pegawai: string })[] = [];
       for (const bagian of potong(pesertaIds, 100)) {
         const { data, error } = await sb
           .from("users")
-          .select("user_id, id_pegawai, nama_lengkap, jabatan, status_pegawai")
+          .select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan, status_pegawai")
           .in("user_id", bagian);
         if (error) throw new Error(error.message);
         ditemukan.push(...((data ?? []) as typeof ditemukan));
@@ -217,28 +226,55 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       if (ditemukan.length !== pesertaIds.length) {
         return NextResponse.json({ ok: false, error: "Sebagian peserta tidak ditemukan. Muat ulang halaman lalu coba lagi." }, { status: 422 });
       }
-      // Status tugas per peserta di kegiatan ini (bila bertugas ganda, dipakai yang paling awal urutannya).
-      const tugas = await ambilSemua<{ user_id: string; status_tugas: string }>((a, b) =>
-        sb.from("penugasan_petugas").select("user_id, status_tugas").eq("kegiatan_id", id).order("tugas_id").range(a, b),
+      // Penugasan per peserta di kegiatan ini (bila bertugas ganda, dipakai yang paling awal urutannya).
+      const tugas = await ambilSemua<TugasKolom & { user_id: string }>((a, b) =>
+        sb
+          .from("penugasan_petugas")
+          .select("user_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id")
+          .eq("kegiatan_id", id)
+          .order("tugas_id")
+          .range(a, b),
       );
-      const rankTugas = new Map<string, number>();
+      const tugasOrang = new Map<string, TugasKolom>();
       for (const tg of tugas) {
-        const r = rankDari(URUTAN_TUGAS, tg.status_tugas);
-        rankTugas.set(tg.user_id, Math.min(rankTugas.get(tg.user_id) ?? URUTAN_TUGAS.length, r));
+        const lama = tugasOrang.get(tg.user_id);
+        if (!lama || rankDari(URUTAN_TUGAS, tg.status_tugas) < rankDari(URUTAN_TUGAS, lama.status_tugas)) tugasOrang.set(tg.user_id, tg);
       }
-      const rt = (uid: string) => rankTugas.get(uid) ?? URUTAN_TUGAS.length;
+      const rt = (uid: string) => rankDari(URUTAN_TUGAS, tugasOrang.get(uid)?.status_tugas);
       ditemukan.sort(
         (p, q) =>
           rt(p.user_id) - rt(q.user_id) ||
           rankDari(URUTAN_PEGAWAI, p.status_pegawai) - rankDari(URUTAN_PEGAWAI, q.status_pegawai) ||
           p.nama_lengkap.localeCompare(q.nama_lengkap, "id"),
       );
-      rows = ditemukan.map((u) => ({
-        nama: u.nama_lengkap,
-        nip_id: u.id_pegawai,
-        jabatan: u.jabatan,
-        status_pegawai: u.status_pegawai,
-      }));
+
+      // Peserta tanpa penugasan: Ketua Tim, atau Operator ("Panitia").
+      const peran = await ambilSemua<{ user_id: string; peran: string }>((a, b) =>
+        sb.from("kegiatan_role").select("user_id, peran").eq("kegiatan_id", id).order("id").range(a, b),
+      );
+      const peranTanpaTugas = (uid: string) => {
+        const milik = peran.filter((x) => x.user_id === uid).map((x) => x.peran);
+        if (uid === keg.ketua_tim_id || milik.includes("KETUA_TIM")) return "Ketua Tim";
+        return milik.includes("OPERATOR") ? "Panitia" : "";
+      };
+
+      const kecNama = new Map<string, string>();
+      const desaNama = new Map<string, string>();
+      const idUnik = (nilai: (string | null | undefined)[]) => Array.from(new Set(nilai.filter((x): x is string => !!x)));
+      for (const bagian of potong(idUnik(tugas.map((t) => t.kec_id)), 100)) {
+        const { data, error } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", bagian);
+        if (error) throw new Error(error.message);
+        for (const k of (data ?? []) as { kec_id: string; nama_kec: string }[]) kecNama.set(k.kec_id, k.nama_kec);
+      }
+      for (const bagian of potong(idUnik(tugas.map((t) => t.desa_id)), 100)) {
+        const { data, error } = await sb.from("master_desa").select("desa_id, nama_desa").in("desa_id", bagian);
+        if (error) throw new Error(error.message);
+        for (const d of (data ?? []) as { desa_id: string; nama_desa: string }[]) desaNama.set(d.desa_id, d.nama_desa);
+      }
+
+      rows = ditemukan.map((u) =>
+        kolomPetugas(u, tugasOrang.get(u.user_id) ?? null, { kecNama, desaNama }, peranTanpaTugas(u.user_id)),
+      );
     }
 
     // Folder Drive kegiatan (dibuat bila belum ada, lalu disimpan).
@@ -271,7 +307,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           tgl_kegiatan: formatTanggalKegiatan(keg.tgl_mulai, keg.tgl_selesai),
           lokasi_pelatihan: keg.lokasi_pelatihan,
         },
-        tables: [{ marker: "nama", rows }],
+        tables: [{ marker: "nama", rows: barisTtd(rows), ulangHeader: true }],
       });
     } catch (e) {
       console.error("[daftar-hadir] docgen", e);

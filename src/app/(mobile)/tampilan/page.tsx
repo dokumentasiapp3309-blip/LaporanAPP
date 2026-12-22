@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 type Tampilan = "petugas" | "pengawas" | "lengkap";
 
 const KARTU: Record<Tampilan, { judul: string; teks: string; href: string }> = {
-  petugas: { judul: "Pendataan", teks: "Perbarui hasil pendataan sampel sebagai petugas lapangan.", href: "/petugas" },
+  petugas: { judul: "Pencacah", teks: "Perbarui hasil pendataan sampel sebagai petugas lapangan.", href: "/petugas" },
   pengawas: { judul: "Pengawasan", teks: "Pantau progres petugas binaan atau seluruh petugas (Supervisi).", href: "/pengawas" },
   lengkap: { judul: "Dashboard lengkap", teks: "Kelola kegiatan, penugasan, surat tugas, dan monitoring.", href: "/dashboard" },
 };

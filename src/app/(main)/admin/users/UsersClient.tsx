@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-type RoleGlobal = "ADMIN" | "USER" | "VIEWER";
+type RoleGlobal = "ADMIN" | "KETUA_TIM" | "USER" | "VIEWER";
 
 interface UserRow {
   user_id: string;
@@ -306,6 +306,7 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
                 onChange={(e) => setForm({ ...form, role_global: e.target.value as RoleGlobal })}
               >
                 <option value="USER">USER</option>
+                <option value="KETUA_TIM">Ketua Tim</option>
                 <option value="ADMIN">ADMIN</option>
                 <option value="VIEWER">Viewer (hanya-lihat)</option>
               </select>
@@ -326,7 +327,7 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
         <h2 className="font-medium">Import Excel</h2>
         <p className="text-sm text-gray-600">
           Unduh template, isi di sheet <b>Data</b>, lalu unggah. Bila ada kesalahan di file, tidak ada data yang disimpan.
-          Petugas baru otomatis berpassword 123456 dan role USER.
+          Petugas baru berpassword 123456. Kolom role_global (USER / KETUA_TIM) boleh kosong: petugas baru jadi USER, role petugas lama tetap.
         </p>
         <form onSubmit={importExcel} className="flex flex-wrap items-center gap-3">
           <a href="/api/admin/users/template" className="rounded border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
@@ -427,7 +428,7 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
                   <td className="px-3 py-2">{u.nama_lengkap}</td>
                   <td className="px-3 py-2">{u.status_pegawai}</td>
                   <td className="px-3 py-2">{u.jabatan}</td>
-                  <td className="px-3 py-2">{u.role_global === "VIEWER" ? "Viewer" : u.role_global}</td>
+                  <td className="px-3 py-2">{u.role_global === "VIEWER" ? "Viewer" : u.role_global === "KETUA_TIM" ? "Ketua Tim" : u.role_global}</td>
                   <td className="px-3 py-2">
                     {u.is_aktif ? "Aktif" : "Nonaktif"}
                     {u.must_change_password && <span className="ml-1 text-xs text-amber-600">(belum ganti password)</span>}

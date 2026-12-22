@@ -1,8 +1,40 @@
-# BACKLOG 03 — UI kecil (gabungkan 2–3 butir per chat)
-* **UI.1** Hijau/warna tombol & status (bila belum selesai di 01).
-* **UI.2 Rename "Pendataan"→"Pencacah"** (label; tentukan apakah nilai DB ikut berubah. Usul: ubah label UI saja dulu, DB tetap `PENDATAAN`; jika nilai DB diganti perlu migrasi CHECK + `lib/validators.ts`, `PenugasanPanel`, `SuratTugasPanel`, `lib/monitoring.ts`, `lib/sampel-*.ts`, template ST).
-* **UI.3 SPD:** opsi "nomor/tanggal sama untuk semua" selain pola `{n}` (`SpdPanel.tsx`, `api/.../perjadin`).
-* **UI.4 Template Daftar Hadir:** judul HURUF BESAR, baris tanda tangan selang-seling, header berulang (template Docs + `lib/docgen.ts`, `api/.../daftar-hadir`).
-* **UI.5 Alokasi sampel lewat UI** tanpa impor ulang (`SampelPanel.tsx`, `SampelTugasPanel.tsx`, `api/.../sampel`, `lib/sampel-*.ts`).
-* **UI.6 Monitoring jadi menu sidebar sendiri** (`AppShell.tsx`, `MonitoringTab.tsx`, `kegiatan/[id]/monitoring/`).
-* **UI.7 Layout desktop responsif untuk petugas** (`(mobile)/layout.tsx`, `MobileShell.tsx`; hati-hati Aturan tampilan).
+# BACKLOG 03 — UI kecil (dikerjakan per chat: A, B, C)
+
+| Chat | Butir | Status |
+|---|---|---|
+| A | UI.2 label Pencacah + UI.6 menu Monitoring | belum |
+| B | UI.3 SPD seragam + UI.4 Daftar Hadir | belum (butuh contoh/PDF template Daftar Hadir) |
+| C | UI.7 tampilan petugas di desktop | belum |
+
+## UI.1 — Warna tombol & status
+Desktop sudah hijau. Tinggal cek tampilan HP; bila sesuai, tandai selesai.
+
+## UI.2 — Label "Pendataan" → "Pencacah"
+* Ubah LABEL saja. Nilai DB tetap `PENDATAAN`, tanpa migrasi. "Pengawasan" dan "Supervisi" tetap.
+* Cek: `lib/validators.ts` (`NAMA_STATUS_TUGAS`), `(mobile)/MobileShell.tsx`, `(mobile)/tampilan/page.tsx`, `SuratTugasPanel.tsx`.
+* Label bisa ikut tercetak di Surat Tugas / Daftar Hadir: periksa `lib/docgen.ts` dan route pemanggil.
+* Kalimat yang berarti kegiatannya (mis. "hasil pendataan sampel") tidak diubah.
+
+## UI.6 — Monitoring jadi menu sidebar
+* Halaman baru `(main)/monitoring` memakai `kegiatan/MonitoringTab.tsx`; menu di `AppShell.tsx` (+ judul halaman).
+* Hapus sakelar "Daftar | Monitoring" di `KegiatanProgresClient.tsx`.
+* Cakupan data tetap aturan RL.2 (`filterCakupanDesktop`); USER tanpa hak desktop tidak bisa membuka.
+* `kegiatan/[id]/monitoring/` tetap ada. Perbarui PETA_FILE (file bertambah).
+
+## UI.3 — SPD "sama untuk semua"
+* Pilihan nomor & tanggal SPD seragam, di samping pola `{n}` (`SpdPanel.tsx`, `api/kegiatan/[id]/perjadin`).
+* Penolakan nomor SPD ganda dilonggarkan untuk mode seragam, di UI dan API. Mode pola tetap harus unik.
+* `schema.sql` tidak menunjukkan batasan unik `no_spd`.
+
+## UI.4 — Template Daftar Hadir
+* Judul HURUF BESAR (kode), tanda tangan selang-seling (ganjil kiri, genap kanan), header tabel berulang.
+* File: template Google Docs, `lib/docgen.ts`, `api/kegiatan/[id]/daftar-hadir`.
+* Urutan baris tetap sesuai aturan terkunci di INDEX.
+
+## UI.7 — Desktop responsif untuk petugas
+* Lebarkan kerangka mobile di layar besar (mis. daftar dua kolom, navigasi samping).
+* `(mobile)/layout.tsx`, `MobileShell.tsx`, halaman petugas/pengawas. Aturan hak tampilan tidak berubah.
+
+## Dipindahkan
+UI.5 (alokasi sampel lewat UI) → backlog 05_ALOKASI. Salin butir ini saat backlog 05 dibuka:
+alokasi sampel tanpa impor ulang (`SampelPanel.tsx`, `SampelTugasPanel.tsx`, `api/.../sampel`, `lib/sampel-*.ts`).

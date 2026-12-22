@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 /**
  * P5.1b/P5.3c — Kerangka tampilan mobile.
+ * UI.7: di layar besar (lg) menu bawah menjadi navigasi samping, isi melebar, dan lembar Akun jadi panel; HP tidak berubah.
  * Mode ditentukan dari alamat: /pengawas -> menu Monitoring · Laporan · Penilaian (Laporan = /pengawas/laporan, P6.5b; Penilaian = /pengawas/penilaian, P7.1) · Akun;
  * /petugas -> Kegiatan · Laporan (/petugas/laporan, P6.1) · Akun. /tampilan (pemilih) tanpa menu bawah.
  * Akun = lembar bawah: identitas, pindah tampilan (hanya bila `pilihan` > 1, Aturan 19c) dan Logout.
@@ -25,7 +26,7 @@ const ICON = {
 };
 
 const NAMA_TAMPILAN: Record<TampilanMobile, string> = {
-  petugas: "Pendataan",
+  petugas: "Pencacah",
   pengawas: "Pengawasan",
   lengkap: "Dashboard lengkap",
 };
@@ -124,13 +125,14 @@ export default function MobileShell({
     window.location.assign(ALAMAT_TAMPILAN[t]);
   }
 
-  const tab = "group flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors active:opacity-80";
+  const tab =
+    "group flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors active:opacity-80 lg:flex-none lg:flex-row lg:justify-start lg:gap-2 lg:rounded-xl lg:px-2 lg:text-sm lg:hover:bg-slate-100";
   const pillAktif = "flex items-center justify-center rounded-full bg-blue-50 px-3.5 py-1 transition-colors";
   const pillBiasa = "flex items-center justify-center rounded-full px-3.5 py-1 transition-colors group-hover:bg-slate-100";
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm">
+      <header className={`sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm ${modePemilih ? "" : "lg:pl-60"}`}>
         <span className="min-w-0 truncate text-sm font-semibold text-slate-900">
           {modePemilih ? "Pilih Tampilan" : modePengawas ? "Pengawasan Lapangan" : "Kegiatan Lapangan"}
         </span>
@@ -139,11 +141,13 @@ export default function MobileShell({
         </span>
       </header>
 
-      <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-24"}`}>{children}</main>
+      <div className={modePemilih ? "" : "lg:pl-56"}>
+        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-24 lg:max-w-5xl lg:px-6 lg:pb-10 lg:pt-5"}`}>{children}</main>
+      </div>
 
       {!modePemilih && (
-        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)]" aria-label="Menu utama">
-          <div className="mx-auto flex max-w-xl">
+        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)] lg:right-auto lg:top-[49px] lg:w-56 lg:border-r lg:border-t-0 lg:bg-white" aria-label="Menu utama">
+          <div className="mx-auto flex max-w-xl lg:flex-col lg:gap-1 lg:p-3">
             {modePengawas ? (
               <>
                 <Link href="/pengawas" aria-current={aktifMonitoring ? "page" : undefined} className={`${tab} ${aktifMonitoring ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
@@ -199,12 +203,12 @@ export default function MobileShell({
             aria-hidden="true"
           />
           <div
-            className="absolute inset-x-0 bottom-0 mx-auto max-w-xl rounded-t-2xl bg-white px-4 pt-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-xl"
+            className="absolute inset-x-0 bottom-0 mx-auto max-w-xl rounded-t-2xl bg-white px-4 pt-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-xl lg:bottom-4 lg:left-4 lg:right-auto lg:mx-0 lg:w-80 lg:rounded-2xl"
             role="dialog"
             aria-modal="true"
             aria-label="Akun"
           >
-            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-200" aria-hidden="true" />
+            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-200 lg:invisible" aria-hidden="true" />
             <div className="flex items-center justify-between gap-3 pb-3">
               <div className="flex min-w-0 items-center gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">

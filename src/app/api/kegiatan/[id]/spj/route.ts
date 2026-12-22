@@ -1,3 +1,4 @@
+import { ambilKolomPetugas } from "@/lib/data-kolom-petugas";
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
@@ -320,6 +321,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       st = (stData as { no_surat: string; tgl_surat: string } | null) ?? null;
     }
 
+    // Kolom petugas global ({{status_tugas}}, {{periode}}, dst.). Placeholder khusus dokumen menang bila namanya sama.
+    const kolomOrang = (await ambilKolomPetugas(sb, [{ user_id: lap.user_id, tugas_id: lap.tugas_id }])).get(lap.tugas_id);
+
     // Folder Drive: sub-folder "4 - Perjadin & SPJ".
     let folderId: string;
     try {
@@ -459,7 +463,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           templateId,
           outName: bersihkanNamaFile(namaBerkasSpj(kode, user.nama_lengkap, keg.kode_kegiatan, lap.perjadin_ke), namaDok),
           folderId,
-          dataMap: hasil.dataMap,
+          dataMap: { ...kolomOrang, ...hasil.dataMap },
           tables: hasil.tables,
           photos: hasil.photos,
         });

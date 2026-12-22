@@ -1,14 +1,19 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { verifySession } from "@/lib/auth";
-import { punyaTugasPetugas } from "@/lib/tampilan";
+import { ambilPeranTampilan } from "@/lib/tampilan";
 import AppShell from "./AppShell";
 
 async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const s = await verifySession();
   if (!s) redirect("/login");
   if (s.mustChange) redirect("/ganti-password");
-  const adaTugasPetugas = await punyaTugasPetugas(s.userId);
+  // RL.2: tanpa hak desktop -> langsung ke mobile. peran null (akun nonaktif) tidak dialihkan agar tidak berputar.
+  const peran = await ambilPeranTampilan(s.userId);
+  if (peran && !peran.pengelola && !peran.viewer) {
+    redirect(!peran.petugas && peran.pengawas ? "/pengawas" : "/petugas");
+  }
+  const adaTugasPetugas = peran?.petugas ?? false;
 
   return (
     <AppShell nama={s.nama} idPegawai={s.idPegawai} isAdmin={s.role === "ADMIN"} adaTugasPetugas={adaTugasPetugas}>

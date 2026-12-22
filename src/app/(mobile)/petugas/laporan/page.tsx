@@ -34,12 +34,12 @@ export default function PilihKegiatanLaporan() {
   }, []);
 
   return (
-    <div className="space-y-3 p-4">
-      <h1 className="text-lg font-semibold text-gray-900">Laporan Perjalanan Dinas</h1>
-      <p className="text-sm text-gray-600">Pilih kegiatan untuk membuat atau melihat laporan Anda.</p>
-      {galat && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
-      {!items && !galat && <p className="text-sm text-gray-500">Memuat…</p>}
-      {items && items.length === 0 && <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-600">Belum ada kegiatan Lapangan untuk Anda.</p>}
+    <div className="space-y-3 p-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3 lg:space-y-0 lg:p-0">
+      <h1 className="text-lg font-semibold text-gray-900 lg:col-span-2">Laporan Perjalanan Dinas</h1>
+      <p className="text-sm text-gray-600 lg:col-span-2">Pilih kegiatan untuk membuat atau melihat laporan Anda.</p>
+      {galat && <p className="lg:col-span-2 rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {!items && !galat && <p className="lg:col-span-2 text-sm text-gray-500">Memuat…</p>}
+      {items && items.length === 0 && <p className="lg:col-span-2 rounded-lg bg-gray-100 p-3 text-sm text-gray-600">Belum ada kegiatan Lapangan untuk Anda.</p>}
       {items?.map((it) => (
         <Link
           key={it.kegiatan_id}

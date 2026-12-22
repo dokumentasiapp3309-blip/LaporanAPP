@@ -18,6 +18,8 @@ import { getDriveClient, getGoogleAuth, uploadFileToDrive } from "@/lib/drive";
  *  - Tabel dinamis: satu baris "baris template" yang sel-selnya berisi
  *    {{kolom}}, mis. {{no}} {{nama}} {{nik_nip}} ... Baris itu digandakan
  *    sebanyak jumlah data. {{no}} otomatis terisi 1,2,3... bila tidak diberikan.
+ *  - Huruf kapital (berlaku di semua template): {{nama_kegiatan}} = sesuai data,
+ *    {{NAMA_KEGIATAN}} = HURUF BESAR semua. Sama untuk placeholder lain, termasuk kolom tabel.
  *  - Foto: tulis {{foto_1}} ... {{foto_5}} di paragraf/sel tabel (badan dokumen).
  *    Slot foto yang tidak terpakai: isi dataMap { foto_4: "" } agar teksnya hilang.
  */
@@ -137,7 +139,11 @@ export function isiTemplateBaris(
       const v = row[key];
       return v === null || v === undefined ? "" : String(v);
     }
-    return key === "no" ? String(nomor) : "";
+    const kecil = key.toLowerCase();
+    if (key === key.toUpperCase() && Object.prototype.hasOwnProperty.call(row, kecil)) {
+      return String(row[kecil] ?? "").toLocaleUpperCase("id");
+    }
+    return kecil === "no" ? String(nomor) : "";
   });
 }
 
@@ -156,6 +162,8 @@ export interface DocTableSpec {
   marker: string;
   /** Satu objek per baris; kunci = nama kolom di template. Nilai sudah diformat. */
   rows: DocDataMap[];
+  /** Baris di atas baris template diulang di tiap halaman (header tabel). */
+  ulangHeader?: boolean;
 }
 
 /** Satu foto yang menggantikan placeholder {{key}} di template. */
@@ -245,32 +253,38 @@ async function replaceTextInDoc(
 ): Promise<string[]> {
   const docs = google.docs({ version: "v1", auth: getGoogleAuth() });
   const keys = Object.keys(dataMap)
-    .map((k) => [k, normalizeKey(k)] as const)
-    .filter(([, nk]) => nk.length > 0);
+    .map((k) => [normalizeKey(k), normalizeValue(dataMap[k])] as const)
+    .filter(([nk]) => nk.length > 0);
+  // Varian kapital: {{NAMA_KEGIATAN}} diisi nilai {{nama_kegiatan}} dalam huruf besar.
+  const ada = new Set(keys.map(([nk]) => nk));
+  const kapital = keys
+    .filter(([nk]) => !ada.has(nk.toUpperCase()))
+    .map(([nk, v]) => [nk.toUpperCase(), v.toLocaleUpperCase("id")] as const);
+  const semua = [...keys, ...kapital];
 
-  const tidakDitemukan: string[] = [];
-  for (let i = 0; i < keys.length; i += BATCH_SIZE) {
-    const chunk = keys.slice(i, i + BATCH_SIZE);
+  const terpakai = new Set<string>();
+  for (let i = 0; i < semua.length; i += BATCH_SIZE) {
+    const chunk = semua.slice(i, i + BATCH_SIZE);
     const res = await withRetry(() =>
       docs.documents.batchUpdate({
         documentId,
         requestBody: {
-          requests: chunk.map(([orig, nk]) => ({
+          requests: chunk.map(([nk, v]) => ({
             replaceAllText: {
               containsText: { text: `{{${nk}}}`, matchCase: true },
-              replaceText: normalizeValue(dataMap[orig]),
+              replaceText: v,
             },
           })),
         },
       })
     );
     const replies = res.data.replies ?? [];
-    chunk.forEach(([, nk], idx) => {
-      const changed = replies[idx]?.replaceAllText?.occurrencesChanged ?? 0;
-      if (!changed) tidakDitemukan.push(nk);
+    chunk.forEach(([nk], idx) => {
+      if (replies[idx]?.replaceAllText?.occurrencesChanged) terpakai.add(nk);
     });
   }
-  return tidakDitemukan;
+  // Dianggap ditemukan bila salah satu bentuk (asli atau kapital) ada di template.
+  return keys.map(([nk]) => nk).filter((nk) => !terpakai.has(nk) && !terpakai.has(nk.toUpperCase()));
 }
 
 // ==== P1.5: tabel dinamis & foto
@@ -434,7 +448,7 @@ async function fillDynamicTable(
   const docs = getDocsClient();
   const marker = normalizeKey(spec.marker);
   if (!marker) return false;
-  const re = placeholderRegex(marker);
+  const re = placeholderRegex(marker, "i"); // {{nama}} atau {{NAMA}}
 
   const first = await withRetry(() => docs.documents.get({ documentId }));
   let tableEl: DocElement | undefined;
@@ -460,6 +474,17 @@ async function fillDynamicTable(
     rowIndex: row,
     columnIndex: 0,
   });
+
+  if (spec.ulangHeader && rowIdx > 0) {
+    await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: {
+          requests: [{ pinTableHeaderRows: { tableStartLocation: { index: tableStart }, pinnedHeaderRowsCount: rowIdx } }],
+        },
+      })
+    );
+  }
 
   // Tanpa data: hapus baris template (atau kosongkan bila itu satu-satunya baris).
   const blank = n === 0;

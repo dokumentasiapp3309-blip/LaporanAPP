@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAkunAktif, requireSession } from "@/lib/auth";
+import { filterCakupanDesktop, getAkunAktif, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, cleanSearchTerm } from "@/lib/validators";
 import { ambilTahunAktif } from "@/lib/kegiatan-baru";
@@ -52,19 +52,9 @@ export async function GET(req: NextRequest) {
     const q = cleanSearchTerm(sp.get("q") ?? "");
     const tahunQ = Number(sp.get("tahun"));
     const tahunAktif = await ambilTahunAktif();
-    const semua = akun.isAdmin || akun.isViewer;
-
-    // Cakupan pengelola (Ketua Tim/Operator): milik sendiri + terdaftar KETUA_TIM/OPERATOR di kegiatan_role.
-    let scope: string | null = null;
-    if (!semua) {
-      const { data: roles } = await db
-        .from("kegiatan_role")
-        .select("kegiatan_id")
-        .eq("user_id", userId)
-        .in("peran", ["KETUA_TIM", "OPERATOR"]);
-      const ids = Array.from(new Set((roles ?? []).map((r) => String(r.kegiatan_id)))).filter((id) => RE_UUID.test(id));
-      scope = `created_by.eq.${userId},ketua_tim_id.eq.${userId}` + (ids.length ? `,kegiatan_id.in.(${ids.join(",")})` : "");
-
+    // RL.2: cakupan sama dengan daftar kegiatan (null = semua).
+    const scope = await filterCakupanDesktop(userId);
+    if (scope !== null) {
       // 403 hanya bila sama sekali tidak punya peran pengelola di kegiatan Lapangan mana pun (bukan sekadar tab kosong).
       const { count: punya, error: errPunya } = await db
         .from("kegiatan")

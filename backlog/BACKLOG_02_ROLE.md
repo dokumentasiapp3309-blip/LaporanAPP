@@ -1,0 +1,6 @@
+# BACKLOG 02 — Role Ketua Tim (fondasi)
+Pola mengikuti migrasi `p5-3-viewer.sql`. Lampirkan: `lib/auth.ts`, `middleware.ts`, `lib/validators.ts`, `(main)/AppShell.tsx`, `(main)/layout.tsx`, `app/page.tsx`, `(mobile)/tampilan/page.tsx`, `lib/tampilan.ts`, `api/kegiatan/route.ts`, `api/kegiatan/opsi/route.ts`, `api/admin/users/route.ts`, `UsersClient.tsx`, `api/admin/users/import` + `lib/excel.ts`.
+* **RL.1 Migrasi & hak:** `migrations/p8-1-role-ketua-tim.sql`: CHECK `role_global` + `KETUA_TIM`; data lama: user yang jadi `kegiatan.ketua_tim_id` otomatis dinaikkan KETUA_TIM. `lib/auth.ts`: tambah peran ke sesi/guard (`bolehBuatKegiatan`, `bolehDesktop`).
+* **RL.2 Gerbang:** POST kegiatan hanya ADMIN/KETUA_TIM; pilihan Ketua Tim di form = hanya role KETUA_TIM; daftar kegiatan Ketua Tim = miliknya; dashboard & menu desktop untuk ADMIN/KETUA_TIM/VIEWER + Operator (opsi A: cek `kegiatan_role` OPERATOR) ; USER biasa → `/petugas` langsung (lewati pemilih tampilan bila tak punya akses desktop).
+* **RL.3 Admin UI:** UsersClient + template impor Excel mendukung role KETUA_TIM; `middleware.ts` ikut (Edge: tanpa import auth.ts).
+Selesai bila: user USER tak bisa POST kegiatan (403) & tak melihat dashboard; Ketua Tim bisa; data lama tidak rusak; Viewer tetap read-only.

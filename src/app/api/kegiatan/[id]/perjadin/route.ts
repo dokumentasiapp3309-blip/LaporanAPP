@@ -3,6 +3,7 @@
 // / PATCH {aksi:"AJUKAN"} (memesan perjadin_hari; 409 bila tanggal bentrok) / DELETE (draf saja).
 // tarif_rp/total_biaya hanya dikirim ke pengelola. no_spd/tgl_spd/tgl_kwitansi bukan isian petugas.
 // P6.1d: PATCH {aksi:"NOMOR_SPD", items:[{perjadin_id, no_spd, tgl_spd, tgl_kwitansi}]} (1..20 item) khusus pengelola (Ketua Tim/Operator/Admin).
+//  UI.3: `seragam: true` = satu nomor & tanggal SPD untuk semua laporan (nomor boleh sama).
 // P6.5: PATCH {aksi:"SETUJUI"|"REVISI", perjadin_id, catatan_verifikasi?} = verifikasi laporan DIAJUKAN oleh Pengawas binaan atau pengelola
 //  (REVISI wajib catatan; DISETUJUI -> REVISI hanya pengelola; bukan laporan milik sendiri). GET items memuat `aksi_verifikasi[]`.
 // Tanpa `export const dynamic` (lihat Bagian 10, cacheComponents).
@@ -503,7 +504,8 @@ function tglOpsional(x: unknown): string | null | undefined {
 /**
  * Pengelola (Ketua Tim/Operator/Admin; bukan Viewer) mengisi no_spd/tgl_spd/tgl_kwitansi per laporan.
  * Setiap item menimpa ketiga kolom (kosong = dikosongkan). Semua item divalidasi dulu (tanpa penyimpanan sebagian karena validasi);
- * laporan harus non-DRAFT dan milik kegiatan ini; no_spd unik dalam kegiatan (tanpa membedakan huruf besar/kecil & spasi ganda).
+ * laporan harus non-DRAFT dan milik kegiatan ini; no_spd yang DIUBAH harus unik dalam kegiatan (tanpa membedakan huruf besar/kecil & spasi ganda),
+ * kecuali `seragam: true` (semua nomor & tgl_spd dalam permintaan harus sama).
  */
 async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
   if (!k.pengelola) return galat(403, "Hanya Ketua Tim/Operator yang boleh mengisi nomor SPD.");
@@ -531,14 +533,11 @@ async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
     item.push({ perjadin_id: id, no_spd: nomor === "" ? null : nomor, tgl_spd: tSpd, tgl_kwitansi: tKw });
   }
 
-  // no_spd unik di dalam permintaan.
-  const dalam = new Map<string, number>();
-  for (let i = 0; i < item.length; i++) {
-    const n = item[i].no_spd;
-    if (!n) continue;
-    const kunci = kunciNomor(n);
-    if (dalam.has(kunci)) return galat(422, `Nomor SPD "${n}" dipakai lebih dari satu laporan dalam permintaan ini.`);
-    dalam.set(kunci, i);
+  const seragam = body.seragam === true;
+  if (seragam) {
+    const nomorBeda = new Set(item.filter((it) => it.no_spd).map((it) => kunciNomor(it.no_spd!))).size > 1;
+    const tglBeda = new Set(item.filter((it) => it.tgl_spd).map((it) => it.tgl_spd)).size > 1;
+    if (nomorBeda || tglBeda) return galat(422, "Mode seragam: nomor dan tanggal SPD harus sama untuk semua laporan.");
   }
 
   const sb = getSupabaseAdmin();
@@ -556,14 +555,19 @@ async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
     if (!l) return galat(404, `Item ${i + 1}: laporan tidak ditemukan pada kegiatan ini.`);
     if (l.status_laporan === "DRAFT") return galat(409, `Item ${i + 1}: laporan masih Draf; nomor SPD baru bisa diisi setelah petugas mengajukan.`);
   }
-  // no_spd unik terhadap laporan LAIN di kegiatan yang sama (yang tidak ikut diubah).
-  const dipakaiLain = new Map<string, string>();
-  for (const l of semua) {
-    if (sudahId.has(l.perjadin_id) || !l.no_spd) continue;
-    dipakaiLain.set(kunciNomor(l.no_spd), l.no_spd);
-  }
-  for (const it of item) {
-    if (it.no_spd && dipakaiLain.has(kunciNomor(it.no_spd))) return galat(409, `Nomor SPD "${it.no_spd}" sudah dipakai laporan lain di kegiatan ini.`);
+  // Mode pola: nomor yang DIUBAH tidak boleh dipakai laporan mana pun. Nomor yang tidak diubah dibiarkan
+  // (bisa kembar karena pernah disimpan seragam), agar tanggal kwitansi tetap bisa diperbarui.
+  if (!seragam) {
+    const akhir = new Map(semua.map((l) => [l.perjadin_id, l.no_spd ?? ""]));
+    for (const it of item) akhir.set(it.perjadin_id, it.no_spd ?? "");
+    const jumlah = new Map<string, number>();
+    for (const n of akhir.values()) {
+      if (n) jumlah.set(kunciNomor(n), (jumlah.get(kunciNomor(n)) ?? 0) + 1);
+    }
+    for (const it of item) {
+      if (!it.no_spd || kunciNomor(it.no_spd) === kunciNomor(peta.get(it.perjadin_id)?.no_spd ?? "")) continue;
+      if ((jumlah.get(kunciNomor(it.no_spd)) ?? 0) > 1) return galat(409, `Nomor SPD "${it.no_spd}" sudah dipakai laporan lain di kegiatan ini.`);
+    }
   }
 
   // Simpan satu per satu (tanpa transaksi). Kegagalan di tengah dilaporkan beserta jumlah yang sudah tersimpan.
@@ -579,7 +583,10 @@ async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
     const sisa = tersimpan > 0 ? ` ${tersimpan} laporan sebelumnya sudah tersimpan; muat ulang lalu ulangi sisanya.` : "";
     if (error) {
       const kode = (error as { code?: string }).code;
-      if (kode === "23505") return galat(409, `Nomor SPD "${it.no_spd ?? ""}" sudah dipakai laporan lain.${sisa}`);
+      if (kode === "23505") {
+        const saran = seragam ? " Database masih mewajibkan nomor unik: jalankan migrasi p8-2-spd-seragam.sql." : "";
+        return galat(409, `Nomor SPD "${it.no_spd ?? ""}" sudah dipakai laporan lain.${saran}${sisa}`);
+      }
       if (kode === "23502" || kode === "42703") return galat(500, PESAN_MIGRASI);
       return galat(500, `Gagal menyimpan nomor SPD.${sisa}`);
     }

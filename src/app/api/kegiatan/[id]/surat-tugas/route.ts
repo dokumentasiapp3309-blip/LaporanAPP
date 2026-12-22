@@ -16,6 +16,7 @@ import {
   type JenisLampiran,
   type StatusTugas,
 } from "@/lib/validators";
+import { kolomPetugas } from "@/lib/kolom-petugas";
 
 /**
  * P4.2 — Surat Tugas mode PER_ORANG (template Google Docs kode ST_INDIVIDU). Nomor ST beda per orang.
@@ -416,7 +417,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
     // Data petugas + wilayah.
     const uidList = Array.from(new Set(Array.from(tugasMap.values()).map((t) => t.user_id)));
-    const { data: udata, error: uerr } = await sb.from("users").select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan").in("user_id", uidList);
+    const { data: udata, error: uerr } = await sb.from("users").select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan, status_pegawai").in("user_id", uidList);
     if (uerr) throw new Error(uerr.message);
     const userMap = new Map(((udata ?? []) as { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string }[]).map((u) => [u.user_id, u]));
     const kecIds = Array.from(new Set(Array.from(tugasMap.values()).map((t) => t.kec_id).filter((x): x is string => !!x)));
@@ -463,19 +464,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         continue;
       }
 
-      const pg = [u.pangkat, u.golongan].filter((x) => x && x !== "-");
-      const pangkatGol = pg.length === 2 ? `${pg[0]} (${pg[1]})` : pg[0] ?? "-";
-      const lokasi = [t.desa_id ? desaNama.get(t.desa_id) : null, t.kec_id ? kecNama.get(t.kec_id) : null].filter(Boolean).join(", ") || "-";
-      const baris = {
-        nama: u.nama_lengkap,
-        nip_id: u.id_pegawai,
-        pangkat_gol: pangkatGol,
-        jabatan: u.jabatan,
-        status_tugas: NAMA_STATUS_TUGAS[t.status_tugas] ?? t.status_tugas,
-        uraian_kegiatan: t.uraian_kegiatan,
-        periode: formatTanggalKegiatan(t.tgl_mulai_tugas, t.tgl_selesai_tugas),
-        lokasi,
-      };
+      const baris = kolomPetugas(u, t, { kecNama, desaNama });
 
       let rendered: Awaited<ReturnType<typeof renderDocFromTemplate>> | null = null;
       try {
@@ -696,19 +685,7 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
         .map((t) => {
           const u = userMap.get(t.user_id);
           if (!u) return null;
-          const pg = [u.pangkat, u.golongan].filter((x) => x && x !== "-");
-          const pangkatGol = pg.length === 2 ? `${pg[0]} (${pg[1]})` : pg[0] ?? "-";
-          const lokasi = [t.desa_id ? desaNama.get(t.desa_id) : null, t.kec_id ? kecNama.get(t.kec_id) : null].filter(Boolean).join(", ") || "-";
-          return {
-            nama: u.nama_lengkap,
-            nip_id: u.id_pegawai,
-            pangkat_gol: pangkatGol,
-            jabatan: u.jabatan,
-            status_tugas: NAMA_STATUS_TUGAS[t.status_tugas] ?? t.status_tugas,
-            uraian_kegiatan: t.uraian_kegiatan,
-            periode: formatTanggalKegiatan(t.tgl_mulai_tugas, t.tgl_selesai_tugas),
-            lokasi,
-          };
+          return kolomPetugas(u, t, { kecNama, desaNama });
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 

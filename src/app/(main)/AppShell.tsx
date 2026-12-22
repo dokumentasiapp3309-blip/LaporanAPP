@@ -36,6 +36,7 @@ const ICON = {
 const JUDUL_HALAMAN: { prefix: string; title: string }[] = [
   { prefix: "/dashboard", title: "Dashboard" },
   { prefix: "/kegiatan", title: "Kegiatan" },
+  { prefix: "/monitoring", title: "Monitoring" },
   { prefix: "/admin/instansi", title: "Instansi" },
   { prefix: "/admin/users", title: "Petugas" },
   { prefix: "/admin/sub-sls", title: "Sub SLS" },
@@ -55,6 +56,7 @@ const NAV: NavGroup[] = [
     items: [
       { label: "Dashboard", href: "/dashboard", icon: ICON.home },
       { label: "Kegiatan", href: "/kegiatan", icon: ICON.calendar },
+      { label: "Monitoring", href: "/monitoring", icon: ICON.chart },
     ],
   },
   {

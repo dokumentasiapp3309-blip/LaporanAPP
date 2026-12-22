@@ -14,7 +14,7 @@
 | Login | `app/(auth)/login/page.tsx`, `api/auth/login/route.ts` |
 | Ganti password (wajib saat `must_change`) | `app/(auth)/ganti-password/page.tsx`, `api/auth/change-password/route.ts` |
 | Logout / reset password oleh Admin | `api/auth/logout/route.ts`, `api/auth/reset-password/route.ts` |
-| Sesi cookie (jose, 90 hari), `requireSession/requireAdmin`, hak kegiatan | `lib/auth.ts` |
+| Sesi cookie (jose, 90 hari), `requireSession/requireAdmin/requireBuatKegiatan`, `bolehBuatKegiatan`, `bolehDesktop`, `filterCakupanDesktop`, `bolehKegiatanDesktop`, hak kegiatan | `lib/auth.ts` |
 | Penjaga rute + Viewer hanya-lihat (Edge, tak boleh import `auth.ts`) | `middleware.ts` |
 | Pengalihan awal `/` | `app/page.tsx` |
 
@@ -39,6 +39,7 @@
 | Halaman detail kegiatan (tab Tahap 1–5) | `kegiatan/[id]/{page,KegiatanDetailClient}.tsx` |
 | Format tanggal | `lib/format-tanggal.ts` |
 | Util paging Supabase (`.range`) | `lib/supabase-util.ts` |
+| Kolom baris petugas untuk template (Surat Tugas, Daftar Hadir) | `lib/kolom-petugas.ts`, `lib/data-kolom-petugas.ts` (SPJ, Rekap Translok) |
 
 ### A4. Tahap 1 — Dokumen & Daftar Hadir
 | Fitur | File |
@@ -64,7 +65,7 @@
 ### A7. Monitoring
 | Fitur | File |
 |---|---|
-| Tab Monitoring desktop (per Ketua Tim, donut, bar) | `kegiatan/{MonitoringTab,MonitoringChart}.tsx`, `api/kegiatan/monitoring`, `lib/monitoring.ts` |
+| Tab Monitoring desktop (per Ketua Tim, donut, bar) | `monitoring/page.tsx` (menu sidebar), `kegiatan/{MonitoringTab,MonitoringChart}.tsx`, `api/kegiatan/monitoring`, `lib/monitoring.ts` |
 | Penyegaran otomatis 10 menit, layar penuh | `lib/refresh-otomatis.ts`, `lib/monitoring.ts` (`INTERVAL_REFRESH_MS`), `MonitoringTab.tsx` |
 | Halaman monitoring per kegiatan ⚠ | `kegiatan/[id]/monitoring/page.tsx`, `kegiatan/[id]/MonitoringKegiatanClient.tsx` ⚠ |
 | Agregasi monitoring per kegiatan | `api/kegiatan/[id]/sampel/route.ts` (`?lihat=monitoring`, `?lihat=antrean`) |
@@ -96,7 +97,7 @@
 | Fitur | File (akar proyek) |
 |---|---|
 | Skema awal | `schema.sql` |
-| Migrasi (urutan wajib) | `migrations/p2-2` → `p3-4` → `p4-3b` → `p5-3-viewer` → `p5-4-mode-cadangan` → `p6-1-perjadin-kegiatan` → `p6-1b-revisi-perjadin` → `p7-1-peran-supervisi` → `p7-2-selaraskan-skema` → `p7-3-aktifkan-rls` |
+| Migrasi (urutan wajib) | `migrations/p2-2` → `p3-4` → `p4-3b` → `p5-3-viewer` → `p5-4-mode-cadangan` → `p6-1-perjadin-kegiatan` → `p6-1b-revisi-perjadin` → `p7-1-peran-supervisi` → `p7-2-selaraskan-skema` → `p7-3-aktifkan-rls` → `p8-1-role-ketua-tim` → `p8-2-spd-seragam` |
 | Klien Supabase (service_role, server-only) | `src/lib/supabase.ts` |
 | Env | `.env.local` (rahasia, jangan dilampirkan/di-commit) |
 | Token Google OAuth | `scripts/get-google-token.mjs` |
@@ -126,15 +127,15 @@
 
 ## C. Daftar lengkap file → peran (cek kelengkapan)
 Akar: `.env.local` (rahasia) · `.gitignore` · `AGENTS.md` (instruksi agen Next.js bawaan) · `README.md` (bawaan Next) · `daftar_file.txt` (daftar file ini) · `eslint.config.mjs` · `next-env.d.ts` · `next.config.ts` · `package-lock.json` · `package.json` · `ROADMAP_MASTER (52).md` (salinan lama, abaikan) · `schema.sql` · `tsconfig.json` · `tsconfig.tsbuildinfo` (cache build) · `UJI_MANUAL_P7-2.md` (hasil uji manual).
-`migrations/`: `p2-2-users-updated-at.sql` · `p3-4-seri-kegiatan.sql` · `p4-3b-dasar-surat.sql` · `p5-3-viewer.sql` · `p5-4-mode-cadangan.sql` · `p6-1-perjadin-kegiatan.sql` · `p6-1b-revisi-perjadin.sql` · `p7-1-peran-supervisi.sql` · `p7-2-selaraskan-skema.sql` · `p7-3-aktifkan-rls.sql`.
+`migrations/`: `p2-2-users-updated-at.sql` · `p3-4-seri-kegiatan.sql` · `p4-3b-dasar-surat.sql` · `p5-3-viewer.sql` · `p5-4-mode-cadangan.sql` · `p6-1-perjadin-kegiatan.sql` · `p6-1b-revisi-perjadin.sql` · `p7-1-peran-supervisi.sql` · `p7-2-selaraskan-skema.sql` · `p7-3-aktifkan-rls.sql` · `p8-1-role-ketua-tim.sql` · `p8-2-spd-seragam.sql`.
 `public/`: `file.svg` · `globe.svg` · `next.svg` · `vercel.svg` · `window.svg` (aset bawaan Next, tidak dipakai logika).
 `scripts/`: `get-google-token.mjs` · `p6-1-patch.mjs`.
 `src/`: `middleware.ts` · `app/favicon.ico` · `app/globals.css` · `app/layout.tsx` · `app/page.tsx`.
 `src/app/(auth)/`: `ganti-password/page.tsx` · `login/page.tsx`.
-`src/app/(main)/`: `AppShell.tsx` · `layout.tsx` · `admin/{anggaran,indikator,instansi,sub-sls,template,users}/` (tiap folder `page.tsx` + klien: `AnggaranClient` · `IndikatorClient` · `InstansiForm` · `SubSlsClient` · `TemplateClient` · `UsersClient`) · `dashboard/{DashboardClient,page,RekapNilaiPanel}` · `kegiatan/{KegiatanProgresClient,MonitoringChart,MonitoringTab,page,ProgresKomponen}` · `kegiatan/[id]/{AntreanPengalihanPanel,KegiatanDetailClient,MonitoringKegiatanClient,page,FotoThumb,PenilaianPanel,PenugasanPanel,RekapTranslokPanel,SampelFotoPanel,SampelPanel,SampelTugasPanel,SpdPanel,SuratTugasPanel,VerifikasiPanel}` · `kegiatan/[id]/monitoring/page.tsx`.
+`src/app/(main)/`: `AppShell.tsx` · `layout.tsx` · `admin/{anggaran,indikator,instansi,sub-sls,template,users}/` (tiap folder `page.tsx` + klien: `AnggaranClient` · `IndikatorClient` · `InstansiForm` · `SubSlsClient` · `TemplateClient` · `UsersClient`) · `dashboard/{DashboardClient,page,RekapNilaiPanel}` · `monitoring/page.tsx` · `kegiatan/{KegiatanProgresClient,MonitoringChart,MonitoringTab,page,ProgresKomponen}` · `kegiatan/[id]/{AntreanPengalihanPanel,KegiatanDetailClient,MonitoringKegiatanClient,page,FotoThumb,PenilaianPanel,PenugasanPanel,RekapTranslokPanel,SampelFotoPanel,SampelPanel,SampelTugasPanel,SpdPanel,SuratTugasPanel,VerifikasiPanel}` · `kegiatan/[id]/monitoring/page.tsx`.
 `src/app/(mobile)/`: `layout.tsx` · `MobileShell.tsx` · `pengawas/{page,laporan/page,penilaian/page,[id]/page}` · `petugas/{page,[id]/page,laporan/page,laporan/[id]/{LaporanWizard,page,PerjadinFotoPanel}}` · `tampilan/page.tsx`.
 `src/app/api/`: `admin/{anggaran(+import,template),arsip-tahun,indikator,instansi,jenis-upload,sub-sls(+import,template),tarif,template,users(+import,template)}` · `auth/{change-password,login,logout,reset-password}` · `kegiatan/{route,monitoring,nilai,opsi,progres}` · `kegiatan/[id]/{route,daftar-hadir,dokumen,duplikasi,penilaian,penugasan,perjadin(+foto),rekap-translok,sampel(+foto,import,template),spj,surat-tugas}` · `pengawas/kegiatan` · `petugas/{kegiatan,tampilan}` (semua `route.ts`).
-`src/lib/`: `auth` · `docgen` · `drive` · `excel` · `format-tanggal` · `foto-client` · `kegiatan-baru` · `kegiatan-duplikasi` · `monitoring` · `penilaian` · `perjadin-akses` · `perjadin` · `progres-data` · `progres` · `refresh-otomatis` · `rekap-nilai` · `rekap-translok` · `sampel-alih` · `sampel-foto` · `sampel-import` · `sampel-mobile` · `sampel-status` · `spj` · `supabase-util` · `supabase` · `tampilan` · `validators` (semua `.ts`).
+`src/lib/`: `auth` · `docgen` · `drive` · `excel` · `format-tanggal` · `foto-client` · `kegiatan-baru` · `kegiatan-duplikasi` · `data-kolom-petugas` · `kolom-petugas` · `monitoring` · `penilaian` · `perjadin-akses` · `perjadin` · `progres-data` · `progres` · `refresh-otomatis` · `rekap-nilai` · `rekap-translok` · `sampel-alih` · `sampel-foto` · `sampel-import` · `sampel-mobile` · `sampel-status` · `spj` · `supabase-util` · `supabase` · `tampilan` · `validators` (semua `.ts`).
 
 ## D. Catatan pemeliharaan
 * Peta ini disusun dari `daftar_file.txt` + roadmap v6.4; kolom "Lampirkan"/pemetaan fungsi per lib bersumber dari log task, bukan dibaca ulang dari kode. Bila AI menemukan pemetaan salah, perbaiki baris ini di akhir task.

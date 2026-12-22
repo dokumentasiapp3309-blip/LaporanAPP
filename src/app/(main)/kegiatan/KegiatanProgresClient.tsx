@@ -4,11 +4,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { ProgresKegiatan } from "@/lib/progres";
 import { BarTahap, ChecklistTahap } from "./ProgresKomponen";
-import MonitoringTab from "./MonitoringTab";
 
 /**
  * P3.3 — Daftar kegiatan dengan progress bar per tahap (data: GET /api/kegiatan + GET /api/kegiatan/progres).
- * P5.3e — sakelar "Daftar | Monitoring" (komponen default di bagian bawah file; Monitoring = MonitoringTab.tsx).
+ * UI.6 — Monitoring pindah ke halaman /monitoring.
  */
 
 type Tipe = "RAPAT_RUTIN" | "LAPANGAN";
@@ -321,57 +320,6 @@ function DaftarKegiatan() {
   );
 }
 
-/**
- * P5.3e — Sakelar "Daftar | Monitoring" (Aturan 18a, 18f). Monitoring dimuat baru saat pertama dibuka; Daftar tetap terpasang
- * (hanya disembunyikan) agar pencarian/halamannya tidak hilang. `lib/auth.ts` belum punya helper peran pengelola di server,
- * jadi sakelar disembunyikan setelah route monitoring membalas 403 (Pengawas/Petugas murni).
- */
 export default function KegiatanProgresClient() {
-  const [mode, setMode] = useState<"daftar" | "monitoring">("daftar");
-  const [sudahBuka, setSudahBuka] = useState(false);
-  const [bisaMonitoring, setBisaMonitoring] = useState(true);
-
-  const pilih = (m: "daftar" | "monitoring") => {
-    setMode(m);
-    if (m === "monitoring") setSudahBuka(true);
-  };
-  const tolak = useCallback(() => {
-    setBisaMonitoring(false);
-    setMode("daftar");
-  }, []);
-
-  return (
-    <div className="space-y-4">
-      {bisaMonitoring && (
-        <div
-          className="inline-flex gap-1 rounded-xl border border-gray-200 bg-gray-100/80 p-1 text-sm shadow-sm"
-          role="tablist"
-          aria-label="Tampilan halaman kegiatan"
-        >
-          {(["daftar", "monitoring"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="tab"
-              aria-selected={mode === m}
-              onClick={() => pilih(m)}
-              className={`rounded-lg px-4 py-1.5 font-medium transition-colors ${
-                mode === m ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
-              }`}
-            >
-              {m === "daftar" ? "Daftar" : "Monitoring"}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className={mode === "daftar" ? "" : "hidden"}>
-        <DaftarKegiatan />
-      </div>
-      {bisaMonitoring && sudahBuka && (
-        <div className={mode === "monitoring" ? "" : "hidden"}>
-          <MonitoringTab onDitolak={tolak} />
-        </div>
-      )}
-    </div>
-  );
+  return <DaftarKegiatan />;
 }

@@ -197,6 +197,15 @@ const SPECS: Record<ExcelTemplateType, TemplateSpec> = {
         lebar: 24,
         defaultValue: "-",
       },
+      {
+        key: "role_global",
+        wajib: false,
+        keterangan: "USER atau KETUA_TIM. Kosong = petugas baru jadi USER; role petugas lama tidak diubah.",
+        contoh: "USER",
+        lebar: 16,
+        upper: true,
+        enumValues: ["USER", "KETUA_TIM"],
+      },
     ],
   },
 

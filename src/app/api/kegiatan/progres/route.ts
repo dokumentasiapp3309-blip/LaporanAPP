@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { getKegiatanHak, requireSession, filterCakupanDesktop } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilProgresKegiatan } from "@/lib/progres-data";
 import { idPengguna } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
@@ -34,7 +35,13 @@ export async function GET(req: NextRequest) {
 
   try {
     const cek = await Promise.all(ids.map(async (id) => ((await getKegiatanHak(userId, id)) ? id : null)));
-    const boleh = cek.filter((x): x is string => !!x);
+    let boleh = cek.filter((x): x is string => !!x);
+    const cakupan = await filterCakupanDesktop(userId); // RL.2
+    if (cakupan !== null && boleh.length) {
+      const { data, error } = await getSupabaseAdmin().from("kegiatan").select("kegiatan_id").in("kegiatan_id", boleh).or(cakupan);
+      if (error) throw new Error(error.message);
+      boleh = (data ?? []).map((r) => String(r.kegiatan_id));
+    }
     const items = await ambilProgresKegiatan(boleh);
     return NextResponse.json({ items });
   } catch (e) {

@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getAkunAktif, requireSession } from "@/lib/auth";
+import { filterCakupanDesktop, getAkunAktif, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { susunRekapNilai, type HeaderNilai } from "@/lib/rekap-nilai";
 
 /**
  * P7.2 — GET ?tab=aktif|arsip[&tahun=] : rekap nilai kegiatan LAPANGAN.
- * Admin/Viewer: semua kegiatan. Ketua Tim/Operator/pembuat: hanya miliknya. Selain itu 403
+ * Admin/Viewer: semua kegiatan. Ketua Tim/Operator: sesuai filterCakupanDesktop. Selain itu 403
  * (orang yang dinilai tidak melihat nilainya, sama dengan P7.1).
  */
 
@@ -38,31 +38,18 @@ export async function GET(req: NextRequest) {
     const akun = await getAkunAktif(uid);
     if (!akun) return galat(403, "Akses ditolak.");
     const sb = getSupabaseAdmin();
-    const semua = akun.isAdmin || akun.isViewer;
+    const cakupan = await filterCakupanDesktop(uid); // RL.2: null = semua
 
-    let keg = await ambilSemua<Keg>((a, b) =>
-      sb
+    const keg0 = await ambilSemua<Keg>((a, b) => {
+      let qy = sb
         .from("kegiatan")
         .select("kegiatan_id, nama_kegiatan, tahun_anggaran, status_kegiatan, created_by, ketua_tim_id")
-        .eq("tipe_kegiatan", "LAPANGAN")
-        .order("kegiatan_id")
-        .range(a, b),
-    );
-
-    if (!semua) {
-      const peran = await ambilSemua<{ kegiatan_id: string }>((a, b) =>
-        sb
-          .from("kegiatan_role")
-          .select("kegiatan_id")
-          .eq("user_id", uid as string)
-          .in("peran", ["KETUA_TIM", "OPERATOR"])
-          .order("id")
-          .range(a, b),
-      );
-      const milik = new Set(peran.map((p) => p.kegiatan_id));
-      keg = keg.filter((k) => k.created_by === uid || k.ketua_tim_id === uid || milik.has(k.kegiatan_id));
-      if (keg.length === 0) return galat(403, "Rekap nilai hanya untuk pengelola kegiatan.");
-    }
+        .eq("tipe_kegiatan", "LAPANGAN");
+      if (cakupan !== null) qy = qy.or(cakupan);
+      return qy.order("kegiatan_id").range(a, b);
+    });
+    if (cakupan !== null && keg0.length === 0) return galat(403, "Rekap nilai hanya untuk pengelola kegiatan.");
+    let keg = keg0;
 
     const tab = req.nextUrl.searchParams.get("tab") === "arsip" ? "arsip" : "aktif";
     if (tab === "arsip") {

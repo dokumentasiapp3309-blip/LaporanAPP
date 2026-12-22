@@ -68,7 +68,8 @@ export async function POST(req: NextRequest) {
       const peran = await ambilPeranTampilan(userId);
       if (!peran) return galat("Akun tidak aktif.", 403);
       const pilihan = daftarPilihanTampilan(peran);
-      if (pilihan.length > 1) {
+      // RL.2: pemilih hanya untuk yang berhak desktop; USER biasa langsung ke mobile (ganti mode lewat menu Akun).
+      if (pilihan.length > 1 && peran.pengelola) {
         store.delete(TAMPILAN_COOKIE);
         return NextResponse.json({ ok: true, tampilan: null, perluPilih: true, pilihan });
       }

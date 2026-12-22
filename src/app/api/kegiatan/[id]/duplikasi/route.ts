@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { getKegiatanHak, periksaRujukanKegiatan, requireSession } from "@/lib/auth";
+import { bolehBuatKegiatan, getKegiatanHak, periksaRujukanKegiatan, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, validateKegiatanInput } from "@/lib/validators";
 import { ambilTahunAktif, buatKodeOtomatis } from "@/lib/kegiatan-baru";
@@ -65,6 +65,9 @@ export async function POST(req: Request, ctx: Ctx) {
     const s = await requireSession();
     const h = await getKegiatanHak(s.userId, id);
     if (!h) return tidakAda();
+    if (!(await bolehBuatKegiatan(s.userId))) {
+      return NextResponse.json({ error: "Hanya Admin atau Ketua Tim yang dapat membuat kegiatan." }, { status: 403 });
+    }
     if (!bolehDuplikasi(h.hak.peranSaya)) {
       return NextResponse.json({ error: "Hanya Admin, pembuat, Ketua Tim, atau Operator yang dapat menduplikasi kegiatan." }, { status: 403 });
     }
@@ -141,7 +144,7 @@ export async function POST(req: Request, ctx: Ctx) {
     if (!v.ok) return NextResponse.json({ error: v.errors[0], errors: v.errors }, { status: 422 });
     const d = v.data;
 
-    const galatRujukan = await periksaRujukanKegiatan({ ketuaId, operatorIds: d.operator_ids, anggaranId: d.anggaran_id });
+    const galatRujukan = await periksaRujukanKegiatan({ ketuaId, operatorIds: d.operator_ids, anggaranId: d.anggaran_id, ketuaLama: h.isAdmin ? ketuaId : null });
     if (galatRujukan.length) return NextResponse.json({ error: galatRujukan[0], errors: galatRujukan }, { status: 422 });
 
     const tahun = await ambilTahunAktif();

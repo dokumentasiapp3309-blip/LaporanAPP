@@ -7,6 +7,7 @@ import { bolehCetak, tglIndo } from "@/lib/spj";
  * P6.1d — Nomor SPD oleh Ketua Tim/Operator (Aturan 20c), di tab Tahap 4 (pola SuratTugasPanel).
  * Daftar laporan perjadin NON-DRAFT: pengelola mengisi no_spd / tgl_spd / tgl_kwitansi per orang (PATCH aksi NOMOR_SPD)
  * dan mencetak paket SPJ (POST .../spj). Viewer / non-pengelola hanya-lihat. `bisaUbah` dari induk dikunci DAN dengan hak dari server.
+ * UI.3: mode "Sama untuk semua" menerapkan satu nomor & tanggal SPD ke semua laporan (PATCH `seragam: true`).
  * Mengubah nomor setelah dicetak: cetak ulang dokumennya.
  */
 
@@ -88,6 +89,9 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
   const [pola, setPola] = useState("");
   const [mulai, setMulai] = useState("1");
   const [tglMassal, setTglMassal] = useState("");
+  const [seragam, setSeragam] = useState(false);
+  const [noSeragam, setNoSeragam] = useState("");
+  const [tglSeragam, setTglSeragam] = useState("");
   const [proses, setProses] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
@@ -193,16 +197,38 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
     });
   }
 
+  function terapkanSeragam() {
+    const no = rapikan(noSeragam);
+    if (!no || !tglSeragam) return setGalat("Isi nomor dan tanggal SPD yang berlaku untuk semua.");
+    setGalat(null);
+    setInfo(null);
+    setEdit((e) => {
+      const baru = { ...e };
+      for (const l of daftar) {
+        const b = baru[l.perjadin_id];
+        if (b) baru[l.perjadin_id] = { ...b, no, tglSpd: tglSeragam };
+      }
+      return baru;
+    });
+  }
+
   async function simpan() {
     if (berubah.length === 0) return;
-    // Nomor tidak boleh kembar di antara semua laporan kegiatan ini (server memeriksa ulang).
-    const pakai = new Map<string, string>();
-    for (const l of daftar) {
-      const n = rapikan(edit[l.perjadin_id]?.no ?? "");
-      if (!n) continue;
-      const k = kunci(n);
-      if (pakai.has(k)) return setGalat(`Nomor SPD "${n}" dipakai lebih dari satu laporan. Nomor harus unik per kegiatan.`);
-      pakai.set(k, l.perjadin_id);
+    // Server memeriksa ulang. Mode pola: nomor yang diubah harus unik. Mode seragam: nomor & tanggal harus sama.
+    if (seragam) {
+      const nomor = new Set(daftar.map((l) => kunci(edit[l.perjadin_id]?.no ?? "")).filter(Boolean));
+      const tanggal = new Set(daftar.map((l) => edit[l.perjadin_id]?.tglSpd ?? "").filter(Boolean));
+      if (nomor.size > 1 || tanggal.size > 1) {
+        return setGalat('Nomor/tanggal SPD belum sama. Klik "Terapkan ke semua", atau pilih mode berurutan.');
+      }
+    } else {
+      for (const l of berubah) {
+        const n = rapikan(edit[l.perjadin_id]?.no ?? "");
+        if (!n || kunci(n) === kunci(l.no_spd ?? "")) continue;
+        if (daftar.some((x) => x.perjadin_id !== l.perjadin_id && kunci(edit[x.perjadin_id]?.no ?? "") === kunci(n))) {
+          return setGalat(`Nomor SPD "${n}" dipakai lebih dari satu laporan. Untuk nomor yang sama, pilih "Sama untuk semua".`);
+        }
+      }
     }
     setProses(true);
     setGalat(null);
@@ -217,6 +243,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             aksi: "NOMOR_SPD",
+            seragam,
             items: bagian.map((l) => {
               const b = edit[l.perjadin_id];
               return { perjadin_id: l.perjadin_id, no_spd: rapikan(b.no), tgl_spd: b.tglSpd, tgl_kwitansi: b.tglKw };
@@ -292,30 +319,71 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
       </div>
       <p className="mt-1 text-xs leading-relaxed text-gray-500">
         {bisaUbah
-          ? "Isi nomor SPD, tanggal SPD, dan tanggal kwitansi untuk laporan yang sudah diajukan petugas. Nomor SPD harus unik dalam kegiatan ini."
+          ? `Isi nomor SPD, tanggal SPD, dan tanggal kwitansi untuk laporan yang sudah diajukan petugas. ${seragam ? "Satu nomor dan tanggal SPD dipakai semua laporan." : "Nomor SPD harus unik dalam kegiatan ini."}`
           : "Daftar nomor SPD laporan perjalanan dinas."}
       </p>
 
       {bisaUbah && (
         <div className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+          <fieldset className="flex w-full flex-wrap gap-4 text-sm text-gray-800">
+            <legend className="sr-only">Cara penomoran SPD</legend>
+            {([[false, "Berurutan (pola {n})"], [true, "Sama untuk semua"]] as const).map(([nilai, label]) => (
+              <label key={label} className="flex items-center gap-1.5">
+                <input
+                  type="radio"
+                  name={`mode-spd-${kegiatanId}`}
+                  checked={seragam === nilai}
+                  disabled={proses}
+                  onChange={() => {
+                    setSeragam(nilai);
+                    setGalat(null);
+                  }}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+          {seragam ? (
+            <>
+              <label className="text-xs font-medium text-gray-700">
+                Nomor SPD
+                <input className={`${inp} mt-1 block w-full sm:w-64 font-normal`} maxLength={100} value={noSeragam} onChange={(e) => setNoSeragam(e.target.value)} />
+              </label>
+              <label className="text-xs font-medium text-gray-700">
+                Tanggal SPD
+                <input type="date" className={`${inp} mt-1 block font-normal`} value={tglSeragam} onChange={(e) => setTglSeragam(e.target.value)} />
+              </label>
+              <button
+                type="button"
+                onClick={terapkanSeragam}
+                disabled={proses}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Terapkan ke semua
+              </button>
+            </>
+          ) : (
+            <>
+            <label className="text-xs font-medium text-gray-700">
+              Pola nomor
+              <input className={`${inp} mt-1 block w-full sm:w-64 font-normal`} placeholder="SPD-{n}/33090/2026" value={pola} onChange={(e) => setPola(e.target.value)} />
+            </label>
+            <label className="text-xs font-medium text-gray-700">
+              Mulai dari
+              <input type="number" min={0} className={`${inp} mt-1 block w-20 font-normal`} value={mulai} onChange={(e) => setMulai(e.target.value)} />
+            </label>
+            <button
+              type="button"
+              onClick={isiNomor}
+              disabled={proses}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            >
+              Isi nomor yang kosong
+            </button>
+            </>
+          )}
           <label className="text-xs font-medium text-gray-700">
-            Pola nomor
-            <input className={`${inp} mt-1 block w-full sm:w-64 font-normal`} placeholder="SPD-{n}/33090/2026" value={pola} onChange={(e) => setPola(e.target.value)} />
-          </label>
-          <label className="text-xs font-medium text-gray-700">
-            Mulai dari
-            <input type="number" min={0} className={`${inp} mt-1 block w-20 font-normal`} value={mulai} onChange={(e) => setMulai(e.target.value)} />
-          </label>
-          <button
-            type="button"
-            onClick={isiNomor}
-            disabled={proses}
-            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-          >
-            Isi nomor yang kosong
-          </button>
-          <label className="text-xs font-medium text-gray-700">
-            Tanggal (SPD &amp; kwitansi)
+            {seragam ? "Tanggal kwitansi" : "Tanggal (SPD & kwitansi)"}
             <input type="date" className={`${inp} mt-1 block font-normal`} value={tglMassal} onChange={(e) => setTglMassal(e.target.value)} />
           </label>
           <button

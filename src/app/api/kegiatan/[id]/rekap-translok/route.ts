@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
+import { ambilKolomPetugas } from "@/lib/data-kolom-petugas";
 import { renderDocFromTemplate } from "@/lib/docgen";
 import { exportRekapTranslokExcel } from "@/lib/excel";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -45,7 +46,7 @@ const MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const urlDrive = (id: string | null) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
 
 const KOLOM_LAP =
-  "perjadin_id, perjadin_ke, user_id, tgl_berangkat, tgl_kembali, lama_hari, kec_asal_id, kec_tujuan_id, total_biaya, status_laporan";
+  "perjadin_id, perjadin_ke, user_id, tugas_id, tgl_berangkat, tgl_kembali, lama_hari, kec_asal_id, kec_tujuan_id, total_biaya, status_laporan";
 
 interface KegRow {
   kegiatan_id: string;
@@ -354,7 +355,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return balasGalat(galat(502, "Gagal menyiapkan folder Google Drive."));
     }
 
+    const kolom = await ambilKolomPetugas(sb, d.hasil.baris);
     const bangun = bangunDataRekap({
+      kolom,
       namaKegiatan: d.keg.nama_kegiatan,
       anggaran: d.anggaran,
       kabupaten: d.kabupaten,

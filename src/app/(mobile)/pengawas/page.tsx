@@ -45,16 +45,16 @@ export default function PengawasBeranda() {
   }, []);
 
   return (
-    <div className="space-y-3">
-      <div>
+    <div className="space-y-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3 lg:space-y-0">
+      <div className="lg:col-span-2">
         <h1 className="text-lg font-bold text-slate-900">Monitoring Kegiatan</h1>
         <p className="text-xs text-slate-500">Pilih kegiatan untuk melihat progres pendataan petugas.</p>
       </div>
 
-      {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
-      {!items && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
+      {galat && <p role="alert" className="lg:col-span-2 rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {!items && !galat && <p className="text-sm text-slate-500 lg:col-span-2">Memuat…</p>}
       {items && items.length === 0 && (
-        <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
+        <p className="lg:col-span-2 rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
           Belum ada kegiatan lapangan yang Anda awasi atau supervisi.
         </p>
       )}
@@ -67,7 +67,7 @@ export default function PengawasBeranda() {
             <div className="flex flex-wrap items-center gap-1.5">
               {k.peran.map((r) => (
                 <span key={r} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${r === "SUPERVISI" ? "bg-indigo-100 text-indigo-800" : "bg-blue-100 text-blue-800"}`}>
-                  {r === "SUPERVISI" ? "Supervisi" : "Pengawas"}
+                  {r === "SUPERVISI" ? "Supervisor" : "Pengawas"}
                 </span>
               ))}
             </div>

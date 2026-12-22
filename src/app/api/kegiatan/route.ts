@@ -1,5 +1,13 @@
 import { NextResponse } from "next/server";
-import { getAkunAktif, hitungHakKegiatan, periksaRujukanKegiatan, requireSession } from "@/lib/auth";
+import {
+  bolehBuatKegiatan,
+  filterCakupanDesktop,
+  getAkunAktif,
+  hitungHakKegiatan,
+  periksaRujukanKegiatan,
+  requireBuatKegiatan,
+  requireSession,
+} from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, cleanSearchTerm, validateKegiatanInput } from "@/lib/validators";
 import { ambilTahunAktif, buatKodeOtomatis } from "@/lib/kegiatan-baru";
@@ -9,7 +17,7 @@ import { bolehDuplikasi } from "@/lib/kegiatan-duplikasi";
  * P3.1 — Daftar & tambah kegiatan. (P3.4: pembuat kode & tahun aktif dipindah ke lib/kegiatan-baru.ts; item.hak + bisaDuplikasi)
  * GET  ?tab=aktif|arsip&q=&tahun=&page=&pageSize=  -> {items[], total, page, pageSize, tahun_aktif, kegiatan_aktif}
  * POST body form kegiatan                          -> 201 {item: {kegiatan_id, kode_kegiatan}}
- * Scoping ketat: ADMIN semua; lainnya hanya kegiatan miliknya / terdaftar / ditugaskan.
+ * RL.2: cakupan = filterCakupanDesktop. POST hanya ADMIN / KETUA_TIM.
  * (Tanpa `export const dynamic`: lihat catatan cacheComponents, Bagian 10.)
  */
 
@@ -40,19 +48,8 @@ export async function GET(req: Request) {
     const pageSize = Math.min(50, Math.max(1, parseInt(sp.get("pageSize") ?? "20", 10) || 20));
     const tahunAktif = await ambilTahunAktif();
 
-    // Cakupan kegiatan non-Admin: milik sendiri + terdaftar di kegiatan_role + punya penugasan.
-    let scope: string | null = null;
-    if (!akun.isAdmin && !akun.isViewer) {
-      const [r1, r2, r3] = await Promise.all([
-        db.from("kegiatan_role").select("kegiatan_id").eq("user_id", s.userId),
-        db.from("penugasan_petugas").select("kegiatan_id").eq("user_id", s.userId),
-        db.from("penugasan_petugas").select("kegiatan_id").eq("pengawas_id", s.userId),
-      ]);
-      const ids = Array.from(
-        new Set([...(r1.data ?? []), ...(r2.data ?? []), ...(r3.data ?? [])].map((r) => String(r.kegiatan_id)))
-      ).filter((id) => RE_UUID.test(id));
-      scope = `created_by.eq.${s.userId},ketua_tim_id.eq.${s.userId}` + (ids.length ? `,kegiatan_id.in.(${ids.join(",")})` : "");
-    }
+    const scope = await filterCakupanDesktop(s.userId);
+    const bolehBuat = await bolehBuatKegiatan(s.userId);
 
     const dasar = (select: string, opts?: { count: "exact"; head?: boolean }) => {
       let qy = db.from("kegiatan").select(select, opts);
@@ -142,7 +139,7 @@ export async function GET(req: Request) {
           bisaKelolaTim: hak.bisaKelolaTim,
           bisaArsip: hak.bisaArsip,
           bisaHapus: hak.bisaHapus,
-          bisaDuplikasi: !akun.isViewer && bolehDuplikasi(hak.peranSaya),
+          bisaDuplikasi: bolehBuat && bolehDuplikasi(hak.peranSaya),
         },
       };
     });
@@ -172,10 +169,9 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const s = await requireSession();
+    const s = await requireBuatKegiatan();
     const akun = await getAkunAktif(s.userId);
     if (!akun) return NextResponse.json({ error: "Akun tidak aktif." }, { status: 401 });
-    if (akun.isViewer) return NextResponse.json({ error: "Akses ditolak. Viewer hanya dapat melihat." }, { status: 403 });
 
     let body: unknown;
     try {

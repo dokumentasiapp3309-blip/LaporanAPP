@@ -24,7 +24,7 @@ export async function GET() {
         .limit(1000),
       db
         .from("users")
-        .select("user_id, nama_lengkap, jabatan, status_pegawai")
+        .select("user_id, nama_lengkap, jabatan, status_pegawai, role_global")
         .eq("is_aktif", true)
         .order("nama_lengkap", { ascending: true })
         .limit(5000),
@@ -37,7 +37,8 @@ export async function GET() {
       tahun_aktif: (inst.data?.tahun_aktif as number | undefined) ?? null,
       is_admin: akun.isAdmin,
       anggaran: ang.data ?? [],
-      users: usr.data ?? [],
+      // role_global tidak dikirim mentah; hanya penanda boleh dipilih sebagai Ketua Tim.
+      users: (usr.data ?? []).map(({ role_global, ...u }) => ({ ...u, boleh_ketua: role_global === "KETUA_TIM" })),
     });
   } catch (e) {
     const m = e instanceof Error ? e.message : "";

@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { getKegiatanHak, verifySession } from "@/lib/auth";
+import { bolehKegiatanDesktop, getKegiatanHak, verifySession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID } from "@/lib/validators";
 import KegiatanDetailClient from "./KegiatanDetailClient";
@@ -55,6 +55,7 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
   if (!RE_UUID.test(id)) notFound();
   const hasil = await getKegiatanHak(sesi.userId, id);
   if (!hasil) notFound(); // tidak ada / tidak berhak: 404 agar keberadaan tidak bocor
+  if (!(await bolehKegiatanDesktop(sesi.userId, id))) notFound(); // RL.2
   const { kegiatan, hak } = hasil;
 
   const tipe = kegiatan.tipe_kegiatan === "LAPANGAN" ? "LAPANGAN" : "RAPAT_RUTIN";

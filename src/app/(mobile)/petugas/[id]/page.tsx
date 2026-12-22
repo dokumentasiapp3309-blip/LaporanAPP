@@ -322,7 +322,7 @@ export default function DetailSampelPetugas() {
         </div>
       )}
 
-      <div className="sticky top-[52px] z-10 -mx-4 bg-slate-50/95 px-4 py-2 backdrop-blur-sm">
+      <div className="sticky top-[52px] z-10 -mx-4 bg-slate-50/95 px-4 py-2 backdrop-blur-sm lg:top-[49px] lg:-mx-6 lg:px-6">
         <div className="relative">
           <input
             type="search"
@@ -359,8 +359,8 @@ export default function DetailSampelPetugas() {
       )}
 
       {kelompok.map((kec) => (
-        <section key={kec.nama_kec} className="space-y-2">
-          <h2 className="px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Kecamatan {kec.nama_kec}</h2>
+        <section key={kec.nama_kec} className="space-y-2 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3 lg:space-y-0">
+          <h2 className="px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500 lg:col-span-2">Kecamatan {kec.nama_kec}</h2>
           {kec.desa.map((d) => {
             const terbuka = pencarian ? true : buka[d.kunci] ?? d.belum > 0;
             const itemsTerurut = [...d.items].sort(bandingRuta);

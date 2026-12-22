@@ -56,7 +56,7 @@ interface Opsi {
   tahun_aktif: number | null;
   is_admin: boolean;
   anggaran: { anggaran_id: string; label_ringkas: string; program: string; akun: string }[];
-  users: { user_id: string; nama_lengkap: string; jabatan: string; status_pegawai: string }[];
+  users: { user_id: string; nama_lengkap: string; jabatan: string; status_pegawai: string; boleh_ketua: boolean }[];
 }
 
 interface FormState {
@@ -147,7 +147,7 @@ async function panggil(url: string, init?: RequestInit) {
   return { ok: r.ok, status: r.status, j };
 }
 
-export default function DashboardClient({ tahunAktif }: { tahunAktif: number | null }) {
+export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif: number | null; bolehBuat: boolean }) {
   const [tab, setTab] = useState<"aktif" | "arsip">("aktif");
   const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
@@ -538,6 +538,12 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
     return arr;
   }, [opsi, itemEdit]);
 
+  // RL.2: pilihan Ketua Tim = berperan Ketua Tim, plus Ketua Tim yang sudah tercatat di kegiatan ini.
+  const daftarKetua = useMemo(() => {
+    const boleh = new Set((opsi?.users ?? []).filter((u) => u.boleh_ketua).map((u) => u.user_id));
+    return daftarUser.filter((u) => boleh.has(u.user_id) || u.user_id === itemEdit?.ketua_tim_id);
+  }, [daftarUser, opsi, itemEdit]);
+
   const operatorTersaring = useMemo(() => {
     const k = cariOperator.trim().toLowerCase();
     return daftarUser
@@ -646,13 +652,15 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
               Arsip
             </button>
           </div>
-          <button
-            type="button"
-            onClick={bukaTambah}
-            className="shrink-0 whitespace-nowrap rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-blue-700 sm:text-sm lg:px-4"
-          >
-            + Kegiatan Baru
-          </button>
+          {bolehBuat && (
+            <button
+              type="button"
+              onClick={bukaTambah}
+              className="shrink-0 whitespace-nowrap rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-blue-700 sm:text-sm lg:px-4"
+            >
+              + Kegiatan Baru
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 lg:px-5">
@@ -917,7 +925,7 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
 
         {!memuat && !galat && items.length === 0 && (
           <p className="border-t border-gray-100 px-4 py-6 text-center text-sm text-gray-500">
-            {q ? "Tidak ada kegiatan yang cocok dengan pencarian." : tab === "aktif" ? "Belum ada kegiatan. Klik “+ Kegiatan Baru” untuk memulai." : "Belum ada kegiatan di arsip."}
+            {q ? "Tidak ada kegiatan yang cocok dengan pencarian." : tab === "aktif" ? (bolehBuat ? "Belum ada kegiatan. Klik “+ Kegiatan Baru” untuk memulai." : "Belum ada kegiatan.") : "Belum ada kegiatan di arsip."}
           </p>
         )}
 
@@ -1112,7 +1120,7 @@ export default function DashboardClient({ tahunAktif }: { tahunAktif: number | n
                           className={input}
                         >
                           <option value="">— Pilih Ketua Tim —</option>
-                          {daftarUser.map((u) => (
+                          {daftarKetua.map((u) => (
                             <option key={u.user_id} value={u.user_id}>
                               {u.nama}
                               {u.ket ? ` (${u.ket})` : ""}

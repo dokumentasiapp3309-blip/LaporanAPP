@@ -4,11 +4,11 @@ Pasangan ROADMAP_MASTER.md v7.0 + PETA_FILE.md + KONTEKS_RINGKAS.md. Satu task =
 ## Urutan & status (ubah kolom Status tiap selesai)
 | # | File | Isi | Status |
 |---|---|---|---|
-| 1 | 01_BUG | P7.3b bug (a)–(g) + tambahan T1, T2 | a–f, T1a, T1b lulus uji; T2, g1, g2 selesai & menunggu uji manual (thumbnail foto, urutan Daftar Hadir); backlog 01 tuntas kode |
-| 2 | 02_ROLE | Role Ketua Tim, gerbang menu, Operator | belum |
-| 3 | 03_UI | UI kecil, rename Pencacah | belum |
+| 1 | 01_BUG | P7.3b bug (a)–(g) + tambahan T1, T2 | a–g, T1a, T1b, T2 lulus uji manual; backlog 01 tuntas |
+| 2 | 02_ROLE | Role Ketua Tim, gerbang menu, Operator | RL.1 lulus uji SQL; RL.1–RL.3 selesai kode, menunggu uji manual |
+| 3 | 03_UI | UI kecil, rename Pencacah, menu Monitoring | rancangan disetujui; chat A, B, C belum |
 | 4 | 04_PULSA | Bukti transfer pulsa (3 task) | belum |
-| 5 | 05_ALOKASI | Form alokasi PML–PPL, alokasi sampel UI | belum |
+| 5 | 05_ALOKASI | Form alokasi PML–PPL, alokasi sampel UI (termasuk ex-UI.5) | belum |
 | 6 | 06_MITRA | Daftar Mitra + Profil Saya | belum (setelah 02) |
 | 7 | 07_PENILAIAN | Verifikasi/penilaian/tahap opsional | DITUNDA, tunggu keputusan |
 

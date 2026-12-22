@@ -165,6 +165,7 @@ export async function PUT(req: Request, ctx: Ctx) {
       ketuaId: ketuaBaru,
       operatorIds: d.operator_ids,
       anggaranId: d.anggaran_id,
+      ketuaLama,
       tetapBoleh: [...(ketuaLama ? [ketuaLama] : []), ...opLama, ...(anggaranLama ? [anggaranLama] : [])],
     });
     if (galat.length) return NextResponse.json({ error: galat[0], errors: galat }, { status: 422 });

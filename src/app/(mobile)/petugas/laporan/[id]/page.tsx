@@ -149,7 +149,7 @@ export default function LaporanKegiatanPage() {
   if (form && data.opsi) {
     const idAwal = form.awal || (k?.sisa ?? 0) > 0 ? id : (kegiatanLain?.kegiatan_id ?? id);
     return (
-      <div className="p-4">
+      <div className="p-4 lg:mx-auto lg:max-w-2xl lg:p-0">
         <LaporanWizard
           kegiatanId={idAwal}
           opsi={data.opsi}
@@ -163,7 +163,7 @@ export default function LaporanKegiatanPage() {
   }
 
   return (
-    <div className="space-y-3 p-4">
+    <div className="space-y-3 p-4 lg:mx-auto lg:max-w-3xl lg:p-0">
       <Link href="/petugas/laporan" className="text-sm text-blue-700">← Pilih kegiatan</Link>
       <h1 className="text-lg font-semibold text-gray-900">{data.kegiatan.nama_kegiatan}</h1>
       {galat && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}

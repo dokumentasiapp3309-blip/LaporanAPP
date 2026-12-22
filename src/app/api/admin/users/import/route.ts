@@ -25,8 +25,9 @@ function errorResponse(e: unknown): NextResponse {
 /**
  * POST multipart/form-data: file (.xlsx dari template), perbarui ("true" = timpa data petugas yang sudah ada).
  * All-or-nothing untuk validasi: bila ada kesalahan isi file, TIDAK ada yang disimpan (422).
- * Petugas baru: password 123456 + wajib ganti, role USER. Petugas lama hanya diperbarui data profilnya
- * (password, role, status aktif tidak disentuh).
+ * Petugas baru: password 123456 + wajib ganti, role dari kolom role_global (kosong = USER).
+ * Petugas lama: data profil diperbarui; role hanya bila kolomnya terisi (USER/KETUA_TIM saja).
+ * Password dan status aktif tidak disentuh. Role ADMIN/VIEWER tidak dapat diubah lewat impor.
  */
 export async function POST(req: Request) {
   try {
@@ -80,14 +81,14 @@ export async function POST(req: Request) {
     const ids = hasil.rows.map((r) => r.id_pegawai as string);
 
     // Cari id_pegawai yang sudah ada.
-    const sudahAda = new Set<string>();
+    const sudahAda = new Map<string, string>(); // id_pegawai -> role_global
     for (let i = 0; i < ids.length; i += CHUNK_CEK) {
       const { data, error } = await db
         .from("users")
-        .select("id_pegawai")
+        .select("id_pegawai, role_global")
         .in("id_pegawai", ids.slice(i, i + CHUNK_CEK));
       if (error) throw error;
-      for (const u of data ?? []) sudahAda.add(u.id_pegawai as string);
+      for (const u of data ?? []) sudahAda.set(u.id_pegawai as string, u.role_global as string);
     }
 
     const toProfile = (r: Record<string, string | null>) => ({
@@ -103,13 +104,36 @@ export async function POST(req: Request) {
     const baru = hasil.rows.filter((r) => !sudahAda.has(r.id_pegawai as string));
     const lama = hasil.rows.filter((r) => sudahAda.has(r.id_pegawai as string));
 
+    // RL.3: diperiksa sebelum menyimpan apa pun (all-or-nothing).
+    const terkunci: ExcelRowError[] = !perbarui
+      ? []
+      : lama
+          .filter((r) => r.role_global && ["ADMIN", "VIEWER"].includes(sudahAda.get(r.id_pegawai as string) ?? ""))
+          .map((r) => ({
+            baris: 0,
+            kolom: "role_global",
+            pesan: `ID "${r.id_pegawai}" berperan ${sudahAda.get(r.id_pegawai as string)}: kosongkan kolom role_global, ubah lewat tombol Ubah.`,
+          }));
+    if (terkunci.length) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "File memuat kesalahan. Tidak ada data yang disimpan.",
+          totalBaris: hasil.totalBaris,
+          jumlahError: terkunci.length,
+          errors: terkunci.slice(0, MAX_ERRORS_DIKIRIM),
+        },
+        { status: 422 }
+      );
+    }
+
     let dibuat = 0;
     if (baru.length > 0) {
       const password_hash = await bcrypt.hash(DEFAULT_PASSWORD, 10);
       for (let i = 0; i < baru.length; i += CHUNK_INSERT) {
         const potongan = baru.slice(i, i + CHUNK_INSERT).map((r) => ({
           ...toProfile(r),
-          role_global: "USER",
+          role_global: r.role_global ?? "USER",
           password_hash,
           must_change_password: true,
           is_aktif: true,
@@ -134,7 +158,8 @@ export async function POST(req: Request) {
         const hasilBatch = await Promise.all(
           lama.slice(i, i + PARALEL_UPDATE).map(async (r) => {
             const { id_pegawai, ...profil } = toProfile(r);
-            const { error } = await db.from("users").update(profil).eq("id_pegawai", id_pegawai);
+            const isi = r.role_global ? { ...profil, role_global: r.role_global } : profil;
+            const { error } = await db.from("users").update(isi).eq("id_pegawai", id_pegawai);
             return error;
           })
         );

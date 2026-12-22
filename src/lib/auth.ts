@@ -19,11 +19,11 @@ export const SESSION_COOKIE_NAME = "app_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 90; // 90 hari
 export const DEFAULT_PASSWORD = "123456";
 
-export type RoleGlobal = "ADMIN" | "USER" | "VIEWER";
+export type RoleGlobal = "ADMIN" | "KETUA_TIM" | "USER" | "VIEWER";
 
 /** P5.3b: nilai role_global tak dikenal dianggap USER (paling rendah hak). */
 export function normalisasiRole(v: unknown): RoleGlobal {
-  return v === "ADMIN" ? "ADMIN" : v === "VIEWER" ? "VIEWER" : "USER";
+  return v === "ADMIN" || v === "KETUA_TIM" || v === "VIEWER" ? v : "USER";
 }
 export type PeranKegiatan = "KETUA_TIM" | "OPERATOR" | "PENGAWAS" | "PETUGAS";
 
@@ -312,6 +312,100 @@ export async function requireAdmin(): Promise<SessionUser> {
   if (!user || !user.is_aktif || user.role_global !== "ADMIN") throw new Error("FORBIDDEN");
   return s;
 }
+
+/* ======================================================================
+ * RL.1 — Hak global: buat kegiatan & akses desktop.
+ * Peran SELALU dibaca dari DB, bukan cookie: sesi berlaku 90 hari, jadi
+ * `session.role` bisa usang setelah role diubah (mis. migrasi p8-1).
+ * ====================================================================== */
+
+/** Role menurut DB untuk akun aktif; null bila tidak ada / nonaktif. Melempar bila query gagal. */
+async function getRoleAktif(userId: string): Promise<RoleGlobal | null> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("users")
+    .select("role_global, is_aktif")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw new Error("Gagal memeriksa hak akses.");
+  if (!data || !data.is_aktif) return null;
+  return normalisasiRole(data.role_global);
+}
+
+function roleBolehBuatKegiatan(role: RoleGlobal | null): boolean {
+  return role === "ADMIN" || role === "KETUA_TIM";
+}
+
+/** Boleh membuat kegiatan: ADMIN atau KETUA_TIM (VIEWER & USER tidak). */
+export async function bolehBuatKegiatan(userId: string): Promise<boolean> {
+  return roleBolehBuatKegiatan(await getRoleAktif(userId));
+}
+
+/**
+ * Boleh memakai tampilan desktop: ADMIN, KETUA_TIM, VIEWER, atau Operator di
+ * minimal satu kegiatan (opsi A). Hanya gerbang masuk; hak per kegiatan tetap
+ * ditentukan getKegiatanHak().
+ */
+export async function bolehDesktop(userId: string): Promise<boolean> {
+  const role = await getRoleAktif(userId);
+  if (!role) return false;
+  if (role !== "USER") return true;
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan_role")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("peran", "OPERATOR")
+    .limit(1);
+  if (error) throw new Error("Gagal memeriksa hak akses.");
+  return (data?.length ?? 0) > 0;
+}
+
+/**
+ * RL.2 — Cakupan kegiatan di desktop, berupa filter `.or()` untuk tabel `kegiatan`.
+ * null = semua (ADMIN, VIEWER). KETUA_TIM: miliknya + tempat ia terdaftar KETUA_TIM/OPERATOR.
+ * USER: hanya tempat ia Operator (opsi A). Penugasan petugas/pengawas tidak dihitung (itu tampilan mobile).
+ */
+export async function filterCakupanDesktop(userId: string): Promise<string | null> {
+  const kosong = "kegiatan_id.eq.00000000-0000-0000-0000-000000000000";
+  const role = await getRoleAktif(userId);
+  if (role === "ADMIN" || role === "VIEWER") return null;
+  if (!role) return kosong;
+  const ketua = role === "KETUA_TIM";
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan_role")
+    .select("kegiatan_id")
+    .eq("user_id", userId)
+    .in("peran", ketua ? ["KETUA_TIM", "OPERATOR"] : ["OPERATOR"]);
+  if (error) throw new Error("Gagal memeriksa hak akses.");
+  const ids = Array.from(new Set((data ?? []).map((r) => String(r.kegiatan_id))));
+  const syarat = ketua ? [`ketua_tim_id.eq.${userId}`, `created_by.eq.${userId}`] : [];
+  if (ids.length) syarat.push(`kegiatan_id.in.(${ids.join(",")})`);
+  return syarat.join(",") || kosong;
+}
+
+/** RL.2 — Boleh membuka satu kegiatan di halaman desktop. */
+export async function bolehKegiatanDesktop(userId: string, kegiatanId: string): Promise<boolean> {
+  const filter = await filterCakupanDesktop(userId);
+  if (filter === null) return true;
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan")
+    .select("kegiatan_id")
+    .eq("kegiatan_id", kegiatanId)
+    .or(filter)
+    .limit(1);
+  if (error) throw new Error("Gagal memeriksa hak akses.");
+  return (data?.length ?? 0) > 0;
+}
+
+/**
+ * Guard Route Handler untuk membuat kegiatan.
+ * Melempar "UNAUTHORIZED" | "MUST_CHANGE_PASSWORD" | "FORBIDDEN".
+ */
+export async function requireBuatKegiatan(): Promise<SessionUser> {
+  const s = await requireSession();
+  if (!(await bolehBuatKegiatan(s.userId))) throw new Error("FORBIDDEN");
+  return s;
+}
+
 /* ======================================================================
  * P3.1 — Hak akses per kegiatan (dipakai api/kegiatan, api/kegiatan/[id])
  * checkKegiatanAccess() di atas TIDAK diubah.
@@ -439,6 +533,7 @@ export async function getKegiatanHak(
 }
 
 /**
+ * RL.2: Ketua Tim harus berperan KETUA_TIM, kecuali `ketuaLama` (sudah tercatat di kegiatan).
  * Periksa rujukan form kegiatan: Ketua Tim & Operator harus petugas yang ada dan aktif,
  * anggaran harus ada dan aktif. Id yang SUDAH tercatat di kegiatan (daftar `tetapBoleh`)
  * tetap diterima walau kini nonaktif agar kegiatan lama masih bisa disimpan.
@@ -449,6 +544,7 @@ export async function periksaRujukanKegiatan(i: {
   operatorIds: string[];
   anggaranId: string | null;
   tetapBoleh?: string[];
+  ketuaLama?: string | null;
 }): Promise<string[]> {
   const db = getSupabaseAdmin();
   const errors: string[] = [];
@@ -465,7 +561,13 @@ export async function periksaRujukanKegiatan(i: {
       else if (!peta.get(id) && !boleh.has(id)) errors.push(`${label} berstatus nonaktif.`);
       else if (viewerIds.has(id) && !boleh.has(id)) errors.push(`${label} berperan Viewer (hanya-lihat) dan tidak dapat dipilih.`);
     };
-    if (i.ketuaId) cek(i.ketuaId, "Ketua Tim");
+    if (i.ketuaId) {
+      cek(i.ketuaId, "Ketua Tim");
+      const ketua = (data ?? []).find((u) => String(u.user_id) === i.ketuaId);
+      if (ketua && ketua.role_global !== "KETUA_TIM" && ketua.role_global !== "VIEWER" && i.ketuaId !== i.ketuaLama) {
+        errors.push("Ketua Tim harus pengguna berperan Ketua Tim.");
+      }
+    }
     for (const o of i.operatorIds) cek(o, "Operator");
   }
 

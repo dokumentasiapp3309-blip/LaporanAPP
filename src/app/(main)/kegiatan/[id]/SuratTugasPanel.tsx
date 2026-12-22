@@ -368,7 +368,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
 
       <p className="mt-2.5 text-xs leading-relaxed text-gray-500">
         {lampiran
-          ? "Default: satu surat per status tugas (Pendataan / Pengawasan / Supervisi) untuk Mitra dan ASN secara terpisah, masing-masing bernomor sendiri; centang \"Gabungkan\" untuk satu surat per status tugas. Petugas dicantumkan di tabel lampiran (PDF & DOCX). Memilih kelompok yang sudah punya surat membuatnya ulang dengan daftar petugas terbaru."
+          ? "Default: satu surat per status tugas (Pencacah / Pengawas / Supervisor) untuk Mitra dan ASN secara terpisah, masing-masing bernomor sendiri; centang \"Gabungkan\" untuk satu surat per status tugas. Petugas dicantumkan di tabel lampiran (PDF & DOCX). Memilih kelompok yang sudah punya surat membuatnya ulang dengan daftar petugas terbaru."
           : "Satu surat tugas per petugas dengan nomor berbeda (PDF & DOCX). Memilih petugas yang sudah punya surat membuatnya ulang."}{" "}
         Hasil disimpan di folder Drive kegiatan, sub-folder Persiapan.
       </p>

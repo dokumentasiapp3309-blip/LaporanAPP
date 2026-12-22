@@ -16,7 +16,7 @@ function errorResponse(e: unknown): NextResponse {
   return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
 }
 
-/** GET ?q=&status=ASN|MITRA&aktif=true|false&role=ADMIN|USER|VIEWER&page=1&pageSize=25 */
+/** GET ?q=&status=ASN|MITRA&aktif=true|false&role=ADMIN|KETUA_TIM|USER|VIEWER&page=1&pageSize=25 */
 export async function GET(req: Request) {
   try {
     await requireAdmin();
@@ -37,7 +37,7 @@ export async function GET(req: Request) {
     const status = sp.get("status");
     if (status === "ASN" || status === "MITRA") query = query.eq("status_pegawai", status);
     const role = sp.get("role");
-    if (role === "ADMIN" || role === "USER" || role === "VIEWER") query = query.eq("role_global", role);
+    if (role === "ADMIN" || role === "KETUA_TIM" || role === "USER" || role === "VIEWER") query = query.eq("role_global", role);
     const aktif = sp.get("aktif");
     if (aktif === "true") query = query.eq("is_aktif", true);
     if (aktif === "false") query = query.eq("is_aktif", false);

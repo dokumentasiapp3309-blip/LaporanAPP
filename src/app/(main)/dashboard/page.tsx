@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { verifySession } from "@/lib/auth";
+import { bolehBuatKegiatan, verifySession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import DashboardClient from "./DashboardClient";
 
@@ -16,6 +16,7 @@ const TAHAP = [
 async function Isi() {
   const s = await verifySession();
   const isAdmin = s?.role === "ADMIN";
+  const bolehBuat = s ? await bolehBuatKegiatan(s.userId) : false; // RL.2: dari DB, bukan cookie
 
   let tahunAktif: number | null = null;
   let namaInstansi: string | null = null;
@@ -41,7 +42,7 @@ async function Isi() {
         </p>
       </header>
 
-      <DashboardClient tahunAktif={tahunAktif} />
+      <DashboardClient tahunAktif={tahunAktif} bolehBuat={bolehBuat} />
 
       <section>
         <h2 className="mb-3 text-sm font-semibold text-gray-700">Alur setiap kegiatan</h2>

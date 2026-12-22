@@ -89,7 +89,7 @@ export default function PenilaianPanel({ kegiatanId, judul, onUbah }: { kegiatan
                           </p>
                           {t.lainnya.map((l, i) => (
                             <p key={i} className="text-xs text-gray-500">
-                              {l.penilai_nama} ({l.peran_penilai === "KETUA_TIM" ? "Ketua Tim" : l.peran_penilai === "SUPERVISI" ? "Supervisi" : "Pengawas"}): {l.skor_rata_rata.toFixed(2)}
+                              {l.penilai_nama} ({l.peran_penilai === "KETUA_TIM" ? "Ketua Tim" : l.peran_penilai === "SUPERVISI" ? "Supervisor" : "Pengawas"}): {l.skor_rata_rata.toFixed(2)}
                             </p>
                           ))}
                         </div>
