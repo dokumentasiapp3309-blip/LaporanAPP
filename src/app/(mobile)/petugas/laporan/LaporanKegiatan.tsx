@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import LaporanWizard, { type ItemLaporan, type OpsiForm } from "./[id]/LaporanWizard";
+import DokumenLainModal, { type SuratTugas } from "./DokumenLainModal";
+import PreviewCetakModal from "./PreviewCetakModal";
 import { useDesktop } from "../../useDesktop";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { NAMA_STATUS_LAPORAN, type StatusLaporan } from "@/lib/perjadin";
@@ -26,9 +28,12 @@ interface DokSpj {
   pdf_url: string | null;
   docx_url: string | null;
   generated_at: string | null;
+  usang?: boolean;
 }
 interface InfoSpj {
   bisa_cetak: boolean;
+  terkunci: Record<string, string>;
+  surat_tugas: SuratTugas | null;
   dokumen: DokSpj[];
 }
 interface HasilCetak {
@@ -54,6 +59,7 @@ function lokasi(it: ItemLaporan): string {
 export default function LaporanKegiatan({
   id,
   gabungan = false,
+  hanyaMilik = false,
   tersembunyi = false,
   saring = "",
   onForm,
@@ -63,6 +69,8 @@ export default function LaporanKegiatan({
   id: string;
   /** Bagian dari halaman "semua kegiatan" (desktop). */
   gabungan?: boolean;
+  /** PN.2: tab "Laporan saya" di halaman Pengawas. */
+  hanyaMilik?: boolean;
   tersembunyi?: boolean;
   /** Saring menurut status laporan; "" = semua. */
   saring?: string;
@@ -78,6 +86,8 @@ export default function LaporanKegiatan({
   const [form, setForm] = useState<{ awal: ItemLaporan | null } | null>(null);
   const [buka, setBuka] = useState<string | null>(null);
   const [spj, setSpj] = useState<Record<string, InfoSpj>>({});
+  const [modal, setModal] = useState<string | null>(null);
+  const [antre, setAntre] = useState<{ id: string; kode: string[] } | null>(null);
   const [mencetak, setMencetak] = useState<string | null>(null);
   const [hasil, setHasil] = useState<Record<string, HasilCetak>>({});
 
@@ -87,8 +97,8 @@ export default function LaporanKegiatan({
       const j = await r.json().catch(() => null);
       if (!r.ok || !j?.items) return;
       const peta: Record<string, InfoSpj> = {};
-      for (const x of j.items as { perjadin_id: string; bisa_cetak: boolean; dokumen: DokSpj[] }[]) {
-        peta[x.perjadin_id] = { bisa_cetak: !!x.bisa_cetak, dokumen: x.dokumen ?? [] };
+      for (const x of j.items as ({ perjadin_id: string } & InfoSpj)[]) {
+        peta[x.perjadin_id] = { bisa_cetak: !!x.bisa_cetak, dokumen: x.dokumen ?? [], terkunci: x.terkunci ?? {}, surat_tugas: x.surat_tugas ?? null };
       }
       setSpj(peta);
     } catch {
@@ -105,13 +115,14 @@ export default function LaporanKegiatan({
         return;
       }
       setGalat("");
+      if (hanyaMilik) j.items = (j as Data).items.filter((x) => x.milik_saya);
       setData(j);
       onData?.(id, (j as Data).items);
       void muatSpj();
     } catch {
       setGalat("Gagal memuat laporan.");
     }
-  }, [id, muatSpj, onData]);
+  }, [id, muatSpj, onData, hanyaMilik]);
 
   useEffect(() => {
     void muat();
@@ -125,7 +136,7 @@ export default function LaporanKegiatan({
     await muat();
   }
 
-  async function cetak(it: ItemLaporan) {
+  async function cetak(it: ItemLaporan, templates: string[]) {
     setMencetak(it.perjadin_id);
     setHasil((h) => {
       const { [it.perjadin_id]: _lama, ...sisa } = h;
@@ -136,7 +147,7 @@ export default function LaporanKegiatan({
       const r = await fetch(`/api/kegiatan/${id}/spj`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ perjadin_id: it.perjadin_id }),
+        body: JSON.stringify({ perjadin_id: it.perjadin_id, templates }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {
@@ -154,6 +165,50 @@ export default function LaporanKegiatan({
       setMencetak(null);
     }
   }
+
+  function tombolCetak(it: ItemLaporan, info: InfoSpj) {
+    const lap = info.dokumen.find((d) => d.kode_template === "LAP_PERJADIN");
+    const alasan = lap?.pdf_url ? undefined : info.terkunci.LAP_PERJADIN;
+    return (
+      <>
+        <button type="button" disabled={!!mencetak || !!alasan} title={alasan} onClick={() => setAntre({ id: it.perjadin_id, kode: ["LAP_PERJADIN"] })}
+          className="flex-1 rounded-lg border border-green-600 px-3 py-2 text-sm font-medium text-green-700 disabled:opacity-50">
+          Cetak Laporan
+        </button>
+        <button type="button" onClick={() => setModal(it.perjadin_id)} className="rounded-lg border border-green-600 px-3 py-2 text-sm text-green-700">
+          Dokumen lain
+        </button>
+        {lap?.usang && <p className="w-full text-xs text-amber-800">Laporan diubah setelah file dibuat.</p>}
+      </>
+    );
+  }
+
+  const itModal = data?.items.find((x) => x.perjadin_id === modal);
+  const itAntre = data?.items.find((x) => x.perjadin_id === antre?.id);
+  const dialog = (
+    <>
+      {itModal && spj[itModal.perjadin_id] && (
+        <DokumenLainModal
+          judul={`Dokumen laporan ke-${itModal.perjadin_ke}`}
+          {...spj[itModal.perjadin_id]}
+          onCetak={(kode) => { setModal(null); setAntre({ id: itModal.perjadin_id, kode }); }}
+          onTutup={() => setModal(null)}
+        />
+      )}
+      {antre && itAntre && spj[antre.id] && (
+        <PreviewCetakModal
+          url={`/api/kegiatan/${id}/spj?perjadin_id=${antre.id}&file=`}
+          kode={antre.kode}
+          {...spj[antre.id]}
+          desktop={!!desktop}
+          sibuk={!!mencetak}
+          hasil={hasil[antre.id]}
+          onBuat={(kode) => cetak(itAntre, kode)}
+          onTutup={() => setAntre(null)}
+        />
+      )}
+    </>
+  );
 
   function bukaForm(f: { awal: ItemLaporan | null } | null) {
     setForm(f);
@@ -211,6 +266,7 @@ export default function LaporanKegiatan({
             </button>
           )}
         </div>
+        {dialog}
         {galat && <p role="alert" className="bg-red-50 px-4 py-2 text-sm text-red-700">{galat}</p>}
         {baris.length === 0 ? (
           <p className="px-4 py-4 text-sm text-slate-500">Belum ada laporan.</p>
@@ -271,16 +327,7 @@ export default function LaporanKegiatan({
               {it.bisa_ubah && it.status_laporan === "DRAFT" && (
                 <button type="button" onClick={() => hapus(it)} className="rounded-lg border border-red-300 px-3 py-2 text-sm text-red-700">Hapus</button>
               )}
-              {boleh && (
-                <button
-                  type="button"
-                  disabled={mencetak === it.perjadin_id}
-                  onClick={() => cetak(it)}
-                  className="flex-1 rounded-lg border border-green-600 px-3 py-2 text-sm font-medium text-green-700 disabled:opacity-50"
-                >
-                  {mencetak === it.perjadin_id ? "Membuat dokumen…" : info?.dokumen.length ? "Cetak ulang" : "Cetak"}
-                </button>
-              )}
+              {boleh && info && tombolCetak(it, info)}
               <button type="button" onClick={() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id)} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700">
                 {buka === it.perjadin_id ? "Tutup" : "Detail"}
               </button>
@@ -294,7 +341,7 @@ export default function LaporanKegiatan({
             {it.status_laporan === "REVISI" && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
                 <p className="font-medium">Catatan dari pemeriksa</p>
-                <p className="whitespace-pre-line">{it.catatan_verifikasi || "Tidak ada catatan. Hubungi Pengawas Anda."}</p>
+                <p className="whitespace-pre-line">{it.catatan_verifikasi || "Tidak ada catatan. Hubungi Operator."}</p>
               </div>
             )}
             {h?.galat && <p role="alert" className="rounded bg-red-50 p-2 text-xs text-red-700">{h.galat}</p>}
@@ -347,8 +394,9 @@ export default function LaporanKegiatan({
 
   return (
     <div className="space-y-3 p-4 lg:mx-auto lg:max-w-3xl lg:p-0">
-      <Link href="/petugas/laporan" className="text-sm text-blue-700">← Pilih kegiatan</Link>
+      {!hanyaMilik && <Link href="/petugas/laporan" className="text-sm text-blue-700">← Pilih kegiatan</Link>}
       <h1 className="text-lg font-semibold text-gray-900">{data.kegiatan.nama_kegiatan}</h1>
+      {dialog}
       {galat && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
       {data.arsip && <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-700">Kegiatan diarsipkan: hanya-lihat.</p>}
       {k && (
@@ -388,7 +436,7 @@ export default function LaporanKegiatan({
             {it.status_laporan === "REVISI" && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
                 <p className="font-medium">Catatan dari pemeriksa</p>
-                <p className="whitespace-pre-line">{it.catatan_verifikasi || "Tidak ada catatan. Hubungi Pengawas Anda."}</p>
+                <p className="whitespace-pre-line">{it.catatan_verifikasi || "Tidak ada catatan. Hubungi Operator."}</p>
               </div>
             )}
 
@@ -401,16 +449,7 @@ export default function LaporanKegiatan({
               {it.bisa_ubah && it.status_laporan === "DRAFT" && (
                 <button type="button" onClick={() => hapus(it)} className="rounded-lg border border-red-300 px-3 py-2 text-sm text-red-700">Hapus</button>
               )}
-              {boleh && (
-                <button
-                  type="button"
-                  disabled={mencetak === it.perjadin_id}
-                  onClick={() => cetak(it)}
-                  className="flex-1 rounded-lg border border-green-600 px-3 py-2 text-sm font-medium text-green-700 disabled:opacity-50"
-                >
-                  {mencetak === it.perjadin_id ? "Membuat dokumen…" : info?.dokumen.length ? "Cetak ulang" : "Cetak"}
-                </button>
-              )}
+              {boleh && info && tombolCetak(it, info)}
               <button type="button" onClick={() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id)} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700">
                 {buka === it.perjadin_id ? "Tutup" : "Detail"}
               </button>

@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import KatalogField from "./KatalogField";
+import PeriksaTemplate from "./PeriksaTemplate";
 import {
   FORMAT_IZIN_OPSI,
   KODE_TEMPLATE_STANDAR,
@@ -88,6 +90,7 @@ function PanelTemplate() {
   const [form, setForm] = useState<FormTemplate | null>(null);
   const [menyimpan, setMenyimpan] = useState(false);
   const [galatForm, setGalatForm] = useState("");
+  const [periksa, setPeriksa] = useState<TemplateItem | null>(null);
 
   const muat = useCallback(async () => {
     setMemuat(true);
@@ -187,6 +190,11 @@ function PanelTemplate() {
 
   return (
     <div className="space-y-4">
+      {periksa && (
+        <Modal judul={`Periksa ${periksa.kode_template}`} onTutup={() => setPeriksa(null)}>
+          <PeriksaTemplate templateId={periksa.template_id} onTersimpan={muat} />
+        </Modal>
+      )}
       <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
         Tempel <b>link Google Docs</b> (atau ID-nya) untuk tiap kode template; sistem mengurai ID otomatis. Dokumen harus
         milik akun Google yang dipakai aplikasi, atau dibagikan ke akun itu. Gunakan placeholder berbentuk{" "}
@@ -257,6 +265,9 @@ function PanelTemplate() {
                 </td>
                 <td className="px-4 py-3">{t.is_aktif ? <Badge warna="hijau">Aktif</Badge> : <Badge warna="abu">Nonaktif</Badge>}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right">
+                  <button onClick={() => setPeriksa(t)} className={BTN_SEKUNDER}>
+                    Periksa
+                  </button>{" "}
                   <button onClick={() => bukaUbah(t)} className={BTN_SEKUNDER}>
                     Ubah
                   </button>{" "}
@@ -318,7 +329,7 @@ function PanelTemplate() {
                 placeholder="no_spd&#10;nama_pelaksana"
               />
               <span className="mt-1 block text-xs text-gray-500">
-                Tanpa kurung {"{{ }}"}. Dikosongkan = memakai daftar standar untuk kode ini (bila ada). Hanya catatan; tidak dicek ke dokumen.
+                Tanpa kurung {"{{ }}"}. Dikosongkan = memakai daftar standar untuk kode ini (bila ada). Hanya catatan: diperbarui otomatis dari isi dokumen saat tombol Periksa ditekan.
               </span>
             </Label>
             <label className="flex items-center gap-2 text-sm text-gray-700">
@@ -632,8 +643,8 @@ async function simpan() {
 /* ---------- Halaman ---------- */
 
 export default function TemplateClient() {
-  const [tab, setTab] = useState<"template" | "jenis">("template");
-  const tombol = (id: "template" | "jenis", label: string) => (
+  const [tab, setTab] = useState<"template" | "jenis" | "field">("template");
+  const tombol = (id: "template" | "jenis" | "field", label: string) => (
     <button
       onClick={() => setTab(id)}
       aria-current={tab === id ? "page" : undefined}
@@ -650,8 +661,9 @@ export default function TemplateClient() {
       <div className="mt-4 flex gap-2 border-b border-gray-200">
         {tombol("template", "Template Dokumen")}
         {tombol("jenis", "Jenis Upload")}
+        {tombol("field", "Katalog Field")}
       </div>
-      <div className="mt-4">{tab === "template" ? <PanelTemplate /> : <PanelJenis />}</div>
+      <div className="mt-4">{tab === "template" ? <PanelTemplate /> : tab === "jenis" ? <PanelJenis /> : <KatalogField />}</div>
     </main>
   );
 }

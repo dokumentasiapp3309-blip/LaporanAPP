@@ -1,5 +1,6 @@
 "use client";
 
+import SuratTugasSaya from "../SuratTugasSaya";
 import Link from "next/link";
 import PulsaBeranda from "../PulsaBeranda";
 import { useEffect, useState } from "react";
@@ -51,6 +52,8 @@ export default function PengawasBeranda() {
         <h1 className="text-lg font-bold text-slate-900">Monitoring Kegiatan</h1>
         <p className="text-xs text-slate-500">Pilih kegiatan untuk melihat progres pendataan petugas.</p>
       </div>
+
+      <SuratTugasSaya />
 
       <PulsaBeranda />
 

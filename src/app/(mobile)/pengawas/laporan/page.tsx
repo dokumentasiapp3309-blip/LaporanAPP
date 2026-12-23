@@ -1,6 +1,7 @@
 "use client";
-// P6.5b — /pengawas/laporan : verifikasi laporan perjalanan dinas petugas binaan.
+// P6.5b — /pengawas/laporan : laporan perjalanan dinas petugas binaan (hanya lihat sejak PN.1).
 import { useEffect, useState } from "react";
+import LaporanKegiatan from "@/app/(mobile)/petugas/laporan/LaporanKegiatan";
 import VerifikasiPanel from "@/app/(main)/kegiatan/[id]/VerifikasiPanel";
 import { useDesktop } from "../../useDesktop";
 
@@ -13,6 +14,7 @@ export default function LaporanPengawasPage() {
   const desktop = useDesktop();
   const [items, setItems] = useState<Keg[] | null>(null);
   const [galat, setGalat] = useState("");
+  const [tab, setTab] = useState<"petugas" | "saya">("saya");
 
   useEffect(() => {
     void (async () => {
@@ -33,10 +35,22 @@ export default function LaporanPengawasPage() {
 
   return (
     <div className="space-y-3">
-      <h1 className="hidden text-lg font-semibold text-slate-900 lg:block">Verifikasi Laporan</h1>
-      {items.map((k) => (
-        <VerifikasiPanel key={k.kegiatan_id} lebar={desktop === true} kegiatanId={k.kegiatan_id} judul={k.nama_kegiatan} />
-      ))}
+      <h1 className="hidden text-lg font-semibold text-slate-900 lg:block">Laporan</h1>
+      <div className="flex gap-2">
+        {([["saya", "Laporan saya"], ["petugas", "Laporan petugas binaan"]] as const).map(([kode, label]) => (
+          <button key={kode} type="button" aria-pressed={tab === kode} onClick={() => setTab(kode)}
+            className={`rounded-lg px-4 py-2 text-sm font-medium ${tab === kode ? "bg-blue-600 text-white" : "border border-slate-300 text-slate-700"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {items.map((k) =>
+        tab === "petugas" ? (
+          <VerifikasiPanel key={k.kegiatan_id} lebar={desktop === true} kegiatanId={k.kegiatan_id} judul={k.nama_kegiatan} />
+        ) : (
+          <LaporanKegiatan key={k.kegiatan_id} id={k.kegiatan_id} gabungan hanyaMilik />
+        ),
+      )}
     </div>
   );
 }

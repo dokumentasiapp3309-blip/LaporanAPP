@@ -46,8 +46,8 @@ export function galatNomorSpd(l: { no_spd?: string | null; tgl_spd?: string | nu
 
 /** P6.4: kode yang membutuhkan no_spd, tgl_spd DAN tgl_kwitansi (Aturan 20c; diisi lewat SpdPanel). */
 export const KODE_BUTUH_NOMOR_KWITANSI: readonly KodeSpj[] = ["KWITANSI", "DP_RIIL"];
-/** P6.4: kode yang memuat nominal biaya -> hanya pengelola (Ketua Tim/Operator/Admin) yang boleh mencetak (Aturan 20f). */
-export const KODE_HANYA_PENGELOLA: readonly KodeSpj[] = ["KWITANSI", "DP_RIIL"];
+/** Kode yang memuat nominal biaya -> tautannya hanya untuk pengelola dan pemilik laporan (FD.4). */
+export const KODE_BERNOMINAL: readonly KodeSpj[] = ["KWITANSI", "DP_RIIL"];
 
 /** Pesan 409 bila no_spd/tgl_spd/tgl_kwitansi belum diisi; null = lengkap. */
 export function galatNomorKwitansi(l: { no_spd?: string | null; tgl_spd?: string | null; tgl_kwitansi?: string | null }): string | null {

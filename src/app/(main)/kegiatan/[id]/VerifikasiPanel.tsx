@@ -61,6 +61,35 @@ export default function VerifikasiPanel({
     void muat();
   }, [muat]);
 
+  // PN.1: satu permintaan per laporan, sehingga validasi server sama dengan "Setujui" satuan.
+  async function setujuiSemua(daftarSetuju: Item[]) {
+    if (!window.confirm(`Setujui ${daftarSetuju.length} laporan yang menunggu?`)) return;
+    setGalat("");
+    let gagal = 0;
+    let pesan = "";
+    for (const [n, it] of daftarSetuju.entries()) {
+      setSibuk(`semua ${n + 1}/${daftarSetuju.length}`);
+      try {
+        const r = await fetch(url, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ aksi: "SETUJUI", perjadin_id: it.perjadin_id }),
+        });
+        if (!r.ok) {
+          gagal++;
+          pesan = (await r.json().catch(() => null))?.error ?? "Gagal menyimpan.";
+        }
+      } catch {
+        gagal++;
+        pesan = "Gagal terhubung ke server.";
+      }
+    }
+    await muat();
+    onUbah?.();
+    if (gagal) setGalat(`${gagal} dari ${daftarSetuju.length} laporan gagal disetujui. ${pesan}`);
+    setSibuk(null);
+  }
+
   async function kirim(it: Item, aksi: AksiVerifikasi, catatan?: string) {
     if (aksi === "SETUJUI" && !window.confirm(`Setujui laporan ke-${it.perjadin_ke} ${it.petugas_nama ?? ""}?`)) return;
     setSibuk(it.perjadin_id);
@@ -88,6 +117,7 @@ export default function VerifikasiPanel({
   const dasar = (items ?? []).filter((i) => i.status_laporan !== "DRAFT" && (sertakanMilikSaya || !i.milik_saya));
   const menunggu = dasar.filter((i) => i.status_laporan === "DIAJUKAN");
   const daftar = semua ? dasar : menunggu;
+  const bisaDisetujui = menunggu.filter((i) => i.aksi_verifikasi?.includes("SETUJUI"));
 
   return (
     <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
@@ -100,6 +130,11 @@ export default function VerifikasiPanel({
           {semua ? "Yang menunggu saja" : "Tampilkan semua"}
         </button>
       </div>
+      {bisaDisetujui.length > 0 && (
+        <button type="button" disabled={sibuk !== null} onClick={() => void setujuiSemua(bisaDisetujui)} className={`${tombol} mt-2 bg-green-600 text-white`}>
+          {sibuk?.startsWith("semua") ? `Menyetujui ${sibuk.slice(6)}…` : `Setujui semua (${bisaDisetujui.length})`}
+        </button>
+      )}
       {galat && <p role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-xs text-red-700">{galat}</p>}
       {!items && !galat && <p className="mt-2 text-sm text-gray-500">Memuat…</p>}
       {items && daftar.length === 0 && (

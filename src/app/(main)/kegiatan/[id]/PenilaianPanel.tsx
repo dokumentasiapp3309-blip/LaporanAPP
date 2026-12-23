@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Bintang from "../../Bintang";
+import RingkasanPenilaian, { rerata } from "./RingkasanPenilaian";
+import { useDesktop } from "@/app/(mobile)/useDesktop";
 import {
   MAKS_CATATAN,
   NAMA_KATEGORI,
@@ -17,14 +20,24 @@ export default function PenilaianPanel({
   kegiatanId,
   judul,
   onUbah,
+  lapangan,
   lebar = false,
+  ringkas = false,
 }: {
   kegiatanId: string;
   judul?: string;
   onUbah?: () => void;
   /** UI.7: baris bergaya tabel (halaman Pengawas di desktop). Tab Tahap 5 tidak memakainya. */
   lebar?: boolean;
+  lapangan?: boolean;
+  /** PN.3: tab Penilaian kegiatan, dengan ringkasan, progres PML, rata-rata, dan filter. */
+  ringkas?: boolean;
 }) {
+  const desktop = useDesktop();
+  const tabel = lebar || (ringkas && !!desktop);
+  const [cari, setCari] = useState("");
+  const [pml, setPml] = useState("");
+  const [kec, setKec] = useState("");
   const [hanyaBelum, setHanyaBelum] = useState(false);
   const [data, setData] = useState<DataPenilaian | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
@@ -34,7 +47,7 @@ export default function PenilaianPanel({
 
   const muat = useCallback(async () => {
     try {
-      const res = await fetch(url, { cache: "no-store" });
+      const res = await fetch(lapangan ? `${url}?lapangan=1` : url, { cache: "no-store" });
       const json = (await res.json().catch(() => null)) as (DataPenilaian & { error?: string }) | null;
       if (res.status === 403) return setTanpaAkses(true);
       if (!res.ok || !json) return setGalat(json?.error ?? "Gagal memuat penilaian.");
@@ -43,7 +56,7 @@ export default function PenilaianPanel({
     } catch {
       setGalat("Gagal terhubung ke server.");
     }
-  }, [url]);
+  }, [url, lapangan]);
 
   useEffect(() => {
     void muat();
@@ -63,7 +76,8 @@ export default function PenilaianPanel({
           </button>
         </p>
       )}
-      {lebar && data && data.target.length > 0 && (
+      {ringkas && data && data.target.length > 0 && <RingkasanPenilaian target={data.target} pml={pml} onPilih={setPml} />}
+      {tabel && data && data.target.length > 0 && (
         <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={hanyaBelum} onChange={(e) => setHanyaBelum(e.target.checked)} />
           Tampilkan yang belum saya nilai saja
@@ -75,9 +89,31 @@ export default function PenilaianPanel({
         <p className="mt-2 text-sm text-gray-600">Belum ada orang yang bisa dinilai. Buat penugasan dan tentukan pengawasnya di Tahap 2.</p>
       )}
 
+      {data && (ringkas ? data.target.length > 0 : data.target.some((t) => t.cari)) && (
+        <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
+          {data.target.some((t) => t.cari) && <p className="text-gray-700">Cari orang untuk disupervisi. Yang sudah Anda nilai selalu tampil.</p>}
+          <div className="flex flex-wrap gap-2">
+            <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Nama" aria-label="Cari nama" className="min-w-40 flex-1 rounded-lg border border-gray-300 px-3 py-2" />
+            {([["Semua PML", pml, setPml, "pml"], ["Semua kecamatan", kec, setKec, "kec"]] as const).map(([label, nilai, set, f]) => (
+              <select key={f} value={nilai} onChange={(e) => set(e.target.value)} aria-label={label} className="rounded-lg border border-gray-300 px-3 py-2">
+                <option value="">{label}</option>
+                {[...new Set(data.target.map((t) => t[f]).filter((x): x is string => !!x))].sort().map((x) => <option key={x}>{x}</option>)}
+              </select>
+            ))}
+          </div>
+        </div>
+      )}
+
       {data &&
         (["PENILAIAN", "SUPERVISI"] as KategoriNilai[]).map((kategori) => {
-          const daftar = data.target.filter((t) => t.kategori === kategori);
+          const q = cari.trim().toLowerCase();
+          const mencari = !!(q || pml || kec);
+          const daftar = data.target.filter(
+            (t) =>
+              t.kategori === kategori &&
+              (!ringkas || (t.nama.toLowerCase().includes(q) && (!pml || t.pml === pml) && (!kec || t.kec === kec))) &&
+              (!t.cari || t.saya || buka === `${t.kategori}:${t.dinilai_id}` || (mencari && t.nama.toLowerCase().includes(q) && (!pml || t.pml === pml) && (!kec || t.kec === kec))),
+          );
           if (daftar.length === 0) return null;
           const indikator = data.indikator[kategori];
           const sudah = daftar.filter((t) => t.saya || t.lainnya.length > 0).length;
@@ -95,7 +131,7 @@ export default function PenilaianPanel({
                 </p>
               )}
               <ul className="mt-2 divide-y divide-gray-100 rounded-lg border border-gray-200">
-                {lebar && (
+                {tabel && (
                   <li className={`${KOLOM} bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500`}>
                     <span>Nama</span>
                     <span>Nilai Anda</span>
@@ -103,17 +139,25 @@ export default function PenilaianPanel({
                     <span className="text-right">Aksi</span>
                   </li>
                 )}
-                {daftar.filter((t) => !(lebar && hanyaBelum && t.saya && buka !== `${kategori}:${t.dinilai_id}`)).map((t) => {
+                {daftar.filter((t) => !(tabel && hanyaBelum && t.saya && buka !== `${kategori}:${t.dinilai_id}`)).map((t) => {
                   const kunci = `${kategori}:${t.dinilai_id}`;
                   return (
                     <li key={kunci} className="px-3 py-2.5">
-                      <div className={lebar ? KOLOM : "flex items-center justify-between gap-3"}>
-                        <div className={lebar ? "contents" : "min-w-0"}>
-                          <p className="truncate text-sm font-medium text-gray-900">{t.nama}</p>
-                          <p className={lebar ? `text-sm ${t.saya ? "font-semibold text-gray-900" : "text-amber-700"}` : "text-xs text-gray-500"}>
-                            {t.saya ? `${lebar ? "★" : "Nilai Anda"} ${t.saya.skor_rata_rata.toFixed(2)}` : "Belum Anda nilai"}
+                      <div className={tabel ? KOLOM : "flex items-center justify-between gap-3"}>
+                        <div className={tabel ? "contents" : "min-w-0"}>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-gray-900">{t.nama}</p>
+                            {ringkas && (
+                              <>
+                                <p className="truncate text-xs text-gray-500">{t.pml ? `PML: ${t.pml}` : "Tanpa PML"}</p>
+                                <Bintang nilai={rerata(t)} />
+                              </>
+                            )}
+                          </div>
+                          <p className={tabel ? `text-sm ${t.saya ? "font-semibold text-gray-900" : "text-amber-700"}` : "text-xs text-gray-500"}>
+                            {t.saya ? `${tabel ? "★" : "Nilai Anda"} ${t.saya.skor_rata_rata.toFixed(2)}` : "Belum Anda nilai"}
                           </p>
-                          <div className={lebar ? undefined : "contents"}>
+                          <div className={tabel ? undefined : "contents"}>
                           {t.lainnya.map((l, i) => (
                             <p key={i} className="text-xs text-gray-500">
                               {l.penilai_nama} ({l.peran_penilai === "KETUA_TIM" ? "Ketua Tim" : l.peran_penilai === "SUPERVISI" ? "Supervisor" : "Pengawas"}): {l.skor_rata_rata.toFixed(2)}
@@ -133,7 +177,7 @@ export default function PenilaianPanel({
                         )}
                       </div>
                       {buka === kunci && (
-                        <div className={lebar ? "max-w-3xl" : undefined}>
+                        <div className={tabel ? "max-w-3xl" : undefined}>
                         <Formulir
                           url={url}
                           target={t}

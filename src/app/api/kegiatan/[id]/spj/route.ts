@@ -1,13 +1,16 @@
 import { ambilKolomPetugas } from "@/lib/data-kolom-petugas";
+import { Readable } from "node:stream";
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
-import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
+import { ensureDriveFolderTree, getDriveClient, trashDriveFile } from "@/lib/drive";
 import { renderDocFromTemplate } from "@/lib/docgen";
+import { pengambilField } from "@/lib/data-field-dokumen";
+import { rakitDokumen } from "@/lib/field-dokumen";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
 import {
-  KODE_HANYA_PENGELOLA,
+  KODE_BERNOMINAL,
   KODE_SPJ_AKTIF,
   NAMA_SPJ,
   bangunDataDpRiil,
@@ -29,10 +32,10 @@ import {
  * P6.2 — Paket SPJ: generator LAP_PERJADIN & PERNYATAAN_KENDARAAN; P6.3 menambah SPD_DEPAN & SPD_BELAKANG (P6.4 Kwitansi/DP Riil menambah kode di lib/spj.ts).
  * P6.3: SPD butuh no_spd & tgl_spd; `templates` eksplisit memuat SPD tanpa keduanya -> 409; default (tanpa `templates`) -> SPD dilewati + peringatan.
  * P6.4: KWITANSI & DP_RIIL (nominal = laporan_perjadin.total_biaya, dibaca hanya di server) butuh no_spd, tgl_spd DAN tgl_kwitansi (pola 409 eksplisit /
- *  default-lewati yang sama, lewat galatSyaratNomor); hanya pengelola (bisaUbah) yang boleh mencetaknya (memuat nominal, Aturan 20f);
+ *  default-lewati yang sama, lewat galatSyaratNomor); memuat nominal: boleh dicetak/dilihat pengelola dan pemilik laporan (FD.4);
  *  bendahara/PPK dari pengaturan_instansi.bendahara_id / ppk_id.
  *  GET  ?perjadin_id? -> { kegiatan, hak{bisaUbah, lihat_semua}, template_siap{kode:boolean}, items[{perjadin_id, perjadin_ke, petugas_nama,
- *        status_laporan, tgl_berangkat, tgl_kembali, milik_saya, bisa_cetak, dokumen[{kode_template, pdf_url, docx_url, generated_at}]}] }
+ *        status_laporan, tgl_berangkat, tgl_kembali, milik_saya, bisa_cetak, terkunci{kode:alasan}, surat_tugas{pdf_url,docx_url}|null, dokumen[{kode_template, pdf_url, docx_url, generated_at, usang}]}] }
  *  POST { perjadin_id, templates?: string[] } (default semua kode aktif) -> { ok, berhasil[{kode, nama, pdf_url, docx_url}], gagal[{kode, nama, error}], peringatan[] }
  * P6.1b (Aturan 20): judul = kegiatan.nama_kegiatan, lokasi = "Desa X, Kecamatan Y", PERNYATAAN_KENDARAAN tanpa syarat kendaraan_dinas.
  * Hak cetak: pengelola (bisaUbah) untuk semua laporan, atau petugas pemilik laporan; kegiatan ARSIP ditolak; laporan harus DIAJUKAN/DISETUJUI.
@@ -43,7 +46,7 @@ export const maxDuration = 60;
 
 const PERAN_LIHAT_SEMUA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
 const KOLOM_LAP = "perjadin_id, kegiatan_id, tugas_id, user_id, perjadin_ke, tgl_berangkat, tgl_kembali, lama_hari, kec_asal_id, no_spd, tgl_spd, tgl_kwitansi, kec_tujuan_id, desa_tujuan_id, lokasi_spesifik, nama_dikunjungi, status_laporan";
-/** Hanya POST: `total_biaya` tidak pernah dikirim balik ke klien (Aturan 20f), hanya masuk dokumen KWITANSI/DP_RIIL. */
+/** `total_biaya` tidak pernah dikirim balik ke klien (Aturan 20f), hanya masuk dokumen KWITANSI/DP_RIIL (GET: hanya untuk alasan terkunci). */
 const KOLOM_LAP_POST = `${KOLOM_LAP}, total_biaya`;
 /** Sisa waktu aman dalam satu POST (maxDuration 60 dtk): dokumen yang belum dimulai sesudah batas ini dilaporkan `gagal` agar bisa diulang. */
 const BATAS_MULAI_DOKUMEN_MS = 40_000;
@@ -67,6 +70,7 @@ interface LapRow {
   tgl_berangkat: string;
   tgl_kembali: string;
   lama_hari: number | null;
+  updated_at?: string | null; // hanya GET
   kec_asal_id: string | null;
   no_spd: string | null;
   tgl_spd: string | null;
@@ -130,6 +134,36 @@ function cakupan(akses: NonNullable<Awaited<ReturnType<typeof getKegiatanHak>>>,
   };
 }
 
+/** FD.6B: PDF untuk preview/cetak (?perjadin_id&file=KODE|SURAT_TUGAS). Hak sama seperti cetak; dialirkan agar tidak kena batas ukuran respons. */
+async function kirimPdf(kegiatanId: string, userId: string, perjadinId: string, kode: string, bisaUbah: boolean, arsip: boolean): Promise<Response> {
+  const tolak = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+  if (kode !== "SURAT_TUGAS" && !(KODE_SPJ_AKTIF as readonly string[]).includes(kode)) return tolak("Jenis dokumen tidak valid.", 422);
+  const sb = getSupabaseAdmin();
+  const { data: l, error } = await sb.from("laporan_perjadin").select("user_id, tugas_id, status_laporan").eq("perjadin_id", perjadinId).eq("kegiatan_id", kegiatanId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!l) return tolak("Laporan tidak ditemukan.", 404);
+  if (!bisaUbah && l.user_id !== userId) return tolak("Anda tidak berhak mencetak dokumen laporan ini.", 403);
+  if (arsip || !bolehCetak(l.status_laporan)) return tolak("Dokumen laporan ini tidak dapat dicetak.", 409);
+
+  let fileId: string | null = null;
+  if (kode === "SURAT_TUGAS") {
+    const { data: t } = await sb.from("penugasan_petugas").select("st_id").eq("tugas_id", l.tugas_id).maybeSingle();
+    if (t?.st_id) {
+      const { data: st } = await sb.from("surat_tugas").select("drive_pdf_id").eq("st_id", t.st_id).maybeSingle();
+      fileId = st?.drive_pdf_id ?? null;
+    }
+  } else {
+    const { data: d } = await sb.from("dokumen_spj").select("drive_pdf_id").eq("perjadin_id", perjadinId).eq("kode_template", kode).limit(1);
+    fileId = d?.[0]?.drive_pdf_id ?? null;
+  }
+  if (!fileId) return tolak("File PDF belum ada.", 404);
+
+  const res = await getDriveClient().files.get({ fileId, alt: "media", supportsAllDrives: true }, { responseType: "stream" });
+  return new Response(Readable.toWeb(res.data as Readable) as ReadableStream, {
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${kode}.pdf"`, "Cache-Control": "private, no-store" },
+  });
+}
+
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const s = await sesiAtauGalat();
@@ -146,9 +180,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const sb = getSupabaseAdmin();
     const arsip = keg.status_kegiatan === "ARSIP";
     const { bisaUbah, lihatSemua } = cakupan(akses, arsip);
+    const file = req.nextUrl.searchParams.get("file");
+    if (file) {
+      if (!filterId) return NextResponse.json({ ok: false, error: "perjadin_id wajib diisi." }, { status: 422 });
+      return await kirimPdf(id, s.userId, filterId, file, bisaUbah, arsip);
+    }
 
     let lap = await ambilSemua<LapRow>((a, b) =>
-      sb.from("laporan_perjadin").select(KOLOM_LAP).eq("kegiatan_id", id).order("created_at").order("perjadin_id").range(a, b),
+      sb.from("laporan_perjadin").select(`${KOLOM_LAP_POST}, updated_at`).eq("kegiatan_id", id).order("created_at").order("perjadin_id").range(a, b),
     );
     if (!lihatSemua) lap = lap.filter((l) => l.user_id === s.userId);
     if (filterId) lap = lap.filter((l) => l.perjadin_id === filterId);
@@ -174,6 +213,39 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const templateSiap: Record<string, boolean> = {};
     for (const k of KODE_SPJ_AKTIF) templateSiap[k] = !!(await bacaTemplateId(k));
 
+    // FD.6: bahan alasan terkunci per dokumen + Surat Tugas yang sudah dibuat.
+    const { data: ins, error: insErr } = await sb.from("pengaturan_instansi").select("bendahara_id, ppk_id").eq("id", 1).maybeSingle();
+    if (insErr) throw new Error(insErr.message);
+    const pejabat = ins as { bendahara_id: string | null; ppk_id: string | null } | null;
+    const stTugas = new Map<string, string>();
+    for (const bagian of potong(Array.from(new Set(lap.map((l) => l.tugas_id))), 100)) {
+      const { data, error } = await sb.from("penugasan_petugas").select("tugas_id, st_id").in("tugas_id", bagian);
+      if (error) throw new Error(error.message);
+      for (const t of (data ?? []) as { tugas_id: string; st_id: string | null }[]) if (t.st_id) stTugas.set(t.tugas_id, t.st_id);
+    }
+    const surat = new Map<string, { pdf_url: string | null; docx_url: string | null }>();
+    for (const bagian of potong(Array.from(new Set(stTugas.values())), 100)) {
+      const { data, error } = await sb.from("surat_tugas").select("st_id, drive_pdf_id, drive_docx_id").in("st_id", bagian);
+      if (error) throw new Error(error.message);
+      for (const r of (data ?? []) as { st_id: string; drive_pdf_id: string | null; drive_docx_id: string | null }[])
+        surat.set(r.st_id, { pdf_url: urlDrive(r.drive_pdf_id), docx_url: urlDrive(r.drive_docx_id) });
+    }
+    const alasanTerkunci = (l: LapRow) => {
+      const hasil: Partial<Record<KodeSpj, string>> = {};
+      const stId = stTugas.get(l.tugas_id);
+      for (const k of KODE_SPJ_AKTIF) {
+        const bernominal = k === "KWITANSI" || k === "DP_RIIL";
+        let a = galatSyaratNomor(k, l);
+        if (!a && (k === "SPD_BELAKANG" || k === "PERNYATAAN_KENDARAAN") && !(stId && surat.has(stId))) a = "Surat tugas belum dibuat.";
+        if (!a && bernominal && nominalKwitansi(l.total_biaya) === null) a = "Nominal biaya laporan belum tersedia. Hubungi pengelola.";
+        if (!a && bernominal && !pejabat?.ppk_id) a = "PPK belum diatur Admin.";
+        if (!a && k === "KWITANSI" && !pejabat?.bendahara_id) a = "Bendahara belum diatur Admin.";
+        if (!a && !templateSiap[k]) a = "Template belum diisi Admin.";
+        if (a) hasil[k] = a;
+      }
+      return hasil;
+    };
+
     const items = lap.map((l) => {
       const milik = l.user_id === s.userId;
       return {
@@ -184,14 +256,17 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         tgl_berangkat: tgl10(l.tgl_berangkat),
         tgl_kembali: tgl10(l.tgl_kembali),
         milik_saya: milik,
+        terkunci: alasanTerkunci(l),
+        surat_tugas: surat.get(stTugas.get(l.tugas_id) ?? "") ?? null,
         bisa_cetak: !arsip && bolehCetak(l.status_laporan) && (bisaUbah || milik),
         dokumen: (dok.get(l.perjadin_id) ?? [])
-          .filter((d) => bisaUbah || !(KODE_HANYA_PENGELOLA as readonly string[]).includes(d.kode_template)) // tautan Kwitansi/DP Riil memuat nominal (Aturan 20f)
+          .filter((d) => bisaUbah || milik || !(KODE_BERNOMINAL as readonly string[]).includes(d.kode_template)) // nominal: hanya pengelola & pemilik laporan
           .map((d) => ({
           kode_template: d.kode_template,
           pdf_url: urlDrive(d.drive_pdf_id),
           docx_url: urlDrive(d.drive_docx_id),
           generated_at: d.generated_at,
+          usang: !!l.updated_at && !!d.generated_at && Date.parse(l.updated_at) > Date.parse(d.generated_at),
         })),
       };
     });
@@ -246,12 +321,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return NextResponse.json({ ok: false, error: "Dokumen hanya dapat dicetak setelah laporan diajukan (status DIAJUKAN atau DISETUJUI)." }, { status: 409 });
     }
 
-    // P6.4: Kwitansi & DP Riil memuat nominal -> hanya pengelola. Diminta eksplisit -> 403; default (tanpa templates) -> dilewati tanpa pesan.
-    const nominalDiminta = kodeAda.kode.filter((k) => KODE_HANYA_PENGELOLA.includes(k));
-    if (!bisaUbah && eksplisit && nominalDiminta.length > 0) {
-      return NextResponse.json({ ok: false, error: "Kwitansi dan Daftar Pengeluaran Riil memuat nominal biaya dan hanya dapat dicetak oleh Ketua Tim/Operator." }, { status: 403 });
-    }
-    const kodeDiminta = bisaUbah ? kodeAda.kode : kodeAda.kode.filter((k) => !KODE_HANYA_PENGELOLA.includes(k));
+    // FD.4: petugas pemilik laporan boleh mencetak semua dokumen SPJ, termasuk yang memuat nominal (hak pemilik sudah dicek di atas).
+    const kodeDiminta = kodeAda.kode;
 
     // P6.3/P6.4: SPD butuh no_spd & tgl_spd; Kwitansi/DP Riil butuh ditambah tgl_kwitansi (galatSyaratNomor).
     // Diminta eksplisit (templates) -> 409 seluruh permintaan; default (tanpa templates) -> kode itu dilewati + peringatan.
@@ -323,6 +394,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
     // Kolom petugas global ({{status_tugas}}, {{periode}}, dst.). Placeholder khusus dokumen menang bila namanya sama.
     const kolomOrang = (await ambilKolomPetugas(sb, [{ user_id: lap.user_id, tugas_id: lap.tugas_id }])).get(lap.tugas_id);
+
+    // FD.1: field terpadu (semua dokumen SPJ boleh memakai field apa pun).
+    const fieldUntuk = pengambilField(sb, id, perjadinId);
 
     // Folder Drive: sub-folder "4 - Perjadin & SPJ".
     let folderId: string;
@@ -463,8 +537,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           templateId,
           outName: bersihkanNamaFile(namaBerkasSpj(kode, user.nama_lengkap, keg.kode_kegiatan, lap.perjadin_ke), namaDok),
           folderId,
-          dataMap: { ...kolomOrang, ...hasil.dataMap },
-          tables: hasil.tables,
+          ...rakitDokumen({ ...(await fieldUntuk(templateId)), orang: kolomOrang, khusus: hasil.dataMap, tables: hasil.tables }),
           photos: hasil.photos,
         });
 

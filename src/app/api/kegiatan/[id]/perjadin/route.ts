@@ -4,15 +4,14 @@
 // tarif_rp/total_biaya hanya dikirim ke pengelola. no_spd/tgl_spd/tgl_kwitansi bukan isian petugas.
 // P6.1d: PATCH {aksi:"NOMOR_SPD", items:[{perjadin_id, no_spd, tgl_spd, tgl_kwitansi}]} (1..20 item) khusus pengelola (Ketua Tim/Operator/Admin).
 //  UI.3: `seragam: true` = satu nomor & tanggal SPD untuk semua laporan (nomor boleh sama).
-// P6.5: PATCH {aksi:"SETUJUI"|"REVISI", perjadin_id, catatan_verifikasi?} = verifikasi laporan DIAJUKAN oleh Pengawas binaan atau pengelola
-//  (REVISI wajib catatan; DISETUJUI -> REVISI hanya pengelola; bukan laporan milik sendiri). GET items memuat `aksi_verifikasi[]`.
+// P6.5: PATCH {aksi:"SETUJUI"|"REVISI", perjadin_id, catatan_verifikasi?} = verifikasi laporan DIAJUKAN oleh pengelola (PN.1)
+//  (REVISI wajib catatan; DISETUJUI -> REVISI hanya pengelola; laporan sendiri boleh). GET items memuat `aksi_verifikasi[]`.
 // Tanpa `export const dynamic` (lihat Bagian 10, cacheComponents).
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, potong } from "@/lib/supabase-util";
 import { trashDriveFile } from "@/lib/drive";
 import { RE_UUID } from "@/lib/validators";
-import { urlThumbFoto } from "@/lib/sampel-foto";
 import { ambilSesi, ambilKonteksPerjadin, ambilKegiatanLaporanSaya, galat, type KonteksPerjadin } from "@/lib/perjadin-akses";
 import {
   validatePerjadinInput,
@@ -219,7 +218,7 @@ export async function GET(req: Request, { params }: Params) {
       .order("urutan");
     for (const f of ft ?? []) {
       const arr = fotoPer.get(f.perjadin_id) ?? [];
-      arr.push({ foto_id: f.foto_id, urutan: f.urutan, drive_url: f.drive_url, thumb_url: urlThumbFoto(f.drive_file_id) });
+      arr.push({ foto_id: f.foto_id, urutan: f.urutan, drive_url: f.drive_url, thumb_url: `/api/kegiatan/${k.kegiatanId}/perjadin/foto?perjadin_id=${f.perjadin_id}&lihat=${f.foto_id}` });
       fotoPer.set(f.perjadin_id, arr);
     }
   }
@@ -272,7 +271,6 @@ export async function GET(req: Request, { params }: Params) {
       uidPemanggil: k.uid,
       uidPemilik: r.user_id,
       pengelola: k.pengelola,
-      binaan: k.tugasBinaan.includes(r.tugas_id),
       arsip: k.arsip,
     }),
     kegiatan: butirPer.get(r.perjadin_id) ?? [],
@@ -541,10 +539,10 @@ async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
   }
 
   const sb = getSupabaseAdmin();
-  let semua: { perjadin_id: string; status_laporan: string; no_spd: string | null }[];
+  let semua: { perjadin_id: string; status_laporan: string; no_spd: string | null; tgl_spd: string | null; tgl_kwitansi: string | null }[];
   try {
-    semua = await ambilSemua<{ perjadin_id: string; status_laporan: string; no_spd: string | null }>((dari, sampai) =>
-      sb.from("laporan_perjadin").select("perjadin_id, status_laporan, no_spd").eq("kegiatan_id", k.kegiatanId).order("perjadin_id").range(dari, sampai),
+    semua = await ambilSemua<(typeof semua)[number]>((dari, sampai) =>
+      sb.from("laporan_perjadin").select("perjadin_id, status_laporan, no_spd, tgl_spd, tgl_kwitansi").eq("kegiatan_id", k.kegiatanId).order("perjadin_id").range(dari, sampai),
     );
   } catch {
     return galat(500, "Gagal membaca laporan.");
@@ -573,9 +571,15 @@ async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
   // Simpan satu per satu (tanpa transaksi). Kegagalan di tengah dilaporkan beserta jumlah yang sudah tersimpan.
   let tersimpan = 0;
   for (const it of item) {
+    // FD.6: updated_at hanya maju bila isian benar-benar berubah (dipakai tanda "file lama").
+    const lama = peta.get(it.perjadin_id)!;
+    const berubah =
+      (lama.no_spd ?? "") !== (it.no_spd ?? "") ||
+      String(lama.tgl_spd ?? "").slice(0, 10) !== (it.tgl_spd ?? "") ||
+      String(lama.tgl_kwitansi ?? "").slice(0, 10) !== (it.tgl_kwitansi ?? "");
     const { data: upd, error } = await sb
       .from("laporan_perjadin")
-      .update({ no_spd: it.no_spd, tgl_spd: it.tgl_spd, tgl_kwitansi: it.tgl_kwitansi })
+      .update({ no_spd: it.no_spd, tgl_spd: it.tgl_spd, tgl_kwitansi: it.tgl_kwitansi, ...(berubah ? { updated_at: new Date().toISOString() } : {}) })
       .eq("perjadin_id", it.perjadin_id)
       .eq("kegiatan_id", k.kegiatanId)
       .neq("status_laporan", "DRAFT")
@@ -598,7 +602,7 @@ async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
 
 /**
  * P6.5 — Verifikasi laporan: SETUJUI (DIAJUKAN -> DISETUJUI) / REVISI (DIAJUKAN -> REVISI, atau DISETUJUI -> REVISI oleh pengelola).
- * Hak: pengelola atau Pengawas binaan tugas laporan itu; bukan pemilik laporan (periksaHakVerifikasi). Catatan disimpan di
+ * Hak: pengelola saja (PN.1); laporan milik sendiri boleh (periksaHakVerifikasi). Catatan disimpan di
  * `catatan_verifikasi` (SETUJUI tanpa catatan mengosongkannya). Pembaruan bersyarat status lama (409 bila berubah di tengah jalan).
  */
 async function verifikasi(k: KonteksPerjadin, body: Record<string, unknown>) {
@@ -618,7 +622,7 @@ async function verifikasi(k: KonteksPerjadin, body: Record<string, unknown>) {
   const l = data as { perjadin_id: string; tugas_id: string; user_id: string; status_laporan: string } | null;
   if (!l) return galat(404, "Laporan tidak ditemukan.");
 
-  const tolakHak = periksaHakVerifikasi({ uidPemanggil: k.uid, uidPemilik: l.user_id, pengelola: k.pengelola, binaan: k.tugasBinaan.includes(l.tugas_id) });
+  const tolakHak = periksaHakVerifikasi({ uidPemanggil: k.uid, uidPemilik: l.user_id, pengelola: k.pengelola });
   if (tolakHak) return galat(403, tolakHak);
   const tolak = periksaVerifikasi({ status: l.status_laporan, aksi, catatan, pengelola: k.pengelola });
   if (tolak) return galat(tolak.kode, tolak.pesan);
@@ -679,7 +683,7 @@ export async function PATCH(req: Request, { params }: Params) {
 
   const { data: upd, error } = await sb
     .from("laporan_perjadin")
-    .update({ status_laporan: "DIAJUKAN" })
+    .update({ status_laporan: "DIAJUKAN", updated_at: new Date().toISOString() }) // FD.6: isi hanya berubah lewat ajukan ulang
     .eq("perjadin_id", l.row.perjadin_id)
     .in("status_laporan", ["DRAFT", "REVISI"])
     .select("perjadin_id");

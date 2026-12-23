@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
 import { renderDocFromTemplate } from "@/lib/docgen";
+import { pengambilField } from "@/lib/data-field-dokumen";
+import { rakitDokumen } from "@/lib/field-dokumen";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
@@ -455,6 +457,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const gagal: { tugas_id: string; nama: string; error: string }[] = [];
     const peringatan = new Set<string>();
 
+    const fieldUntuk = pengambilField(sb, id);
+
     for (const it of input.items) {
       const t = tugasMap.get(it.tugas_id)!;
       const u = userMap.get(t.user_id);
@@ -473,15 +477,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           outName: bersihkanNamaFile(`Surat Tugas - ${u.nama_lengkap} - ${keg.kode_kegiatan}`, "Surat Tugas"),
           folderId,
           // Kolom orang dikirim juga sebagai placeholder biasa (template tanpa tabel); yang tak ada di template diabaikan.
-          dataMap: {
+          ...rakitDokumen({ ...(await fieldUntuk(templ.google_doc_id)), tables: [{ marker: "nama", rows: [baris] }], khusus: {
             no_surat_tugas: it.no_surat,
             tgl_surat_tugas: tglIndo(input.tgl_surat),
             nama_kegiatan: keg.nama_kegiatan,
             nama_pejabat_ttd: pejabat.nama_lengkap,
             ...dataDasar(keg),
             ...baris,
-          },
-          tables: [{ marker: "nama", rows: [baris] }],
+          } }),
         });
 
         const kolom = {
@@ -672,6 +675,8 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
     const berhasil: { kunci: string; nama: string; jumlah: number; no_surat: string; pdf_url: string; docx_url: string }[] = [];
     const peringatan = new Set<string>();
 
+    const fieldUntuk = pengambilField(sb, id);
+
     for (const k of siap) {
       const label = NAMA_STATUS_TUGAS[k.status];
       const barisList = k.anggota
@@ -700,7 +705,7 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
           templateId: templ.google_doc_id,
           outName: bersihkanNamaFile(`Surat Tugas Lampiran - ${k.nama} - ${keg.kode_kegiatan}`, "Surat Tugas Lampiran"),
           folderId,
-          dataMap: {
+          ...rakitDokumen({ ...(await fieldUntuk(templ.google_doc_id)), tables: [{ marker: "nama", rows: barisList }], khusus: {
             no_surat_tugas: k.no_surat,
             tgl_surat_tugas: tglIndo(input.tgl_surat),
             nama_kegiatan: keg.nama_kegiatan,
@@ -714,8 +719,7 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
               k.anggota.map((t) => String(t.tgl_mulai_tugas).slice(0, 10)).sort()[0],
               k.anggota.map((t) => String(t.tgl_selesai_tugas).slice(0, 10)).sort().slice(-1)[0],
             ),
-          },
-          tables: [{ marker: "nama", rows: barisList }],
+          } }),
         });
 
         const kolom = {

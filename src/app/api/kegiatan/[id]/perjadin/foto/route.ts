@@ -1,14 +1,17 @@
 // P6.1 — Foto laporan perjalanan dinas (perjadin_foto), maks 5 per laporan, jpg/jpeg/png, 4 MB.
-// GET ?perjadin_id= / POST multipart {file, perjadin_id} / DELETE ?foto_id=
+// GET ?perjadin_id= [&lihat=foto_id -> isi gambar, lewat API agar tidak kena 429 Google] / POST multipart {file, perjadin_id} / DELETE ?foto_id=
+import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { ensureDriveFolderTree, uploadFileToDrive, trashDriveFile } from "@/lib/drive";
+import { ensureDriveFolderTree, getDriveClient, uploadFileToDrive, trashDriveFile } from "@/lib/drive";
 import { RE_UUID } from "@/lib/validators";
-import { periksaFileFoto, urlThumbFoto } from "@/lib/sampel-foto";
+import { periksaFileFoto } from "@/lib/sampel-foto";
 import { ambilSesi, ambilKonteksPerjadin, galat, type KonteksPerjadin } from "@/lib/perjadin-akses";
 import { MAKS_FOTO_PERJADIN, bolehUbahLaporan } from "@/lib/perjadin";
 
 type Params = { params: Promise<{ id: string }> };
+
+const urlLihat = (kegiatanId: string, perjadinId: string, fotoId: string) => `/api/kegiatan/${kegiatanId}/perjadin/foto?perjadin_id=${perjadinId}&lihat=${fotoId}`;
 
 async function siapLaporan(params: Params["params"], perjadinId: unknown, tulis: boolean) {
   const s = await ambilSesi();
@@ -40,6 +43,22 @@ async function siapLaporan(params: Params["params"], perjadinId: unknown, tulis:
 export async function GET(req: Request, { params }: Params) {
   const a = await siapLaporan(params, new URL(req.url).searchParams.get("perjadin_id"), false);
   if ("res" in a) return a.res;
+  const lihat = new URL(req.url).searchParams.get("lihat");
+  if (lihat) {
+    if (!RE_UUID.test(lihat)) return galat(422, "foto_id tidak valid.");
+    const { data: f } = await a.sb.from("perjadin_foto").select("drive_file_id").eq("foto_id", lihat).eq("perjadin_id", a.l.perjadin_id).maybeSingle();
+    if (!f?.drive_file_id) return galat(404, "Foto tidak ditemukan.");
+    try {
+      const res = await getDriveClient().files.get({ fileId: f.drive_file_id, alt: "media", supportsAllDrives: true }, { responseType: "stream" });
+      return new Response(Readable.toWeb(res.data as Readable) as ReadableStream, {
+        // Foto tidak pernah ditimpa (ganti foto = foto_id baru), jadi aman disimpan di browser.
+        headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" },
+      });
+    } catch (e) {
+      console.error("[perjadin foto]", e);
+      return galat(502, "Gagal memuat foto.");
+    }
+  }
   const { data } = await a.sb
     .from("perjadin_foto")
     .select("foto_id, drive_file_id, drive_url, urutan")
@@ -49,7 +68,7 @@ export async function GET(req: Request, { params }: Params) {
     foto_id: f.foto_id,
     urutan: f.urutan,
     drive_url: f.drive_url,
-    thumb_url: urlThumbFoto(f.drive_file_id),
+    thumb_url: urlLihat(a.k.kegiatanId, a.l.perjadin_id, f.foto_id),
   }));
   const bisaUbah = a.pemilik && !a.k.arsip && bolehUbahLaporan(a.l.status_laporan);
   return NextResponse.json({ items, maks: MAKS_FOTO_PERJADIN, bisa_ubah: bisaUbah });
@@ -120,7 +139,7 @@ export async function POST(req: Request, { params }: Params) {
     return galat(500, "Gagal menyimpan foto.");
   }
   return NextResponse.json(
-    { ok: true, item: { foto_id: baru.foto_id, urutan: baru.urutan, drive_url: up.url, thumb_url: urlThumbFoto(up.fileId) }, jumlah: terpakai.length + 1 },
+    { ok: true, item: { foto_id: baru.foto_id, urutan: baru.urutan, drive_url: up.url, thumb_url: urlLihat(a.k.kegiatanId, a.l.perjadin_id, baru.foto_id) }, jumlah: terpakai.length + 1 },
     { status: 201 },
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import SuratTugasSaya from "../SuratTugasSaya";
 import Link from "next/link";
 import PulsaBeranda from "../PulsaBeranda";
 import { useEffect, useState } from "react";
@@ -49,6 +50,8 @@ export default function PetugasBeranda() {
         <h1 className="text-lg font-bold text-slate-900">Kegiatan Saya</h1>
         <p className="text-xs text-slate-500">Pilih kegiatan untuk memperbarui hasil pendataan sampel.</p>
       </div>
+
+      <SuratTugasSaya />
 
       <PulsaBeranda />
 

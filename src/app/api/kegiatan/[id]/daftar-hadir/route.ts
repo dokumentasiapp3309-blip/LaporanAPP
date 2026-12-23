@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { ensureDriveFolderTree } from "@/lib/drive";
 import { renderDocFromTemplate } from "@/lib/docgen";
+import { pengambilField } from "@/lib/data-field-dokumen";
+import { rakitDokumen } from "@/lib/field-dokumen";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
@@ -296,18 +298,18 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
 
     const namaBerkas = bersihkanNamaFile(`Daftar Hadir ${mode === "KOSONG" ? "Kosong" : "Terisi"} - ${keg.kode_kegiatan}`, "Daftar Hadir");
+    const fieldUntuk = pengambilField(getSupabaseAdmin(), id);
     let hasil;
     try {
       hasil = await renderDocFromTemplate({
         templateId,
         outName: namaBerkas,
         folderId,
-        dataMap: {
+        ...rakitDokumen({ ...(await fieldUntuk(templateId)), tables: [{ marker: "nama", rows: barisTtd(rows), ulangHeader: true }], khusus: {
           nama_kegiatan: keg.nama_kegiatan,
           tgl_kegiatan: formatTanggalKegiatan(keg.tgl_mulai, keg.tgl_selesai),
           lokasi_pelatihan: keg.lokasi_pelatihan,
-        },
-        tables: [{ marker: "nama", rows: barisTtd(rows), ulangHeader: true }],
+        } }),
       });
     } catch (e) {
       console.error("[daftar-hadir] docgen", e);
@@ -321,8 +323,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (hasil.tabelTidakDitemukan?.length) {
       peringatan.push("Tabel peserta tidak ditemukan di template (baris template harus memuat {{nama}}). Periksa template DAFTAR_HADIR.");
     }
-    if (hasil.placeholderTidakDitemukan?.length) {
-      peringatan.push(`Placeholder tidak ditemukan di template: ${hasil.placeholderTidakDitemukan.join(", ")}.`);
+    // Hanya kunci inti Daftar Hadir; field terpadu yang tidak dipakai template tidak diperingatkan.
+    const hilang = (hasil.placeholderTidakDitemukan ?? []).filter((k) => ["nama_kegiatan", "tgl_kegiatan", "lokasi_pelatihan"].includes(k));
+    if (hilang.length) {
+      peringatan.push(`Placeholder tidak ditemukan di template: ${hilang.join(", ")}.`);
     }
 
     return NextResponse.json({

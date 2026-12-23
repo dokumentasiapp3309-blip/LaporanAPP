@@ -180,6 +180,8 @@ export interface DocPhoto {
 }
 
 export interface RenderDocFromTemplateInput {
+  /** Hasil `bacaPlaceholder`: bila diisi, hanya placeholder ini yang diganti. */
+  placeholder?: Set<string>;
   /** google_doc_id dari master_template_doc. */
   templateId: string;
   /** Kunci tanpa kurung, mis. { no_spd: "123" } mengganti {{no_spd}}. */
@@ -249,7 +251,8 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
  */
 async function replaceTextInDoc(
   documentId: string,
-  dataMap: DocDataMap
+  dataMap: DocDataMap,
+  adaDiTemplate?: Set<string>
 ): Promise<string[]> {
   const docs = google.docs({ version: "v1", auth: getGoogleAuth() });
   const keys = Object.keys(dataMap)
@@ -260,7 +263,8 @@ async function replaceTextInDoc(
   const kapital = keys
     .filter(([nk]) => !ada.has(nk.toUpperCase()))
     .map(([nk, v]) => [nk.toUpperCase(), v.toLocaleUpperCase("id")] as const);
-  const semua = [...keys, ...kapital];
+  // Bila isi template sudah dibaca, hanya kirim placeholder yang benar-benar ada.
+  const semua = [...keys, ...kapital].filter(([nk]) => !adaDiTemplate || adaDiTemplate.has(nk));
 
   const terpakai = new Set<string>();
   for (let i = 0; i < semua.length; i += BATCH_SIZE) {
@@ -689,6 +693,44 @@ function safeFileBase(name: string): string {
  * upload keduanya ke Drive (anyone with link can view) -> hapus salinan Docs
  * sementara. Template asli tidak pernah diubah.
  */
+export interface ParagrafTemplate {
+  teks: string;
+  /** Nomor baris tabel terdalam (urutan dokumen), null bila di luar tabel. */
+  baris: number | null;
+  /** false = header, footer, atau catatan kaki. */
+  badan: boolean;
+}
+
+/** Semua paragraf satu Google Doc (badan, tabel, header, footer, catatan kaki, semua tab). */
+export async function bacaParagraf(documentId: string): Promise<ParagrafTemplate[]> {
+  const docs = getDocsClient();
+  const res = await withRetry(() => docs.documents.get({ documentId, includeTabsContent: true }));
+  const hasil: ParagrafTemplate[] = [];
+  let jumlahBaris = 0;
+  const telusuri = (x: unknown, baris: number | null, badan: boolean) => {
+    if (!x || typeof x !== "object") return;
+    const elemen = (x as { paragraph?: { elements?: { textRun?: { content?: string | null } }[] } }).paragraph?.elements;
+    // Satu placeholder bisa terpecah ke beberapa textRun (beda format), jadi digabung per paragraf.
+    if (elemen) hasil.push({ teks: elemen.map((e) => e.textRun?.content ?? "").join(""), baris, badan });
+    for (const [kunci, anak] of Object.entries(x)) {
+      if (kunci === "tableRows" && Array.isArray(anak)) {
+        for (const r of anak) telusuri(r, jumlahBaris++, badan);
+      } else telusuri(anak, baris, badan && !["headers", "footers", "footnotes"].includes(kunci));
+    }
+  };
+  telusuri(res.data, null, true);
+  return hasil;
+}
+
+/** Nama semua {{placeholder}} yang sah di satu Google Doc. */
+export async function bacaPlaceholder(documentId: string): Promise<Set<string>> {
+  const hasil = new Set<string>();
+  for (const p of await bacaParagraf(documentId)) {
+    for (const m of p.teks.matchAll(/\{\{([A-Za-z0-9_]+)\}\}/g)) hasil.add(m[1]);
+  }
+  return hasil;
+}
+
 export async function renderDocFromTemplate(
   input: RenderDocFromTemplateInput
 ): Promise<RenderedDoc> {
@@ -729,7 +771,8 @@ export async function renderDocFromTemplate(
     // 2) Teks biasa (header/footer/badan/tabel).
     const placeholderTidakDitemukan = await replaceTextInDoc(
       tempId,
-      input.dataMap
+      input.dataMap,
+      input.placeholder
     );
 
     // 3) Foto inline.

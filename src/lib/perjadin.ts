@@ -248,12 +248,11 @@ export function normalisasiCatatan(v: unknown): string {
 }
 
 /**
- * Hak memverifikasi (403 bila tidak): pengelola (Ketua Tim/Operator/Admin, bukan Viewer) atau Pengawas binaan laporan itu;
- * tidak boleh memverifikasi laporan milik sendiri (pemisahan tugas). Supervisi/Viewer tidak memverifikasi.
+ * PN.1: hak memverifikasi hanya pengelola (Operator/Ketua Tim/Admin, bukan Viewer); Pengawas tidak lagi memverifikasi.
+ * Keputusan PN.1 (revisi): pengelola boleh memverifikasi laporan miliknya sendiri.
  */
-export function periksaHakVerifikasi(i: { uidPemanggil: string; uidPemilik: string; pengelola: boolean; binaan: boolean }): string | null {
-  if (i.uidPemanggil === i.uidPemilik) return "Anda tidak dapat memverifikasi laporan milik sendiri.";
-  if (!i.pengelola && !i.binaan) return "Hanya Pengawas petugas ini atau Ketua Tim/Operator yang boleh memverifikasi laporan.";
+export function periksaHakVerifikasi(i: { uidPemanggil: string; uidPemilik: string; pengelola: boolean }): string | null {
+  if (!i.pengelola) return "Hanya Operator/Ketua Tim/Admin yang boleh memverifikasi laporan.";
   return null;
 }
 
@@ -293,7 +292,6 @@ export function aksiVerifikasiTersedia(i: {
   uidPemanggil: string;
   uidPemilik: string;
   pengelola: boolean;
-  binaan: boolean;
   arsip: boolean;
 }): AksiVerifikasi[] {
   if (i.arsip || periksaHakVerifikasi(i)) return [];

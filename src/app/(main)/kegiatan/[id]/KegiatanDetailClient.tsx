@@ -12,6 +12,7 @@ import SpdPanel from "./SpdPanel";
 import VerifikasiPanel from "./VerifikasiPanel";
 import RekapTranslokPanel from "./RekapTranslokPanel";
 import PenilaianPanel from "./PenilaianPanel";
+import CetakPanel from "./CetakPanel";
 import PulsaPanel from "./PulsaPanel";
 
 /**
@@ -62,6 +63,7 @@ interface Props {
 }
 
 const TAB_PULSA = 6; // bukan tahap; tidak masuk progres
+const TAB_CETAK = 8; // FD.7: menu cetak pengelola; bukan tahap
 const TAB_ALOKASI = 7; // AL.2: tampil sebelum Tahap 1; bukan tahap, tidak masuk progres
 const BATAS_KOMPRES_BYTE = 2 * 1024 * 1024;
 const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
@@ -195,6 +197,19 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                 </button>
               );
             })}
+            {bisaUbah && tipeKegiatan === "LAPANGAN" && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tahap === TAB_CETAK}
+                onClick={() => setTahap(TAB_CETAK)}
+                className={`whitespace-nowrap rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                  tahap === TAB_CETAK ? "border-blue-600 bg-blue-50/60 text-blue-700" : "border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                }`}
+              >
+                Cetak Dokumen
+              </button>
+            )}
             {adaPulsa && (
               <button
                 type="button"
@@ -244,7 +259,9 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         </div>
       )}
 
-      {tahap === 5 && tipeKegiatan === "LAPANGAN" && <PenilaianPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />}
+      {tahap === 5 && tipeKegiatan === "LAPANGAN" && <PenilaianPanel ringkas kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />}
+
+      {tahap === TAB_CETAK && bisaUbah && <CetakPanel kegiatanId={kegiatanId} />}
 
       {tahap === TAB_ALOKASI && (
         <PenugasanPanel
@@ -284,7 +301,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
       {tahap === TAB_PULSA ? (
         <PulsaPanel kegiatanId={kegiatanId} />
-      ) : tahap === TAB_ALOKASI ? null : (
+      ) : tahap === TAB_ALOKASI || tahap === TAB_CETAK ? null : (
         <DokumenPanel key={tahap} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
       )}
     </section>

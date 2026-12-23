@@ -78,13 +78,17 @@ export async function GET(req: NextRequest) {
     }
 
     const nama = new Map<string, string>();
-    for (const ids of potong([...new Set(header.map((h) => h.dinilai_id))], 100)) {
-      const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", ids);
+    const asn = new Set<string>(); // PN.2: nilai ASN tidak dihitung
+    for (const ids of potong([...new Set([...header.map((h) => h.dinilai_id)])], 100)) {
+      const { data, error } = await sb.from("users").select("user_id, nama_lengkap, status_pegawai").in("user_id", ids);
       if (error) throw new Error(error.message);
-      for (const u of (data ?? []) as { user_id: string; nama_lengkap: string }[]) nama.set(u.user_id, u.nama_lengkap);
+      for (const u of (data ?? []) as { user_id: string; nama_lengkap: string; status_pegawai: string | null }[]) {
+        nama.set(u.user_id, u.nama_lengkap);
+        if (u.status_pegawai === "ASN") asn.add(u.user_id);
+      }
     }
 
-    return NextResponse.json({ ok: true, tab, ...susunRekapNilai(keg, header, nama) });
+    return NextResponse.json({ ok: true, tab, ...susunRekapNilai(keg, header.filter((h) => !asn.has(h.dinilai_id)), nama) });
   } catch (e) {
     console.error("rekap nilai:", e);
     return galat(500, "Gagal memuat rekap nilai.");

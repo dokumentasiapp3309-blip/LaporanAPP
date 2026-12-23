@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import Bintang from "../Bintang";
 import type { OrangRekap, RekapNilai } from "@/lib/rekap-nilai";
 
 /* P7.2 — Rekap nilai di Dashboard (presentasi saja; data diambil DashboardClient). */
 
 const BATAS = 10;
-const angka = (n: number | null) => (n === null ? "—" : n.toLocaleString("id-ID", { maximumFractionDigits: 2 }));
+const angka = (n: number | null) => (n === null ? "—" : n.toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 function TabelOrang({ judul, baris }: { judul: string; baris: OrangRekap[] }) {
   const [semua, setSemua] = useState(false);
@@ -22,11 +23,8 @@ function TabelOrang({ judul, baris }: { judul: string; baris: OrangRekap[] }) {
             <li key={o.user_id} className="flex items-center justify-between gap-3 py-1.5">
               <span className="min-w-0">
                 <span className="block truncate">{o.nama}</span>
-                <span className="block text-[11px] text-gray-400">
-                  {o.jumlah_kegiatan} kegiatan · {o.jumlah_penilaian} penilaian
-                </span>
               </span>
-              <span className="shrink-0 font-semibold tabular-nums">{angka(o.rata)}</span>
+              <Bintang nilai={o.rata} />
             </li>
           ))}
         </ul>
@@ -49,7 +47,7 @@ export default function RekapNilaiPanel({ data, galat }: { data: RekapNilai | nu
       {data && (
         <>
           <p className="mb-3 text-xs text-gray-500">
-            Skala 1–10. Petugas {angka(data.rata_petugas)} · Pengawas {angka(data.rata_pengawas)}
+            Skala 1–10. Petugas <Bintang nilai={data.rata_petugas} /> · Pengawas <Bintang nilai={data.rata_pengawas} />
           </p>
           <div className="grid gap-4 md:grid-cols-2">
             <TabelOrang judul="Penilaian petugas" baris={data.petugas} />

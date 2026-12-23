@@ -25,6 +25,8 @@
 | Users (CRUD, reset, impor Excel) | `admin/users/{page,UsersClient}.tsx` | `api/admin/users` (+`/import`, `/template`) | `lib/excel.ts`, `lib/validators.ts` |
 | Sub SLS (16 digit, impor) | `admin/sub-sls/{page,SubSlsClient}.tsx` | `api/admin/sub-sls` (+`/import`, `/template`) | `lib/excel.ts` |
 | Anggaran + tarif transport | `admin/anggaran/{page,AnggaranClient}.tsx` | `api/admin/anggaran` (+`/import`, `/template`), `api/admin/tarif` | `lib/excel.ts` |
+| Katalog field (tab di Admin > Template) | `admin/template/KatalogField.tsx` | — | `lib/field-katalog.ts`, `lib/field-dokumen.ts` |
+| Periksa isi template (tombol di Admin > Template) | `admin/template/PeriksaTemplate.tsx` | `api/admin/template/periksa` | `lib/periksa-template.ts`, `lib/docgen.ts` (`bacaParagraf`) |
 | Template Docs + jenis upload | `admin/template/{page,TemplateClient}.tsx` | `api/admin/template`, `api/admin/jenis-upload` | `lib/drive.ts` |
 | Indikator nilai | `admin/indikator/{page,IndikatorClient}.tsx` | `api/admin/indikator` | — |
 
@@ -40,6 +42,7 @@
 | Format tanggal | `lib/format-tanggal.ts` |
 | Util paging Supabase (`.range`) | `lib/supabase-util.ts` |
 | Kolom baris petugas untuk template (Surat Tugas, Daftar Hadir) | `lib/kolom-petugas.ts`, `lib/data-kolom-petugas.ts` (SPJ, Rekap Translok) |
+| Field terpadu semua template (daftar field, gabung, ambil data) | `lib/field-dokumen.ts`, `lib/data-field-dokumen.ts` (dipakai route `surat-tugas`, `daftar-hadir`, `spj`, `rekap-translok`) |
 
 ### A4. Tahap 1 — Dokumen & Daftar Hadir
 | Fitur | File |
@@ -101,6 +104,7 @@
 |---|---|
 | Wizard laporan 4 langkah (jam, desa, kendaraan, foto) | `(mobile)/petugas/laporan/{page,LaporanKegiatan,[id]/page,[id]/LaporanWizard,[id]/PerjadinFotoPanel}.tsx` (thumbnail via `kegiatan/[id]/FotoThumb.tsx`), `api/kegiatan/[id]/perjadin`, `.../perjadin/foto`, `lib/perjadin.ts`, `lib/perjadin-akses.ts`, `lib/foto-client.ts` |
 | No/tgl SPD (pengelola) | `kegiatan/[id]/SpdPanel.tsx`, `api/kegiatan/[id]/perjadin` |
+| Surat Tugas milik sendiri (mobile Pencacah & Pengawas) | `(mobile)/SuratTugasSaya.tsx`, `api/petugas/surat-tugas` |
 | Cetak SPJ (Lap. Perjadin, Pernyataan, SPD, Kwitansi, DP Riil) | `api/kegiatan/[id]/spj`, `lib/spj.ts`, `lib/docgen.ts` |
 | Rekap Translok (PDF/DOCX/XLSX) | `kegiatan/[id]/RekapTranslokPanel.tsx`, `api/kegiatan/[id]/rekap-translok`, `lib/rekap-translok.ts`, `lib/excel.ts` |
 | Verifikasi laporan (SETUJUI/REVISI) | `kegiatan/[id]/VerifikasiPanel.tsx`, `(mobile)/pengawas/laporan/page.tsx`, `api/kegiatan/[id]/perjadin` |
@@ -134,7 +138,7 @@
 | Teks input login abu-abu / popup tampilan | `(auth)/login/page.tsx`, `globals.css` | `(mobile)/tampilan/page.tsx` |
 | Thumbnail foto 429 | `kegiatan/[id]/FotoThumb.tsx`, `lib/sampel-foto.ts` (`daftarSumberThumb`) | `SampelFotoPanel.tsx`, `PerjadinFotoPanel.tsx` |
 | Tambah jenis dokumen SPJ | `lib/spj.ts` (`KODE_SPJ_AKTIF`, `NAMA_SPJ`) | `api/kegiatan/[id]/spj/route.ts`, `Admin/template` |
-| Tambah placeholder Docs | `lib/docgen.ts` + route pemanggil (`surat-tugas`, `daftar-hadir`, `spj`, `rekap-translok`) | Bagian 5 roadmap |
+| Tambah placeholder Docs | `lib/field-dokumen.ts` (`DAFTAR_FIELD` + `susunFieldDokumen`), bila perlu `lib/data-field-dokumen.ts` | Bagian 5 roadmap |
 | Ubah rumus progres tahap | `lib/progres.ts`, `lib/progres-data.ts` | `KegiatanProgresClient.tsx`, `ProgresKomponen.tsx` |
 | Ubah ambang status tempo / interval refresh | `lib/monitoring.ts` | `refresh-otomatis.ts` |
 | Ubah aturan penilaian | `lib/penilaian.ts`, `api/kegiatan/[id]/penilaian` | `PenilaianPanel.tsx`, `lib/rekap-nilai.ts`, `RekapNilaiPanel.tsx`, migrasi `p7-1` |
@@ -150,12 +154,19 @@ Akar: `.env.local` (rahasia) · `.gitignore` · `AGENTS.md` (instruksi agen Next
 `scripts/`: `get-google-token.mjs` · `p6-1-patch.mjs`.
 `src/`: `middleware.ts` · `app/favicon.ico` · `app/globals.css` · `app/layout.tsx` · `app/page.tsx`.
 `src/app/(auth)/`: `ganti-password/page.tsx` · `login/page.tsx`.
-`src/app/(main)/`: `AppShell.tsx` · `layout.tsx` · `admin/{anggaran,indikator,instansi,sub-sls,template,users}/` (tiap folder `page.tsx` + klien: `AnggaranClient` · `IndikatorClient` · `InstansiForm` · `SubSlsClient` · `TemplateClient` · `UsersClient`) · `dashboard/{DashboardClient,page,RekapNilaiPanel,PulsaPengaturan}` · `monitoring/page.tsx` · `kegiatan/{KegiatanProgresClient,MonitoringChart,MonitoringTab,page,ProgresKomponen}` · `kegiatan/[id]/{AlokasiForm,isian-tugas,AntreanPengalihanPanel,KegiatanDetailClient,MonitoringKegiatanClient,page,FotoThumb,PenilaianPanel,PenugasanPanel,PulsaPanel,RekapTranslokPanel,SampelFotoPanel,SampelPanel,SampelTugasPanel,SpdPanel,SuratTugasPanel,VerifikasiPanel}` · `kegiatan/[id]/monitoring/page.tsx`.
-`src/app/(mobile)/`: `layout.tsx` · `MobileShell.tsx` · `useDesktop.ts` · `PulsaKartu.tsx` · `PulsaBeranda.tsx` · `usePulsa.ts` · `petugas/pulsa/page` · `profil/{page,ProfilForm}` · `pengawas/{page,laporan/page,penilaian/page,[id]/page}` · `petugas/{page,[id]/page,laporan/page,laporan/LaporanKegiatan,laporan/[id]/{LaporanWizard,page,PerjadinFotoPanel}}` · `tampilan/page.tsx`.
-`src/app/api/`: `admin/{anggaran(+import,template),arsip-tahun,indikator,instansi,jenis-upload,sub-sls(+import,template),tarif,template,users(+import,template)}` · `auth/{change-password,login,logout,reset-password}` · `mitra/{route,[id],profil,wilayah,impor/template}` · `kegiatan/{route,monitoring,nilai,opsi,progres}` · `kegiatan/[id]/{route,daftar-hadir,dokumen,duplikasi,penilaian,penugasan,perjadin(+foto),pulsa,rekap-translok,sampel(+foto,import,template),spj,surat-tugas}` · `pengawas/kegiatan` · `petugas/{kegiatan,pulsa,tampilan}` (semua `route.ts`).
-`src/lib/`: `auth` · `docgen` · `drive` · `excel` · `format-tanggal` · `foto-client` · `kegiatan-baru` · `kegiatan-duplikasi` · `data-kolom-petugas` · `kolom-petugas` · `mitra` · `mitra-data` · `mitra-impor` · `monitoring` · `penilaian` · `perjadin-akses` · `perjadin` · `progres-data` · `progres` · `pulsa` · `refresh-otomatis` · `rekap-nilai` · `rekap-translok` · `sampel-alih` · `sampel-foto` · `sampel-import` · `sampel-mobile` · `sampel-status` · `spj` · `supabase-util` · `supabase` · `tampilan` · `validators` (semua `.ts`).
+`src/app/(main)/`: `AppShell.tsx` · `layout.tsx` · `admin/{anggaran,indikator,instansi,sub-sls,template,users}/` (tiap folder `page.tsx` + klien: `AnggaranClient` · `IndikatorClient` · `InstansiForm` · `SubSlsClient` · `TemplateClient` · `KatalogField` · `PeriksaTemplate` · `UsersClient`) · `dashboard/{DashboardClient,page,RekapNilaiPanel,PulsaPengaturan}` · `monitoring/page.tsx` · `kegiatan/{KegiatanProgresClient,MonitoringChart,MonitoringTab,page,ProgresKomponen}` · `kegiatan/[id]/{AlokasiForm,isian-tugas,AntreanPengalihanPanel,KegiatanDetailClient,MonitoringKegiatanClient,page,FotoThumb,PenilaianPanel,PenugasanPanel,PulsaPanel,RekapTranslokPanel,SampelFotoPanel,SampelPanel,SampelTugasPanel,SpdPanel,SuratTugasPanel,VerifikasiPanel}` · `kegiatan/[id]/monitoring/page.tsx`.
+`src/app/(mobile)/`: `layout.tsx` · `MobileShell.tsx` · `useDesktop.ts` · `PulsaKartu.tsx` · `PulsaBeranda.tsx` · `SuratTugasSaya.tsx` · `usePulsa.ts` · `petugas/pulsa/page` · `profil/{page,ProfilForm}` · `pengawas/{page,laporan/page,penilaian/page,[id]/page}` · `petugas/{page,[id]/page,laporan/page,laporan/LaporanKegiatan,laporan/[id]/{LaporanWizard,page,PerjadinFotoPanel}}` · `tampilan/page.tsx`.
+`src/app/api/`: `admin/{anggaran(+import,template),arsip-tahun,indikator,instansi,jenis-upload,sub-sls(+import,template),tarif,template,users(+import,template)}` · `auth/{change-password,login,logout,reset-password}` · `mitra/{route,[id],profil,wilayah,impor/template}` · `kegiatan/{route,monitoring,nilai,opsi,progres}` · `kegiatan/[id]/{route,daftar-hadir,dokumen,duplikasi,penilaian,penugasan,perjadin(+foto),pulsa,rekap-translok,sampel(+foto,import,template),spj,surat-tugas}` · `pengawas/kegiatan` · `petugas/{kegiatan,pulsa,surat-tugas,tampilan}` (semua `route.ts`).
+`src/lib/`: `auth` · `data-field-dokumen` · `field-dokumen` · `field-katalog` · `docgen` · `drive` · `excel` · `format-tanggal` · `foto-client` · `kegiatan-baru` · `kegiatan-duplikasi` · `data-kolom-petugas` · `kolom-petugas` · `mitra` · `mitra-data` · `mitra-impor` · `monitoring` · `penilaian` · `periksa-template` · `perjadin-akses` · `perjadin` · `progres-data` · `progres` · `pulsa` · `refresh-otomatis` · `rekap-nilai` · `rekap-translok` · `sampel-alih` · `sampel-foto` · `sampel-import` · `sampel-mobile` · `sampel-status` · `spj` · `supabase-util` · `supabase` · `tampilan` · `validators` (semua `.ts`).
 
 ## D. Catatan pemeliharaan
 * Peta ini disusun dari `daftar_file.txt` + roadmap v6.4; kolom "Lampirkan"/pemetaan fungsi per lib bersumber dari log task, bukan dibaca ulang dari kode. Bila AI menemukan pemetaan salah, perbaiki baris ini di akhir task.
 * Setiap task yang MENAMBAH/MENGHAPUS file wajib memperbarui Bagian A dan C file ini (selain `[UPDATE ROADMAP]`).
 * Tidak ada rute `api/dev` (dihapus di P7.3a); jangan menambahkannya kembali di produksi.
+
+## FD.6
+* `app/(mobile)/petugas/laporan/DokumenLainModal.tsx` — modal "Dokumen lain"; dipakai `LaporanKegiatan.tsx`; data `terkunci` & `surat_tugas` dari GET `api/kegiatan/[id]/spj`.
+* `app/(mobile)/petugas/laporan/PreviewCetakModal.tsx` — preview PDF + Cetak; PDF dari GET `api/kegiatan/[id]/spj?perjadin_id=&file=`.
+* `app/(main)/kegiatan/[id]/CetakPanel.tsx` — tab "Cetak Dokumen" (FD.7).
+* `app/(main)/kegiatan/[id]/RingkasanPenilaian.tsx` — ringkasan & progres PML tab Penilaian (PN.3).
+* `app/(main)/Bintang.tsx` — bintang rata-rata (Dashboard & tab Penilaian).

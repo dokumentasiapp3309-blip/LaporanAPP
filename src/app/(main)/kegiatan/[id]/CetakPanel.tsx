@@ -1,0 +1,149 @@
+"use client";
+// FD.7 — menu cetak Operator: dikelompokkan per petugas; modal preview/cetak sama dengan sisi petugas (FD.6).
+import { useCallback, useEffect, useState } from "react";
+import DokumenLainModal, { type SuratTugas } from "@/app/(mobile)/petugas/laporan/DokumenLainModal";
+import PreviewCetakModal from "@/app/(mobile)/petugas/laporan/PreviewCetakModal";
+import { useDesktop } from "@/app/(mobile)/useDesktop";
+
+interface Item {
+  perjadin_id: string;
+  perjadin_ke: number;
+  petugas_nama: string;
+  status_laporan: string;
+  tgl_berangkat: string | null;
+  bisa_cetak: boolean;
+  terkunci: Record<string, string>;
+  surat_tugas: SuratTugas | null;
+  dokumen: { kode_template: string; pdf_url: string | null; docx_url: string | null; generated_at: string | null; usang?: boolean }[];
+}
+type Hasil = { berhasil: unknown[]; gagal: { kode: string; nama: string; error: string }[]; peringatan: string[]; galat?: string };
+
+const tombol = "rounded-lg border border-blue-200 px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50";
+
+export default function CetakPanel({ kegiatanId }: { kegiatanId: string }) {
+  const desktop = useDesktop();
+  const url = `/api/kegiatan/${kegiatanId}/spj`;
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [galat, setGalat] = useState("");
+  const [cari, setCari] = useState("");
+  const [semua, setSemua] = useState(false);
+  const [modal, setModal] = useState<string | null>(null);
+  const [antre, setAntre] = useState<{ id: string; kode: string[] } | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const [hasil, setHasil] = useState<Record<string, Hasil>>({});
+
+  const muat = useCallback(async () => {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.items) return setGalat(j?.error ?? "Gagal memuat daftar dokumen.");
+      setItems(j.items);
+      setGalat("");
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  async function buat(id: string, templates: string[]) {
+    setSibuk(true);
+    const kosong: Hasil = { berhasil: [], gagal: [], peringatan: [] };
+    setHasil((h) => ({ ...h, [id]: kosong }));
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ perjadin_id: id, templates }) });
+      const j = await r.json().catch(() => ({}));
+      setHasil((h) => ({
+        ...h,
+        [id]: r.ok ? { berhasil: j.berhasil ?? [], gagal: j.gagal ?? [], peringatan: j.peringatan ?? [] } : { ...kosong, galat: j?.error ?? "Gagal membuat dokumen." },
+      }));
+      if (r.ok) await muat();
+    } catch {
+      setHasil((h) => ({ ...h, [id]: { ...kosong, galat: "Gagal membuat dokumen. Periksa koneksi." } }));
+    } finally {
+      setSibuk(false);
+    }
+  }
+
+  const q = cari.trim().toLowerCase();
+  const grup = new Map<string, Item[]>();
+  for (const it of items ?? []) {
+    if ((semua || it.bisa_cetak) && it.petugas_nama.toLowerCase().includes(q)) grup.set(it.petugas_nama, [...(grup.get(it.petugas_nama) ?? []), it]);
+  }
+  const itModal = items?.find((x) => x.perjadin_id === modal);
+  const itAntre = items?.find((x) => x.perjadin_id === antre?.id);
+
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm sm:p-5">
+      <h2 className="text-base font-semibold text-gray-900">Cetak dokumen petugas</h2>
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+        <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama petugas" aria-label="Cari nama petugas" className="min-w-52 flex-1 rounded-lg border border-gray-300 px-3 py-2" />
+        <label className="flex items-center gap-2 text-gray-700">
+          <input type="checkbox" checked={semua} onChange={(e) => setSemua(e.target.checked)} />
+          Tampilkan juga yang belum bisa dicetak
+        </label>
+      </div>
+      {galat && <p role="alert" className="mt-2 text-sm text-red-700">{galat}</p>}
+      {!items && !galat && <p className="mt-2 text-sm text-gray-500">Memuat…</p>}
+      {items && grup.size === 0 && <p className="mt-3 text-sm text-gray-600">Tidak ada laporan yang cocok.</p>}
+      <div className="mt-3 space-y-2">
+        {[...grup].sort((a, b) => a[0].localeCompare(b[0], "id")).map(([nama, daftar]) => (
+          <details key={nama} open={!!q || grup.size <= 5} className="rounded-lg border border-gray-200">
+            <summary className="cursor-pointer px-3 py-2 text-sm font-semibold text-gray-900">
+              {nama} <span className="font-normal text-gray-500">({daftar.length} laporan)</span>
+            </summary>
+            <ul className="divide-y divide-gray-100 border-t border-gray-100">
+              {daftar.sort((a, b) => a.perjadin_ke - b.perjadin_ke).map((it) => {
+                const lap = it.dokumen.find((d) => d.kode_template === "LAP_PERJADIN");
+                const alasan = lap?.pdf_url ? undefined : it.terkunci.LAP_PERJADIN;
+                return (
+                  <li key={it.perjadin_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                    <div>
+                      <p className="text-gray-900">Laporan ke-{it.perjadin_ke} · {it.tgl_berangkat ?? "tanpa tanggal"}</p>
+                      <p className="text-xs text-gray-500">
+                        {it.status_laporan} · {it.dokumen.length} dokumen dibuat
+                        {it.dokumen.some((d) => d.usang) && <span className="text-amber-800"> · ada file lama</span>}
+                      </p>
+                    </div>
+                    {it.bisa_cetak && (
+                      <div className="flex gap-2">
+                        <button type="button" disabled={sibuk || !!alasan} title={alasan} onClick={() => setAntre({ id: it.perjadin_id, kode: ["LAP_PERJADIN"] })} className={tombol}>Cetak Laporan</button>
+                        <button type="button" onClick={() => setModal(it.perjadin_id)} className={tombol}>Dokumen lain</button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        ))}
+      </div>
+      {itModal && (
+        <DokumenLainModal
+          judul={`${itModal.petugas_nama}, laporan ke-${itModal.perjadin_ke}`}
+          dokumen={itModal.dokumen}
+          terkunci={itModal.terkunci}
+          surat_tugas={itModal.surat_tugas}
+          onCetak={(kode) => { setModal(null); setAntre({ id: itModal.perjadin_id, kode }); }}
+          onTutup={() => setModal(null)}
+        />
+      )}
+      {antre && itAntre && (
+        <PreviewCetakModal
+          url={`${url}?perjadin_id=${antre.id}&file=`}
+          kode={antre.kode}
+          dokumen={itAntre.dokumen}
+          terkunci={itAntre.terkunci}
+          surat_tugas={itAntre.surat_tugas}
+          desktop={!!desktop}
+          sibuk={sibuk}
+          hasil={hasil[antre.id]}
+          onBuat={(kode) => buat(antre.id, kode)}
+          onTutup={() => setAntre(null)}
+        />
+      )}
+    </div>
+  );
+}

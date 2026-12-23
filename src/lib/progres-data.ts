@@ -124,6 +124,15 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
     ]);
   }
 
+  // PN.2: ASN (termasuk pengawas ASN) tidak masuk hitungan penilaian.
+  const idAsn = new Set<string>();
+  const idOrang = [...new Set(tugas.flatMap((t) => [t.user_id, t.pengawas_id]).filter((x): x is string => !!x))];
+  for (let i = 0; i < idOrang.length; i += 100) {
+    const { data, error } = await sb.from("users").select("user_id").eq("status_pegawai", "ASN").in("user_id", idOrang.slice(i, i + 100));
+    if (error) throw new Error(error.message);
+    for (const u of (data ?? []) as { user_id: string }[]) idAsn.add(u.user_id);
+  }
+
   const dokPer = kelompok(dokumen, "kegiatan_id");
   const stPer = kelompok(st, "kegiatan_id");
   const tugasPer = kelompok(tugas, "kegiatan_id");
@@ -156,7 +165,9 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
       jenis,
       dokumenJenisIds: (dokPer.get(id) ?? []).map((d) => d.jenis_id),
       stJumlah: (stPer.get(id) ?? []).length,
-      tugas: (tugasPer.get(id) ?? []).map((t) => ({ user_id: t.user_id, pengawas_id: t.pengawas_id, max_perjadin: t.max_perjadin })),
+      tugas: (tugasPer.get(id) ?? []).map((t) => ({ user_id: t.user_id, pengawas_id: t.pengawas_id, max_perjadin: t.max_perjadin, asn: idAsn.has(t.user_id) })).concat(
+        (tugasPer.get(id) ?? []).filter((t) => t.pengawas_id && idAsn.has(t.pengawas_id)).map((t) => ({ user_id: t.pengawas_id as string, pengawas_id: t.pengawas_id, max_perjadin: 0, asn: true })),
+      ),
       sampel: (sampelPer.get(id) ?? []).map((s) => ({
         sampel_id: s.sampel_id,
         jenis_sampel: s.jenis_sampel,

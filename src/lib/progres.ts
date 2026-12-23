@@ -147,7 +147,7 @@ export interface DataProgres {
   dokumenJenisIds: string[];
   /** Jumlah baris surat_tugas. */
   stJumlah: number;
-  tugas: { user_id: string; pengawas_id: string | null; max_perjadin: number | null }[];
+  tugas: { user_id: string; pengawas_id: string | null; max_perjadin: number | null; asn?: boolean }[];
   sampel: { sampel_id: string; jenis_sampel: string; status_sampel: string; menggantikan_sampel_id: string | null }[];
   /** sampel_id yang punya minimal 1 foto (hanya perlu diisi bila wajibFoto). */
   sampelDenganFoto: Set<string>;
@@ -164,10 +164,11 @@ const MAKS_NAMA_KURANG = 8;
  * P7.1 — user_id yang dinilai sebagai petugas: semua yang ditugaskan, kecuali yang hanya berperan
  * sebagai pengawas (ia disupervisi, bukan dinilai). Pengawas yang juga punya pengawas tetap dihitung.
  */
-export function daftarPetugasDinilai(tugas: { user_id: string; pengawas_id: string | null }[]): string[] {
+export function daftarPetugasDinilai(tugas: { user_id: string; pengawas_id: string | null; asn?: boolean }[]): string[] {
+  const asn = new Set(tugas.filter((t) => t.asn).map((t) => t.user_id)); // PN.2: ASN tidak dinilai
   const pengawas = new Set(tugas.map((t) => t.pengawas_id).filter(Boolean));
   const binaan = new Set(tugas.filter((t) => t.pengawas_id).map((t) => t.user_id));
-  return [...new Set(tugas.map((t) => t.user_id))].filter((u) => binaan.has(u) || !pengawas.has(u));
+  return [...new Set(tugas.map((t) => t.user_id))].filter((u) => !asn.has(u) && (binaan.has(u) || !pengawas.has(u)));
 }
 
 /** Sampel UTAMA yang menjadi penyebut (TIDAK_DIGUNAKAN dikecualikan) + status "sudah ditangani". */
@@ -230,7 +231,8 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
   const hasil: TahapProgres[] = [];
 
   const tugasPetugas = new Set(daftarPetugasDinilai(d.tugas));
-  const pengawas = new Set(d.tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x));
+  const asn = new Set(d.tugas.filter((t) => t.asn).map((t) => t.user_id));
+  const pengawas = new Set(d.tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x && !asn.has(x)));
   const petugasPerjadin = new Set(d.tugas.filter((t) => Number(t.max_perjadin ?? 0) > 0).map((t) => t.user_id));
   const laporanKirim = d.laporan.filter((l) => l.status_laporan !== "DRAFT");
 

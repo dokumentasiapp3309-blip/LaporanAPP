@@ -64,8 +64,8 @@ async function konteks(uid: string, kegiatanId: string) {
   if (peran.error) throw peran.error;
   const daftarPeran = new Set((peran.data ?? []).map((p) => String(p.peran)));
 
-  const tugas = await semua<{ user_id: string; pengawas_id: string | null; status_tugas: string }>((a, b) =>
-    sb.from("penugasan_petugas").select("user_id, pengawas_id, status_tugas").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
+  const tugas = await semua<{ user_id: string; pengawas_id: string | null; status_tugas: string; kec_id: string | null }>((a, b) =>
+    sb.from("penugasan_petugas").select("user_id, pengawas_id, status_tugas, kec_id").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
   );
 
   const ketua = akun.isAdmin || keg.data.ketua_tim_id === uid || daftarPeran.has("KETUA_TIM");
@@ -78,24 +78,33 @@ async function konteks(uid: string, kegiatanId: string) {
 
   const arsip = keg.data.status_kegiatan === "ARSIP";
   const bisaTulis = !arsip && !akun.isViewer;
-  const petugas = daftarPetugasDinilai(tugas);
-  const pengawas = [...new Set(tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x))];
+  // PN.2: ASN tidak dinilai (nilai lama tetap tersimpan).
+  const asn = new Set<string>();
+  const idOrang = [...new Set(tugas.flatMap((t) => [t.user_id, t.pengawas_id]).filter((x): x is string => !!x))];
+  for (let i = 0; i < idOrang.length; i += 100) {
+    const { data, error } = await sb.from("users").select("user_id").eq("status_pegawai", "ASN").in("user_id", idOrang.slice(i, i + 100));
+    if (error) throw error;
+    for (const u of data ?? []) asn.add(String(u.user_id));
+  }
+  const petugas = daftarPetugasDinilai(tugas.map((t) => ({ ...t, asn: asn.has(t.user_id) })));
+  const pengawas = [...new Set(tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x && !asn.has(x)))];
 
   // Kunci "KATEGORI:user_id" -> boleh menulis.
-  const sasaran = new Map<string, { dinilai_id: string; kategori: KategoriNilai; boleh: boolean; peran: "PENGAWAS" | "SUPERVISI" | "KETUA_TIM" }>();
-  const tambah = (kategori: KategoriNilai, id: string, langsung: boolean) => {
+  const sasaran = new Map<string, { dinilai_id: string; kategori: KategoriNilai; boleh: boolean; cari: boolean; peran: "PENGAWAS" | "SUPERVISI" | "KETUA_TIM" }>();
+  const tambah = (kategori: KategoriNilai, id: string, langsung: boolean, lewatSupervisi: boolean) => {
     if (id === uid) return;
     sasaran.set(`${kategori}:${id}`, {
       dinilai_id: id,
       kategori,
-      boleh: bisaTulis && (langsung || ketua),
-      peran: !langsung ? "KETUA_TIM" : kategori === "SUPERVISI" ? "SUPERVISI" : "PENGAWAS",
+      boleh: bisaTulis && (langsung || lewatSupervisi || ketua),
+      cari: lewatSupervisi && !langsung,
+      peran: langsung ? "PENGAWAS" : lewatSupervisi && !ketua ? "SUPERVISI" : "KETUA_TIM",
     });
   };
-  for (const id of petugas) if (lihatSemua || binaan.has(id)) tambah("PENILAIAN", id, binaan.has(id));
-  for (const id of pengawas) if (lihatSemua || supervisi) tambah("SUPERVISI", id, supervisi);
+  for (const id of petugas) if (lihatSemua || supervisi || binaan.has(id)) tambah("PENILAIAN", id, binaan.has(id), supervisi);
+  for (const id of pengawas) if (lihatSemua || supervisi) tambah("SUPERVISI", id, false, supervisi);
 
-  return { sb, arsip, lihatSemua, sasaran };
+  return { sb, arsip, lihatSemua, sasaran, tugas };
 }
 
 async function ambilIndikator(kategori: KategoriNilai): Promise<IndikatorNilai[]> {
@@ -112,14 +121,14 @@ async function ambilIndikator(kategori: KategoriNilai): Promise<IndikatorNilai[]
   return (data ?? []) as IndikatorNilai[];
 }
 
-export async function GET(_req: Request, { params }: Params) {
+export async function GET(req: Request, { params }: Params) {
   try {
     const s = await ambilSesi();
     if ("res" in s) return s.res;
     const { id } = await params;
     const k = await konteks(s.uid, id);
     if ("res" in k) return k.res;
-    const { sb, sasaran, lihatSemua } = k;
+    const { sb, sasaran, lihatSemua, tugas } = k;
 
     const header = await semua<Header>((a, b) => {
       let q = sb.from("penilaian_header").select("*").eq("kegiatan_id", id);
@@ -138,12 +147,20 @@ export async function GET(_req: Request, { params }: Params) {
       );
     }
 
-    const idOrang = [...new Set([...[...sasaran.values()].map((t) => t.dinilai_id), ...header.map((h) => h.penilai_id)])];
+    const idOrang = [...new Set([...[...sasaran.values()].map((t) => t.dinilai_id), ...header.map((h) => h.penilai_id), ...tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x)])];
     const nama = new Map<string, string>();
     for (let i = 0; i < idOrang.length; i += 100) {
       const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", idOrang.slice(i, i + 100));
       if (error) throw error;
       for (const u of data ?? []) nama.set(String(u.user_id), String(u.nama_lengkap));
+    }
+
+    const kec = new Map<string, string>();
+    const idKec = [...new Set(tugas.map((t) => t.kec_id).filter((x): x is string => !!x))];
+    if (idKec.length) {
+      const { data, error } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", idKec);
+      if (error) throw error;
+      for (const x of data ?? []) kec.set(String(x.kec_id), String(x.nama_kec));
     }
 
     const target: TargetNilai[] = [...sasaran.values()].map((t) => {
@@ -153,6 +170,11 @@ export async function GET(_req: Request, { params }: Params) {
         dinilai_id: t.dinilai_id,
         kategori: t.kategori,
         boleh: t.boleh,
+        dinilai_pml: header.some((h) => h.dinilai_id === t.dinilai_id && h.kategori === "PENILAIAN" && tugas.some((x) => x.user_id === t.dinilai_id && x.pengawas_id === h.penilai_id)),
+        // Di halaman Pengawasan (?lapangan=1) pencarian berlaku juga bagi pengelola yang menjadi Supervisor.
+        cari: t.cari && (new URL(req.url).searchParams.has("lapangan") || !lihatSemua),
+        pml: nama.get(tugas.find((x) => x.user_id === t.dinilai_id && x.pengawas_id)?.pengawas_id ?? "") ?? null,
+        kec: kec.get(tugas.find((x) => x.user_id === t.dinilai_id && x.kec_id)?.kec_id ?? "") ?? null,
         nama: nama.get(t.dinilai_id) ?? "(tanpa nama)",
         saya: saya
           ? {

@@ -3,6 +3,8 @@ import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
 import { ambilKolomPetugas } from "@/lib/data-kolom-petugas";
 import { renderDocFromTemplate } from "@/lib/docgen";
+import { pengambilField } from "@/lib/data-field-dokumen";
+import { rakitDokumen } from "@/lib/field-dokumen";
 import { exportRekapTranslokExcel } from "@/lib/excel";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
@@ -356,6 +358,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
 
     const kolom = await ambilKolomPetugas(sb, d.hasil.baris);
+    const fieldUntuk = pengambilField(sb, k.keg.kegiatan_id);
     const bangun = bangunDataRekap({
       kolom,
       namaKegiatan: d.keg.nama_kegiatan,
@@ -374,7 +377,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const namaBerkas = bersihkanNamaFile(namaBerkasRekap(d.keg.kode_kegiatan), NAMA_REKAP);
     let rendered: Awaited<ReturnType<typeof renderDocFromTemplate>> | null = null;
     try {
-      rendered = await renderDocFromTemplate({ templateId, outName: namaBerkas, folderId, dataMap: bangun.dataMap, tables: bangun.tables });
+      rendered = await renderDocFromTemplate({ templateId, outName: namaBerkas, folderId, ...rakitDokumen({ ...(await fieldUntuk(templateId)), khusus: bangun.dataMap, tables: bangun.tables }) });
 
       // Satu baris dokumen_spj per kegiatan (perjadin_id NULL): ada -> diperbarui, file lama ke Sampah.
       const { data: lamaData, error: lamaErr } = await sb

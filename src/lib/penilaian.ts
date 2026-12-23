@@ -46,6 +46,12 @@ export interface TargetNilai {
   kategori: KategoriNilai;
   /** Pemanggil boleh mengisi/mengubah nilai orang ini. */
   boleh: boolean;
+  /** PN.2: hanya terjangkau lewat peran Supervisi; disembunyikan sampai dicari. */
+  cari: boolean;
+  pml: string | null;
+  /** PN.3: PML binaannya sendiri sudah memberi nilai. */
+  dinilai_pml: boolean;
+  kec: string | null;
   saya: NilaiSaya | null;
   /** Nilai dari penilai lain; hanya dikirim kepada pengelola & Viewer. */
   lainnya: NilaiLain[];
