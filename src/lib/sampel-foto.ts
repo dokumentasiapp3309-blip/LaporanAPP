@@ -69,8 +69,9 @@ export function urlThumbAlternatif(driveFileId: string, lebar = 320): string {
   return `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveFileId)}=w${lebar}`;
 }
 
-/** Daftar sumber thumbnail berurutan (utama, lalu alternatif) untuk satu foto; tanpa duplikat. */
+/** Daftar sumber thumbnail berurutan (utama, lalu alternatif) untuk satu foto; tanpa duplikat. URL lewat API aplikasi (diawali "/") dipakai sendirian, tanpa cadangan Google. */
 export function daftarSumberThumb(thumbUrl: string | null | undefined, fileUrl: string | null | undefined, lebar = 320): string[] {
+  if (thumbUrl?.startsWith("/")) return [thumbUrl];
   const id = idDariUrlDrive(thumbUrl) ?? idDariUrlDrive(fileUrl);
   const hasil: string[] = [];
   if (thumbUrl) hasil.push(thumbUrl);

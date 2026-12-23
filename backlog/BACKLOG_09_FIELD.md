@@ -9,7 +9,7 @@ Tujuan: template apa pun boleh memakai field apa pun, selama datanya ada.
 | FD.2 | UI katalog field (Admin > Template) | lulus uji manual |
 | FD.3 | Tombol "Periksa template" | lulus uji manual |
 | FD.4 | Petugas mencetak dokumen miliknya sendiri | lulus uji manual |
-| FD.5 | Field buatan sendiri lewat UI | ditunda; butuh tabel + migrasi |
+| FD.5 | Field buatan sendiri lewat UI | dibatalkan |
 | FD.6 A | Tombol & modal cetak petugas, Surat Tugas Saya 3 bulan | lulus uji manual |
 | FD.6 B | Preview PDF + tombol Cetak, cetak bergantian | lulus uji manual |
 
@@ -81,6 +81,6 @@ Baca hanya file yang disebut di task (hemat token). Jangan ubah aturan terkunci.
 Akhiri: zip file berubah, tsc, cara uji, [UPDATE ROADMAP], [PROMPT CHAT BERIKUTNYA].
 ```
 
-## FD.7 — Cetak dokumen oleh Operator (berkode, tsc bersih, belum uji manual)
+## FD.7 — Cetak dokumen oleh Operator (lulus uji manual)
 * Langkah/menu tersendiri, dikelompokkan agar mudah dinavigasi.
 * Operator mencetak dokumen petugas dengan preview + cetak seperti di sisi petugas (pakai ulang modal FD.6).

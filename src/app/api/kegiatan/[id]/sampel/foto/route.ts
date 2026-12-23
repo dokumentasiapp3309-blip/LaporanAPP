@@ -1,6 +1,7 @@
+import { Readable } from "node:stream";
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
-import { ensureDriveFolderTree, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { ensureDriveFolderTree, getDriveClient, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { idPengguna } from "@/lib/supabase-util";
 import {
@@ -9,7 +10,6 @@ import {
   periksaFileFoto,
   periksaHapusFoto,
   periksaUnggahFoto,
-  urlThumbFoto,
 } from "@/lib/sampel-foto";
 import { bolehUbahSampel } from "@/lib/sampel-status";
 import { RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/lib/validators";
@@ -19,6 +19,7 @@ import { RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/li
  * (pola sama dengan dokumen P3.2); baris metadata di Supabase. Foto dikompres di browser (lib/foto-client.ts).
  *
  * GET    ?sampel_id=            -> { items[{foto_id, drive_url, thumb_url, uploaded_at}], maks, bisa_ubah, wajib_foto }
+ * GET    ?sampel_id=&lihat=foto_id -> isi gambar (lewat API agar tidak kena 429 Google)
  * POST   multipart {file, sampel_id} -> 201 { ok, item, jumlah }
  * DELETE ?foto_id=              -> { ok, driveDihapus, jumlah }
  *
@@ -110,10 +111,11 @@ interface FotoRow {
   drive_url: string | null;
   uploaded_at: string | null;
 }
-const bentukFoto = (f: FotoRow) => ({
+const urlLihat = (kegiatanId: string, sampelId: string, fotoId: string) => `/api/kegiatan/${kegiatanId}/sampel/foto?sampel_id=${sampelId}&lihat=${fotoId}`;
+const bentukFoto = (f: FotoRow, kegiatanId: string, sampelId: string) => ({
   foto_id: f.foto_id,
   drive_url: f.drive_url,
-  thumb_url: f.drive_file_id ? urlThumbFoto(f.drive_file_id) : null,
+  thumb_url: f.drive_file_id ? urlLihat(kegiatanId, sampelId, f.foto_id) : null,
   uploaded_at: f.uploaded_at,
 });
 
@@ -124,6 +126,24 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   try {
     const c = await ambilKonteks(sesi.userId, id, req.nextUrl.searchParams.get("sampel_id") ?? "");
     if ("res" in c) return c.res;
+    const lihat = req.nextUrl.searchParams.get("lihat");
+    if (lihat) {
+      if (!RE_UUID.test(lihat)) return galat("foto_id tidak valid.", 422);
+      const { data: f, error: fErr } = await c.sb.from("sampel_foto").select("drive_file_id").eq("foto_id", lihat).eq("sampel_id", c.sampel.sampel_id).maybeSingle();
+      if (fErr) throw new Error(fErr.message);
+      if (!f?.drive_file_id) return galat("Foto tidak ditemukan.", 404);
+      try {
+        const res = await getDriveClient().files.get({ fileId: String(f.drive_file_id), alt: "media", supportsAllDrives: true }, { responseType: "stream" });
+        return new Response(Readable.toWeb(res.data as Readable) as ReadableStream, {
+          // Foto tidak pernah ditimpa (ganti foto = foto_id baru), jadi aman disimpan di browser.
+          // PNG/JPEG dikenali browser dari isinya.
+          headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" },
+        });
+      } catch (e) {
+        console.error("[sampel foto GET lihat]", e);
+        return galat("Gagal memuat foto.", 502);
+      }
+    }
     const { data, error } = await c.sb
       .from("sampel_foto")
       .select("foto_id, drive_file_id, drive_url, uploaded_at")
@@ -131,7 +151,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       .order("uploaded_at", { ascending: true });
     if (error) throw new Error(error.message);
     return NextResponse.json({
-      items: ((data ?? []) as FotoRow[]).map(bentukFoto),
+      items: ((data ?? []) as FotoRow[]).map((f) => bentukFoto(f, id, c.sampel.sampel_id)),
       maks: FOTO_MAKS_PER_SAMPEL,
       bisa_ubah: c.bisaUbah,
       wajib_foto: c.wajibFoto,
@@ -219,7 +239,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       }
       return galat("Foto terunggah tetapi gagal dicatat. Silakan coba lagi.", 500);
     }
-    return NextResponse.json({ ok: true, item: bentukFoto(baris as FotoRow), jumlah: (count ?? 0) + 1 }, { status: 201 });
+    return NextResponse.json({ ok: true, item: bentukFoto(baris as FotoRow, id, c.sampel.sampel_id), jumlah: (count ?? 0) + 1 }, { status: 201 });
   } catch (e) {
     console.error("[sampel foto POST]", e);
     return galat("Terjadi kesalahan saat mengunggah foto.", 500);

@@ -14,7 +14,7 @@ import SampelFotoPanel from "@/app/(main)/kegiatan/[id]/SampelFotoPanel";
  * P5.1b — /petugas/[id]: sampel milik petugas, dikelompokkan Kecamatan -> Desa (akordeon) + kolom cari.
  * Memakai API P5.1 (`GET ?lihat=tugas&milik=1`, `GET ?lihat=cadangan`, `PATCH`); aturan bisnis di lib/sampel-status.ts.
  * Seluruh sampel milik petugas dimuat sekali (paging 100) lalu disaring/dikelompokkan di browser agar pencarian instan.
- * P5.2: bila kegiatan wajib_foto_sampel, tombol "Foto" per sampel (kamera langsung lewat `SampelFotoPanel`) dan Berhasil baru bisa disimpan setelah >= 1 foto.
+ * P5.2/16.1: tombol "Foto" per sampel selalu ada (kamera langsung lewat `SampelFotoPanel`); bila wajib_foto_sampel, Berhasil baru bisa disimpan setelah >= 1 foto.
  * P5.4c: "Titipan dari ...", slot dialihkan, dan tombol "Cadangan saya habis" (PATCH HABIS_CADANGAN; mode GLOBAL_KAB, aturan di lib/sampel-alih.ts).
  */
 
@@ -28,7 +28,7 @@ interface Item extends ItemMobile {
   /** P5.4b: nama petugas asal (cadangan titipan) / nama pemilik pengganti (utama yang slotnya dialihkan). */
   titipan_dari?: string | null;
   dialihkan_ke?: string | null;
-  /** P5.2: hanya terisi bila kegiatan wajib_foto_sampel. */
+  /** P5.2: jumlah foto sampel. */
   jumlah_foto: number;
 }
 interface Meta {
@@ -61,6 +61,12 @@ interface Form {
   muatCad: boolean;
   galat: string | null;
 }
+
+/** Latar baris sampel menurut status (status lain tetap polos). */
+const LATAR_BARIS: Record<string, string> = {
+  BERHASIL: "bg-emerald-50 hover:bg-emerald-100/60",
+  NON_RESPON: "bg-amber-50 hover:bg-amber-100/60",
+};
 
 const WARNA_STATUS: Record<string, string> = {
   BELUM: "bg-slate-100 text-slate-700",
@@ -399,7 +405,7 @@ export default function DetailSampelPetugas() {
                       const adaBatalGanti = bisaBatalGanti(i);
                       const adaLainnya = adaReset || adaGanti || adaBatalGanti;
                       const bukaLainnya = lainnyaId === i.sampel_id;
-                      const tampilTombolFoto = wajibFoto && !aktif && (nFoto > 0 || (i.bisa_ubah && bisaStatus));
+                      const tampilTombolFoto = !aktif && (nFoto > 0 || (i.bisa_ubah && bisaStatus));
                       const catatanBersih = hapusPenandaHabis(i.catatan_petugas);
                       const konteks = [
                         i.diganti_oleh ? `Diganti: ${i.diganti_oleh}` : "",
@@ -413,7 +419,7 @@ export default function DetailSampelPetugas() {
                       ].filter(Boolean);
 
                       return (
-                        <li key={i.sampel_id} className={aktif ? "bg-slate-50/70" : "hover:bg-slate-50/60"}>
+                        <li key={i.sampel_id} className={aktif ? "bg-slate-50/70" : LATAR_BARIS[i.status_sampel] ?? "hover:bg-slate-50/60"}>
                           <div className="flex items-start justify-between gap-2 px-3 py-2 lg:items-center lg:px-4">
                             <div className="min-w-0 flex-1 lg:grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] lg:items-center lg:gap-4">
                               <div className="flex flex-wrap items-center gap-1">
@@ -556,7 +562,7 @@ export default function DetailSampelPetugas() {
                                   </div>
                                 </div>
                               )}
-                              {wajibFoto && (aktif.jenis === "BERHASIL" || aktif.jenis === "FOTO") && (
+                              {(aktif.jenis === "BERHASIL" || aktif.jenis === "FOTO") && (
                                 <SampelFotoPanel
                                   kegiatanId={id}
                                   sampelId={i.sampel_id}

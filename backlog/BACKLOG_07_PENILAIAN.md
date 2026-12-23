@@ -23,7 +23,7 @@
 * Usulan: rata-rata akhir = rata-rata semua penilai, bobot sama.
 * File: `lib/penilaian.ts`, `api/kegiatan/[id]/penilaian`, `PenilaianPanel.tsx`, `lib/rekap-nilai.ts`.
 
-## PN.3 — Bintang (merah 1–5, kuning di atas 5) di Dashboard; ringkasan + progres PML di tab Penilaian kegiatan (berkode, belum uji manual)
+## PN.3 — Bintang (merah 1–5, kuning di atas 5) di Dashboard; ringkasan + progres PML di tab Penilaian kegiatan (lulus uji manual)
 * 5 bintang: nilai 1–5 mengisi kuning (sisanya abu), di atas 5 ditumpuk hijau; angka rata-rata 2 desimal.
 * Progress bar per PML: jumlah binaan Mitra yang sudah dinilai dari total binaan Mitra.
 * File: `dashboard/RekapNilaiPanel.tsx`, `api/kegiatan/nilai`, `lib/rekap-nilai.ts`.

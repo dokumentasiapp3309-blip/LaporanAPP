@@ -18,6 +18,8 @@ import {
   validateBatalGantiInput,
   validateGantiInput,
   validateStatusInput,
+  hitungSampel,
+  kelompokkanSampel,
 } from "@/lib/sampel-status";
 import { periksaBerhasilButuhFoto } from "@/lib/sampel-foto";
 import {
@@ -79,7 +81,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const lihat = req.nextUrl.searchParams.get("lihat");
     if (lihat === "antrean") return await lihatAntrean(userId, id, k);
     if (lihat === "monitoring") return await lihatMonitoring(req, userId, id, k); // P5.3a
-    if (lihat === "tugas" || lihat === "cadangan") return await lihatTugas(req, userId, id, k, lihat);
+    if (lihat === "tugas" || lihat === "cadangan" || lihat === "pohon") return await lihatTugas(req, userId, id, k, lihat);
     if (!(k.isAdmin || k.isViewer || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p)))) {
       return galat("Hanya pengelola kegiatan yang dapat melihat ringkasan sampel.", 403);
     }
@@ -148,7 +150,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
  *        { aksi:"BATAL_GANTI", utama_id }
  * Lihat: pengelola semua; Petugas hanya `tugas_id` miliknya; Pengawas hanya binaan (hanya-lihat).
  * Ubah : pengelola (bisaUbah) atau Petugas pemilik sampel; kegiatan ARSIP -> 409.
- * P5.2: item GET ?lihat=tugas memuat `jumlah_foto` (hanya bila kegiatan wajib_foto_sampel); PATCH STATUS=BERHASIL pada kegiatan
+ * P5.2: item GET ?lihat=tugas memuat `jumlah_foto`; PATCH STATUS=BERHASIL pada kegiatan
  *       wajib_foto_sampel ditolak (409) sampai sampel punya >= 1 foto (tabel sampel_foto; unggah di sampel/foto/route.ts).
  * P5.4b (Aturan 15; hanya bila kegiatan.mode_cadangan = GLOBAL_KAB, selain itu 409):
  *  GET   ?lihat=antrean -> { kegiatan, mode_cadangan, arsip, items[{utama, petugas_asal, ditandai_habis, rekomendasi[]}], total }
@@ -176,9 +178,10 @@ interface BarisSampel {
   alasan_non_respon: string | null;
   catatan_petugas: string | null;
   dialihkan_dari_tugas_id: string | null;
+  id_sub_sls: string | null;
 }
 const KOLOM_SAMPEL =
-  "sampel_id, jenis_sampel, status_sampel, tugas_id, menggantikan_sampel_id, nama_responden, alamat, keterangan, nks, no_urut_ruta, kec_id, desa_id, alasan_non_respon, catatan_petugas, dialihkan_dari_tugas_id";
+  "sampel_id, jenis_sampel, status_sampel, tugas_id, menggantikan_sampel_id, nama_responden, alamat, keterangan, nks, no_urut_ruta, kec_id, desa_id, alasan_non_respon, catatan_petugas, dialihkan_dari_tugas_id, id_sub_sls";
 
 interface BarisTugas {
   tugas_id: string;
@@ -327,6 +330,48 @@ async function petaNamaUser(sb: Klien, ids: (string | null)[]): Promise<Map<stri
   return nama;
 }
 
+/** 16.3: GET ?lihat=pohon -> Pengawas > Petugas > Sub SLS beserta hitungan. Sampel dimuat terpisah (?lihat=tugas&tugas=&sls=&desa=). */
+async function susunPohon(sb: Klien, c: Konteks, semua: BarisSampel[], cocok: BarisSampel[]) {
+  const pohon = kelompokkanSampel(cocok, c.tugas);
+  const nama = await petaNamaUser(sb, [...pohon.map((p) => p.pengawas_id), ...pohon.flatMap((p) => p.petugas.map((x) => x.user_id))]);
+  const wil = await petaWilayah(sb, cocok);
+  const namaSls = new Map<string, string>();
+  const slsIds = Array.from(new Set(cocok.map((r) => r.id_sub_sls).filter((x): x is string => !!x)));
+  for (const bagian of potong(slsIds, 100)) {
+    const { data, error } = await sb.from("master_sub_sls").select("id_sub_sls, nama_sls").in("id_sub_sls", bagian);
+    if (error) throw new Error(error.message);
+    for (const x of (data ?? []) as { id_sub_sls: string; nama_sls: string | null }[]) namaSls.set(x.id_sub_sls, x.nama_sls ?? "");
+  }
+  // Urut nama; kelompok "Tanpa ..." selalu paling bawah.
+  const urut = (a: { id: string | null; nama: string }, b: { id: string | null; nama: string }) =>
+    Number(!a.id) - Number(!b.id) || a.nama.localeCompare(b.nama, "id", { numeric: true });
+  const items = pohon
+    .map((p) => ({
+      id: p.pengawas_id,
+      nama: p.pengawas_id ? nama.get(p.pengawas_id) ?? "" : "Tanpa pengawas",
+      hitung: hitungSampel(p.rows),
+      petugas: p.petugas
+        .map((x) => ({
+          id: x.user_id,
+          nama: x.user_id ? nama.get(x.user_id) ?? "" : "Tanpa pemilik",
+          tugas: x.tugas_ids.join(",") || "tanpa",
+          hitung: hitungSampel(x.rows),
+          sls: x.sls
+            .map((s) => ({
+              id: s.id_sub_sls,
+              nama: s.id_sub_sls ? namaSls.get(s.id_sub_sls) ?? "" : "Tanpa Sub SLS",
+              desa_id: s.desa_id,
+              ...wil(s.rows[0]),
+              hitung: hitungSampel(s.rows),
+            }))
+            .sort((a, b) => a.nama_desa.localeCompare(b.nama_desa, "id") || String(a.id ?? "~").localeCompare(String(b.id ?? "~"))),
+        }))
+        .sort(urut),
+    }))
+    .sort(urut);
+  return NextResponse.json({ total: hitungSampel(semua), cocok: hitungSampel(cocok), items });
+}
+
 async function lihatTugas(req: NextRequest, userId: string, id: string, k: HasilHak, lihat: string) {
   const sb = getSupabaseAdmin();
   const sp = req.nextUrl.searchParams;
@@ -384,11 +429,31 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
   const pageSize = Math.min(UKURAN_HALAMAN_MAKS, Math.max(1, Math.floor(Number(sp.get("pageSize")) || UKURAN_HALAMAN_DEFAULT)));
 
   const semua = await ambilSampelLingkup(sb, c);
+  if (lihat === "pohon") {
+    const cocok = saringSampel(semua, {
+      status: (STATUS_SAMPEL as readonly string[]).includes(status) ? status : undefined,
+      jenis: jenis === "UTAMA" || jenis === "CADANGAN" ? jenis : undefined,
+      q,
+    });
+    return susunPohon(sb, c, semua, cocok);
+  }
+  // 16.3: saring per simpul pohon. tugas = daftar tugas_id dipisah koma atau "tanpa"; sls = id_sub_sls atau "tanpa"; desa = desa_id.
+  const fTugas = sp.get("tugas");
+  const fSls = sp.get("sls");
+  const fDesa = sp.get("desa");
+  const tugasDipilih = new Set((fTugas ?? "").split(","));
+  const tugasAda = new Set(c.tugas.map((t) => t.tugas_id));
+  const dalamSimpul = semua.filter(
+    (r) =>
+      (!fTugas || (fTugas === "tanpa" ? !r.tugas_id || !tugasAda.has(r.tugas_id) : tugasDipilih.has(r.tugas_id ?? ""))) &&
+      (!fSls || (fSls === "tanpa" ? !r.id_sub_sls : r.id_sub_sls === fSls)) &&
+      (!fDesa || r.desa_id === fDesa),
+  );
   const perStatus: Record<string, number> = {};
   for (const r of semua) perStatus[r.status_sampel] = (perStatus[r.status_sampel] ?? 0) + 1;
   const a = analisisSampel(semua);
 
-  const saring = saringSampel(semua, {
+  const saring = saringSampel(dalamSimpul, {
     status: (STATUS_SAMPEL as readonly string[]).includes(status) ? status : undefined,
     jenis: jenis === "UTAMA" || jenis === "CADANGAN" ? jenis : undefined,
     q,
@@ -396,9 +461,9 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
   const halaman = saring.slice((page - 1) * pageSize, page * pageSize);
   const wil = await petaWilayah(sb, halaman);
   const namaPetugas = await petaNamaPetugas(sb, c.tugas);
-  // P5.2: jumlah foto per sampel di halaman ini (hanya bila kegiatan mewajibkan foto; maks 100 sampel x 5 foto < 1000 baris).
+  // P5.2/16.1: jumlah foto per sampel di halaman ini (potongan 100 sampel x 5 foto < 1000 baris).
   const jumlahFoto = new Map<string, number>();
-  if (k.kegiatan.wajib_foto_sampel && halaman.length > 0) {
+  if (halaman.length > 0) {
     for (const bagian of potong(halaman.map((r) => r.sampel_id), 100)) {
       const { data, error } = await sb.from("sampel_foto").select("sampel_id").in("sampel_id", bagian);
       if (error) throw new Error(error.message);
@@ -425,6 +490,7 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
     },
     peran: { pengelola: c.lihatSemua && c.lihatPengelola, supervisi: c.supervisi, petugas: c.tugasSaya.size > 0, pengawas: c.tugasBinaan.size > 0 },
     arsip: c.arsip,
+    bisa_ubah_kegiatan: !!k.hak.bisaUbah, // 16.2: tombol wajib foto di tab Lapangan
     ringkasan: {
       total: semua.length,
       utama: a.totalUtama,

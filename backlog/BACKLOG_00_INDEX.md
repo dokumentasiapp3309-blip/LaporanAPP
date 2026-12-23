@@ -10,9 +10,26 @@ Pasangan ROADMAP_MASTER.md v7.0 + PETA_FILE.md + KONTEKS_RINGKAS.md. Satu task =
 | 4 | 04_PULSA | Bukti transfer pulsa (PL.1–PL.6) | selesai, lulus uji manual |
 | 5 | 05_ALOKASI | Form alokasi PML–PPL, alokasi sampel UI (termasuk ex-UI.5) | selesai, lulus uji manual |
 | 6 | 06_MITRA | Daftar Mitra + Profil Saya | selesai, lulus uji manual |
-| 7 | 07_PENILAIAN | Verifikasi/penilaian/tahap opsional | PN.1, PN.2, PN.4 lulus uji manual; PN.3 berkode (belum uji manual); FD.7 (menu cetak Operator, backlog 09) berkode (belum uji manual) |
+| 7 | 07_PENILAIAN | Verifikasi/penilaian/tahap opsional | PN.1–PN.4 lulus uji manual; tahap opsional pindah ke backlog 10 |
 | 8 | 08_GLOBAL | Kolom petugas global di semua template (tambahan setelah 03 chat B) | selesai, lulus uji manual |
-| 9 | 09_FIELD | Field terpadu semua template, katalog UI, periksa template, cetak dokumen sendiri oleh petugas | selesai, lulus uji manual (FD.5 ditunda) |
+| 9 | 09_FIELD | Field terpadu semua template, katalog UI, periksa template, cetak dokumen sendiri oleh petugas | FD.1–FD.4, FD.6, FD.7 lulus uji manual; FD.5 dibatalkan |
+| 10 | 10_TAHAP_OPSIONAL | Tahap opsional & duplikasi | belum |
+| 11 | 11_SESI_PERTEMUAN | Kelas pelatihan & rapat evaluasi | belum |
+| 12 | 12_UPDATING_SLS | Monitoring updating (opsional) | belum |
+| 13 | 13_SISA_PERJADIN | Sisa perjalanan tidak terealisasi | belum |
+| 14 | 14_ALOKASI_SAMPEL | Alokasi sampel lewat UI (dibuka lagi) | belum |
+| 15 | 15_RAPIKAN | Foto 429, warna baris | selesai, lulus uji manual |
+| 16 | 16_FOTO_LAPANGAN | Foto opsional, tab Lapangan bertingkat, galeri & unduh | 16.1–16.3 lulus uji manual; 16.4 berkode, belum uji manual |
+
+## Urutan pengerjaan fase 2
+15 -> 16 -> 13 -> 14 -> 10 -> 12 -> 11. Satu LANGKAH = satu chat.
+
+## Hemat token (Claude gratis)
+* Lampirkan: file ini, satu file backlog, KONTEKS_RINGKAS.md, package.json, tsconfig.json, dan zip src utuh (tanpa node_modules, .next, .env*).
+* Claude membuka HANYA file di kolom "Baca hanya" (dan bagian terkait bila file besar), lalu menjalankan tsc.
+* Aktifkan "Code execution and file creation" di Settings > Capabilities.
+* Bila butuh file lain, Claude menyebut nama file itu dan berhenti; jangan menebak isinya.
+* Migrasi: nama meneruskan nomor migrasi terakhir di proyek; jangan ubah schema.sql.
 
 ## Keputusan terkunci (berlaku semua file)
 * Kegiatan tanpa pulsa = default; semua fitur baru default MATI/tak berubah.
@@ -26,13 +43,15 @@ Pasangan ROADMAP_MASTER.md v7.0 + PETA_FILE.md + KONTEKS_RINGKAS.md. Satu task =
 * (2026-12-23) Mengubah Aturan 11/17: verifikasi laporan hanya pengelola (Operator, Admin, Ketua Tim); hanya Mitra dinilai; Supervisi boleh menilai Pendata dan Pengawas Mitra. Rincian di backlog 07.
 * (2026-12-22) Mengubah Aturan 20f: petugas boleh mencetak dokumen miliknya sendiri, yaitu ST (per orang dan lampiran), SPD depan/belakang, Laporan Perjalanan, Kwitansi, Pernyataan Kendaraan Dinas, DP Riil; Daftar Hadir dan Rekap Translok tetap internal pengelola (berkode di FD.4, belum uji manual); nominal di template tidak dibatasi untuk pengelola saja.
 * Setiap task: tulis ulang hanya file yang berubah; zip; akhiri dengan [UPDATE ROADMAP] (+ update PETA_FILE bila file bertambah) dan [PROMPT CHAT BERIKUTNYA]; centang Status di INDEX.
+* (2026-12-24) Kiriman tiap task = SATU zip berisi `src/` (hanya file kode yang berubah) dan `backlog/` (file backlog terbaru) sejajar; jangan dikirim terpisah.
 
 * Surat Tugas Lampiran = bentuk A: default satu surat per status tugas per Mitra/ASN; pilihan gabung = satu surat per status tugas.
 * Urutan Daftar Hadir: Pendataan, Pengawasan, Supervisi; lalu Mitra, ASN; lalu nama.
+* (2026-12-24) Foto sampel selalu bisa diunggah; "wajib foto" hanya syarat sebelum Berhasil. Sakelarnya juga ada di tab Lapangan (modal). Rincian di backlog 16.
 
 ## Template prompt chat baru
 ```
-Kerjakan task <ID> dari backlog/BACKLOG_<nn>.md. Lampiran: BACKLOG_00_INDEX.md, file backlog itu,
-KONTEKS_RINGKAS.md, PETA_FILE.md, dan hanya file kode yang disebut di task. Jangan ubah aturan terkunci.
-Akhiri: zip file berubah, [UPDATE ROADMAP], [PROMPT CHAT BERIKUTNYA].
+Kerjakan langkah <15.1> dari BACKLOG_<15>. Lampiran: BACKLOG_00_INDEX.md, file backlog itu,
+KONTEKS_RINGKAS.md, package.json, tsconfig.json, dan zip src. Buka hanya file di kolom "Baca hanya". Hanya langkah itu; jangan ubah aturan terkunci.
+Akhiri: satu zip (src/ berubah + backlog/ sejajar), cara uji, status backlog, prompt langkah berikutnya.
 ```

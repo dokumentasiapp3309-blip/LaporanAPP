@@ -194,3 +194,81 @@ export function urutkanCadangan<T extends { sampel_id: string; nama_responden: s
       return String(a.nama_responden ?? "").localeCompare(String(b.nama_responden ?? ""), "id") || a.sampel_id.localeCompare(b.sampel_id);
     });
 }
+
+/* ------------------------- 16.3: ringkasan bertingkat ------------------------- */
+
+export interface HitungSampel {
+  total: number;
+  berhasil: number;
+  non_respon: number;
+  /** BELUM yang harus ditangani (utama, atau cadangan yang sudah dipakai). */
+  belum: number;
+  diganti: number;
+  tidak_digunakan: number;
+  /** Cadangan yang belum dipakai. */
+  cadangan: number;
+}
+
+export function hitungSampel(rows: SampelRingkas[]): HitungSampel {
+  const h: HitungSampel = { total: rows.length, berhasil: 0, non_respon: 0, belum: 0, diganti: 0, tidak_digunakan: 0, cadangan: 0 };
+  for (const r of rows) {
+    if (r.status_sampel === "BERHASIL") h.berhasil++;
+    else if (r.status_sampel === "NON_RESPON") h.non_respon++;
+    else if (r.status_sampel === "DIGANTI") h.diganti++;
+    else if (r.status_sampel === "TIDAK_DIGUNAKAN") h.tidak_digunakan++;
+    else if (r.jenis_sampel === "CADANGAN" && !r.menggantikan_sampel_id) h.cadangan++;
+    else h.belum++;
+  }
+  return h;
+}
+
+export interface SampelPohon extends SampelRingkas {
+  tugas_id: string | null;
+  id_sub_sls: string | null;
+  desa_id: string;
+}
+
+export interface SimpulSls<T> {
+  id_sub_sls: string | null;
+  desa_id: string;
+  rows: T[];
+}
+export interface SimpulPetugas<T> {
+  /** null = sampel tanpa pemilik. */
+  user_id: string | null;
+  tugas_ids: string[];
+  rows: T[];
+  sls: SimpulSls<T>[];
+}
+export interface SimpulPengawas<T> {
+  /** null = tanpa pengawas (termasuk sampel tanpa pemilik). */
+  pengawas_id: string | null;
+  rows: T[];
+  petugas: SimpulPetugas<T>[];
+}
+
+/** Kelompokkan Pengawas > Petugas > Sub SLS (per desa). Tidak ada sampel yang dibuang; urutan diatur pemanggil. */
+export function kelompokkanSampel<T extends SampelPohon>(
+  rows: T[],
+  tugas: { tugas_id: string; user_id: string; pengawas_id: string | null }[],
+): SimpulPengawas<T>[] {
+  const petaTugas = new Map(tugas.map((t) => [t.tugas_id, t]));
+  const pengawas = new Map<string | null, SimpulPengawas<T>>();
+  for (const r of rows) {
+    const t = r.tugas_id ? petaTugas.get(r.tugas_id) : undefined;
+    const pid = t?.pengawas_id ?? null;
+    let a = pengawas.get(pid);
+    if (!a) pengawas.set(pid, (a = { pengawas_id: pid, rows: [], petugas: [] }));
+    const uid = t?.user_id ?? null;
+    let b = a.petugas.find((x) => x.user_id === uid);
+    if (!b) a.petugas.push((b = { user_id: uid, tugas_ids: [], rows: [], sls: [] }));
+    if (t && !b.tugas_ids.includes(t.tugas_id)) b.tugas_ids.push(t.tugas_id);
+    const sid = r.id_sub_sls || null;
+    let c = b.sls.find((x) => x.id_sub_sls === sid && x.desa_id === r.desa_id);
+    if (!c) b.sls.push((c = { id_sub_sls: sid, desa_id: r.desa_id, rows: [] }));
+    a.rows.push(r);
+    b.rows.push(r);
+    c.rows.push(r);
+  }
+  return [...pengawas.values()];
+}
