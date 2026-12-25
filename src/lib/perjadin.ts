@@ -115,9 +115,19 @@ export function nomorBerikut(sudahAda: number[], maks: number): number | null {
   return null;
 }
 
-export function periksaKuota(maks: number, jumlahAda: number): string | null {
+export function periksaKuota(maks: number, jumlahAda: number, ditutup = false): string | null {
   if (!(maks > 0)) return "Penugasan Anda tidak memerlukan laporan perjalanan dinas.";
+  if (ditutup) return "Sisa perjalanan sudah ditandai tidak terealisasi. Minta pengelola membatalkannya bila perlu membuat laporan lagi.";
   if (jumlahAda >= maks) return `Kuota laporan perjalanan dinas sudah penuh (${maks}).`;
+  return null;
+}
+
+/** 13.1: petugas menutup sisa jatah (jatah = batas maksimum). null = boleh. */
+export function periksaTutupSisa(p: { maks: number; statusLaporan: string[]; ditutup: boolean }): string | null {
+  if (!(p.maks > 0)) return "Penugasan Anda tidak memerlukan laporan perjalanan dinas.";
+  if (p.ditutup) return "Sisa perjalanan sudah ditandai tidak terealisasi.";
+  if (p.statusLaporan.length >= p.maks) return "Tidak ada sisa perjalanan.";
+  if (p.statusLaporan.some(bolehUbahLaporan)) return "Ajukan atau hapus dulu laporan yang masih Draf/Revisi.";
   return null;
 }
 

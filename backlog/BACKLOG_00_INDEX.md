@@ -16,10 +16,10 @@ Pasangan ROADMAP_MASTER.md v7.0 + PETA_FILE.md + KONTEKS_RINGKAS.md. Satu task =
 | 10 | 10_TAHAP_OPSIONAL | Tahap opsional & duplikasi | belum |
 | 11 | 11_SESI_PERTEMUAN | Kelas pelatihan & rapat evaluasi | belum |
 | 12 | 12_UPDATING_SLS | Monitoring updating (opsional) | belum |
-| 13 | 13_SISA_PERJADIN | Sisa perjalanan tidak terealisasi | belum |
-| 14 | 14_ALOKASI_SAMPEL | Alokasi sampel lewat UI (dibuka lagi) | belum |
+| 13 | 13_SISA_PERJADIN | Sisa perjalanan tidak terealisasi | 13.1, 13.2 lulus uji manual; 13.3 berkode, belum uji manual |
+| 14 | 14_ALOKASI_SAMPEL | Alokasi sampel lewat UI (dibuka lagi) | selesai, lulus uji manual |
 | 15 | 15_RAPIKAN | Foto 429, warna baris | selesai, lulus uji manual |
-| 16 | 16_FOTO_LAPANGAN | Foto opsional, tab Lapangan bertingkat, galeri & unduh | 16.1–16.3 lulus uji manual; 16.4 berkode, belum uji manual |
+| 16 | 16_FOTO_LAPANGAN | Foto opsional, tab Lapangan bertingkat, galeri & unduh | selesai, lulus uji manual |
 
 ## Urutan pengerjaan fase 2
 15 -> 16 -> 13 -> 14 -> 10 -> 12 -> 11. Satu LANGKAH = satu chat.
@@ -55,3 +55,5 @@ Kerjakan langkah <15.1> dari BACKLOG_<15>. Lampiran: BACKLOG_00_INDEX.md, file b
 KONTEKS_RINGKAS.md, package.json, tsconfig.json, dan zip src. Buka hanya file di kolom "Baca hanya". Hanya langkah itu; jangan ubah aturan terkunci.
 Akhiri: satu zip (src/ berubah + backlog/ sejajar), cara uji, status backlog, prompt langkah berikutnya.
 ```
+
+* (2026-12-25) Alokasi sampel lewat UI hanya ke Pencacah (PENDATAAN). Rincian di backlog 14.

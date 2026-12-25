@@ -18,7 +18,7 @@ interface Data {
   arsip: boolean;
   peran: { petugas: boolean; pengawas: boolean; lihat_semua: boolean; pengelola?: boolean };
   bisa_tulis: boolean;
-  kuota: { maks: number; terpakai: number; sisa: number; perjadin_ke_berikut: number | null } | null;
+  kuota: { maks: number; terpakai: number; sisa: number; perjadin_ke_berikut: number | null; ditutup_at?: string | null; tidak_terealisasi?: number; bisa_tutup?: boolean; alasan_tutup?: string | null } | null;
   opsi: OpsiForm | null;
   items: ItemLaporan[];
 }
@@ -136,6 +136,23 @@ export default function LaporanKegiatan({
     await muat();
   }
 
+  // 13.2: tandai sisa jatah tidak terealisasi.
+  const [menutup, setMenutup] = useState(false);
+  async function tutupSisa(jumlah: number) {
+    if (!window.confirm(`Tandai ${jumlah} sisa perjalanan TIDAK terealisasi?\n\nSetelah itu Anda tidak bisa membuat laporan baru untuk kegiatan ini. Hanya pengelola yang dapat membatalkannya.`)) return;
+    setMenutup(true);
+    let pesan = "";
+    try {
+      const r = await fetch(`/api/kegiatan/${id}/perjadin`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aksi: "TUTUP_SISA" }) });
+      if (!r.ok) pesan = (await r.json().catch(() => null))?.error ?? "Gagal menyimpan.";
+    } catch {
+      pesan = "Gagal terhubung ke server.";
+    }
+    await muat();
+    if (pesan) setGalat(pesan);
+    setMenutup(false);
+  }
+
   async function cetak(it: ItemLaporan, templates: string[]) {
     setMencetak(it.perjadin_id);
     setHasil((h) => {
@@ -229,6 +246,19 @@ export default function LaporanKegiatan({
   const kegiatanLain = data.opsi?.kegiatan.find((x) => x.sisa > 0 && x.kegiatan_id !== id) ?? null;
   const bisaBuat = data.bisa_tulis && !data.arsip && !!data.opsi && ((k?.sisa ?? 0) > 0 || !!kegiatanLain);
 
+  const sisaBelum = k ? Math.max(0, k.maks - k.terpakai) : 0;
+  const infoSisa = k?.ditutup_at ? (
+    <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+      <b>{k.terpakai}</b> perjalanan direalisasikan, <b>{k.tidak_terealisasi}</b> tidak terealisasi. Hubungi pengelola bila ingin membatalkan.
+    </p>
+  ) : k?.bisa_tutup && data.bisa_tulis ? (
+    <button type="button" disabled={menutup} onClick={() => void tutupSisa(sisaBelum)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50 lg:w-auto">
+      {menutup ? "Menyimpan…" : `Sisa ${sisaBelum} perjalanan tidak terealisasi`}
+    </button>
+  ) : data.bisa_tulis && sisaBelum > 0 && k?.alasan_tutup ? (
+    <p className="text-xs text-slate-500">Ada sisa yang tidak akan dijalankan? {k.alasan_tutup}</p>
+  ) : null;
+
   if (form && data.opsi) {
     const idAwal = form.awal || (k?.sisa ?? 0) > 0 ? id : (kegiatanLain?.kegiatan_id ?? id);
     return (
@@ -256,7 +286,7 @@ export default function LaporanKegiatan({
           <div>
             <h2 className="text-base font-semibold text-slate-900">{data.kegiatan.nama_kegiatan}</h2>
             <p className="text-xs text-slate-500">
-              {k ? (k.maks === 0 ? "Penugasan ini tidak memerlukan laporan perjalanan dinas." : `Kuota terpakai ${k.terpakai} dari ${k.maks}, sisa ${k.sisa}.`) : ""}
+              {k ? (k.maks === 0 ? "Penugasan ini tidak memerlukan laporan perjalanan dinas." : k.ditutup_at ? `Kuota ${k.maks}.` : `Kuota terpakai ${k.terpakai} dari ${k.maks}, sisa ${k.sisa}.`) : ""}
               {data.arsip ? " Kegiatan diarsipkan: hanya-lihat." : ""}
             </p>
           </div>
@@ -266,6 +296,7 @@ export default function LaporanKegiatan({
             </button>
           )}
         </div>
+        {infoSisa && <div className="border-b border-slate-100 px-4 py-2">{infoSisa}</div>}
         {dialog}
         {galat && <p role="alert" className="bg-red-50 px-4 py-2 text-sm text-red-700">{galat}</p>}
         {baris.length === 0 ? (
@@ -405,6 +436,7 @@ export default function LaporanKegiatan({
           {k.maks === 0 && <div className="mt-1 text-gray-500">Penugasan Anda tidak memerlukan laporan perjalanan dinas.</div>}
         </div>
       )}
+      {infoSisa}
       {bisaBuat && (
         <button type="button" onClick={() => bukaForm({ awal: null })} className="w-full rounded-lg bg-blue-600 px-3 py-3 text-sm font-medium text-white">
           + Buat laporan baru

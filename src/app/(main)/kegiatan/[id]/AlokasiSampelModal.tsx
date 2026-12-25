@@ -1,0 +1,324 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+/** 14.2 — Modal alokasi/realokasi sampel (data & aturan dari route sampel/alokasi). */
+
+interface Item {
+  sampel_id: string;
+  jenis_sampel: string;
+  tugas_id: string | null;
+  nama_responden: string;
+  alamat: string | null;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  kec_id: string;
+  kode_kec: string;
+  nama_kec: string;
+  desa_id: string;
+  kode_desa: string;
+  nama_desa: string;
+  id_sub_sls: string | null;
+  nama_sls: string;
+  alasan_kunci: string | null;
+}
+interface Petugas {
+  tugas_id: string;
+  nama: string;
+  status_tugas: string | null;
+  nama_pengawas: string;
+  jumlah: number;
+  bisa_menerima: boolean;
+}
+interface Data {
+  arsip: boolean;
+  maks_pindah: number;
+  items: Item[];
+  petugas: Petugas[];
+}
+
+const LABEL_STATUS: Record<string, string> = { PENDATAAN: "Pencacah", PENGAWASAN: "Pengawas", SUPERVISI: "Supervisor" };
+const PER_HALAMAN = 100;
+const BELUM_ADA = "-";
+const labelKec = (i: Item) => `(${i.kode_kec}) ${i.nama_kec}`;
+const labelDesa = (i: Item) => `(${i.kode_desa}) ${i.nama_desa}`;
+// Kode SLS = 6 digit terakhir id_sub_sls (SLS 4 digit + sub 2 digit).
+const labelSls = (i: Item) => (i.id_sub_sls ? `(${i.id_sub_sls.slice(-6)}) ${i.nama_sls}` : "Tanpa Sub SLS");
+
+/** Opsi unik [nilai, label], urut kode (label diawali "(kode)"); yang tanpa kode di bawah. */
+function opsi(items: Item[], nilai: (i: Item) => string, label: (i: Item) => string): [string, string][] {
+  return Array.from(new Map(items.map((i) => [nilai(i), label(i)]))).sort(
+    (a, b) => Number(!a[1].startsWith("(")) - Number(!b[1].startsWith("(")) || a[1].localeCompare(b[1], "id", { numeric: true }),
+  );
+}
+const KELAS_PILIH = "w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800";
+
+export default function AlokasiSampelModal({ kegiatanId, onTutup }: { kegiatanId: string; onTutup: (berubah: boolean) => void }) {
+  const [data, setData] = useState<Data | null>(null);
+  const [muat, setMuat] = useState(true);
+  const [kirim, setKirim] = useState(false);
+  const [berubah, setBerubah] = useState(false);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [pemilik, setPemilik] = useState(""); // "" = semua
+  const [kec, setKec] = useState("");
+  const [desa, setDesa] = useState("");
+  const [sls, setSls] = useState("");
+  const [pilih, setPilih] = useState<Set<string>>(new Set());
+  const [tujuan, setTujuan] = useState("");
+  const [batas, setBatas] = useState(PER_HALAMAN);
+
+  const url = `/api/kegiatan/${kegiatanId}/sampel/alokasi`;
+
+  const muatData = useCallback(async () => {
+    setMuat(true);
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j) {
+        setGalat(j?.error ?? "Gagal memuat daftar sampel. Tutup lalu buka lagi.");
+        return;
+      }
+      setData(j as Data);
+    } catch {
+      setGalat("Gagal memuat daftar sampel. Periksa koneksi.");
+    } finally {
+      setMuat(false);
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muatData();
+  }, [muatData]);
+
+  const tutup = useCallback(() => {
+    if (!kirim) onTutup(berubah);
+  }, [kirim, berubah, onTutup]);
+
+  useEffect(() => {
+    const tekan = (e: KeyboardEvent) => e.key === "Escape" && tutup();
+    window.addEventListener("keydown", tekan);
+    return () => window.removeEventListener("keydown", tekan);
+  }, [tutup]);
+
+  const namaPemilik = useMemo(() => new Map((data?.petugas ?? []).map((p) => [p.tugas_id, p.nama])), [data]);
+  const daftarKec = useMemo(() => opsi(data?.items ?? [], (i) => i.kec_id, labelKec), [data]);
+  const daftarDesa = useMemo(() => opsi((data?.items ?? []).filter((i) => i.kec_id === kec), (i) => i.desa_id, labelDesa), [data, kec]);
+  const daftarSls = useMemo(
+    () => opsi((data?.items ?? []).filter((i) => i.desa_id === desa), (i) => i.id_sub_sls ?? BELUM_ADA, labelSls),
+    [data, desa],
+  );
+  const tampil = useMemo(
+    () =>
+      (data?.items ?? []).filter(
+        (i) => (pemilik === "" || (pemilik === BELUM_ADA ? !i.tugas_id : i.tugas_id === pemilik)) && (kec === "" || i.kec_id === kec) &&
+          (desa === "" || i.desa_id === desa) &&
+          (sls === "" || (i.id_sub_sls ?? BELUM_ADA) === sls),
+      ),
+    [data, pemilik, kec, desa, sls],
+  );
+  const bisaDipilih = useMemo(() => tampil.filter((i) => !i.alasan_kunci), [tampil]);
+  const semuaTerpilih = bisaDipilih.length > 0 && bisaDipilih.every((i) => pilih.has(i.sampel_id));
+  const maks = data?.maks_pindah ?? 0;
+  const labelPetugas = (p: Petugas) =>
+    `${p.nama} (${LABEL_STATUS[p.status_tugas ?? ""] ?? p.status_tugas ?? "-"}, ${p.jumlah} sampel)${p.nama_pengawas ? `, pengawas ${p.nama_pengawas}` : ""}`;
+
+  /** Ganti saringan = pilihan dikosongkan, agar sampel tersembunyi tidak ikut terpindah. */
+  function saring(setel: (v: string) => void, nilai: string) {
+    setel(nilai);
+    setPilih(new Set());
+    setBatas(PER_HALAMAN);
+  }
+
+  function centang(id: string) {
+    setPilih((lama) => {
+      const baru = new Set(lama);
+      if (!baru.delete(id)) baru.add(id);
+      return baru;
+    });
+  }
+
+  async function pindahkan() {
+    const p = data?.petugas.find((x) => x.tugas_id === tujuan);
+    if (!data || !p || pilih.size === 0) return;
+    const realokasi = data.items.filter((i) => pilih.has(i.sampel_id) && i.tugas_id && i.tugas_id !== tujuan).length;
+    const tanya = `Pindahkan ${pilih.size} sampel ke ${p.nama}?${realokasi ? ` ${realokasi} di antaranya diambil dari petugas lain.` : ""}`;
+    if (!window.confirm(tanya)) return;
+    setKirim(true);
+    setGalat(null);
+    setInfo(null);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tugas_id: tujuan, sampel_ids: Array.from(pilih) }),
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j?.ok) {
+        setGalat(j?.error ?? "Gagal memindahkan sampel.");
+      } else {
+        const lain = [
+          j.sudah_di_tujuan ? `${j.sudah_di_tujuan} sudah milik petugas itu` : "",
+          j.terkunci ? `${j.terkunci} terkunci` : "",
+          j.tidak_ditemukan ? `${j.tidak_ditemukan} tidak ditemukan` : "",
+        ].filter(Boolean);
+        setInfo(`${j.dipindah} sampel dipindahkan ke ${p.nama}.${lain.length ? ` Dilewati: ${lain.join(", ")}.` : ""}`);
+      }
+    } catch {
+      setGalat("Koneksi terputus. Periksa daftar sebelum mencoba lagi.");
+    }
+    // Muat ulang juga saat gagal: sebagian sampel mungkin sudah pindah.
+    setBerubah(true);
+    setPilih(new Set());
+    await muatData();
+    setKirim(false);
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2 sm:p-4">
+      <div role="dialog" aria-modal="true" aria-label="Alokasi sampel" className="flex max-h-full w-full max-w-3xl flex-col rounded-xl bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <h3 className="text-base font-semibold text-slate-800">Alokasi sampel</h3>
+          <button type="button" autoFocus onClick={tutup} disabled={kirim} className="rounded-lg border border-slate-300 px-3 py-1 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            Tutup
+          </button>
+        </div>
+
+        <div className="grid gap-2 px-4 pt-3 sm:grid-cols-3">
+          <label className="text-xs text-slate-600 sm:col-span-3">
+            Pemilik saat ini
+            <select value={pemilik} onChange={(e) => saring(setPemilik, e.target.value)} disabled={kirim} className={KELAS_PILIH}>
+              <option value="">Semua</option>
+              <option value={BELUM_ADA}>Belum dialokasikan</option>
+              {data?.petugas.filter((p) => p.bisa_menerima || p.jumlah > 0).map((p) => (
+                <option key={p.tugas_id} value={p.tugas_id}>
+                  {labelPetugas(p)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-slate-600">
+            Kecamatan
+            <select
+              value={kec}
+              onChange={(e) => {
+                saring(setKec, e.target.value);
+                setDesa("");
+                setSls("");
+              }}
+              disabled={kirim}
+              className={KELAS_PILIH}
+            >
+              <option value="">Semua kecamatan</option>
+              {daftarKec.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-slate-600">
+            Desa
+            <select
+              value={desa}
+              onChange={(e) => {
+                saring(setDesa, e.target.value);
+                setSls("");
+              }}
+              disabled={kirim || !kec}
+              className={KELAS_PILIH}
+            >
+              <option value="">Semua desa</option>
+              {daftarDesa.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-slate-600">
+            SLS
+            <select value={sls} onChange={(e) => saring(setSls, e.target.value)} disabled={kirim || !desa} className={KELAS_PILIH}>
+              <option value="">Semua SLS</option>
+              {daftarSls.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <label className="mx-4 mt-3 flex items-center gap-2 border-b border-slate-200 pb-2 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            checked={semuaTerpilih}
+            disabled={kirim || bisaDipilih.length === 0}
+            onChange={() => setPilih(semuaTerpilih ? new Set() : new Set(bisaDipilih.map((i) => i.sampel_id)))}
+          />
+          Pilih semua hasil saring ({bisaDipilih.length} bisa dipindah dari {tampil.length})
+        </label>
+
+        <div className="min-h-32 flex-1 overflow-y-auto px-4">
+          {muat && !data && <p className="py-3 text-sm text-slate-500">Memuat…</p>}
+          {data && tampil.length === 0 && <p className="py-3 text-sm text-slate-500">Tidak ada sampel pada saringan ini.</p>}
+          <ul>
+            {tampil.slice(0, batas).map((i) => (
+              <li key={i.sampel_id} className="border-b border-slate-100">
+                <label className={`flex items-start gap-2 py-2 ${i.alasan_kunci ? "text-slate-400" : "cursor-pointer text-slate-800"}`}>
+                  <input type="checkbox" className="mt-1" checked={pilih.has(i.sampel_id)} disabled={kirim || !!i.alasan_kunci} onChange={() => centang(i.sampel_id)} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">{i.nama_responden}</span>
+                    <span className="block text-xs">
+                      {[i.jenis_sampel === "CADANGAN" ? "Cadangan" : "Utama", i.nks && `NKS ${i.nks}`, i.no_urut_ruta && `ruta ${i.no_urut_ruta}`, i.alamat].filter(Boolean).join(", ")}
+                    </span>
+                    <span className="block text-xs">{`${labelKec(i)} / ${labelDesa(i)} / ${labelSls(i)}`}</span>
+                  </span>
+                  <span className="max-w-[35%] text-right text-xs">
+                    <span className="block">{i.tugas_id ? namaPemilik.get(i.tugas_id) ?? "Petugas lain" : "Belum dialokasikan"}</span>
+                    {i.alasan_kunci && <span className="block text-amber-700">{i.alasan_kunci}</span>}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {tampil.length > batas && (
+            <button type="button" onClick={() => setBatas(batas + PER_HALAMAN)} className="my-2 text-sm text-blue-700 hover:underline">
+              Tampilkan lebih banyak ({tampil.length - batas} lagi)
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-2 border-t border-slate-200 px-4 py-3">
+          {galat && <p className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{galat}</p>}
+          {info && <p className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{info}</p>}
+          {data?.arsip && <p className="text-xs text-slate-500">Kegiatan diarsipkan, alokasi tidak bisa diubah.</p>}
+          {pilih.size > maks && maks > 0 && <p className="text-xs text-amber-700">Maksimal {maks} sampel sekali pindah. Persempit saringan.</p>}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <label className="min-w-0 flex-1 text-xs text-slate-600">
+              Pindahkan ke
+              <select value={tujuan} onChange={(e) => setTujuan(e.target.value)} disabled={kirim} className={KELAS_PILIH}>
+                <option value="">Pilih pencacah</option>
+                {data?.petugas
+                  .filter((p) => p.bisa_menerima)
+                  .map((p) => (
+                    <option key={p.tugas_id} value={p.tugas_id}>
+                      {labelPetugas(p)}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => void pindahkan()}
+              disabled={kirim || muat || !tujuan || pilih.size === 0 || pilih.size > maks || !!data?.arsip}
+              className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              {kirim ? "Memindahkan…" : `Pindahkan ${pilih.size} sampel`}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

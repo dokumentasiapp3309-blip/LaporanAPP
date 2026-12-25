@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, type HitungSampel } from "@/lib/sampel-status";
 import SampelFotoPanel from "./SampelFotoPanel";
@@ -518,6 +519,11 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
     <section className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-gray-900">{data?.peran.pengelola ? "Sampel Lapangan" : "Sampel Saya"}</h2>
+        {data && (data.peran.pengelola || data.peran.viewer) && (
+          <Link href={`/kegiatan/${kegiatanId}/galeri`} className="ml-auto rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50">
+            Galeri foto
+          </Link>
+        )}
         {(hanyaLihat || data?.arsip) && (
           <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
             {data?.arsip ? "Diarsipkan · Hanya-lihat" : "Hanya-lihat"}

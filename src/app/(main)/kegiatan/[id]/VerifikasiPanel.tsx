@@ -14,6 +14,16 @@ import {
 
 type Item = ItemLaporan & { aksi_verifikasi?: AksiVerifikasi[] };
 
+/** 13.2: petugas yang menutup sisa jatahnya (hanya dikirim server ke pemantau). */
+interface SisaDitutup {
+  tugas_id: string;
+  petugas_nama: string;
+  maks: number;
+  direalisasikan: number;
+  tidak: number;
+  bisa_batal: boolean;
+}
+
 const WARNA: Record<string, string> = {
   DIAJUKAN: "bg-blue-100 text-blue-800",
   DISETUJUI: "bg-green-100 text-green-800",
@@ -39,6 +49,7 @@ export default function VerifikasiPanel({
   const url = `/api/kegiatan/${kegiatanId}/perjadin`;
   const [items, setItems] = useState<Item[] | null>(null);
   const [sembunyi, setSembunyi] = useState(false);
+  const [sisa, setSisa] = useState<SisaDitutup[]>([]);
   const [galat, setGalat] = useState("");
   const [semua, setSemua] = useState(false);
   const [buka, setBuka] = useState<string | null>(null);
@@ -52,6 +63,7 @@ export default function VerifikasiPanel({
       const j = await r.json().catch(() => null);
       if (!r.ok || !j?.items) return setGalat(j?.error ?? "Gagal memuat laporan.");
       setItems(j.items as Item[]);
+      setSisa((j.sisa_ditutup ?? []) as SisaDitutup[]);
     } catch {
       setGalat("Gagal terhubung ke server.");
     }
@@ -113,6 +125,21 @@ export default function VerifikasiPanel({
     setSibuk(null);
   }
 
+  async function batalTutup(s: SisaDitutup) {
+    if (!window.confirm(`Batalkan "tidak terealisasi" untuk ${s.petugas_nama}? Petugas bisa membuat ${s.tidak} laporan lagi.`)) return;
+    setSibuk(s.tugas_id);
+    setGalat("");
+    try {
+      const r = await fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aksi: "BATAL_TUTUP", tugas_id: s.tugas_id }) });
+      if (!r.ok) setGalat((await r.json().catch(() => null))?.error ?? "Gagal membatalkan.");
+      else onUbah?.();
+      await muat();
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    }
+    setSibuk(null);
+  }
+
   if (sembunyi) return null;
   const dasar = (items ?? []).filter((i) => i.status_laporan !== "DRAFT" && (sertakanMilikSaya || !i.milik_saya));
   const menunggu = dasar.filter((i) => i.status_laporan === "DIAJUKAN");
@@ -139,6 +166,26 @@ export default function VerifikasiPanel({
       {!items && !galat && <p className="mt-2 text-sm text-gray-500">Memuat…</p>}
       {items && daftar.length === 0 && (
         <p className="mt-2 text-sm text-gray-500">{semua ? "Belum ada laporan yang diajukan." : "Tidak ada laporan yang menunggu."}</p>
+      )}
+
+      {sisa.length > 0 && (
+        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <h3 className="text-xs font-semibold text-slate-700">Sisa perjalanan tidak terealisasi ({sisa.length} petugas)</h3>
+          <ul className="mt-1 divide-y divide-slate-200">
+            {sisa.map((s) => (
+              <li key={s.tugas_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm text-slate-700">
+                <span>
+                  <span className="font-medium text-gray-900">{s.petugas_nama || "-"}</span>: {s.direalisasikan} direalisasikan, {s.tidak} tidak (dari {s.maks})
+                </span>
+                {s.bisa_batal && (
+                  <button type="button" disabled={sibuk !== null} onClick={() => void batalTutup(s)} className={`${tombol} border border-gray-300 bg-white`}>
+                    {sibuk === s.tugas_id ? "Menyimpan…" : "Batalkan"}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {lebar && daftar.length > 0 && (

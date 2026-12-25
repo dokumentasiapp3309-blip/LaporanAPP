@@ -6,6 +6,8 @@
 //  UI.3: `seragam: true` = satu nomor & tanggal SPD untuk semua laporan (nomor boleh sama).
 // P6.5: PATCH {aksi:"SETUJUI"|"REVISI", perjadin_id, catatan_verifikasi?} = verifikasi laporan DIAJUKAN oleh pengelola (PN.1)
 //  (REVISI wajib catatan; DISETUJUI -> REVISI hanya pengelola; laporan sendiri boleh). GET items memuat `aksi_verifikasi[]`.
+// 13.1: PATCH {aksi:"TUTUP_SISA"} (petugas: sisa jatah tidak terealisasi) / {aksi:"BATAL_TUTUP", tugas_id} (pengelola).
+//  Ditutup = POST laporan baru ditolak 409. GET: kuota{ditutup_at, tidak_terealisasi, bisa_tutup, alasan_tutup}, sisa_ditutup[] (pemantau).
 // Tanpa `export const dynamic` (lihat Bagian 10, cacheComponents).
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -20,6 +22,7 @@ import {
   pilihTarif,
   nomorBerikut,
   periksaKuota,
+  periksaTutupSisa,
   bolehUbahLaporan,
   periksaAjukan,
   aksiVerifikasiValid,
@@ -44,6 +47,14 @@ const KOLOM_LAPORAN =
   "perjadin_id, kegiatan_id, tugas_id, user_id, perjadin_ke, no_spd, tgl_spd, tgl_kwitansi, tgl_berangkat, tgl_kembali, lama_hari, kec_asal_id, kec_tujuan_id, desa_tujuan_id, tarif_rp, total_biaya, nama_dikunjungi, status_laporan, catatan_verifikasi, created_at";
 
 const PESAN_MIGRASI = "Skema database belum diperbarui. Jalankan migrations/p6-1b-revisi-perjadin.sql di Supabase SQL Editor.";
+
+const PESAN_MIGRASI_SISA = "Skema database belum diperbarui. Jalankan migrasi p8-6 (sisa perjadin) di Supabase SQL Editor.";
+
+/** 13.1: waktu sisa jatah ditutup. galat = kolom belum ada / gagal baca. */
+async function bacaDitutup(sb: Sb, tugasId: string): Promise<{ at: string | null; galat: boolean }> {
+  const { data, error } = await sb.from("penugasan_petugas").select("sisa_ditutup_at").eq("tugas_id", tugasId).maybeSingle();
+  return { at: (data?.sisa_ditutup_at as string | null | undefined) ?? null, galat: Boolean(error) };
+}
 
 function hariIniWibIso(): string {
   return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
@@ -279,13 +290,34 @@ export async function GET(req: Request, { params }: Params) {
 
   // Kuota & opsi form hanya untuk pemilik penugasan (bisa menulis).
   const bisaTulis = Boolean(k.tugasSaya) && !k.arsip;
-  let kuota: { maks: number; terpakai: number; sisa: number; perjadin_ke_berikut: number | null } | null = null;
+  let kuota: {
+    maks: number;
+    terpakai: number;
+    sisa: number;
+    perjadin_ke_berikut: number | null;
+    ditutup_at: string | null;
+    tidak_terealisasi: number;
+    bisa_tutup: boolean;
+    alasan_tutup: string | null;
+  } | null = null;
   let opsi: unknown = null;
   if (k.tugasSaya) {
-    const { data: milik } = await sb.from("laporan_perjadin").select("perjadin_ke").eq("tugas_id", k.tugasSaya.tugas_id);
+    const { data: milik } = await sb.from("laporan_perjadin").select("perjadin_ke, status_laporan").eq("tugas_id", k.tugasSaya.tugas_id);
     const ada = (milik ?? []).map((m: { perjadin_ke: number }) => m.perjadin_ke);
     const maks = k.tugasSaya.max_perjadin;
-    kuota = { maks, terpakai: ada.length, sisa: Math.max(0, maks - ada.length), perjadin_ke_berikut: nomorBerikut(ada, maks) };
+    const tutup = await bacaDitutup(sb, k.tugasSaya.tugas_id);
+    const sisa = Math.max(0, maks - ada.length);
+    const alasan = periksaTutupSisa({ maks, statusLaporan: (milik ?? []).map((m: { status_laporan: string }) => m.status_laporan), ditutup: Boolean(tutup.at) });
+    kuota = {
+      maks,
+      terpakai: ada.length,
+      sisa: tutup.at ? 0 : sisa,
+      perjadin_ke_berikut: tutup.at ? null : nomorBerikut(ada, maks),
+      ditutup_at: tutup.at,
+      tidak_terealisasi: tutup.at ? sisa : 0,
+      bisa_tutup: !k.arsip && !tutup.galat && alasan === null,
+      alasan_tutup: alasan,
+    };
     if (bisaTulis) {
       const hariIni = hariIniWibIso();
       const { data: ins } = await sb.from("pengaturan_instansi").select("default_kec_asal_id").eq("id", 1).maybeSingle();
@@ -315,7 +347,37 @@ export async function GET(req: Request, { params }: Params) {
     }
   }
 
+  // 13.1: petugas yang menutup sisa jatah (pemantau). Kolom belum ada -> daftar kosong.
+  const sisaDitutup: { tugas_id: string; petugas_nama: string; maks: number; direalisasikan: number; tidak: number; ditutup_at: string; bisa_batal: boolean }[] = [];
+  if (k.lihatSemua) {
+    const { data: tutup } = await sb
+      .from("penugasan_petugas")
+      .select("tugas_id, user_id, max_perjadin, sisa_ditutup_at")
+      .eq("kegiatan_id", k.kegiatanId)
+      .not("sisa_ditutup_at", "is", null)
+      .limit(500);
+    for (const bagian of potong((tutup ?? []) as { tugas_id: string; user_id: string; max_perjadin: number | null; sisa_ditutup_at: string }[], 100)) {
+      const { data: lap } = await sb.from("laporan_perjadin").select("tugas_id").in("tugas_id", bagian.map((t) => t.tugas_id));
+      const { data: us } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian.map((t) => t.user_id));
+      for (const t of bagian) {
+        const maks = Number(t.max_perjadin ?? 0);
+        const direalisasikan = (lap ?? []).filter((l) => l.tugas_id === t.tugas_id).length;
+        sisaDitutup.push({
+          tugas_id: t.tugas_id,
+          petugas_nama: (us ?? []).find((u) => u.user_id === t.user_id)?.nama_lengkap ?? "",
+          maks,
+          direalisasikan,
+          tidak: Math.max(0, maks - direalisasikan),
+          ditutup_at: t.sisa_ditutup_at,
+          bisa_batal: k.pengelola && !k.arsip,
+        });
+      }
+    }
+    sisaDitutup.sort((x, y) => x.petugas_nama.localeCompare(y.petugas_nama, "id"));
+  }
+
   return NextResponse.json({
+    sisa_ditutup: sisaDitutup,
     kegiatan: {
       kegiatan_id: k.kegiatan.kegiatan_id,
       kode_kegiatan: k.kegiatan.kode_kegiatan,
@@ -357,10 +419,12 @@ export async function POST(req: Request, { params }: Params) {
   if (bentrok.length) return galat(409, pesanBentrok(bentrok));
 
   const maks = k.tugasSaya.max_perjadin;
+  const tutup = await bacaDitutup(sb, k.tugasSaya.tugas_id);
+  if (tutup.galat) return galat(500, PESAN_MIGRASI_SISA);
   for (let coba = 0; coba < 3; coba++) {
     const { data: milik } = await sb.from("laporan_perjadin").select("perjadin_ke").eq("tugas_id", k.tugasSaya.tugas_id);
     const ada = (milik ?? []).map((m: { perjadin_ke: number }) => m.perjadin_ke);
-    const pesan = periksaKuota(maks, ada.length);
+    const pesan = periksaKuota(maks, ada.length, Boolean(tutup.at));
     if (pesan) return galat(409, pesan);
     const ke = nomorBerikut(ada, maks);
     if (ke === null) return galat(409, "Kuota laporan perjalanan dinas sudah penuh.");
@@ -640,6 +704,40 @@ async function verifikasi(k: KonteksPerjadin, body: Record<string, unknown>) {
 }
 
 // ---------------------------------------------------------------- PATCH
+/** 13.1: petugas menandai sisa jatahnya tidak terealisasi (tanpa alasan, tidak dialihkan). */
+async function tutupSisa(k: KonteksPerjadin) {
+  if (!k.tugasSaya) return galat(403, "Anda tidak memiliki penugasan pada kegiatan ini.");
+  const sb = getSupabaseAdmin();
+  const tugasId = k.tugasSaya.tugas_id;
+  const tutup = await bacaDitutup(sb, tugasId);
+  if (tutup.galat) return galat(500, PESAN_MIGRASI_SISA);
+  const { data, error } = await sb.from("laporan_perjadin").select("status_laporan").eq("tugas_id", tugasId);
+  if (error) return galat(500, "Gagal membaca laporan.");
+  const pesan = periksaTutupSisa({ maks: k.tugasSaya.max_perjadin, statusLaporan: (data ?? []).map((r) => String(r.status_laporan)), ditutup: Boolean(tutup.at) });
+  if (pesan) return galat(409, pesan);
+  const { error: e2 } = await sb.from("penugasan_petugas").update({ sisa_ditutup_at: new Date().toISOString() }).eq("tugas_id", tugasId).is("sisa_ditutup_at", null);
+  if (e2) return galat(500, "Gagal menyimpan.");
+  return NextResponse.json({ ok: true });
+}
+
+/** 13.1: pengelola membatalkan penutupan sisa. */
+async function batalTutup(k: KonteksPerjadin, body: Record<string, unknown>) {
+  if (!k.pengelola) return galat(403, "Hanya pengelola yang dapat membatalkan.");
+  const tugasId = body.tugas_id;
+  if (typeof tugasId !== "string" || !RE_UUID.test(tugasId)) return galat(422, "tugas_id tidak valid.");
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("penugasan_petugas")
+    .update({ sisa_ditutup_at: null })
+    .eq("tugas_id", tugasId)
+    .eq("kegiatan_id", k.kegiatanId)
+    .not("sisa_ditutup_at", "is", null)
+    .select("tugas_id");
+  if (error) return galat(500, PESAN_MIGRASI_SISA);
+  if (!data || data.length === 0) return galat(404, "Tidak ada sisa yang ditutup untuk penugasan ini.");
+  return NextResponse.json({ ok: true });
+}
+
 export async function PATCH(req: Request, { params }: Params) {
   const a = await siap(req, params);
   if ("res" in a) return a.res;
@@ -653,6 +751,8 @@ export async function PATCH(req: Request, { params }: Params) {
   }
   if (body?.aksi === "NOMOR_SPD") return nomorSpd(k, body);
   if (aksiVerifikasiValid(body?.aksi)) return verifikasi(k, body);
+  if (body?.aksi === "TUTUP_SISA") return tutupSisa(k);
+  if (body?.aksi === "BATAL_TUTUP") return batalTutup(k, body);
   if (body?.aksi !== "AJUKAN") return galat(422, "Aksi tidak dikenal.");
   const sb = getSupabaseAdmin();
   const l = await ambilLaporanSaya(sb, k, body.perjadin_id);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import AlokasiSampelModal from "./AlokasiSampelModal";
 
 /**
  * P4.4 — Panel Sampel Lapangan di tab Tahap 2 (hanya Lapangan; hanya pengelola).
@@ -52,6 +53,7 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
   const [errors, setErrors] = useState<GalatBaris[]>([]);
   const [jumlahError, setJumlahError] = useState(0);
   const [hasil, setHasil] = useState<HasilImport | null>(null);
+  const [alokasi, setAlokasi] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const base = `/api/kegiatan/${kegiatanId}/sampel`;
@@ -156,6 +158,29 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
             </div>
           ))}
         </div>
+      )}
+
+      {bisaUbah && r && r.total > 0 && (
+        <button
+          type="button"
+          onClick={() => setAlokasi(true)}
+          className="mb-4 rounded-lg border border-blue-300 bg-blue-50 px-4 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-100"
+        >
+          Alokasikan sampel
+        </button>
+      )}
+
+      {alokasi && (
+        <AlokasiSampelModal
+          kegiatanId={kegiatanId}
+          onTutup={(berubah) => {
+            setAlokasi(false);
+            if (berubah) {
+              void muatData();
+              onUbah?.();
+            }
+          }}
+        />
       )}
 
       {bisaUbah && data && (

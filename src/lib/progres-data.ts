@@ -57,7 +57,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
     sb.from("dokumen_kegiatan").select("kegiatan_id, jenis_id").in("kegiatan_id", idKeg).order("doc_id").range(a, b),
   );
 
-  type Tugas = { kegiatan_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null };
+  type Tugas = { kegiatan_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; sisa_ditutup_at: string | null };
   type Sampel = {
     sampel_id: string;
     kegiatan_id: string;
@@ -83,7 +83,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
       ambilSemua<Tugas>((a, b) =>
         sb
           .from("penugasan_petugas")
-          .select("kegiatan_id, user_id, pengawas_id, max_perjadin")
+          .select("kegiatan_id, user_id, pengawas_id, max_perjadin, sisa_ditutup_at")
           .in("kegiatan_id", idLapangan)
           .order("tugas_id")
           .range(a, b),
@@ -165,8 +165,8 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
       jenis,
       dokumenJenisIds: (dokPer.get(id) ?? []).map((d) => d.jenis_id),
       stJumlah: (stPer.get(id) ?? []).length,
-      tugas: (tugasPer.get(id) ?? []).map((t) => ({ user_id: t.user_id, pengawas_id: t.pengawas_id, max_perjadin: t.max_perjadin, asn: idAsn.has(t.user_id) })).concat(
-        (tugasPer.get(id) ?? []).filter((t) => t.pengawas_id && idAsn.has(t.pengawas_id)).map((t) => ({ user_id: t.pengawas_id as string, pengawas_id: t.pengawas_id, max_perjadin: 0, asn: true })),
+      tugas: (tugasPer.get(id) ?? []).map((t) => ({ user_id: t.user_id, pengawas_id: t.pengawas_id, max_perjadin: t.max_perjadin, asn: idAsn.has(t.user_id), sisaDitutup: !!t.sisa_ditutup_at })).concat(
+        (tugasPer.get(id) ?? []).filter((t) => t.pengawas_id && idAsn.has(t.pengawas_id)).map((t) => ({ user_id: t.pengawas_id as string, pengawas_id: t.pengawas_id, max_perjadin: 0, asn: true, sisaDitutup: false })),
       ),
       sampel: (sampelPer.get(id) ?? []).map((s) => ({
         sampel_id: s.sampel_id,

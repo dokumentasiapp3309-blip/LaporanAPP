@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
-import { ensureDriveFolderTree, getDriveClient, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { ensureDriveFolderTree, getDriveClient, getGoogleAuth, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { idPengguna } from "@/lib/supabase-util";
 import {
@@ -20,6 +20,7 @@ import { RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/li
  *
  * GET    ?sampel_id=            -> { items[{foto_id, drive_url, thumb_url, uploaded_at}], maks, bisa_ubah, wajib_foto }
  * GET    ?sampel_id=&lihat=foto_id -> isi gambar (lewat API agar tidak kena 429 Google)
+ *        &ukuran=kecil -> thumbnail ~400px (diambil server dari Drive; gagal -> foto penuh)
  * POST   multipart {file, sampel_id} -> 201 { ok, item, jumlah }
  * DELETE ?foto_id=              -> { ok, driveDihapus, jumlah }
  *
@@ -86,7 +87,7 @@ async function ambilKonteks(userId: string, id: string, sampelId: string): Promi
     milik = t?.user_id === userId;
     binaan = t?.pengawas_id === userId;
   }
-  const lihatSemua = k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p));
+  const lihatSemua = k.isAdmin || k.isViewer || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p));
   if (!lihatSemua && !milik && !binaan) return { res: galat("Sampel tidak ditemukan.", 404) };
 
   const arsip = k.kegiatan.status_kegiatan === "ARSIP";
@@ -119,6 +120,26 @@ const bentukFoto = (f: FotoRow, kegiatanId: string, sampelId: string) => ({
   uploaded_at: f.uploaded_at,
 });
 
+/** 16.5: thumbnail Drive diambil di server (browser tidak menyentuh Google). null = pakai foto penuh. */
+async function thumbKecil(fileId: string): Promise<Response | null> {
+  try {
+    const meta = await getDriveClient().files.get({ fileId, fields: "thumbnailLink", supportsAllDrives: true });
+    const tautan = meta.data.thumbnailLink;
+    if (!tautan) return null;
+    const { token } = await getGoogleAuth().getAccessToken();
+    const res = await fetch(tautan.replace(/=s\d+$/, "=s400"), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: AbortSignal.timeout(8000),
+    });
+    const tipe = res.headers.get("content-type") ?? "";
+    if (!res.ok || !tipe.startsWith("image/")) return null;
+    return new Response(await res.arrayBuffer(), { headers: { "Content-Type": tipe, "Cache-Control": "private, max-age=86400" } });
+  } catch (e) {
+    console.error("[sampel foto thumb]", e);
+    return null;
+  }
+}
+
 export async function GET(req: NextRequest, ctx: Ctx) {
   const sesi = await ambilSesi();
   if ("res" in sesi) return sesi.res;
@@ -132,6 +153,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       const { data: f, error: fErr } = await c.sb.from("sampel_foto").select("drive_file_id").eq("foto_id", lihat).eq("sampel_id", c.sampel.sampel_id).maybeSingle();
       if (fErr) throw new Error(fErr.message);
       if (!f?.drive_file_id) return galat("Foto tidak ditemukan.", 404);
+      if (req.nextUrl.searchParams.get("ukuran") === "kecil") {
+        const kecil = await thumbKecil(String(f.drive_file_id));
+        if (kecil) return kecil;
+      }
       try {
         const res = await getDriveClient().files.get({ fileId: String(f.drive_file_id), alt: "media", supportsAllDrives: true }, { responseType: "stream" });
         return new Response(Readable.toWeb(res.data as Readable) as ReadableStream, {

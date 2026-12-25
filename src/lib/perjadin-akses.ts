@@ -120,8 +120,8 @@ export interface KegiatanLaporanSaya {
  */
 export async function ambilKegiatanLaporanSaya(uid: string): Promise<KegiatanLaporanSaya[]> {
   const sb = getSupabaseAdmin();
-  const { data: tugas } = await sb.from("penugasan_petugas").select("tugas_id, kegiatan_id, max_perjadin").eq("user_id", uid);
-  const aktif = ((tugas ?? []) as { tugas_id: string; kegiatan_id: string; max_perjadin: number | null }[])
+  const { data: tugas } = await sb.from("penugasan_petugas").select("tugas_id, kegiatan_id, max_perjadin, sisa_ditutup_at").eq("user_id", uid);
+  const aktif = ((tugas ?? []) as { tugas_id: string; kegiatan_id: string; max_perjadin: number | null; sisa_ditutup_at: string | null }[])
     .filter((t) => Number(t.max_perjadin ?? 0) > 0)
     .slice(0, 200);
   if (aktif.length === 0) return [];
@@ -139,7 +139,7 @@ export async function ambilKegiatanLaporanSaya(uid: string): Promise<KegiatanLap
     if (!t) continue;
     const maks = Number(t.max_perjadin ?? 0);
     const terpakai = terpakaiPer.get(t.tugas_id) ?? 0;
-    hasil.push({ kegiatan_id: g.kegiatan_id, kode_kegiatan: g.kode_kegiatan, nama_kegiatan: g.nama_kegiatan, maks, terpakai, sisa: Math.max(0, maks - terpakai) });
+    hasil.push({ kegiatan_id: g.kegiatan_id, kode_kegiatan: g.kode_kegiatan, nama_kegiatan: g.nama_kegiatan, maks, terpakai, sisa: t.sisa_ditutup_at ? 0 : Math.max(0, maks - terpakai) }); // 13.2: sisa ditutup = 0
   }
   return hasil.sort((a, b) => a.nama_kegiatan.localeCompare(b.nama_kegiatan, "id"));
 }
