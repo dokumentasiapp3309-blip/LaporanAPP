@@ -131,6 +131,31 @@ export function periksaTutupSisa(p: { maks: number; statusLaporan: string[]; dit
   return null;
 }
 
+/** 13.4: rekap per perjalanan. kirim + tidak + belum selalu = jatah; Draf/Revisi masuk "belum". */
+export interface RekapPerjalanan {
+  jatah: number;
+  kirim: number;
+  tidak: number;
+  belum: number;
+  draf: number;
+  revisi: number;
+}
+
+export function hitungRekapPerjalanan(maks: number, statusLaporan: string[], ditutup: boolean): RekapPerjalanan {
+  const n = statusLaporan.length;
+  const jatah = Math.max(maks > 0 ? maks : 0, n);
+  const kirim = statusLaporan.filter((s) => s === "DIAJUKAN" || s === "DISETUJUI").length;
+  const tidak = ditutup ? jatah - n : 0;
+  return {
+    jatah,
+    kirim,
+    tidak,
+    belum: jatah - kirim - tidak,
+    draf: statusLaporan.filter((s) => s === "DRAFT").length,
+    revisi: statusLaporan.filter((s) => s === "REVISI").length,
+  };
+}
+
 export function bolehUbahLaporan(status: string): boolean {
   return status === "DRAFT" || status === "REVISI";
 }

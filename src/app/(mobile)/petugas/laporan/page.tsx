@@ -33,7 +33,7 @@ export default function PilihKegiatanLaporan() {
         const j = await r.json();
         if (batal) return;
         if (!r.ok) setGalat(j?.error ?? "Gagal memuat kegiatan.");
-        else setItems(j.items ?? []);
+        else setItems(((j.items ?? []) as (Kegiatan & { ada_translok?: boolean })[]).filter((x) => x.ada_translok !== false));
       } catch {
         if (!batal) setGalat("Gagal memuat kegiatan.");
       }

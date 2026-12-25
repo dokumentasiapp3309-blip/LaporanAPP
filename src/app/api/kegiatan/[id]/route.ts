@@ -25,7 +25,7 @@ const tgl = (v: unknown) => String(v ?? "").slice(0, 10);
 const tidakAda = () => NextResponse.json({ error: "Kegiatan tidak ditemukan." }, { status: 404 });
 
 // P5.4a: mode_cadangan ikut dibaca di sini (dibaca terpisah, tidak bergantung pada kolom getKegiatanHak).
-const KOLOM_DASAR = "dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas, mode_cadangan";
+const KOLOM_DASAR = "dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas, mode_cadangan, ada_pelatihan, ada_translok, ada_updating";
 
 /** P4.3b: dibaca terpisah agar tidak bergantung pada kolom yang dipilih getKegiatanHak. */
 async function bacaDasarSurat(kegiatanId: string): Promise<Record<string, unknown>> {
@@ -40,6 +40,37 @@ async function operatorIdsLama(kegiatanId: string): Promise<string[]> {
     .eq("kegiatan_id", kegiatanId)
     .eq("peran", "OPERATOR");
   return (data ?? []).map((r) => String(r.user_id));
+}
+
+/**
+ * 10.1 — Data yang menghalangi sebuah tahap dimatikan. Kembalian: nama data pertama yang ditemukan, atau null.
+ * Updating = baris updating_sls (12.1). Galat query dilempar (tolak, jangan loloskan).
+ */
+async function isiTahap(kegiatanId: string, tahap: "ada_pelatihan" | "ada_translok" | "ada_updating"): Promise<string | null> {
+  const db = getSupabaseAdmin();
+  const hitung = async (tabel: string, saring?: { kolom: string; nilai: string[] }) => {
+    let q = db.from(tabel).select("*", { count: "exact", head: true }).eq("kegiatan_id", kegiatanId);
+    if (saring) q = q.in(saring.kolom, saring.nilai);
+    const { count, error } = await q;
+    if (error) throw new Error(`${tabel}: ${error.message}`);
+    return count ?? 0;
+  };
+  // Updating tidak punya dokumen unggahan.
+  if (tahap === "ada_updating") return (await hitung("updating_sls")) ? "pembagian SLS" : null;
+  // Dokumen unggahan pada tab tahap tersebut (1 = Pelatihan, 4 = Perjadin & SPJ).
+  const { data: jenis, error } = await db
+    .from("master_jenis_upload")
+    .select("jenis_id")
+    .eq("tahap", tahap === "ada_pelatihan" ? 1 : 4);
+  if (error) throw new Error(`master_jenis_upload: ${error.message}`);
+  const jenisIds = (jenis ?? []).map((j) => String(j.jenis_id));
+  if (jenisIds.length && (await hitung("dokumen_kegiatan", { kolom: "jenis_id", nilai: jenisIds }))) return "dokumen unggahan";
+
+  if (tahap === "ada_pelatihan") {
+    return (await hitung("pulsa_bukti", { kolom: "termin", nilai: ["PELATIHAN"] })) ? "bukti pulsa pelatihan" : null;
+  }
+  if (await hitung("laporan_perjadin")) return "laporan perjalanan dinas";
+  return (await hitung("dokumen_spj")) ? "dokumen SPJ" : null;
 }
 
 export async function GET(_req: Request, ctx: Ctx) {
@@ -137,6 +168,9 @@ export async function PUT(req: Request, ctx: Ctx) {
       dasar_surat_perihal: dasarLama.dasar_surat_perihal,
       sebutan_tugas: dasarLama.sebutan_tugas,
       mode_cadangan: dasarLama.mode_cadangan,
+      ada_pelatihan: dasarLama.ada_pelatihan,
+      ada_translok: dasarLama.ada_translok,
+      ada_updating: dasarLama.ada_updating,
       ...(body && typeof body === "object" ? (body as Record<string, unknown>) : {}),
     };
     const v = validateKegiatanInput(gabung);
@@ -176,6 +210,17 @@ export async function PUT(req: Request, ctx: Ctx) {
     });
     if (galat.length) return NextResponse.json({ error: galat[0], errors: galat }, { status: 422 });
 
+    // 10.1 — tahap hanya boleh dimatikan selama belum berisi data.
+    for (const [tahap, label] of [
+      ["ada_pelatihan", "Pelatihan"],
+      ["ada_translok", "Translok"],
+      ["ada_updating", "Updating"],
+    ] as const) {
+      if (dasarLama[tahap] !== true || d[tahap]) continue;
+      const isi = await isiTahap(id, tahap);
+      if (isi) return NextResponse.json({ error: `${label} tidak bisa dimatikan karena sudah ada ${isi}.` }, { status: 409 });
+    }
+
     const db = getSupabaseAdmin();
     const { data: upd, error } = await db
       .from("kegiatan")
@@ -200,6 +245,9 @@ export async function PUT(req: Request, ctx: Ctx) {
         pulsa_lapangan: d.pulsa_lapangan,
         pulsa_lapangan_tugas: d.pulsa_lapangan_tugas,
         pulsa_lapangan_pegawai: d.pulsa_lapangan_pegawai,
+        ada_pelatihan: d.ada_pelatihan,
+        ada_translok: d.ada_translok,
+        ada_updating: d.ada_updating,
       })
       .eq("kegiatan_id", id)
       .neq("status_kegiatan", "ARSIP")

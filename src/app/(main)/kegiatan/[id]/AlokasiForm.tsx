@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Fragment } from "react";
+import PilihOrang, { namaKelompok, urutPegawai } from "./PilihOrang";
+import { namaKembar } from "@/lib/domisili";
 import { BlokIsian, isianBawaan, isianLengkap, type Isian, type TugasIsian } from "./isian-tugas";
 
 /** AL.1 — Form alokasi PML–PPL. Rencana disusun di browser; server memeriksa ulang semuanya saat disimpan. */
@@ -10,6 +13,7 @@ interface User {
   nama_lengkap: string;
   jabatan: string;
   status_pegawai: string;
+  domisili?: string | null;
 }
 interface Props {
   kegiatanId: string;
@@ -54,6 +58,8 @@ export default function AlokasiForm(p: Props) {
   }, [p.kegiatanId]);
 
   const nama = new Map(p.users.map((u) => [u.user_id, u.nama_lengkap]));
+  const domisili = new Map(p.users.map((u) => [u.user_id, u.domisili]));
+  const kembar = namaKembar(p.users);
   const tugas = new Map(p.items.map((i) => [i.user_id, i]));
   /** Alasan PPL tidak bisa dipilih, atau null. Hanya yang belum bertugas atau Pencacah tanpa PML. */
   const kunci = (id: string): string | null => {
@@ -67,7 +73,7 @@ export default function AlokasiForm(p: Props) {
   const bolehPml = (id: string) => (tugas.get(id)?.status_tugas ?? "PENGAWASAN") === "PENGAWASAN";
   const binaan = (pml: string) => p.items.filter((i) => i.pengawas_id === pml).map((i) => i.user_id);
   const kata = cari.trim().toLowerCase();
-  const tampil = p.users.filter((u) => !pmls.includes(u.user_id) && (!kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata)));
+  const tampil = urutPegawai(p.users.filter((u) => !pmls.includes(u.user_id) && (!kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata) || (u.domisili ?? "").toLowerCase().includes(kata))));
 
   function tambahPml(id: string) {
     if (!id) return;
@@ -164,16 +170,7 @@ export default function AlokasiForm(p: Props) {
       <h3 className="text-sm font-semibold text-gray-900">Alokasi PML–PPL</h3>
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <select value="" onChange={(e) => tambahPml(e.target.value)} aria-label="Tambah PML" className={`${INPUT} w-full max-w-xs bg-white`}>
-          <option value="">+ Pilih PML…</option>
-          {p.users
-            .filter((u) => !pmls.includes(u.user_id) && bolehPml(u.user_id))
-            .map((u) => (
-              <option key={u.user_id} value={u.user_id}>
-                {u.nama_lengkap}
-              </option>
-            ))}
-        </select>
+        <PilihOrang daftar={p.users.filter((u) => !pmls.includes(u.user_id) && bolehPml(u.user_id))} kembar={kembar} onPilih={tambahPml} placeholder="+ Ketik nama PML…" />
         <select value="" onChange={(e) => void salin(e.target.value)} aria-label="Salin dari kegiatan lain" className={`${INPUT} w-full max-w-xs bg-white`}>
           <option value="">Salin dari kegiatan lain…</option>
           {sumber.map((k) => (
@@ -197,7 +194,7 @@ export default function AlokasiForm(p: Props) {
                 <div key={pml} className={`rounded-lg border bg-white p-2 ${aktif === pml ? "border-blue-600 ring-1 ring-blue-600" : "border-gray-200"}`}>
                   <div className="flex items-center justify-between gap-2 text-sm">
                     <button type="button" aria-pressed={aktif === pml} onClick={() => setAktif(pml)} className="min-w-0 flex-1 truncate text-left font-medium text-gray-900">
-                      {nama.get(pml)} <span className="text-xs font-normal text-gray-500">
+                      {nama.get(pml)} {domisili.get(pml) && <span className="text-xs font-normal text-gray-500">({domisili.get(pml)}) </span>}<span className="text-xs font-normal text-gray-500">
                         {lama.length} sudah + {anggota.length} baru
                       </span>
                     </button>
@@ -217,7 +214,7 @@ export default function AlokasiForm(p: Props) {
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama atau jabatan…" className={`${INPUT} w-full max-w-xs bg-white`} />
+            <input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama, jabatan, desa, kecamatan…" className={`${INPUT} w-full max-w-xs bg-white`} />
             <button type="button" onClick={() => pilihSemua("MITRA")} className={BTN_GARIS}>
               Pilih semua Mitra
             </button>
@@ -230,15 +227,21 @@ export default function AlokasiForm(p: Props) {
           </div>
 
           <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-gray-200 bg-white">
-            {tampil.map((u) => {
+            {tampil.map((u, n) => {
               const alasan = kunci(u.user_id);
               const pml = rencana[u.user_id];
               return (
-                <label key={u.user_id} className={`flex items-center gap-2 px-3 py-1.5 text-sm ${alasan ? "opacity-50" : "cursor-pointer hover:bg-gray-50"}`}>
+                <Fragment key={u.user_id}>{(n === 0 || namaKelompok(tampil[n - 1].status_pegawai) !== namaKelompok(u.status_pegawai)) && <p className="bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">{namaKelompok(u.status_pegawai)}</p>}<label className={`flex items-center gap-2 px-3 py-1.5 text-sm ${alasan ? "opacity-50" : "cursor-pointer hover:bg-gray-50"}`}>
                   <input type="checkbox" disabled={!!alasan} checked={pml === aktif} onChange={() => toggle(u.user_id)} />
-                  <span className="min-w-0 flex-1 truncate">{u.nama_lengkap}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">
+                      {u.nama_lengkap}
+                      {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+                    </span>
+                    {u.domisili && <span className="block truncate text-xs text-gray-500">{u.domisili}</span>}
+                  </span>
                   <span className="truncate text-xs text-gray-500">{alasan ?? (pml && pml !== aktif ? `di ${nama.get(pml)}` : u.status_pegawai)}</span>
-                </label>
+                </label></Fragment>
               );
             })}
             {tampil.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
@@ -250,32 +253,6 @@ export default function AlokasiForm(p: Props) {
       <p className="mt-3 text-xs text-gray-600">Isian terisi otomatis dari penugasan berstatus sama dan bisa diubah. Hanya dipakai untuk penugasan baru.</p>
       <div className="mt-2 space-y-4">
         <BlokIsian judul="Untuk Pencacah" nilai={pencacah} maks={p.maksPerjadin} onUbah={(u) => setUbahPencacah((l) => ({ ...l, ...u }))} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-medium text-gray-700">
-            Kecamatan PPL (opsional)
-            <select value={wilayah.kec_id} onChange={(e) => setWilayah({ kec_id: e.target.value, desa_id: "" })} className={`${INPUT} mt-1 block w-full bg-white`}>
-              <option value="">— tidak ditentukan —</option>
-              {p.kecamatan.map((k) => (
-                <option key={k.kec_id} value={k.kec_id}>
-                  {k.nama_kec}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-xs font-medium text-gray-700">
-            Desa PPL (opsional)
-            <select value={wilayah.desa_id} onChange={(e) => setWilayah({ ...wilayah, desa_id: e.target.value })} disabled={!wilayah.kec_id} className={`${INPUT} mt-1 block w-full bg-white disabled:bg-gray-100`}>
-              <option value="">— tidak ditentukan —</option>
-              {p.desa
-                .filter((d) => d.kec_id === wilayah.kec_id)
-                .map((d) => (
-                  <option key={d.desa_id} value={d.desa_id}>
-                    {d.nama_desa}
-                  </option>
-                ))}
-            </select>
-          </label>
-        </div>
         {adaPmlBaru && <BlokIsian judul="Untuk Pengawas (PML yang belum bertugas)" nilai={pengawas} maks={p.maksPerjadin} onUbah={(u) => setUbahPengawas((l) => ({ ...l, ...u }))} />}
       </div>
 

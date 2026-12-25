@@ -50,6 +50,41 @@ export function kunciSampel(d: {
   return [d.jenis_sampel, normNama(d.nama_responden), d.id_sub_sls ?? "", d.kec_id, d.desa_id, d.nks ?? "", d.no_urut_ruta ?? ""].join("|");
 }
 
+/** 10.4 — Kolom sumber yang dibawa saat duplikasi kegiatan (kolom hasil kerja sengaja tidak dibaca). */
+export const KOLOM_SALIN_SAMPEL =
+  "jenis_sampel, tugas_id, id_sub_sls, kec_id, desa_id, nks, no_urut_ruta, nama_responden, alamat, keterangan";
+
+/**
+ * 10.4 — Baris sampel untuk kegiatan hasil duplikasi: status direset, tanpa kaitan pengganti/pengalihan.
+ * `petaTugas` = tugas_id lama -> tugas_id baru; pemilik yang tidak ada di peta menjadi kosong.
+ */
+export function salinSampel(sumber: SampelBaru[], petaTugas: Map<string, string>, kegiatanId: string) {
+  let kehilanganPetugas = 0;
+  const baris = sumber.map((s) => {
+    const tugasId = s.tugas_id ? (petaTugas.get(s.tugas_id) ?? null) : null;
+    if (s.tugas_id && !tugasId) kehilanganPetugas++;
+    return {
+      kegiatan_id: kegiatanId,
+      jenis_sampel: s.jenis_sampel,
+      tugas_id: tugasId,
+      id_sub_sls: s.id_sub_sls,
+      kec_id: s.kec_id,
+      desa_id: s.desa_id,
+      nks: s.nks,
+      no_urut_ruta: s.no_urut_ruta,
+      nama_responden: s.nama_responden,
+      alamat: s.alamat,
+      keterangan: s.keterangan,
+      status_sampel: "BELUM",
+      menggantikan_sampel_id: null,
+      dialihkan_dari_tugas_id: null,
+      alasan_non_respon: null,
+      catatan_petugas: null,
+    };
+  });
+  return { baris, kehilanganPetugas };
+}
+
 export function petakanBarisSampel(row: BarisSampelExcel, k: KonteksSampel): HasilPetaBaris {
   const gal = (kolom: string | null, pesan: string): HasilPetaBaris => ({ ok: false, kolom, pesan });
   const jenis = row.jenis_sampel === "CADANGAN" ? "CADANGAN" : row.jenis_sampel === "UTAMA" ? "UTAMA" : null;

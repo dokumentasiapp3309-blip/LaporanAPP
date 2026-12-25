@@ -56,11 +56,13 @@ export async function ambilKonteksPerjadin(
   const sb = getSupabaseAdmin();
   const { data: keg } = await sb
     .from("kegiatan")
-    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id")
+    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id, ada_translok")
     .eq("kegiatan_id", idRaw)
     .maybeSingle();
   if (!keg) return { res: galat(404, "Kegiatan tidak ditemukan.") };
   if (keg.tipe_kegiatan !== "LAPANGAN") return { res: galat(409, "Laporan perjalanan dinas hanya untuk kegiatan Lapangan.") };
+
+  if (keg.ada_translok === false) return { res: galat(409, "Translok nonaktif untuk kegiatan ini.") };
 
   const hak = hakData.hak as unknown as { peranSaya?: string[] };
   const peran = Array.isArray(hak.peranSaya) ? hak.peranSaya : [];
@@ -127,14 +129,14 @@ export async function ambilKegiatanLaporanSaya(uid: string): Promise<KegiatanLap
   if (aktif.length === 0) return [];
   const { data: keg } = await sb
     .from("kegiatan")
-    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tipe_kegiatan, status_kegiatan")
+    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tipe_kegiatan, status_kegiatan, ada_translok")
     .in("kegiatan_id", Array.from(new Set(aktif.map((t) => t.kegiatan_id))));
   const { data: lap } = await sb.from("laporan_perjadin").select("tugas_id").in("tugas_id", aktif.map((t) => t.tugas_id));
   const terpakaiPer = new Map<string, number>();
   for (const l of (lap ?? []) as { tugas_id: string }[]) terpakaiPer.set(l.tugas_id, (terpakaiPer.get(l.tugas_id) ?? 0) + 1);
   const hasil: KegiatanLaporanSaya[] = [];
-  for (const g of (keg ?? []) as { kegiatan_id: string; kode_kegiatan: string; nama_kegiatan: string; tipe_kegiatan: string; status_kegiatan: string }[]) {
-    if (g.tipe_kegiatan !== "LAPANGAN" || g.status_kegiatan === "ARSIP") continue;
+  for (const g of (keg ?? []) as { kegiatan_id: string; kode_kegiatan: string; nama_kegiatan: string; tipe_kegiatan: string; status_kegiatan: string; ada_translok?: boolean }[]) {
+    if (g.tipe_kegiatan !== "LAPANGAN" || g.status_kegiatan === "ARSIP" || g.ada_translok === false) continue;
     const t = aktif.find((x) => x.kegiatan_id === g.kegiatan_id);
     if (!t) continue;
     const maks = Number(t.max_perjadin ?? 0);

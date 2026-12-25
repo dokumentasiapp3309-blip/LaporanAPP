@@ -16,6 +16,7 @@ import { persenDitangani } from "@/lib/sampel-mobile";
 const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 interface BarisKegiatan {
+  ada_translok?: boolean;
   kegiatan_id: string;
   nama_kegiatan: string;
   tgl_mulai: string | null;
@@ -69,7 +70,7 @@ export async function GET() {
     for (const bagian of potong(idKegiatan, 100)) {
       const { data, error } = await sb
         .from("kegiatan")
-        .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, status_kegiatan")
+        .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, status_kegiatan, ada_translok")
         .in("kegiatan_id", bagian)
         .eq("tipe_kegiatan", "LAPANGAN")
         .neq("status_kegiatan", "ARSIP");
@@ -129,6 +130,7 @@ export async function GET() {
         tgl_mulai: k.tgl_mulai,
         tgl_selesai: k.tgl_selesai,
         status_kegiatan: String(k.status_kegiatan ?? ""),
+          ada_translok: k.ada_translok !== false,
         peran,
         jumlah_petugas: jumlahPetugas,
         progres: { ditangani: a.ditangani, utama: a.totalUtama, persen: persenDitangani(a.ditangani, a.totalUtama) },

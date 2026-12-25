@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AlokasiForm from "./AlokasiForm";
-import { BlokIsian, bedaDari, isianBawaan, isianLengkap, type Isian } from "./isian-tugas";
+import { Fragment } from "react";
+import PilihOrang, { namaKelompok, urutPegawai } from "./PilihOrang";
+import { namaKembar } from "@/lib/domisili";
+import { TranslokAktif, BlokIsian, bedaDari, isianBawaan, isianLengkap, type Isian } from "./isian-tugas";
 import { NAMA_STATUS_TUGAS, STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
 
 /**
@@ -28,12 +31,14 @@ interface Item {
   nama_desa: string | null;
   max_perjadin: number;
   sudah_st: boolean;
+  domisili?: string | null;
 }
 interface UserOpsi {
   user_id: string;
   nama_lengkap: string;
   jabatan: string;
   status_pegawai: string;
+  domisili?: string | null;
 }
 interface Data {
   kegiatan: { tgl_mulai: string; tgl_selesai: string };
@@ -66,7 +71,7 @@ function formatTgl(a: string, b: string): string {
 }
 
 /** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
-export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, versi = 0 }: { kegiatanId: string; onUbah: () => void; bisaUbah?: boolean; versi?: number }) {
+export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, versi = 0, adaTranslok = true }: { adaTranslok?: boolean; kegiatanId: string; onUbah: () => void; bisaUbah?: boolean; versi?: number }) {
   const url = `/api/kegiatan/${kegiatanId}/penugasan`;
   const [data, setData] = useState<Data | null>(null);
   const [galatMuat, setGalatMuat] = useState<string | null>(null);
@@ -209,12 +214,10 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   }
 
   const kata = cariPetugas.trim().toLowerCase();
-  const petugasTersaring = (opsi?.users ?? [])
-    .filter((u) => !kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata))
-    .slice(0, 100);
-  const kataP = cariPengawas.trim().toLowerCase();
-  const pengawasPilihan = (opsi?.users ?? []).filter((u) => u.user_id === form?.pengawas_id || !kataP || u.nama_lengkap.toLowerCase().includes(kataP));
-  const desaPilihan = (opsi?.desa ?? []).filter((d) => d.kec_id === form?.kec_id);
+  const petugasTersaring = urutPegawai(opsi?.users ?? [])
+    .filter((u) => !kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata) || (u.domisili ?? "").toLowerCase().includes(kata))
+    .slice(0, 150);
+  const kembar = namaKembar(opsi?.users ?? []);
   const itemEdit = editId ? data.items.find((i) => i.tugas_id === editId) : null;
 
   // AL.3/AL.6 — satu orang satu peran; server memeriksa ulang.
@@ -271,20 +274,17 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   };
 
   const selectPengawas = (nilai: string, setNilai: (v: string) => void, daftar: UserOpsi[], kecuali: string[]) => (
-    <select value={nilai} onChange={(e) => setNilai(e.target.value)} className={`${INPUT} w-full max-w-xs`}>
-      <option value="">— pilih pengawas —</option>
-      {daftar
+    <PilihOrang
+      nilai={nilai}
+      onPilih={setNilai}
+      kembar={kembar}
+      placeholder="Ketik nama pengawas…"
+      daftar={daftar
         .filter((u) => u.user_id === nilai || (bolehPml(u.user_id) && !kecuali.includes(u.user_id)))
         // Yang sudah berstatus Pengawas di urutan atas.
         .sort((a, b) => Number(statusDari.has(b.user_id)) - Number(statusDari.has(a.user_id)))
-        .slice(0, 100)
-        .map((u) => (
-          <option key={u.user_id} value={u.user_id}>
-            {u.nama_lengkap}
-            {statusDari.has(u.user_id) ? "" : " (belum bertugas)"}
-          </option>
-        ))}
-    </select>
+        .map((u) => ({ ...u, ket: statusDari.has(u.user_id) ? "" : "belum bertugas" }))}
+    />
   );
 
   /** `ppl` terisi = baris PML sebagai judul kelompok. */
@@ -304,7 +304,9 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                     <div className={ppl === null ? "font-medium text-gray-900" : "font-semibold text-blue-900"}>
                       {ppl === null ? i.nama_petugas : `PML: ${i.nama_petugas}`}
                       {ppl !== null && <span className="ml-2 rounded bg-blue-600 px-1.5 py-0.5 text-xs font-medium text-white">{ppl} PPL</span>}
+                      {kembar.has(i.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
                     </div>
+                    {i.domisili && <div className="text-xs text-gray-500">{i.domisili}</div>}
                     {i.jabatan && i.jabatan !== "-" && <div className="text-xs text-gray-500">{i.jabatan}</div>}
                   </td>
                   <td className="py-2 pr-2">
@@ -317,8 +319,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                     {i.sudah_st && <div className="mt-0.5 text-xs text-green-700">Sudah ada ST</div>}
                   </td>
                   <td className="whitespace-nowrap py-2 pr-2 text-xs text-gray-700">{formatTgl(i.tgl_mulai_tugas, i.tgl_selesai_tugas)}</td>
-                  <td className="py-2 pr-2 text-xs text-gray-700">{[i.nama_desa, i.nama_kec].filter(Boolean).join(", ") || "-"}</td>
-                  <td className="py-2 pr-2 text-right text-xs text-gray-700">{i.max_perjadin}</td>
+                  {adaTranslok && <td className="py-2 pr-2 text-right text-xs text-gray-700">{i.max_perjadin}</td>}
                   {bisaUbah && (
                     <td className="whitespace-nowrap py-2 pr-2 text-right text-xs">
                       <button type="button" disabled={proses} onClick={() => bukaUbah(i)} className="text-blue-700 hover:underline disabled:opacity-50">
@@ -334,6 +335,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   );
 
   return (
+    <TranslokAktif.Provider value={adaTranslok}>
     <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -394,22 +396,28 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                   Kosongkan
                 </button>
               </div>
-              <input value={cariPetugas} onChange={(e) => setCariPetugas(e.target.value)} placeholder="Cari nama atau jabatan…" className={`${INPUT} mb-2 w-full max-w-xs`} />
+              <input value={cariPetugas} onChange={(e) => setCariPetugas(e.target.value)} placeholder="Cari nama, jabatan, desa, kecamatan…" className={`${INPUT} mb-2 w-full max-w-xs`} />
               <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white">
-                {petugasTersaring.map((u) => {
+                {petugasTersaring.map((u, n) => {
                   const kunciPml = form.status_tugas !== "PENGAWASAN" && sudahPml.has(u.user_id);
                   const ditugaskan = sudahDitugaskan.has(u.user_id) || kunciPml;
                   return (
-                    <label key={u.user_id} className={`flex items-center gap-2 px-3 py-1.5 text-sm ${ditugaskan ? "opacity-50" : "cursor-pointer hover:bg-gray-50"}`}>
+                    <Fragment key={u.user_id}>{(n === 0 || namaKelompok(petugasTersaring[n - 1].status_pegawai) !== namaKelompok(u.status_pegawai)) && <p className="bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">{namaKelompok(u.status_pegawai)}</p>}<label className={`flex items-center gap-2 px-3 py-1.5 text-sm ${ditugaskan ? "opacity-50" : "cursor-pointer hover:bg-gray-50"}`}>
                       <input
                         type="checkbox"
                         disabled={ditugaskan}
                         checked={pilihPetugas.includes(u.user_id)}
                         onChange={() => setPilihPetugas((p) => (p.includes(u.user_id) ? p.filter((x) => x !== u.user_id) : [...p, u.user_id]))}
                       />
-                      <span className="min-w-0 flex-1 truncate">{u.nama_lengkap}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">
+                          {u.nama_lengkap}
+                          {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+                        </span>
+                        {u.domisili && <span className="block truncate text-xs text-gray-500">{u.domisili}</span>}
+                      </span>
                       <span className="truncate text-xs text-gray-400">{ditugaskan ? (kunciPml ? "sudah PML" : "sudah ditugaskan") : [u.jabatan, u.status_pegawai].filter((x) => x && x !== "-").join(" · ")}</span>
-                    </label>
+                    </label></Fragment>
                   );
                 })}
                 {petugasTersaring.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
@@ -431,33 +439,10 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
             <div className="sm:col-span-2">
               <BlokIsian nilai={form} maks={data.maks_perjadin} onUbah={ubahIsian} />
             </div>
-            <label className="text-xs font-medium text-gray-700">
-              Kecamatan (opsional)
-              <select value={form.kec_id} onChange={(e) => setForm({ ...form, kec_id: e.target.value, desa_id: "" })} className={`${INPUT} mt-1 block w-full`}>
-                <option value="">— tidak ditentukan —</option>
-                {opsi.kecamatan.map((k) => (
-                  <option key={k.kec_id} value={k.kec_id}>
-                    {k.nama_kec}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs font-medium text-gray-700">
-              Desa (opsional)
-              <select value={form.desa_id} onChange={(e) => setForm({ ...form, desa_id: e.target.value })} disabled={!form.kec_id} className={`${INPUT} mt-1 block w-full disabled:bg-gray-100`}>
-                <option value="">— tidak ditentukan —</option>
-                {desaPilihan.map((d) => (
-                  <option key={d.desa_id} value={d.desa_id}>
-                    {d.nama_desa}
-                  </option>
-                ))}
-              </select>
-            </label>
             {form.status_tugas === "PENDATAAN" && (
               <div className="text-xs font-medium text-gray-700 sm:col-span-2">
                 Pengawas (wajib)
-                <input value={cariPengawas} onChange={(e) => setCariPengawas(e.target.value)} placeholder="Cari nama pengawas…" className={`${INPUT} mb-1 mt-1 block w-full max-w-xs`} />
-                {selectPengawas(form.pengawas_id, (v) => setForm({ ...form, pengawas_id: v }), pengawasPilihan, editId ? [itemEdit?.user_id ?? ""] : pilihPetugas)}
+                {selectPengawas(form.pengawas_id, (v) => setForm({ ...form, pengawas_id: v }), opsi.users, editId ? [itemEdit?.user_id ?? ""] : pilihPetugas)}
                 {pmlBaruForm && (
                   <div className="mt-3 rounded-lg border border-gray-200 bg-white p-3">
                     <BlokIsian judul="Penugasan Pengawas untuk orang ini (dibuat otomatis)" nilai={pmlIsian} maks={data.maks_perjadin} onUbah={(u) => setUbahPml((l) => ({ ...l, ...u }))} />
@@ -470,7 +455,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
           {editId && itemEdit?.status_tugas === form.status_tugas && (
             <label className="mt-3 flex items-start gap-2 text-xs text-gray-700">
               <input type="checkbox" checked={terapkan} onChange={(e) => setTerapkan(e.target.checked)} />
-              <span>Terapkan juga ke semua {NAMA_STATUS_TUGAS[form.status_tugas]}. Hanya uraian, tanggal, dan maks. perjadin yang Anda ubah.</span>
+              <span>Terapkan juga ke semua {NAMA_STATUS_TUGAS[form.status_tugas]}. Hanya uraian, tanggal{adaTranslok ? ", dan maks. perjadin" : ""} yang Anda ubah.</span>
             </label>
           )}
 
@@ -488,11 +473,10 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
       {bisaUbah && opsi && centang.length > 0 && (
         <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs">
           <span className="font-medium text-gray-700">{centang.length} dipilih — atur pengawas:</span>
-          <input value={cariPengawas} onChange={(e) => setCariPengawas(e.target.value)} placeholder="Cari pengawas…" className={`${INPUT} w-40`} />
           {selectPengawas(
             pengawasMassal,
             setPengawasMassal,
-            opsi.users.filter((u) => u.user_id === pengawasMassal || !cariPengawas.trim() || u.nama_lengkap.toLowerCase().includes(cariPengawas.trim().toLowerCase())),
+            opsi.users,
             data.items.filter((i) => centang.includes(i.tugas_id)).map((i) => i.user_id),
           )}
           {centangBukanPencacah && <span className="text-red-700">Pilih Pencacah saja.</span>}
@@ -530,8 +514,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                 <th className="py-2 pr-2">Petugas</th>
                 <th className="py-2 pr-2">Tugas</th>
                 <th className="py-2 pr-2">Tanggal</th>
-                <th className="py-2 pr-2">Wilayah</th>
-                <th className="py-2 pr-2 text-right">Perjadin</th>
+                {adaTranslok && <th className="py-2 pr-2 text-right">Perjadin</th>}
                 {bisaUbah && <th className="py-2" />}
               </tr>
             </thead>
@@ -547,7 +530,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                     barisTugas(kepala, jumlahPpl)
                   ) : (
                     <tr className="border-b border-t-2 border-b-blue-200 border-t-blue-600 bg-blue-100">
-                      <th colSpan={bisaUbah ? 7 : 5} scope="rowgroup" className="px-2 py-2 text-left text-sm font-semibold text-blue-900">
+                      <th colSpan={(bisaUbah ? 6 : 4) - (adaTranslok ? 0 : 1)} scope="rowgroup" className="px-2 py-2 text-left text-sm font-semibold text-blue-900">
                         {bukanPml ? g.nama : `PML: ${g.nama}`}
                         <span className="ml-2 text-xs font-normal text-blue-800">{bukanPml ? `${g.items.length} orang` : `${jumlahPpl} PPL`}</span>
                       </th>
@@ -561,5 +544,6 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
         </div>
       )}
     </div>
+    </TranslokAktif.Provider>
   );
 }

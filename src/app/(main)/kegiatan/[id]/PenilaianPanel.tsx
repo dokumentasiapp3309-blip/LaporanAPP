@@ -94,7 +94,7 @@ export default function PenilaianPanel({
           {data.target.some((t) => t.cari) && <p className="text-gray-700">Cari orang untuk disupervisi. Yang sudah Anda nilai selalu tampil.</p>}
           <div className="flex flex-wrap gap-2">
             <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Nama" aria-label="Cari nama" className="min-w-40 flex-1 rounded-lg border border-gray-300 px-3 py-2" />
-            {([["Semua PML", pml, setPml, "pml"], ["Semua kecamatan", kec, setKec, "kec"]] as const).map(([label, nilai, set, f]) => (
+            {([["Semua PML", pml, setPml, "pml"]] as const).map(([label, nilai, set, f]) => (
               <select key={f} value={nilai} onChange={(e) => set(e.target.value)} aria-label={label} className="rounded-lg border border-gray-300 px-3 py-2">
                 <option value="">{label}</option>
                 {[...new Set(data.target.map((t) => t[f]).filter((x): x is string => !!x))].sort().map((x) => <option key={x}>{x}</option>)}

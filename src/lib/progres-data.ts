@@ -57,7 +57,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
     sb.from("dokumen_kegiatan").select("kegiatan_id, jenis_id").in("kegiatan_id", idKeg).order("doc_id").range(a, b),
   );
 
-  type Tugas = { kegiatan_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; sisa_ditutup_at: string | null };
+  type Tugas = { tugas_id: string; kegiatan_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; sisa_ditutup_at: string | null };
   type Sampel = {
     sampel_id: string;
     kegiatan_id: string;
@@ -65,7 +65,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
     status_sampel: string;
     menggantikan_sampel_id: string | null;
   };
-  type Laporan = { kegiatan_id: string; user_id: string; status_laporan: string };
+  type Laporan = { kegiatan_id: string; tugas_id: string; status_laporan: string };
   type Nilai = { kegiatan_id: string; dinilai_id: string; kategori: string };
 
   let st: { kegiatan_id: string }[] = [];
@@ -83,7 +83,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
       ambilSemua<Tugas>((a, b) =>
         sb
           .from("penugasan_petugas")
-          .select("kegiatan_id, user_id, pengawas_id, max_perjadin, sisa_ditutup_at")
+          .select("tugas_id, kegiatan_id, user_id, pengawas_id, max_perjadin, sisa_ditutup_at")
           .in("kegiatan_id", idLapangan)
           .order("tugas_id")
           .range(a, b),
@@ -99,7 +99,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
       ambilSemua<Laporan>((a, b) =>
         sb
           .from("laporan_perjadin")
-          .select("kegiatan_id, user_id, status_laporan")
+          .select("kegiatan_id, tugas_id, status_laporan")
           .in("kegiatan_id", idLapangan)
           .order("perjadin_id")
           .range(a, b),
@@ -165,8 +165,8 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
       jenis,
       dokumenJenisIds: (dokPer.get(id) ?? []).map((d) => d.jenis_id),
       stJumlah: (stPer.get(id) ?? []).length,
-      tugas: (tugasPer.get(id) ?? []).map((t) => ({ user_id: t.user_id, pengawas_id: t.pengawas_id, max_perjadin: t.max_perjadin, asn: idAsn.has(t.user_id), sisaDitutup: !!t.sisa_ditutup_at })).concat(
-        (tugasPer.get(id) ?? []).filter((t) => t.pengawas_id && idAsn.has(t.pengawas_id)).map((t) => ({ user_id: t.pengawas_id as string, pengawas_id: t.pengawas_id, max_perjadin: 0, asn: true, sisaDitutup: false })),
+      tugas: (tugasPer.get(id) ?? []).map((t) => ({ tugas_id: t.tugas_id, user_id: t.user_id, pengawas_id: t.pengawas_id, max_perjadin: t.max_perjadin, asn: idAsn.has(t.user_id), sisaDitutup: !!t.sisa_ditutup_at })).concat(
+        (tugasPer.get(id) ?? []).filter((t) => t.pengawas_id && idAsn.has(t.pengawas_id)).map((t) => ({ tugas_id: "", user_id: t.pengawas_id as string, pengawas_id: t.pengawas_id, max_perjadin: 0, asn: true, sisaDitutup: false })),
       ),
       sampel: (sampelPer.get(id) ?? []).map((s) => ({
         sampel_id: s.sampel_id,
@@ -175,7 +175,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
         menggantikan_sampel_id: s.menggantikan_sampel_id,
       })),
       sampelDenganFoto: fotoPer.get(id) ?? new Set<string>(),
-      laporan: (laporanPer.get(id) ?? []).map((l) => ({ user_id: l.user_id, status_laporan: l.status_laporan })),
+      laporan: (laporanPer.get(id) ?? []).map((l) => ({ tugas_id: l.tugas_id, status_laporan: l.status_laporan })),
       rekapJumlah: (rekapPer.get(id) ?? []).length,
       nilai: (nilaiPer.get(id) ?? []).map((n) => ({ dinilai_id: n.dinilai_id, kategori: n.kategori })),
     };

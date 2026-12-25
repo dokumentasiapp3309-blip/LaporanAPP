@@ -53,6 +53,9 @@ interface Item {
   pulsa_lapangan?: boolean;
   pulsa_lapangan_tugas?: string[];
   pulsa_lapangan_pegawai?: string[];
+  ada_pelatihan?: boolean;
+  ada_translok?: boolean;
+  ada_updating?: boolean;
   operators: { user_id: string; nama: string }[];
   operator_ids: string[];
   peran_saya: string[];
@@ -86,6 +89,10 @@ interface FormState {
   sebutan_tugas: string;
   mode_cadangan: ModeCadangan;
   pulsa: NilaiPulsa;
+  /** null = belum dijawab (kegiatan baru). */
+  ada_pelatihan: boolean | null;
+  ada_translok: boolean | null;
+  ada_updating: boolean | null;
 }
 
 interface DupState {
@@ -95,6 +102,7 @@ interface DupState {
   tgl_selesai: string;
   kode: string;
   salin: boolean;
+  salinSampel: boolean;
   /** Terisi setelah sukses bila ada peringatan: modal menampilkannya sebelum pindah halaman. */
   hasil?: { id: string; kode: string; peringatan: string[] };
 }
@@ -118,7 +126,17 @@ const FORM_KOSONG: FormState = {
   sebutan_tugas: "",
   mode_cadangan: "PER_PETUGAS",
   pulsa: ambilNilaiPulsa(),
+  ada_pelatihan: null,
+  ada_translok: null,
+  ada_updating: null,
 };
+
+/** 10.2 — opsi tahap (hanya Lapangan). `tanya` = konfirmasi saat dimatikan pada kegiatan yang sudah ada. */
+const OPSI_TAHAP = [
+  { kunci: "ada_pelatihan", nama: "Pelatihan", ket: "Apakah ada pelatihan?", tanya: "Pelatihan akan dinonaktifkan, termasuk pulsa pelatihan. Lanjutkan?" },
+  { kunci: "ada_translok", nama: "Translok", ket: "Apakah ada translok?", tanya: "Tab Perjadin & SPJ dan menu laporan akan disembunyikan. Lanjutkan?" },
+  { kunci: "ada_updating", nama: "Updating", ket: "Apakah ada updating SLS?", tanya: "" },
+] as const;
 
 const NAMA_TIPE: Record<Tipe, string> = { RAPAT_RUTIN: "Rapat Rutin", LAPANGAN: "Lapangan" };
 const WARNA_STATUS: Record<string, string> = {
@@ -369,20 +387,26 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       sebutan_tugas: it.sebutan_tugas ?? "",
       mode_cadangan: it.mode_cadangan === "GLOBAL_KAB" ? "GLOBAL_KAB" : "PER_PETUGAS",
       pulsa: ambilNilaiPulsa(it),
+      ada_pelatihan: it.ada_pelatihan ?? true,
+      ada_translok: it.ada_translok ?? true,
+      ada_updating: it.ada_updating ?? false,
     };
     setForm(awal);
     setFormAwal(awal);
     await pastikanOpsi();
   }
 
-  const totalStep = form?.tipe_kegiatan === "LAPANGAN" ? 3 : 2;
+  const totalStep = form?.tipe_kegiatan === "LAPANGAN" ? 4 : 2;
   const stepAktif = Math.min(step, totalStep);
+  // Isi langkah: 1 info, 2 tim, 3 pengaturan lapangan, 4 tahap (Lapangan: tahap tampil sebagai langkah ke-2).
+  const bagian = form?.tipe_kegiatan === "LAPANGAN" ? [1, 4, 2, 3][stepAktif - 1] : stepAktif;
   const daftarLangkah =
     form?.tipe_kegiatan === "LAPANGAN"
       ? [
           { no: 1, judul: "Informasi Utama" },
-          { no: 2, judul: "Tim & Anggaran" },
-          { no: 3, judul: "Pengaturan Lapangan" },
+          { no: 2, judul: "Tahap Kegiatan" },
+          { no: 3, judul: "Tim & Anggaran" },
+          { no: 4, judul: "Pengaturan Lapangan" },
         ]
       : [
           { no: 1, judul: "Informasi Utama" },
@@ -405,10 +429,18 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
         setErrForm("Tanggal selesai tidak boleh sebelum tanggal mulai.");
         return;
       }
-      if (!form.lokasi_pelatihan.trim()) {
+      if (form.tipe_kegiatan === "RAPAT_RUTIN" && !form.lokasi_pelatihan.trim()) {
         setErrForm("Lokasi pelatihan / rapat wajib diisi.");
         return;
       }
+    }
+    if (bagian === 4 && OPSI_TAHAP.some((o) => form[o.kunci] === null)) {
+      setErrForm("Jawab semua pertanyaan tahap kegiatan.");
+      return;
+    }
+    if (bagian === 4 && form.ada_pelatihan && !form.lokasi_pelatihan.trim()) {
+      setErrForm("Lokasi pelatihan wajib diisi.");
+      return;
     }
     setStep(Math.min(totalStep, stepAktif + 1));
   }
@@ -442,6 +474,11 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       sebutan_tugas: form.sebutan_tugas,
       mode_cadangan: form.tipe_kegiatan === "LAPANGAN" ? form.mode_cadangan : "PER_PETUGAS",
       ...form.pulsa,
+      ada_pelatihan: form.ada_pelatihan ?? undefined,
+      ada_translok: form.ada_translok ?? undefined,
+      ada_updating: form.ada_updating ?? undefined,
+      // Tanpa pelatihan, bukti pulsa pelatihan ikut mati.
+      ...(form.tipe_kegiatan === "LAPANGAN" && form.ada_pelatihan === false ? { pulsa_pelatihan: false } : {}),
     };
     const r = await panggil(edit ? `/api/kegiatan/${form.kegiatan_id}` : "/api/kegiatan", {
       method: edit ? "PUT" : "POST",
@@ -463,7 +500,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
     setErrDup("");
     setPesan("");
     // Nama sumber hanya diprefill (tidak diubah otomatis); pengguna yang mengganti bulan/tahun.
-    setDup({ item: it, nama: it.nama_kegiatan, tgl_mulai: "", tgl_selesai: "", kode: "", salin: it.tipe_kegiatan === "LAPANGAN" });
+    setDup({ item: it, nama: it.nama_kegiatan, tgl_mulai: "", tgl_selesai: "", kode: "", salin: it.tipe_kegiatan === "LAPANGAN", salinSampel: false });
   }
 
   async function kirimDuplikasi() {
@@ -483,6 +520,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
         tgl_selesai: dup.tgl_selesai,
         kode_kegiatan: dup.kode.trim() || undefined,
         salin_penugasan: dup.item.tipe_kegiatan === "LAPANGAN" && dup.salin,
+        salin_sampel: dup.item.tipe_kegiatan === "LAPANGAN" && dup.salinSampel,
       }),
     });
     setProsesDup(false);
@@ -749,7 +787,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
           {!memuat &&
             items.map((it) => {
               const adaAksi = it.hak.bisaDuplikasi || it.hak.bisaUbah || it.hak.bisaArsip || it.hak.bisaHapus;
-              const infoMeta = `${it.kode_kegiatan} · ${rentang(it.tgl_mulai, it.tgl_selesai)} · ${it.lokasi_pelatihan}`;
+              const infoMeta = [it.kode_kegiatan, rentang(it.tgl_mulai, it.tgl_selesai), it.lokasi_pelatihan].filter(Boolean).join(" · ");
               const menuTerbuka = menuAksiId === it.kegiatan_id;
               return (
                 <article
@@ -1039,7 +1077,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               {errForm && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{errForm}</div>}
 
               {/* Langkah 1: Informasi Utama */}
-              {stepAktif === 1 && (
+              {bagian === 1 && (
                 <section className="space-y-3">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
@@ -1090,12 +1128,14 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                       <input type="date" value={form.tgl_selesai} min={form.tgl_mulai || undefined} onChange={(e) => setForm({ ...form, tgl_selesai: e.target.value })} className={input} />
                     </div>
 
-                    <div className="sm:col-span-2">
-                      <label className={label}>
-                        Lokasi pelatihan / rapat <span className="text-red-500">*</span>
-                      </label>
-                      <input value={form.lokasi_pelatihan} onChange={(e) => setForm({ ...form, lokasi_pelatihan: e.target.value })} className={input} />
-                    </div>
+                    {form.tipe_kegiatan === "RAPAT_RUTIN" && (
+                      <div className="sm:col-span-2">
+                        <label className={label}>
+                          Lokasi pelatihan / rapat <span className="text-red-500">*</span>
+                        </label>
+                        <input value={form.lokasi_pelatihan} onChange={(e) => setForm({ ...form, lokasi_pelatihan: e.target.value })} className={input} />
+                      </div>
+                    )}
 
                     <div>
                       <label className={label}>Tahun anggaran</label>
@@ -1119,7 +1159,41 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               )}
 
               {/* Langkah 2: Tim & Anggaran */}
-              {stepAktif === 2 && (
+              {bagian === 4 && (
+                <section className="space-y-3">
+                  {OPSI_TAHAP.map((o) => (
+                    <fieldset key={o.kunci} className="rounded-lg border border-gray-200 p-3">
+                      <legend className="px-1 text-sm font-medium text-gray-800">{o.ket}</legend>
+                      <div className="flex gap-6">
+                        {[true, false].map((nilai) => (
+                          <label key={String(nilai)} className="flex cursor-pointer items-center gap-2 py-1 text-sm text-gray-700">
+                            <input
+                              type="radio"
+                              name={o.kunci}
+                              checked={form[o.kunci] === nilai}
+                              onChange={() => {
+                                if (!nilai && edit && form[o.kunci] && o.tanya && !window.confirm(o.tanya)) return;
+                                setForm({ ...form, [o.kunci]: nilai });
+                              }}
+                            />
+                            {nilai ? "Ada" : "Tidak"}
+                          </label>
+                        ))}
+                      </div>
+                      {o.kunci === "ada_pelatihan" && form.ada_pelatihan && (
+                        <label className="mt-2 block">
+                          <span className={label}>
+                            Lokasi pelatihan <span className="text-red-500">*</span>
+                          </span>
+                          <input value={form.lokasi_pelatihan} onChange={(e) => setForm({ ...form, lokasi_pelatihan: e.target.value })} className={input} />
+                        </label>
+                      )}
+                    </fieldset>
+                  ))}
+                </section>
+              )}
+
+              {bagian === 2 && (
                 <section className="space-y-3">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="sm:col-span-2">
@@ -1212,15 +1286,22 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               )}
 
               {/* Langkah 3: Pengaturan Lapangan */}
-              {stepAktif === 2 && (
+              {bagian === 2 && form.tipe_kegiatan === "LAPANGAN" && form.ada_pelatihan === false && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Pelatihan nonaktif, jadi pengaturan pulsa pelatihan tidak dipakai.
+                </p>
+              )}
+
+              {bagian === 2 && (
                 <PulsaPengaturan
                   nilai={form.pulsa}
                   lapangan={form.tipe_kegiatan === "LAPANGAN"}
+                  adaPelatihan={form.ada_pelatihan !== false}
                   ubah={(p) => setForm({ ...form, pulsa: { ...form.pulsa, ...p } })}
                 />
               )}
 
-              {stepAktif === 3 && form.tipe_kegiatan === "LAPANGAN" && (
+              {bagian === 3 && form.tipe_kegiatan === "LAPANGAN" && (
                 <section className="space-y-3">
                   <fieldset className="grid gap-3 rounded-lg border border-gray-200 p-3 sm:grid-cols-2">
                     <legend className="px-1 text-xs font-semibold text-gray-700">Dasar Surat Tugas (kalimat “Menimbang”)</legend>
@@ -1286,10 +1367,12 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                         {form.tgl_mulai && form.tgl_selesai ? rentang(form.tgl_mulai, form.tgl_selesai) : "-"}
                       </dd>
                     </div>
-                    <div className="sm:col-span-2">
-                      <dt className="text-gray-500">Lokasi</dt>
-                      <dd className="font-medium text-gray-900">{form.lokasi_pelatihan.trim() || "-"}</dd>
-                    </div>
+                    {(form.tipe_kegiatan === "RAPAT_RUTIN" || form.ada_pelatihan) && (
+                      <div className="sm:col-span-2">
+                        <dt className="text-gray-500">Lokasi</dt>
+                        <dd className="font-medium text-gray-900">{form.lokasi_pelatihan.trim() || "-"}</dd>
+                      </div>
+                    )}
                     <div>
                       <dt className="text-gray-500">Ketua Tim</dt>
                       <dd className="font-medium text-gray-900">{namaKetuaRingkasan}</dd>
@@ -1298,6 +1381,14 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                       <dt className="text-gray-500">Jumlah Operator</dt>
                       <dd className="font-medium text-gray-900">{form.operator_ids.length} orang</dd>
                     </div>
+                    {form.tipe_kegiatan === "LAPANGAN" && (
+                      <div className="sm:col-span-2">
+                        <dt className="text-gray-500">Tahap opsional aktif</dt>
+                        <dd className="font-medium text-gray-900">
+                          {OPSI_TAHAP.filter((o) => form[o.kunci]).map((o) => o.nama).join(", ") || "Tidak ada"}
+                        </dd>
+                      </div>
+                    )}
                   </dl>
                 </section>
               )}
@@ -1439,7 +1530,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
             )}
             {!dup.hasil && (<>
             <p className="mt-1 text-xs text-gray-500">
-              Menyalin data, dasar surat, Ketua Tim, dan Operator dari “{dup.item.nama_kegiatan}” ke periode baru. Nomor surat tugas, dokumen, sampel, perjadin, SPJ, dan nilai tidak disalin.
+              Menyalin data, dasar surat, Ketua Tim, dan Operator dari “{dup.item.nama_kegiatan}” ke periode baru. Nomor surat tugas, dokumen, foto sampel, perjadin, SPJ, dan nilai tidak disalin.
             </p>
             <div className="mt-4 space-y-3">
               <div>
@@ -1465,8 +1556,19 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                 <label className="flex items-start gap-2 text-sm text-gray-700">
                   <input type="checkbox" className="mt-0.5" checked={dup.salin} onChange={(e) => setDup({ ...dup, salin: e.target.checked })} />
                   <span>
-                    Salin penugasan petugas
+                    Salin petugas
                     <span className="block text-[11px] text-gray-500">Tanggal tugas digeser mengikuti periode baru; petugas nonaktif dilewati.</span>
+                  </span>
+                </label>
+              )}
+              {dup.item.tipe_kegiatan === "LAPANGAN" && (
+                <label className="flex items-start gap-2 text-sm text-gray-700">
+                  <input type="checkbox" className="mt-0.5" checked={dup.salinSampel} onChange={(e) => setDup({ ...dup, salinSampel: e.target.checked })} />
+                  <span>
+                    Salin sampel
+                    <span className="block text-[11px] text-gray-500">
+                      Status kembali ke awal, foto dan penggantian tidak ikut. {dup.salin ? "Sampel tetap pada petugas yang sama." : "Tanpa salin petugas, sampel belum punya petugas."}
+                    </span>
                   </span>
                 </label>
               )}

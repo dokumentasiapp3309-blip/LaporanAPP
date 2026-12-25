@@ -235,7 +235,7 @@ function DaftarKegiatan() {
                       <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600">{NAMA_TIPE[it.tipe_kegiatan]}</span>
                     </div>
                     <p className="mt-1 text-xs text-gray-500">
-                      {it.kode_kegiatan} · {rentang(it.tgl_mulai, it.tgl_selesai)} · {it.lokasi_pelatihan}
+                      {[it.kode_kegiatan, rentang(it.tgl_mulai, it.tgl_selesai), it.lokasi_pelatihan].filter(Boolean).join(" · ")}
                     </p>
                     <p className="mt-1 text-xs text-gray-500">
                       Ketua Tim: {it.ketua_tim_nama ?? "-"}

@@ -5,13 +5,18 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, validateKegiatanInput } from "@/lib/validators";
 import { ambilTahunAktif, buatKodeOtomatis } from "@/lib/kegiatan-baru";
 import { bolehDuplikasi, geserTanggal, selisihHari } from "@/lib/kegiatan-duplikasi";
+import { KOLOM_SALIN_SAMPEL, salinSampel, type SampelBaru } from "@/lib/sampel-import";
+
+export const maxDuration = 60;
 
 /**
  * P3.4 — Duplikasi kegiatan ("Salin ke periode berikutnya", Aturan 14).
- * POST body {nama_kegiatan, tgl_mulai, tgl_selesai, kode_kegiatan?, salin_penugasan}
- *   -> 201 {ok, item{kegiatan_id, kode_kegiatan}, disalin{penugasan}, peringatan[]}
+ * POST body {nama_kegiatan, tgl_mulai, tgl_selesai, kode_kegiatan?, salin_penugasan, salin_sampel?}
+ *   -> 201 {ok, item{kegiatan_id, kode_kegiatan}, disalin{penugasan, sampel}, peringatan[]}
  * Hak: Admin / pembuat / Ketua Tim / Operator sumber (sumber boleh ARSIP). Petugas/Pengawas 403.
- * TIDAK disalin: nomor/berkas ST (st_id NULL), folder_drive_id, dokumen, sampel, perjadin, SPJ, penilaian, archived_at.
+ * 10.4: salin_sampel (hanya Lapangan) menyalin daftar sampel dengan status BELUM, tanpa foto dan penggantian.
+ *   Pemilik sampel ikut hanya bila petugasnya ikut disalin; selain itu kosong.
+ * TIDAK disalin: nomor/berkas ST (st_id NULL), folder_drive_id, dokumen, foto sampel, perjadin, SPJ, penilaian, archived_at.
  */
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -58,6 +63,23 @@ async function bacaPenugasanSumber(kegiatanId: string): Promise<Record<string, u
   return hasil;
 }
 
+async function bacaSampelSumber(kegiatanId: string): Promise<SampelBaru[]> {
+  const db = getSupabaseAdmin();
+  const hasil: SampelBaru[] = [];
+  for (let dari = 0; ; dari += 1000) {
+    const { data, error } = await db
+      .from("sampel_lapangan")
+      .select(KOLOM_SALIN_SAMPEL)
+      .eq("kegiatan_id", kegiatanId)
+      .order("sampel_id", { ascending: true })
+      .range(dari, dari + 999);
+    if (error) throw new Error("Gagal membaca sampel sumber.");
+    hasil.push(...((data ?? []) as unknown as SampelBaru[]));
+    if (!data || data.length < 1000) break;
+  }
+  return hasil;
+}
+
 export async function POST(req: Request, ctx: Ctx) {
   try {
     const { id } = await ctx.params;
@@ -84,6 +106,10 @@ export async function POST(req: Request, ctx: Ctx) {
       return NextResponse.json({ error: "salin_penugasan harus true atau false." }, { status: 422 });
     }
     const salinPenugasan = body.salin_penugasan === true;
+    if (body.salin_sampel !== undefined && typeof body.salin_sampel !== "boolean") {
+      return NextResponse.json({ error: "salin_sampel harus true atau false." }, { status: 422 });
+    }
+    const mintaSampel = body.salin_sampel === true;
 
     const db = getSupabaseAdmin();
     const k = h.kegiatan; // getKegiatanHak memakai select("*"): termasuk 5 kolom dasar surat & seri_id
@@ -102,6 +128,8 @@ export async function POST(req: Request, ctx: Ctx) {
     const opSumber = Array.from(new Set((rOp ?? []).map((r) => String(r.user_id)))).filter((u) => u !== ketuaId);
 
     const penSumber = salinPenugasan && String(k.tipe_kegiatan) === "LAPANGAN" ? await bacaPenugasanSumber(id) : [];
+    // Dibaca sebelum kegiatan baru dibuat: bila gagal, tidak ada salinan setengah jadi.
+    const sampelSumber = mintaSampel && String(k.tipe_kegiatan) === "LAPANGAN" ? await bacaSampelSumber(id) : [];
     const aktif = await petaAktif([
       ...opSumber,
       ...penSumber.flatMap((p) => [String(p.user_id), ...(p.pengawas_id ? [String(p.pengawas_id)] : [])]),
@@ -131,6 +159,9 @@ export async function POST(req: Request, ctx: Ctx) {
       tgl_mulai: body.tgl_mulai,
       tgl_selesai: body.tgl_selesai,
       lokasi_pelatihan: k.lokasi_pelatihan,
+      ada_pelatihan: k.ada_pelatihan,
+      ada_translok: k.ada_translok,
+      ada_updating: k.ada_updating,
       wajib_foto_sampel: k.wajib_foto_sampel,
       status_kegiatan: "AKTIF",
       operator_ids: operatorIds,
@@ -193,6 +224,9 @@ export async function POST(req: Request, ctx: Ctx) {
           tgl_mulai: d.tgl_mulai,
           tgl_selesai: d.tgl_selesai,
           lokasi_pelatihan: d.lokasi_pelatihan,
+          ada_pelatihan: d.ada_pelatihan,
+          ada_translok: d.ada_translok,
+          ada_updating: d.ada_updating,
           wajib_foto_sampel: d.wajib_foto_sampel,
           status_kegiatan: "AKTIF",
           dasar_surat_pengirim: d.dasar_surat_pengirim,
@@ -231,6 +265,7 @@ export async function POST(req: Request, ctx: Ctx) {
 
     // Penugasan (opsional, hanya Lapangan): st_id NULL, tanggal tugas digeser selisih tgl_mulai baru − lama.
     let jumlahPenugasan = 0;
+    const petaTugas = new Map<string, string>(); // 10.4: tugas_id lama -> baru, untuk pemilik sampel
     if (salinPenugasan && d.tipe_kegiatan !== "LAPANGAN") {
       peringatan.push("Kegiatan Rapat Rutin tidak memakai penugasan; penugasan tidak disalin.");
     } else if (penSumber.length) {
@@ -248,7 +283,10 @@ export async function POST(req: Request, ctx: Ctx) {
           pengawas = null;
           pengawasKosong++;
         }
+        const tugasBaru = randomUUID();
+        petaTugas.set(String(p.tugas_id), tugasBaru);
         baris.push({
+          tugas_id: tugasBaru,
           kegiatan_id: baru.kegiatan_id,
           st_id: null,
           user_id: p.user_id,
@@ -275,6 +313,7 @@ export async function POST(req: Request, ctx: Ctx) {
       }
       if (gagal) {
         await db.from("penugasan_petugas").delete().eq("kegiatan_id", baru.kegiatan_id); // bersihkan salinan setengah jadi
+        petaTugas.clear();
         peringatan.push("Penugasan gagal disalin; tambahkan lewat panel Penugasan di kegiatan baru.");
       } else {
         jumlahPenugasan = baris.length;
@@ -282,7 +321,40 @@ export async function POST(req: Request, ctx: Ctx) {
       }
     }
 
-    return NextResponse.json({ ok: true, item: baru, disalin: { penugasan: jumlahPenugasan }, peringatan }, { status: 201 });
+    // Sampel (opsional, hanya Lapangan). Gagal sebagian -> semua salinan sampel dihapus, kegiatan tetap ada.
+    let jumlahSampel = 0;
+    if (mintaSampel && d.tipe_kegiatan !== "LAPANGAN") {
+      peringatan.push("Kegiatan Rapat Rutin tidak memakai sampel; sampel tidak disalin.");
+    } else if (sampelSumber.length) {
+      const { baris, kehilanganPetugas } = salinSampel(sampelSumber, petaTugas, baru.kegiatan_id);
+      let gagal = false;
+      for (let i = 0; i < baris.length && !gagal; i += 500) {
+        const { error: eIns } = await db.from("sampel_lapangan").insert(baris.slice(i, i + 500));
+        if (eIns) {
+          console.error("[POST /api/kegiatan/[id]/duplikasi] sampel", eIns);
+          gagal = true;
+        }
+      }
+      if (gagal) {
+        const { error: eHapus } = await db.from("sampel_lapangan").delete().eq("kegiatan_id", baru.kegiatan_id);
+        if (eHapus) console.error("[POST /api/kegiatan/[id]/duplikasi] hapus sampel", eHapus);
+        peringatan.push(
+          eHapus
+            ? "Sampel hanya tersalin sebagian; periksa dan bersihkan di panel Sampel kegiatan baru."
+            : "Sampel gagal disalin; impor lewat panel Sampel di kegiatan baru.",
+        );
+      } else {
+        jumlahSampel = baris.length;
+        if (kehilanganPetugas) peringatan.push(`${kehilanganPetugas} sampel disalin tanpa petugas; alokasikan di panel Sampel.`);
+      }
+    } else if (mintaSampel) {
+      peringatan.push("Kegiatan sumber belum punya sampel.");
+    }
+
+    return NextResponse.json(
+      { ok: true, item: baru, disalin: { penugasan: jumlahPenugasan, sampel: jumlahSampel }, peringatan },
+      { status: 201 },
+    );
   } catch (e) {
     const r = galatAuth(e);
     if (r) return r;

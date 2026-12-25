@@ -7,7 +7,8 @@
 // P6.5: PATCH {aksi:"SETUJUI"|"REVISI", perjadin_id, catatan_verifikasi?} = verifikasi laporan DIAJUKAN oleh pengelola (PN.1)
 //  (REVISI wajib catatan; DISETUJUI -> REVISI hanya pengelola; laporan sendiri boleh). GET items memuat `aksi_verifikasi[]`.
 // 13.1: PATCH {aksi:"TUTUP_SISA"} (petugas: sisa jatah tidak terealisasi) / {aksi:"BATAL_TUTUP", tugas_id} (pengelola).
-//  Ditutup = POST laporan baru ditolak 409. GET: kuota{ditutup_at, tidak_terealisasi, bisa_tutup, alasan_tutup}, sisa_ditutup[] (pemantau).
+//  Ditutup = POST laporan baru ditolak 409. GET: kuota{ditutup_at, tidak_terealisasi, bisa_tutup, alasan_tutup}.
+// 13.4: GET rekap{jatah,kirim,tidak,belum,petugas[]} per perjalanan (pemantau saja).
 // Tanpa `export const dynamic` (lihat Bagian 10, cacheComponents).
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -23,6 +24,8 @@ import {
   nomorBerikut,
   periksaKuota,
   periksaTutupSisa,
+  hitungRekapPerjalanan,
+  type RekapPerjalanan,
   bolehUbahLaporan,
   periksaAjukan,
   aksiVerifikasiValid,
@@ -347,37 +350,42 @@ export async function GET(req: Request, { params }: Params) {
     }
   }
 
-  // 13.1: petugas yang menutup sisa jatah (pemantau). Kolom belum ada -> daftar kosong.
-  const sisaDitutup: { tugas_id: string; petugas_nama: string; maks: number; direalisasikan: number; tidak: number; ditutup_at: string; bisa_batal: boolean }[] = [];
+  // 13.4: rekap per perjalanan (pemantau). Gagal baca (mis. kolom p8-6 belum ada) -> tanpa rekap.
+  let rekap: (Omit<RekapPerjalanan, "draf" | "revisi"> & { petugas: (RekapPerjalanan & { tugas_id: string; petugas_nama: string; bisa_batal: boolean })[] }) | null = null;
   if (k.lihatSemua) {
-    const { data: tutup } = await sb
-      .from("penugasan_petugas")
-      .select("tugas_id, user_id, max_perjadin, sisa_ditutup_at")
-      .eq("kegiatan_id", k.kegiatanId)
-      .not("sisa_ditutup_at", "is", null)
-      .limit(500);
-    for (const bagian of potong((tutup ?? []) as { tugas_id: string; user_id: string; max_perjadin: number | null; sisa_ditutup_at: string }[], 100)) {
-      const { data: lap } = await sb.from("laporan_perjadin").select("tugas_id").in("tugas_id", bagian.map((t) => t.tugas_id));
-      const { data: us } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian.map((t) => t.user_id));
-      for (const t of bagian) {
-        const maks = Number(t.max_perjadin ?? 0);
-        const direalisasikan = (lap ?? []).filter((l) => l.tugas_id === t.tugas_id).length;
-        sisaDitutup.push({
-          tugas_id: t.tugas_id,
-          petugas_nama: (us ?? []).find((u) => u.user_id === t.user_id)?.nama_lengkap ?? "",
-          maks,
-          direalisasikan,
-          tidak: Math.max(0, maks - direalisasikan),
-          ditutup_at: t.sisa_ditutup_at,
-          bisa_batal: k.pengelola && !k.arsip,
-        });
+    try {
+      const tugas = await ambilSemua<{ tugas_id: string; user_id: string; max_perjadin: number | null; sisa_ditutup_at: string | null }>((dari, sampai) =>
+        sb.from("penugasan_petugas").select("tugas_id, user_id, max_perjadin, sisa_ditutup_at").eq("kegiatan_id", k.kegiatanId).order("tugas_id").range(dari, sampai),
+      );
+      const lap = await ambilSemua<{ tugas_id: string; status_laporan: string }>((dari, sampai) =>
+        sb.from("laporan_perjadin").select("tugas_id, status_laporan").eq("kegiatan_id", k.kegiatanId).order("perjadin_id").range(dari, sampai),
+      );
+      const statusPer = new Map<string, string[]>();
+      for (const l of lap) statusPer.set(l.tugas_id, [...(statusPer.get(l.tugas_id) ?? []), l.status_laporan]);
+      const baris = tugas
+        .map((t) => ({ t, r: hitungRekapPerjalanan(Number(t.max_perjadin ?? 0), statusPer.get(t.tugas_id) ?? [], Boolean(t.sisa_ditutup_at)) }))
+        .filter((x) => x.r.jatah > 0);
+      const nama = new Map<string, string>();
+      for (const bagian of potong(Array.from(new Set(baris.map((x) => x.t.user_id))), 100)) {
+        const { data: us } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
+        for (const u of us ?? []) nama.set(u.user_id, u.nama_lengkap);
       }
+      const petugas = baris.map((x) => ({
+        tugas_id: x.t.tugas_id,
+        petugas_nama: nama.get(x.t.user_id) ?? "",
+        ...x.r,
+        bisa_batal: Boolean(x.t.sisa_ditutup_at) && x.r.tidak > 0 && k.pengelola && !k.arsip,
+      }));
+      petugas.sort((x, y) => y.belum - x.belum || x.petugas_nama.localeCompare(y.petugas_nama, "id"));
+      const jumlah = (f: "jatah" | "kirim" | "tidak" | "belum") => petugas.reduce((n, p) => n + p[f], 0);
+      rekap = { jatah: jumlah("jatah"), kirim: jumlah("kirim"), tidak: jumlah("tidak"), belum: jumlah("belum"), petugas };
+    } catch {
+      rekap = null;
     }
-    sisaDitutup.sort((x, y) => x.petugas_nama.localeCompare(y.petugas_nama, "id"));
   }
 
   return NextResponse.json({
-    sisa_ditutup: sisaDitutup,
+    rekap,
     kegiatan: {
       kegiatan_id: k.kegiatan.kegiatan_id,
       kode_kegiatan: k.kegiatan.kode_kegiatan,

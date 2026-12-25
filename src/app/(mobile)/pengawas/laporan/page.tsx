@@ -22,7 +22,7 @@ export default function LaporanPengawasPage() {
         const r = await fetch("/api/pengawas/kegiatan", { cache: "no-store" });
         const j = await r.json().catch(() => null);
         if (!r.ok || !j?.items) setGalat(j?.error ?? "Gagal memuat kegiatan.");
-        else setItems(j.items as Keg[]);
+        else setItems((j.items as (Keg & { ada_translok?: boolean })[]).filter((x) => x.ada_translok !== false));
       } catch {
         setGalat("Gagal terhubung ke server.");
       }

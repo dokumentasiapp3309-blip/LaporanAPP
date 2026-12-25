@@ -57,6 +57,7 @@ interface KegRow {
   nama_kegiatan: string;
   tahun_anggaran: number;
   tipe_kegiatan: string;
+  ada_translok?: boolean;
   status_kegiatan: string;
   folder_drive_id: string | null;
   anggaran_id: string | null;
@@ -111,7 +112,7 @@ async function sesiAtauGalat(): Promise<{ userId: string } | NextResponse> {
 async function bacaKegiatan(id: string): Promise<KegRow | null> {
   const { data, error } = await getSupabaseAdmin()
     .from("kegiatan")
-    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id, anggaran_id")
+    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id, anggaran_id, ada_translok")
     .eq("kegiatan_id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -307,6 +308,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const keg = await bacaKegiatan(id);
     if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
     if (keg.tipe_kegiatan !== "LAPANGAN") return NextResponse.json({ ok: false, error: "Paket SPJ hanya untuk kegiatan Lapangan." }, { status: 409 });
+    if (keg.ada_translok === false) return NextResponse.json({ ok: false, error: "Translok nonaktif untuk kegiatan ini." }, { status: 409 });
     if (keg.status_kegiatan === "ARSIP") return NextResponse.json({ ok: false, error: "Kegiatan sudah diarsipkan." }, { status: 409 });
 
     const sb = getSupabaseAdmin();

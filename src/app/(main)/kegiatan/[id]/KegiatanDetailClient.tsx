@@ -7,6 +7,7 @@ import { ChecklistTahap, GAYA_STATUS } from "../ProgresKomponen";
 import PenugasanPanel from "./PenugasanPanel";
 import SuratTugasPanel from "./SuratTugasPanel";
 import SampelPanel from "./SampelPanel";
+import UpdatingPanel from "./UpdatingPanel";
 import SampelTugasPanel from "./SampelTugasPanel";
 import SpdPanel from "./SpdPanel";
 import VerifikasiPanel from "./VerifikasiPanel";
@@ -60,6 +61,10 @@ interface Props {
   bisaUbah: boolean;
   /** PL.3 — sakelar pulsa hidup dan user boleh memantau. */
   adaPulsa: boolean;
+  /** 10.3 — tanpa translok, Tahap 4 (perjadin & SPJ) hilang. */
+  adaTranslok: boolean;
+  /** 12.2 — dengan updating, Tahap 2 memuat pembagian & monitoring SLS. */
+  adaUpdating: boolean;
 }
 
 const TAB_PULSA = 6; // bukan tahap; tidak masuk progres
@@ -91,11 +96,11 @@ async function siapkanFile(file: File): Promise<File> {
   }
 }
 
-export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah, adaPulsa }: Props) {
+export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah, adaPulsa, adaTranslok, adaUpdating }: Props) {
   const [versiVerifikasi, setVersiVerifikasi] = useState(0); // P6.5b: muat ulang panel SPD & Rekap
   const [versiTugas, setVersiTugas] = useState(0);
   const [versiSt, setVersiSt] = useState(0);
-  const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5] : [1];
+  const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5].filter((t) => t !== 4 || adaTranslok) : [1];
   const [tahap, setTahap] = useState(1);
   const [progres, setProgres] = useState<ProgresKegiatan | null>(null);
 
@@ -197,7 +202,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                 </button>
               );
             })}
-            {bisaUbah && tipeKegiatan === "LAPANGAN" && (
+            {bisaUbah && adaTranslok && tipeKegiatan === "LAPANGAN" && (
               <button
                 type="button"
                 role="tab"
@@ -240,7 +245,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         </div>
       )}
 
-      {tahap === 4 && tipeKegiatan === "LAPANGAN" && (
+      {tahap === 4 && adaTranslok && tipeKegiatan === "LAPANGAN" && (
         <div className="space-y-4">
           <VerifikasiPanel
             kegiatanId={kegiatanId}
@@ -261,13 +266,14 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
       {tahap === 5 && tipeKegiatan === "LAPANGAN" && <PenilaianPanel ringkas kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />}
 
-      {tahap === TAB_CETAK && bisaUbah && <CetakPanel kegiatanId={kegiatanId} />}
+      {tahap === TAB_CETAK && bisaUbah && adaTranslok && <CetakPanel kegiatanId={kegiatanId} />}
 
       {tahap === TAB_ALOKASI && (
         <PenugasanPanel
           kegiatanId={kegiatanId}
           bisaUbah={bisaUbah}
           versi={versiSt}
+          adaTranslok={adaTranslok}
           onUbah={() => {
             setVersiTugas((v) => v + 1);
             void muatProgres();
@@ -286,6 +292,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               void muatProgres();
             }}
           />
+          {adaUpdating && <UpdatingPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} />}
           <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
           <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
             Penugasan petugas diatur di tab Alokasi. Dokumen diunggah di sini sesuai daftar yang ditetapkan Admin.

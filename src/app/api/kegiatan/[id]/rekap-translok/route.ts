@@ -56,6 +56,7 @@ interface KegRow {
   nama_kegiatan: string;
   tahun_anggaran: number;
   tipe_kegiatan: string;
+  ada_translok?: boolean;
   status_kegiatan: string;
   folder_drive_id: string | null;
   anggaran_id: string | null;
@@ -92,7 +93,7 @@ function hakPengelola(akses: NonNullable<Awaited<ReturnType<typeof getKegiatanHa
 async function bacaKegiatan(id: string): Promise<KegRow | null> {
   const { data, error } = await getSupabaseAdmin()
     .from("kegiatan")
-    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id, anggaran_id, ketua_tim_id")
+    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id, anggaran_id, ketua_tim_id, ada_translok")
     .eq("kegiatan_id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -219,6 +220,7 @@ async function siapkan(id: string, perluBuat: boolean): Promise<NextResponse | {
   const keg = await bacaKegiatan(id);
   if (!keg) return balasGalat(galat(404, "Kegiatan tidak ditemukan."));
   if (keg.tipe_kegiatan !== "LAPANGAN") return balasGalat(galat(409, "Rekap Translok hanya untuk kegiatan Lapangan."));
+  if (keg.ada_translok === false) return balasGalat(galat(409, "Translok nonaktif untuk kegiatan ini."));
   const arsip = keg.status_kegiatan === "ARSIP";
   const { pengelola, bisaBuat } = hakPengelola(akses, arsip);
   if (!pengelola) return balasGalat(galat(403, "Rekap Translok memuat nominal biaya dan hanya dapat diakses Ketua Tim/Operator."));

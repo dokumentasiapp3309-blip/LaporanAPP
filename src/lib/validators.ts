@@ -470,6 +470,10 @@ export interface KegiatanInput {
   pulsa_lapangan: boolean;
   pulsa_lapangan_tugas: string[];
   pulsa_lapangan_pegawai: string[];
+  /** 10.1 — tahap opsional (hanya LAPANGAN; RAPAT_RUTIN selalu nilai default). */
+  ada_pelatihan: boolean;
+  ada_translok: boolean;
+  ada_updating: boolean;
 }
 
 /**
@@ -513,7 +517,9 @@ export function validateKegiatanInput(raw: unknown): ValidationResult<KegiatanIn
   }
 
   const lokasi = teks(b.lokasi_pelatihan);
-  if (!lokasi) errors.push("Lokasi pelatihan / rapat wajib diisi.");
+  // 10.2b: Lapangan tanpa pelatihan boleh tanpa lokasi.
+  const tanpaPelatihan = tipe === "LAPANGAN" && !bool(b.ada_pelatihan, true);
+  if (!lokasi && !tanpaPelatihan) errors.push("Lokasi pelatihan / rapat wajib diisi.");
   else if (lokasi.length > 200) errors.push("Lokasi maksimal 200 karakter.");
 
   const status = teks(b.status_kegiatan).toUpperCase() || "AKTIF";
@@ -580,6 +586,9 @@ export function validateKegiatanInput(raw: unknown): ValidationResult<KegiatanIn
     ok: true,
     data: {
       ...pulsa,
+      ada_pelatihan: lapangan ? bool(b.ada_pelatihan, true) : true,
+      ada_translok: lapangan ? bool(b.ada_translok, true) : true,
+      ada_updating: lapangan ? bool(b.ada_updating, false) : false,
       dasar_surat_pengirim: dPengirim || null,
       dasar_surat_nomor: dNomor || null,
       dasar_surat_tanggal: dTanggal || null,

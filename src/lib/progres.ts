@@ -1,11 +1,13 @@
 /**
- * P3.3 — Rancangan "Progres Tahap" (murni, tanpa dependensi; aman dipakai di client & server).
+ * P3.3 — Rancangan "Progres Tahap" (murni, hanya memakai lib/perjadin; aman dipakai di client & server).
  *
  * Satu kegiatan punya tahap 1..5 (Rapat Rutin hanya tahap 1). Tiap tahap berisi beberapa
  * ITEM checklist (mis. "Dokumen wajib diunggah", "Penugasan petugas dibuat"). Persen tahap =
  * rata-rata pecahan selesai/total semua item yang modulnya SUDAH tersedia. Item yang modulnya
  * belum dibangun tetap ditampilkan (abu-abu "Menyusul") tetapi tidak ikut dihitung.
  */
+
+import { hitungRekapPerjalanan } from "./perjadin";
 
 export type StatusTahap = "LENGKAP" | "SEBAGIAN" | "BELUM" | "TIDAK_ADA_TARGET" | "MENYUSUL";
 
@@ -147,11 +149,11 @@ export interface DataProgres {
   dokumenJenisIds: string[];
   /** Jumlah baris surat_tugas. */
   stJumlah: number;
-  tugas: { user_id: string; pengawas_id: string | null; max_perjadin: number | null; asn?: boolean; /** 13.3: sisa jatah ditandai tidak terealisasi. */ sisaDitutup?: boolean }[];
+  tugas: { tugas_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; asn?: boolean; /** 13.1: sisa jatah ditandai tidak terealisasi. */ sisaDitutup?: boolean }[];
   sampel: { sampel_id: string; jenis_sampel: string; status_sampel: string; menggantikan_sampel_id: string | null }[];
   /** sampel_id yang punya minimal 1 foto (hanya perlu diisi bila wajibFoto). */
   sampelDenganFoto: Set<string>;
-  laporan: { user_id: string; status_laporan: string }[];
+  laporan: { tugas_id: string; status_laporan: string }[];
   /** Jumlah dokumen_spj ber-kode REKAP_TRANSLOK. */
   rekapJumlah: number;
   nilai: { dinilai_id: string; kategori: string }[];
@@ -233,12 +235,18 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
   const tugasPetugas = new Set(daftarPetugasDinilai(d.tugas));
   const asn = new Set(d.tugas.filter((t) => t.asn).map((t) => t.user_id));
   const pengawas = new Set(d.tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x && !asn.has(x)));
-  const petugasPerjadin = new Set(d.tugas.filter((t) => Number(t.max_perjadin ?? 0) > 0).map((t) => t.user_id));
   const laporanKirim = d.laporan.filter((l) => l.status_laporan !== "DRAFT");
-  // 13.3: petugas yang menutup semua jatahnya tanpa satu laporan pun tidak punya apa-apa untuk dilaporkan.
-  const punyaLaporan = new Set(d.laporan.map((l) => l.user_id));
-  const masihPerlu = new Set(d.tugas.filter((t) => Number(t.max_perjadin ?? 0) > 0 && !t.sisaDitutup).map((t) => t.user_id));
-  const tanpaPerjalanan = [...petugasPerjadin].filter((u) => !masihPerlu.has(u) && !punyaLaporan.has(u)).length;
+  // 13.4: dihitung per perjalanan; yang ditandai tidak diambil keluar dari pembagi.
+  const statusPer = new Map<string, string[]>();
+  for (const l of d.laporan) statusPer.set(l.tugas_id, [...(statusPer.get(l.tugas_id) ?? []), l.status_laporan]);
+  const perjalanan = { jatah: 0, kirim: 0, tidak: 0 };
+  for (const t of d.tugas) {
+    const r = hitungRekapPerjalanan(Number(t.max_perjadin ?? 0), statusPer.get(t.tugas_id) ?? [], !!t.sisaDitutup);
+    perjalanan.jatah += r.jatah;
+    perjalanan.kirim += r.kirim;
+    perjalanan.tidak += r.tidak;
+  }
+  const harusDilapor = perjalanan.jatah - perjalanan.tidak;
 
   for (const t of daftarTahap) {
     const items: ItemMentah[] = [];
@@ -273,16 +281,14 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
     }
 
     if (t === 4) {
-      if (petugasPerjadin.size > 0 || d.tugas.length === 0) {
-        const sudah = new Set(laporanKirim.map((l) => l.user_id));
-        const selesai = [...petugasPerjadin].filter((u) => sudah.has(u)).length + tanpaPerjalanan;
+      if (perjalanan.jatah > 0 || d.tugas.length === 0) {
+        const semuaDitutup = perjalanan.jatah > 0 && harusDilapor === 0;
         items.push({
           kode: "T4_LAPORAN",
-          label: "Petugas sudah mengajukan laporan perjadin",
-          selesai,
-          total: petugasPerjadin.size,
-          catatan:
-            d.tugas.length === 0 ? "Belum ada penugasan" : tanpaPerjalanan > 0 ? `${tanpaPerjalanan} petugas tanpa perjalanan (tidak terealisasi)` : undefined,
+          label: "Perjalanan sudah dilaporkan",
+          selesai: semuaDitutup ? 1 : perjalanan.kirim,
+          total: semuaDitutup ? 1 : harusDilapor,
+          catatan: d.tugas.length === 0 ? "Belum ada penugasan" : perjalanan.tidak > 0 ? `${perjalanan.tidak} perjalanan tidak diambil` : undefined,
         });
       }
       if (laporanKirim.length > 0) {
@@ -293,7 +299,7 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
           total: laporanKirim.length,
         });
       }
-      if (petugasPerjadin.size > tanpaPerjalanan || laporanKirim.length > 0) {
+      if (harusDilapor > 0 || laporanKirim.length > 0) {
         items.push(biner("T4_REKAP", "Rekap Translok dibuat", d.rekapJumlah > 0));
       }
     }

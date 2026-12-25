@@ -13,9 +13,9 @@ Pasangan ROADMAP_MASTER.md v7.0 + PETA_FILE.md + KONTEKS_RINGKAS.md. Satu task =
 | 7 | 07_PENILAIAN | Verifikasi/penilaian/tahap opsional | PN.1–PN.4 lulus uji manual; tahap opsional pindah ke backlog 10 |
 | 8 | 08_GLOBAL | Kolom petugas global di semua template (tambahan setelah 03 chat B) | selesai, lulus uji manual |
 | 9 | 09_FIELD | Field terpadu semua template, katalog UI, periksa template, cetak dokumen sendiri oleh petugas | FD.1–FD.4, FD.6, FD.7 lulus uji manual; FD.5 dibatalkan |
-| 10 | 10_TAHAP_OPSIONAL | Tahap opsional & duplikasi | belum |
+| 10 | 10_TAHAP_OPSIONAL | Tahap opsional & duplikasi | 10.1, 10.2, 10.2b, 10.3 lulus uji manual; 10.3b lulus uji manual; 10.4 lulus uji manual |
 | 11 | 11_SESI_PERTEMUAN | Kelas pelatihan & rapat evaluasi | belum |
-| 12 | 12_UPDATING_SLS | Monitoring updating (opsional) | belum |
+| 12 | 12_UPDATING_SLS | Monitoring updating (opsional) | 12.1, 12.2 berkode, belum uji manual |
 | 13 | 13_SISA_PERJADIN | Sisa perjalanan tidak terealisasi | 13.1, 13.2 lulus uji manual; 13.3 berkode, belum uji manual |
 | 14 | 14_ALOKASI_SAMPEL | Alokasi sampel lewat UI (dibuka lagi) | selesai, lulus uji manual |
 | 15 | 15_RAPIKAN | Foto 429, warna baris | selesai, lulus uji manual |
@@ -57,3 +57,8 @@ Akhiri: satu zip (src/ berubah + backlog/ sejajar), cara uji, status backlog, pr
 ```
 
 * (2026-12-25) Alokasi sampel lewat UI hanya ke Pencacah (PENDATAAN). Rincian di backlog 14.
+
+* (2026-12-25) Rapat evaluasi insidental, terpisah dari pilihan Pelatihan; ditambahkan kapan saja dengan tanggal dan lokasi sendiri (salin ke backlog 11 saat dikerjakan). Pelatihan = Tidak tidak menyembunyikan Daftar Hadir.
+* (2026-12-25) Kecamatan/desa penugasan disembunyikan dari form Alokasi, tabel Alokasi, dan filter Penilaian; kolom database dan data lama tetap.
+* (2026-12-25) Alokasi: domisili singkat mitra (desa, kecamatan; kabupaten bila luar Boyolali), tanda "nama sama", cari lewat desa/kecamatan. Alamat detail dan data pribadi lain tidak ditampilkan. Berkode, belum uji manual. File baru: src/lib/domisili.ts. Penyembunyian wilayah penugasan lulus uji manual.
+* (2026-12-25) Alokasi: PML/pengawas dipilih lewat ketik-cari; daftar dikelompokkan ASN di atas, Mitra di bawah. Berkode, belum uji manual. File baru: kegiatan/[id]/PilihOrang.tsx. Domisili di Alokasi lulus uji manual.

@@ -3,6 +3,7 @@ import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { periksaPeranGanda } from "@/lib/monitoring";
+import { teksDomisili, type ProfilDomisili } from "@/lib/domisili";
 import {
   MAKS_PERJADIN,
   MAKS_PETUGAS_SEKALI,
@@ -68,6 +69,19 @@ function tolakTulis(k: Konteks): NextResponse | null {
   if (k.kegiatan.status_kegiatan === "ARSIP") return galat("Kegiatan sudah diarsipkan (hanya-lihat).", 409);
   if (!k.hak.bisaUbah) return galat("Anda tidak berhak mengubah penugasan kegiatan ini.", 403);
   return null;
+}
+
+/** Domisili singkat per user_id; hanya untuk Mitra. */
+async function bacaDomisili(users: { user_id: string; status_pegawai?: string | null }[]): Promise<Map<string, string>> {
+  const sb = getSupabaseAdmin();
+  const ids = Array.from(new Set(users.filter((u) => u.status_pegawai === "MITRA").map((u) => u.user_id)));
+  const profil = new Map<string, ProfilDomisili>();
+  for (const bagian of potong(ids, 100)) {
+    const { data, error } = await sb.from("mitra_profil").select("user_id, domisili_dalam, kab_nama, kec_nama, desa_nama").in("user_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const p of (data ?? []) as (ProfilDomisili & { user_id: string })[]) profil.set(p.user_id, p);
+  }
+  return new Map(ids.map((id) => [id, teksDomisili(profil.get(id))]));
 }
 
 async function bacaUsers(ids: string[]): Promise<Map<string, UserRow & { is_aktif: boolean }>> {
@@ -301,8 +315,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const namaDesa = new Map(desa.map((x) => [x.desa_id, x.nama_desa]));
 
     const pengguna = await bacaUsers(rows.flatMap((r) => [r.user_id, ...(r.pengawas_id ? [r.pengawas_id] : [])]));
+    const domisili = await bacaDomisili([...pengguna.values()]);
     const items = rows
       .map((r) => ({
+        domisili: domisili.get(r.user_id) ?? null,
         tugas_id: r.tugas_id,
         user_id: r.user_id,
         nama_petugas: pengguna.get(r.user_id)?.nama_lengkap ?? "-",
@@ -328,8 +344,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       const users = await ambilSemua<UserRow>((a, b) =>
         sb.from("users").select("user_id, nama_lengkap, jabatan, status_pegawai").eq("is_aktif", true).order("nama_lengkap").order("user_id").range(a, b),
       );
+      const dipakai = users.slice(0, USERS_MAKS);
+      const domisiliOpsi = await bacaDomisili(dipakai);
       opsi = {
-        users: users.slice(0, USERS_MAKS),
+        users: dipakai.map((u) => ({ ...u, domisili: domisiliOpsi.get(u.user_id) ?? null })),
         kecamatan: kecamatan.filter((x) => x.is_aktif !== false).map((x) => ({ kec_id: x.kec_id, nama_kec: x.nama_kec })),
         desa,
       };

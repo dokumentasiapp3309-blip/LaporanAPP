@@ -102,10 +102,12 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
             <dt className="text-xs text-gray-500">Periode</dt>
             <dd className="text-gray-900">{periode}</dd>
           </div>
-          <div>
-            <dt className="text-xs text-gray-500">Lokasi Pelatihan</dt>
-            <dd className="text-gray-900">{String(kegiatan.lokasi_pelatihan || "-")}</dd>
-          </div>
+          {(tipe === "RAPAT_RUTIN" || kegiatan.ada_pelatihan !== false) && (
+            <div>
+              <dt className="text-xs text-gray-500">Lokasi Pelatihan</dt>
+              <dd className="text-gray-900">{String(kegiatan.lokasi_pelatihan || "-")}</dd>
+            </div>
+          )}
           <div>
             <dt className="text-xs text-gray-500">Ketua Tim</dt>
             <dd className="text-gray-900">{ketuaNama}</dd>
@@ -115,6 +117,11 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
             <dd className="text-gray-900">{hak.peranSaya.length ? hak.peranSaya.join(", ") : "-"}</dd>
           </div>
         </dl>
+        {tipe === "LAPANGAN" && kegiatan.ada_translok === false && hak.bisaUbah && !arsip && (
+          <p className="mt-3 rounded border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">
+            Translok nonaktif. Aktifkan lewat Ubah Kegiatan.
+          </p>
+        )}
         {arsip && (
           <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
             Kegiatan ini sudah diarsipkan: hanya bisa dilihat, dokumen tidak dapat diunggah atau dihapus.
@@ -123,6 +130,8 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
       </section>
 
       <KegiatanDetailClient kegiatanId={id} tipeKegiatan={tipe} bisaUbah={hak.bisaUbah}
+        adaTranslok={kegiatan.ada_translok !== false}
+        adaUpdating={kegiatan.ada_updating === true}
         adaPulsa={
           (kegiatan.pulsa_pelatihan === true || kegiatan.pulsa_lapangan === true) &&
           hak.peranSaya.some((p) => ["Admin", "Viewer", "Ketua Tim", "Pembuat", "Operator"].includes(p))

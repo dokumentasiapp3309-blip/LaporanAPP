@@ -24,8 +24,9 @@ export function ambilNilaiPulsa(x?: Partial<NilaiPulsa>): NilaiPulsa {
 const TUGAS = [["PENDATAAN", "Pencacah"], ["PENGAWASAN", "Pengawas"], ["SUPERVISI", "Supervisor"]];
 const PEGAWAI = [["MITRA", "Mitra"], ["ASN", "ASN"]];
 
-export default function PulsaPengaturan({ nilai, lapangan, ubah }: { nilai: NilaiPulsa; lapangan: boolean; ubah: (p: Partial<NilaiPulsa>) => void }) {
-  const termin = lapangan ? (["pulsa_pelatihan", "pulsa_lapangan"] as const) : (["pulsa_pelatihan"] as const);
+export default function PulsaPengaturan({ nilai, lapangan, adaPelatihan, ubah }: { nilai: NilaiPulsa; lapangan: boolean; adaPelatihan: boolean; ubah: (p: Partial<NilaiPulsa>) => void }) {
+  const semuaTermin = lapangan ? (["pulsa_pelatihan", "pulsa_lapangan"] as const) : (["pulsa_pelatihan"] as const);
+  const termin = semuaTermin.filter((t) => t !== "pulsa_pelatihan" || !lapangan || adaPelatihan);
 
   const grup = (kunci: `${"pulsa_pelatihan" | "pulsa_lapangan"}_${"tugas" | "pegawai"}`, opsi: string[][], judul: string) => (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">

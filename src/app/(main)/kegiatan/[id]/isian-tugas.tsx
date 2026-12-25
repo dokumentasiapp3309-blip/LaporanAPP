@@ -1,5 +1,10 @@
 "use client";
 
+import { createContext, useContext } from "react";
+
+/** 10.3b — false bila translok nonaktif: isian maks. perjadin disembunyikan (nilainya tetap). */
+export const TranslokAktif = createContext(true);
+
 /** AL.4/AL.7 — isian per status (uraian, tanggal, maks. perjadin): nilai otomatis, penanda beda, dan blok formnya. */
 
 export interface Isian {
@@ -56,6 +61,7 @@ export const isianLengkap = (v: Isian) => v.uraian_kegiatan.trim().length >= 3;
 const INPUT = "mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
 
 export function BlokIsian({ judul, nilai, maks, onUbah }: { judul?: string; nilai: Isian; maks: number; onUbah: (u: Partial<Isian>) => void }) {
+  const adaTranslok = useContext(TranslokAktif);
   return (
     <fieldset className="grid gap-3 text-xs font-medium text-gray-700 sm:grid-cols-2">
       {judul && <legend className="mb-2 text-sm font-semibold text-gray-900">{judul}</legend>}
@@ -71,11 +77,11 @@ export function BlokIsian({ judul, nilai, maks, onUbah }: { judul?: string; nila
         Tanggal selesai tugas
         <input type="date" value={nilai.tgl_selesai_tugas} onChange={(e) => onUbah({ tgl_selesai_tugas: e.target.value })} className={INPUT} />
       </label>
-      <label>
+      {adaTranslok && <label>
         Maks. perjadin (0–{maks})
         <input type="number" min={0} max={maks} value={nilai.max_perjadin} onChange={(e) => onUbah({ max_perjadin: e.target.value })} className={INPUT} />
         <span className="mt-1 block font-normal text-gray-500">Isi 0 berarti petugas tidak bisa membuat laporan perjadin.</span>
-      </label>
+      </label>}
     </fieldset>
   );
 }
