@@ -7,6 +7,7 @@
  * belum dibangun tetap ditampilkan (abu-abu "Menyusul") tetapi tidak ikut dihitung.
  */
 
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { hitungRekapPerjalanan } from "./perjadin";
 
 export type StatusTahap = "LENGKAP" | "SEBAGIAN" | "BELUM" | "TIDAK_ADA_TARGET" | "MENYUSUL";
@@ -127,6 +128,18 @@ export const NAMA_STATUS_TAHAP: Record<StatusTahap, string> = {
   MENYUSUL: "Menyusul",
 };
 
+/** 11.4 — Label singkat sesi untuk pilihan unggah dan daftar kekurangan. */
+export function labelSesi(s: { gelombang: string; kelas: string; lokasi: string; tgl_mulai: string | null; tgl_selesai: string | null }): string {
+  return (
+    [
+      s.gelombang && `Gel. ${s.gelombang}`,
+      s.kelas && `Kelas ${s.kelas}`,
+      s.lokasi,
+      s.tgl_mulai && formatTanggalKegiatan(s.tgl_mulai, s.tgl_selesai ?? s.tgl_mulai),
+    ].filter(Boolean).join(", ") || "Sesi pertama"
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Pembangun progres satu kegiatan dari data mentah (murni, bisa diuji) */
 /* ------------------------------------------------------------------ */
@@ -147,6 +160,9 @@ export interface DataProgres {
   jenis: JenisRingkas[];
   /** jenis_id dari tiap baris dokumen_kegiatan milik kegiatan ini (boleh berulang). */
   dokumenJenisIds: string[];
+  /** 11.4 — sesi pelatihan urut (pertama = paling awal) dan sesi tiap dokumen; null = sesi pertama. */
+  sesiPelatihan?: { sesi_id: string; label: string }[];
+  dokumenSesi?: { jenis_id: string; sesi_id: string | null }[];
   /** Jumlah baris surat_tugas. */
   stJumlah: number;
   tugas: { tugas_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; asn?: boolean; /** 13.1: sisa jatah ditandai tidak terealisasi. */ sisaDitutup?: boolean }[];
@@ -203,13 +219,23 @@ function itemDokumenWajib(d: DataProgres, tahap: number): ItemMentah | null {
     (j) => Number(j.tahap) === tahap && j.is_wajib && (j.tipe_kegiatan === d.tipe || j.tipe_kegiatan === "SEMUA"),
   );
   if (wajib.length === 0) return null;
-  const ada = new Set(d.dokumenJenisIds);
-  const kurang = wajib.filter((j) => !ada.has(j.jenis_id)).map((j) => j.nama_dokumen);
+  // 11.4: pelatihan lebih dari satu sesi -> dokumen wajib diminta di tiap sesi. Opsional tidak dihitung.
+  const sesi = tahap === 1 && (d.sesiPelatihan?.length ?? 0) > 1 ? d.sesiPelatihan! : null;
+  let total = wajib.length;
+  let kurang: string[];
+  if (sesi) {
+    const ada = new Set((d.dokumenSesi ?? []).map((x) => `${x.jenis_id}|${x.sesi_id ?? sesi[0].sesi_id}`));
+    total *= sesi.length;
+    kurang = sesi.flatMap((s) => wajib.filter((j) => !ada.has(`${j.jenis_id}|${s.sesi_id}`)).map((j) => `${j.nama_dokumen} (${s.label})`));
+  } else {
+    const ada = new Set(d.dokumenJenisIds);
+    kurang = wajib.filter((j) => !ada.has(j.jenis_id)).map((j) => j.nama_dokumen);
+  }
   return {
     kode: `DOK_T${tahap}`,
     label: "Dokumen wajib diunggah",
-    selesai: wajib.length - kurang.length,
-    total: wajib.length,
+    selesai: total - kurang.length,
+    total,
     kurang: kurang.slice(0, MAKS_NAMA_KURANG),
     kurangSisa: Math.max(0, kurang.length - MAKS_NAMA_KURANG),
   };

@@ -15,6 +15,8 @@ import RekapTranslokPanel from "./RekapTranslokPanel";
 import PenilaianPanel from "./PenilaianPanel";
 import CetakPanel from "./CetakPanel";
 import PulsaPanel from "./PulsaPanel";
+import SesiPanel from "./SesiPanel";
+import DaftarHadir from "./DaftarHadir";
 
 /**
  * P3.2 — Isi halaman detail kegiatan: tab per tahap (sama dengan sub-folder Drive)
@@ -30,6 +32,7 @@ import PulsaPanel from "./PulsaPanel";
 
 interface DokumenItem {
   doc_id: string;
+  sesi_id: string;
   judul_file: string;
   drive_url: string | null;
   mime_type: string | null;
@@ -52,6 +55,7 @@ interface DokumenResponse {
   maks_byte: number;
   jenis: JenisItem[];
   ringkasan: { wajibTotal: number; wajibTerpenuhi: number; totalFile: number };
+  sesi: { sesi_id: string; label: string }[];
 }
 
 interface Props {
@@ -102,6 +106,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
   const [versiSt, setVersiSt] = useState(0);
   const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5].filter((t) => t !== 4 || adaTranslok) : [1];
   const [tahap, setTahap] = useState(1);
+  const [versiSesi, setVersiSesi] = useState(0); // 11.3: sesi/peserta berubah -> Daftar Hadir dimuat ulang
   const [progres, setProgres] = useState<ProgresKegiatan | null>(null);
 
   // ?tahap=N (tautan dari halaman /kegiatan) -> buka tab itu. Dibaca setelah mount agar tidak beda dengan HTML server.
@@ -269,6 +274,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
       {tahap === TAB_CETAK && bisaUbah && adaTranslok && <CetakPanel kegiatanId={kegiatanId} />}
 
       {tahap === TAB_ALOKASI && (
+        <div className="space-y-4">
         <PenugasanPanel
           kegiatanId={kegiatanId}
           bisaUbah={bisaUbah}
@@ -279,6 +285,8 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
             void muatProgres();
           }}
         />
+        {adaUpdating && <UpdatingPanel mode="bagi" versi={versiTugas} kegiatanId={kegiatanId} bisaUbah={bisaUbah} />}
+        </div>
       )}
 
       {tahap === 2 && tipeKegiatan === "LAPANGAN" && (
@@ -292,8 +300,8 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               void muatProgres();
             }}
           />
-          {adaUpdating && <UpdatingPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} />}
-          <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
+          {adaUpdating && <UpdatingPanel mode="pantau" kegiatanId={kegiatanId} bisaUbah={bisaUbah} />}
+          <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} adaUpdating={adaUpdating} onUbah={() => void muatProgres()} />
           <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
             Penugasan petugas diatur di tab Alokasi. Dokumen diunggah di sini sesuai daftar yang ditetapkan Admin.
           </p>
@@ -304,203 +312,27 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
       )}
 
-      {tahap === 1 && bisaUbah && <DaftarHadirPanel kegiatanId={kegiatanId} />}
+      {tipeKegiatan === "LAPANGAN" && bisaUbah && (tahap === 1 || tahap === 3) && (
+        <SesiPanel
+          key={`sesi-${tahap}`}
+          kegiatanId={kegiatanId}
+          kategori={tahap === 1 ? "PELATIHAN" : "EVALUASI"}
+          onUbah={() => {
+            setVersiSesi((v) => v + 1);
+            void muatProgres();
+          }}
+        />
+      )}
+
+      {/* Hanya tampil bila belum ada sesi pelatihan; bila ada, cetak dari baris sesi. */}
+      {tahap === 1 && bisaUbah && <DaftarHadir key="dh" kegiatanId={kegiatanId} kategori="PELATIHAN" versi={versiSesi} />}
 
       {tahap === TAB_PULSA ? (
         <PulsaPanel kegiatanId={kegiatanId} />
       ) : tahap === TAB_ALOKASI || tahap === TAB_CETAK ? null : (
-        <DokumenPanel key={tahap} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
+        <DokumenPanel key={tahap} versiSesi={versiSesi} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
       )}
     </section>
-  );
-}
-
-interface DaftarHadirData {
-  hak: { bisaUbah: boolean };
-  template_siap: boolean;
-  maks_peserta: number;
-  baris_kosong: { default: number; maks: number };
-  users: { user_id: string; nama_lengkap: string; jabatan: string; status_pegawai: string }[];
-  default_peserta_ids: string[];
-}
-
-interface HasilDaftarHadir {
-  mode: "KOSONG" | "TERISI";
-  jumlah_baris: number;
-  pdf_url: string;
-  docx_url: string;
-  peringatan: string[];
-}
-
-/** P3.3 — Ekspor Daftar Hadir (template DAFTAR_HADIR): KOSONG (baris tanpa isi) atau TERISI (peserta dipilih). */
-function DaftarHadirPanel({ kegiatanId }: { kegiatanId: string }) {
-  const [data, setData] = useState<DaftarHadirData | null>(null);
-  const [galatMuat, setGalatMuat] = useState<string | null>(null);
-  const [mode, setMode] = useState<"KOSONG" | "TERISI">("KOSONG");
-  const [jumlahBaris, setJumlahBaris] = useState("30");
-  const [pilih, setPilih] = useState<string[]>([]);
-  const [cari, setCari] = useState("");
-  const [proses, setProses] = useState(false);
-  const [galat, setGalat] = useState<string | null>(null);
-  const [hasil, setHasil] = useState<HasilDaftarHadir | null>(null);
-  const url = `/api/kegiatan/${kegiatanId}/daftar-hadir`;
-
-  useEffect(() => {
-    let batal = false;
-    (async () => {
-      try {
-        const res = await fetch(url, { cache: "no-store" });
-        const json = (await res.json().catch(() => null)) as (DaftarHadirData & { error?: string }) | null;
-        if (batal) return;
-        if (!res.ok || !json) {
-          setGalatMuat(json?.error ?? "Gagal memuat panel daftar hadir.");
-          return;
-        }
-        setData(json);
-        setJumlahBaris(String(json.baris_kosong.default));
-        setPilih(json.default_peserta_ids);
-      } catch {
-        if (!batal) setGalatMuat("Gagal terhubung ke server.");
-      }
-    })();
-    return () => {
-      batal = true;
-    };
-  }, [url]);
-
-  // Hanya yang berhak mengubah kegiatan yang melihat panel ini.
-  if (galatMuat) return <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galatMuat}</p>;
-  if (!data || !data.hak.bisaUbah) return null;
-
-  const terpilih = new Set(pilih);
-  const kata = cari.trim().toLowerCase();
-  const tersaring = data.users
-    .filter((u) => !kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata))
-    .slice(0, 100);
-
-  function ganti(id: string) {
-    setPilih((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
-  }
-
-  async function buat() {
-    if (!data) return;
-    setProses(true);
-    setGalat(null);
-    setHasil(null);
-    const body = mode === "KOSONG" ? { mode, jumlah_baris: Number(jumlahBaris) } : { mode, peserta_ids: pilih };
-    try {
-      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const json = (await res.json().catch(() => null)) as (HasilDaftarHadir & { ok?: boolean; error?: string }) | null;
-      if (!res.ok || !json?.ok) setGalat(json?.error ?? "Gagal membuat daftar hadir.");
-      else setHasil(json);
-    } catch {
-      setGalat("Gagal terhubung ke server.");
-    } finally {
-      setProses(false);
-    }
-  }
-
-  const tombolMati = proses || !data.template_siap || (mode === "TERISI" && pilih.length === 0);
-
-  return (
-    <div className={CARD}>
-      <h2 className="text-base font-semibold text-gray-900">Daftar Hadir</h2>
-      <p className="mt-1 text-xs leading-relaxed text-gray-500">
-        Buat daftar hadir dari template (PDF &amp; DOCX). Hasil disimpan di folder Google Drive kegiatan, sub-folder Pelatihan.
-      </p>
-
-      {!data.template_siap && (
-        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          Template DAFTAR_HADIR belum diisi Admin (menu Template &amp; Upload).
-        </p>
-      )}
-
-      <div className="mt-3 flex flex-wrap gap-4 text-sm" role="radiogroup" aria-label="Mode daftar hadir">
-        <label className="flex cursor-pointer items-center gap-2 text-gray-800">
-          <input type="radio" name={`mode-${kegiatanId}`} checked={mode === "KOSONG"} onChange={() => setMode("KOSONG")} />
-          Kosong (diisi tangan)
-        </label>
-        <label className="flex cursor-pointer items-center gap-2 text-gray-800">
-          <input type="radio" name={`mode-${kegiatanId}`} checked={mode === "TERISI"} onChange={() => setMode("TERISI")} />
-          Terisi nama peserta
-        </label>
-      </div>
-
-      {mode === "KOSONG" ? (
-        <div className="mt-3">
-          <label className="mb-1 block text-xs font-medium text-gray-700">Jumlah baris (1–{data.baris_kosong.maks})</label>
-          <input
-            type="number"
-            min={1}
-            max={data.baris_kosong.maks}
-            value={jumlahBaris}
-            onChange={(e) => setJumlahBaris(e.target.value)}
-            className={`${INPUT} w-28`}
-          />
-        </div>
-      ) : (
-        <div className="mt-3">
-          <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-medium text-gray-700">
-              {pilih.length} peserta dipilih <span className="font-normal text-gray-500">(maks {data.maks_peserta})</span>
-            </span>
-            <button type="button" onClick={() => setPilih(data.default_peserta_ids)} className="font-medium text-blue-700 hover:underline">
-              Pilih tim kegiatan
-            </button>
-            <button type="button" onClick={() => setPilih([])} className="text-gray-600 hover:underline">
-              Kosongkan
-            </button>
-          </div>
-          <input
-            value={cari}
-            onChange={(e) => setCari(e.target.value)}
-            placeholder="Cari nama atau jabatan…"
-            className={`${INPUT} mb-2 w-full max-w-xs`}
-          />
-          <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
-            {tersaring.map((u) => (
-              <label key={u.user_id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-gray-50">
-                <input type="checkbox" checked={terpilih.has(u.user_id)} onChange={() => ganti(u.user_id)} />
-                <span className="min-w-0 flex-1 truncate text-gray-900">{u.nama_lengkap}</span>
-                <span className="truncate text-xs text-gray-400">{[u.jabatan, u.status_pegawai].filter((x) => x && x !== "-").join(" · ")}</span>
-              </label>
-            ))}
-            {tersaring.length === 0 && <p className="px-3 py-3 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
-          </div>
-        </div>
-      )}
-
-      {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
-
-      {hasil && (
-        <div className="mt-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2.5 text-xs text-green-800">
-          Daftar hadir {hasil.mode === "KOSONG" ? "kosong" : "terisi"} dibuat ({hasil.jumlah_baris} baris):{" "}
-          <a href={hasil.pdf_url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
-            Buka PDF
-          </a>
-          {" · "}
-          <a href={hasil.docx_url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
-            Buka DOCX
-          </a>
-          {hasil.peringatan.map((w) => (
-            <p key={w} className="mt-1 text-amber-800">
-              {w}
-            </p>
-          ))}
-        </div>
-      )}
-
-      <div className="mt-4">
-        <button
-          type="button"
-          disabled={tombolMati}
-          onClick={() => void buat()}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {proses ? "Membuat dokumen…" : "Buat daftar hadir"}
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -509,7 +341,9 @@ function DokumenPanel({
   tahap,
   bisaUbah,
   onUbah,
+  versiSesi,
 }: {
+  versiSesi: number;
   kegiatanId: string;
   tahap: number;
   bisaUbah: boolean;
@@ -523,7 +357,11 @@ function DokumenPanel({
   const [pesan, setPesan] = useState<Record<string, { tipe: "ok" | "err"; teks: string }>>({});
   const [konfirmasiHapus, setKonfirmasiHapus] = useState<string | null>(null);
   const [sibukHapus, setSibukHapus] = useState<string | null>(null);
+  const [sesiPilih, setSesiPilih] = useState("");
   const urlDasar = `/api/kegiatan/${kegiatanId}/dokumen`;
+  // 11.4: tahap 3 punya pilihan "Umum" (dokumen lapangan di luar rapat).
+  const pilihanSesi = data?.sesi.length ? (tahap === 3 ? [{ sesi_id: "", label: "Umum (lapangan)" }, ...data.sesi] : data.sesi) : [];
+  const sesiAktif = pilihanSesi.some((s) => s.sesi_id === sesiPilih) ? sesiPilih : pilihanSesi[0]?.sesi_id ?? "";
 
   const muat = useCallback(async () => {
     try {
@@ -544,7 +382,7 @@ function DokumenPanel({
 
   useEffect(() => {
     void muat();
-  }, [muat]);
+  }, [muat, versiSesi]);
 
   const boleh = bisaUbah && (data?.hak.bisaUbah ?? bisaUbah);
 
@@ -572,6 +410,7 @@ function DokumenPanel({
       }
       const form = new FormData();
       form.append("jenis_id", jenis.jenis_id);
+      if (sesiAktif) form.append("sesi_id", sesiAktif);
       form.append("file", siap, siap.name);
       try {
         const res = await fetch(urlDasar, { method: "POST", body: form });
@@ -652,7 +491,13 @@ function DokumenPanel({
     );
   }
 
-  const { ringkasan } = data;
+  const jenisTampil = pilihanSesi.length
+    ? data.jenis.map((j) => ({ ...j, dokumen: j.dokumen.filter((d) => d.sesi_id === sesiAktif) }))
+    : data.jenis;
+  // Pelatihan: kewajiban per sesi. Tahap lain: unggahan di mana pun memenuhi.
+  const wajib = jenisTampil.filter((j) => j.berlaku && j.is_wajib);
+  const ringkasan =
+    tahap === 1 ? { wajibTotal: wajib.length, wajibTerpenuhi: wajib.filter((j) => j.dokumen.length > 0).length } : data.ringkasan;
   const maksMb = DOKUMEN_MAX_BYTES / (1024 * 1024);
 
   return (
@@ -676,13 +521,33 @@ function DokumenPanel({
         {!boleh && " Mode hanya-lihat aktif."}
       </p>
 
+      {pilihanSesi.length > 0 && (
+        <label className="mt-3 block max-w-md text-xs font-medium text-gray-700">
+          Dokumen untuk
+          <select
+            value={sesiAktif}
+            disabled={sibukJenis !== null}
+            onChange={(e) => {
+              setSesiPilih(e.target.value);
+              setPesan({});
+              setKonfirmasiHapus(null);
+            }}
+            className={`${INPUT} mt-1 w-full`}
+          >
+            {pilihanSesi.map((s) => (
+              <option key={s.sesi_id} value={s.sesi_id}>{s.label}</option>
+            ))}
+          </select>
+        </label>
+      )}
+
       {data.jenis.length === 0 ? (
         <div className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center text-sm text-gray-600">
           Admin belum menetapkan daftar dokumen untuk tahap ini (menu Template &amp; Upload → Jenis Upload).
         </div>
       ) : (
         <ul className="mt-3 space-y-3">
-          {data.jenis.map((j) => {
+          {jenisTampil.map((j) => {
             const sibuk = sibukJenis === j.jenis_id;
             const info = pesan[j.jenis_id];
             const izin = j.format_izin.split(",").filter(Boolean);

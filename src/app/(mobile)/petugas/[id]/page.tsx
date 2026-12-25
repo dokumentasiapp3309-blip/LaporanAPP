@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import PulsaBeranda from "../../PulsaBeranda";
+import PetugasUpdating from "./PetugasUpdating";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, periksaUbahStatus } from "@/lib/sampel-status";
@@ -315,6 +316,8 @@ export default function DetailSampelPetugas() {
           </div>
         )}
       </div>
+
+      <PetugasUpdating kegiatanId={id} />
 
       {bisaTandaiHabis && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-4">

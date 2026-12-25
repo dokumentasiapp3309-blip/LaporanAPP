@@ -46,6 +46,7 @@ const JUDUL_HALAMAN: { prefix: string; title: string }[] = [
   { prefix: "/admin/anggaran", title: "Tarif & Anggaran" },
   { prefix: "/admin/template", title: "Template" },
   { prefix: "/admin/indikator", title: "Indikator" },
+  { prefix: "/admin/jenis-pertemuan", title: "Jenis Pertemuan" },
 ];
 
 function getJudulHalaman(pathname: string): string {
@@ -73,6 +74,7 @@ const NAV: NavGroup[] = [
       { label: "Tarif & Anggaran", href: "/admin/anggaran", icon: ICON.wallet },
       { label: "Template & Upload", href: "/admin/template", icon: ICON.file },
       { label: "Indikator Nilai", href: "/admin/indikator", icon: ICON.star },
+      { label: "Jenis Pertemuan", href: "/admin/jenis-pertemuan", icon: ICON.calendar },
     ],
   },
 ];

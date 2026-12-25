@@ -25,6 +25,8 @@ export function DonutSampel({
   ukuran = 128,
   tebal = 14,
   judul = "Sampel",
+  namaTengah = "Non-respon",
+  satuan = "sampel",
 }: {
   utama: number;
   ditangani: number;
@@ -33,6 +35,8 @@ export function DonutSampel({
   ukuran?: number;
   tebal?: number;
   judul?: string;
+  namaTengah?: string;
+  satuan?: string;
 }) {
   const r = (ukuran - tebal) / 2;
   const c = 2 * Math.PI * r;
@@ -41,10 +45,10 @@ export function DonutSampel({
 
   if (!(utama > 0)) {
     return (
-      <svg width={ukuran} height={ukuran} viewBox={`0 0 ${ukuran} ${ukuran}`} role="img" aria-label={`${judul}: belum ada sampel`}>
+      <svg width={ukuran} height={ukuran} viewBox={`0 0 ${ukuran} ${ukuran}`} role="img" aria-label={`${judul}: belum ada ${satuan}`}>
         <circle cx={pusat} cy={pusat} r={r} fill="none" stroke={WARNA.kosong} strokeWidth={tebal} />
         <text x={pusat} y={pusat} textAnchor="middle" dominantBaseline="middle" fontSize={kecil ? 8 : 11} fill="#6b7280">
-          Belum ada sampel
+          Belum ada {satuan}
         </text>
       </svg>
     );
@@ -67,7 +71,7 @@ export function DonutSampel({
       height={ukuran}
       viewBox={`0 0 ${ukuran} ${ukuran}`}
       role="img"
-      aria-label={`${judul}: ${persen} persen ditangani. Selesai ${selesai}, non-respon ${non}, belum ${belum} dari ${utama} sampel.`}
+      aria-label={`${judul}: ${persen} persen. Selesai ${selesai}, ${namaTengah.toLowerCase()} ${non}, belum ${belum} dari ${utama} ${satuan}.`}
       className="shrink-0"
     >
       <circle cx={pusat} cy={pusat} r={r} fill="none" stroke={WARNA.kosong} strokeWidth={tebal} />
@@ -109,7 +113,7 @@ export function DonutSampel({
 }
 
 /** Legenda warna donut (3 segmen). */
-export function LegendaDonut() {
+export function LegendaDonut({ namaTengah = "Non-respon" }: { namaTengah?: string }) {
   return (
     <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-600">
       <li className="flex items-center gap-1">
@@ -118,7 +122,7 @@ export function LegendaDonut() {
       </li>
       <li className="flex items-center gap-1">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: WARNA.nonRespon }} aria-hidden="true" />
-        Non-respon
+        {namaTengah}
       </li>
       <li className="flex items-center gap-1">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: WARNA.belum }} aria-hidden="true" />
@@ -247,9 +251,13 @@ export interface ItemTumpukSeratus {
 export function BarTumpukSeratus({
   items,
   judul = "Proporsi sampel (100%)",
+  namaTengah = "Non-respon",
+  satuan = "sampel",
 }: {
   items: ItemTumpukSeratus[];
   judul?: string;
+  namaTengah?: string;
+  satuan?: string;
 }) {
   if (items.length === 0) return null;
 
@@ -259,11 +267,11 @@ export function BarTumpukSeratus({
       const n = Math.max(0, it.nonRespon);
       const b = Math.max(0, it.belum);
       const tot = s + n + b;
-      if (tot <= 0) return `${it.label}: belum ada sampel`;
+      if (tot <= 0) return `${it.label}: belum ada ${satuan}`;
       const pS = Math.round((s / tot) * 100);
       const pN = Math.round((n / tot) * 100);
       const pB = Math.max(0, 100 - pS - pN);
-      return `${it.label}: selesai ${pS}%, non-respon ${pN}%, belum ${pB}%`;
+      return `${it.label}: selesai ${pS}%, ${namaTengah.toLowerCase()} ${pN}%, belum ${pB}%`;
     })
     .join("; ");
 
@@ -271,7 +279,7 @@ export function BarTumpukSeratus({
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-semibold text-gray-800">{judul}</p>
-        <LegendaDonut />
+        <LegendaDonut namaTengah={namaTengah} />
       </div>
 
       <div className="overflow-x-auto pb-1">
@@ -299,8 +307,8 @@ export function BarTumpukSeratus({
               const pB = tot > 0 ? Math.max(0, 100 - pS - pN) : 0;
               const tip =
                 tot > 0
-                  ? `${it.label}\nSelesai: ${s} (${pS}%)\nNon-respon: ${n} (${pN}%)\nBelum: ${b} (${pB}%)\nTotal: ${tot} sampel`
-                  : `${it.label}\nBelum ada sampel`;
+                  ? `${it.label}\nSelesai: ${s} (${pS}%)\n${namaTengah}: ${n} (${pN}%)\nBelum: ${b} (${pB}%)\nTotal: ${tot} ${satuan}`
+                  : `${it.label}\nBelum ada ${satuan}`;
 
               return (
                 <div key={it.id} className="group flex w-[4.5rem] shrink-0 flex-col items-center sm:w-20" title={tip}>

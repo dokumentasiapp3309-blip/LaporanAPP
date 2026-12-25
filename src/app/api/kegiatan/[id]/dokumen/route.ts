@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getKegiatanHak, requireSession, type SessionUser } from "@/lib/auth";
 import { ensureDriveFolderTree, subfolderKeyByTahap, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { labelSesi } from "@/lib/progres";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import {
   DOKUMEN_MAX_BYTES,
@@ -25,6 +26,8 @@ import {
  *
  * Hak: lihat = siapa pun yang berhak melihat kegiatan; unggah/hapus = hak.bisaUbah
  * (Admin, pembuat, Ketua Tim, Operator) dan kegiatan bukan ARSIP.
+ * 11.4: tahap 1 (lebih dari satu sesi pelatihan) dan tahap 3 (ada rapat evaluasi) mengenal `sesi_id`.
+ *       NULL di tahap 1 = sesi pertama; NULL di tahap 3 = dokumen umum lapangan.
  * Tanpa `export const dynamic` / segment config lain (lihat ROADMAP Bagian 10, cacheComponents).
  */
 
@@ -48,6 +51,25 @@ interface DokumenRow {
   mime_type: string | null;
   uploaded_by: string | null;
   uploaded_at: string | null;
+  sesi_id: string | null;
+}
+
+/** 11.4 — Sesi yang menjadi wadah unggahan pada tahap ini (urut; pertama = paling awal). */
+async function sesiTahap(kegiatanId: string, kegiatan: Record<string, unknown>, tahap: number | null) {
+  if (String(kegiatan.tipe_kegiatan) !== "LAPANGAN") return [];
+  const kategori = tahap === 1 && kegiatan.ada_pelatihan ? "PELATIHAN" : tahap === 3 ? "EVALUASI" : null;
+  if (!kategori) return [];
+  const { data, error } = await getSupabaseAdmin()
+    .from("sesi")
+    .select("sesi_id, gelombang, kelas, lokasi, tgl_mulai, tgl_selesai")
+    .eq("kegiatan_id", kegiatanId)
+    .eq("kategori", kategori)
+    .order("created_at")
+    .order("sesi_id");
+  if (error) throw new Error(error.message);
+  const daftar = (data ?? []).map((s) => ({ sesi_id: String(s.sesi_id), label: labelSesi(s) }));
+  // Satu sesi pelatihan = tampilan seperti biasa.
+  return kategori === "PELATIHAN" && daftar.length < 2 ? [] : daftar;
 }
 
 function galat(status: number, error: string) {
@@ -123,7 +145,7 @@ export async function GET(request: Request, ctx: Ctx) {
   // 2) File yang sudah diunggah untuk kegiatan ini.
   const { data: dokData, error: dokErr } = await db
     .from("dokumen_kegiatan")
-    .select("doc_id, jenis_id, judul_file, drive_url, mime_type, uploaded_by, uploaded_at")
+    .select("doc_id, jenis_id, judul_file, drive_url, mime_type, uploaded_by, uploaded_at, sesi_id")
     .eq("kegiatan_id", id)
     .order("uploaded_at", { ascending: true });
   if (dokErr) {
@@ -156,11 +178,21 @@ export async function GET(request: Request, ctx: Ctx) {
     for (const r of u ?? []) namaUser.set(String(r.user_id), String(r.nama_lengkap ?? ""));
   }
 
+  let sesiList: { sesi_id: string; label: string }[];
+  try {
+    sesiList = await sesiTahap(id, kegiatan, tahapFilter);
+  } catch (e) {
+    console.error("[dokumen GET] sesi:", e);
+    return galat(500, "Gagal membaca sesi kegiatan.");
+  }
+  const sesiBawaan = tahapFilter === 1 ? sesiList[0]?.sesi_id ?? "" : "";
+
   const bentukDokumen = (jenisId: string) =>
     dokumen
       .filter((d) => d.jenis_id === jenisId)
       .map((d) => ({
         doc_id: d.doc_id,
+        sesi_id: d.sesi_id ?? sesiBawaan,
         judul_file: d.judul_file,
         drive_url: d.drive_url,
         mime_type: d.mime_type,
@@ -193,6 +225,7 @@ export async function GET(request: Request, ctx: Ctx) {
     maks_byte: DOKUMEN_MAX_BYTES,
     jenis: items,
     ringkasan,
+    sesi: sesiList,
   });
 }
 
@@ -249,12 +282,29 @@ export async function POST(request: Request, ctx: Ctx) {
   });
   if (pesanFile) return galat(422, pesanFile);
 
-  // Pagar jumlah file per jenis.
-  const { count, error: cErr } = await db
+  // 11.4: sesi tujuan unggahan.
+  const sesiId = String(form.get("sesi_id") ?? "").trim();
+  let sesiList: { sesi_id: string }[];
+  try {
+    sesiList = await sesiTahap(id, kegiatan, tahap);
+  } catch (e) {
+    console.error("[dokumen POST] sesi:", e);
+    return galat(500, "Gagal memeriksa sesi kegiatan.");
+  }
+  if (sesiId ? !sesiList.some((s) => s.sesi_id === sesiId) : tahap === 1 && sesiList.length > 0) {
+    return galat(422, "Sesi tujuan tidak valid. Muat ulang halaman lalu pilih sesi.");
+  }
+
+  // Pagar jumlah file per jenis (per sesi bila ada).
+  let hitung = db
     .from("dokumen_kegiatan")
     .select("doc_id", { count: "exact", head: true })
     .eq("kegiatan_id", id)
     .eq("jenis_id", jenisId);
+  if (sesiId && tahap === 1 && sesiId === sesiList[0].sesi_id) hitung = hitung.or(`sesi_id.is.null,sesi_id.eq.${sesiId}`);
+  else if (sesiId) hitung = hitung.eq("sesi_id", sesiId);
+  else if (tahap === 3) hitung = hitung.is("sesi_id", null);
+  const { count, error: cErr } = await hitung;
   if (cErr) {
     console.error("[dokumen POST] hitung:", cErr);
     return galat(500, "Gagal memeriksa jumlah dokumen.");
@@ -302,6 +352,7 @@ export async function POST(request: Request, ctx: Ctx) {
     .insert({
       kegiatan_id: id,
       jenis_id: jenisId,
+      sesi_id: sesiId || null,
       judul_file: namaFile,
       drive_file_id: fileId,
       drive_url: url,

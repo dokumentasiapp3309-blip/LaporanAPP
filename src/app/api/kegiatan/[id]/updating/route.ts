@@ -6,24 +6,13 @@
 //  PATCH  { id_sub_sls, status }     -> { ok, status }              pengelola atau petugas pemilik SLS
 // id_pegawai tidak pernah diambil/dikirim.
 import { NextRequest, NextResponse } from "next/server";
-import { getKegiatanHak } from "@/lib/auth";
-import { ambilSesi, galat } from "@/lib/perjadin-akses";
+import { galat } from "@/lib/perjadin-akses";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, potong } from "@/lib/supabase-util";
+import { teksDomisili, type ProfilDomisili } from "@/lib/domisili";
+import { ambilTugas, periksaUpdating as periksa, petaBaris, tolakKelola, type CtxUpdating as Ctx } from "@/lib/updating-akses";
 import { RE_UUID } from "@/lib/validators";
 import { bacaDaftarSls, MAKS_SLS_SEKALI, statusUpdatingSah } from "@/lib/updating";
-
-const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
-
-type Ctx = { params: Promise<{ id: string }> };
-
-interface Konteks {
-  id: string;
-  uid: string;
-  arsip: boolean;
-  pengelola: boolean;
-  lihatSemua: boolean;
-}
 
 interface BarisUpdating {
   id_sub_sls: string;
@@ -32,58 +21,9 @@ interface BarisUpdating {
   status_at: string | null;
 }
 
-interface BarisTugas {
-  tugas_id: string;
-  user_id: string;
-  pengawas_id: string | null;
-  status_tugas: string | null;
-}
-
-/** Sesi -> UUID -> hak lihat (404) -> Lapangan & updating aktif (409). */
-async function periksa(ctx: Ctx): Promise<{ res: NextResponse } | { c: Konteks }> {
-  const sesi = await ambilSesi();
-  if ("res" in sesi) return sesi;
-  const { id } = await ctx.params;
-  if (!RE_UUID.test(id)) return { res: galat(404, "Kegiatan tidak ditemukan.") };
-  const k = await getKegiatanHak(sesi.uid, id);
-  if (!k) return { res: galat(404, "Kegiatan tidak ditemukan.") };
-  if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return { res: galat(409, "Updating SLS hanya untuk kegiatan Lapangan.") };
-  if (k.kegiatan.ada_updating !== true) return { res: galat(409, "Updating tidak diaktifkan untuk kegiatan ini.") };
-  const viewer = k.isViewer && !k.isAdmin;
-  const pengelola = !viewer && (k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p)));
-  return { c: { id, uid: sesi.uid, arsip: k.kegiatan.status_kegiatan === "ARSIP", pengelola, lihatSemua: pengelola || viewer } };
-}
-
-/** Penolakan bersama untuk POST/DELETE. */
-function tolakKelola(c: Konteks): NextResponse | null {
-  if (!c.pengelola) return galat(403, "Hanya pengelola kegiatan yang dapat membagi SLS.");
-  if (c.arsip) return galat(409, "Kegiatan sudah diarsipkan.");
-  return null;
-}
-
 async function bacaBody(req: NextRequest): Promise<Record<string, unknown>> {
   const b: unknown = await req.json().catch(() => null);
   return b && typeof b === "object" ? (b as Record<string, unknown>) : {};
-}
-
-async function ambilTugas(kegiatanId: string): Promise<BarisTugas[]> {
-  const sb = getSupabaseAdmin();
-  return ambilSemua<BarisTugas>((a, b) =>
-    sb.from("penugasan_petugas").select("tugas_id, user_id, pengawas_id, status_tugas").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
-  );
-}
-
-/** Baca tabel rujukan per potongan id -> Map(id, baris). */
-async function petaBaris(tabel: string, kunci: string, kolom: string, ids: (string | null)[]) {
-  const sb = getSupabaseAdmin();
-  const hasil = new Map<string, Record<string, string | null>>();
-  const unik = Array.from(new Set(ids.filter((x): x is string => !!x)));
-  for (const bagian of potong(unik, 100)) {
-    const { data, error } = await sb.from(tabel).select(`${kunci}, ${kolom}`).in(kunci, bagian);
-    if (error) throw new Error(`${tabel}: ${error.message}`);
-    for (const x of (data ?? []) as unknown as Record<string, string | null>[]) hasil.set(String(x[kunci]), x);
-  }
-  return hasil;
 }
 
 /** 12.2 — Pilihan wilayah dari master untuk membagi SLS: kecamatan -> desa -> SLS aktif. */
@@ -138,18 +78,20 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
     const [sls, user] = await Promise.all([
       petaBaris("master_sub_sls", "id_sub_sls", "nama_sls, kec_id, desa_id", rows.map((r) => r.id_sub_sls)),
-      petaBaris("users", "user_id", "nama_lengkap", tugas.map((t) => t.user_id)),
+      petaBaris("users", "user_id", "nama_lengkap, status_pegawai", tugas.flatMap((t) => [t.user_id, t.pengawas_id])),
     ]);
     const [kec, desa] = await Promise.all([
       petaBaris("master_kecamatan", "kec_id", "nama_kec", Array.from(sls.values(), (w) => w.kec_id)),
       petaBaris("master_desa", "desa_id", "nama_desa", Array.from(sls.values(), (w) => w.desa_id)),
     ]);
     const namaTugas = new Map(tugas.map((t) => [t.tugas_id, user.get(t.user_id)?.nama_lengkap ?? ""]));
+    const pengawasDari = new Map(tugas.map((t) => [t.tugas_id, t.pengawas_id]));
     const milikSaya = new Set(tugas.filter((t) => t.user_id === c.uid).map((t) => t.tugas_id));
 
     const items = rows.map((r) => {
       const w = sls.get(r.id_sub_sls);
       const milik = r.tugas_id !== null && milikSaya.has(r.tugas_id);
+      const pengawasId = r.tugas_id ? (pengawasDari.get(r.tugas_id) ?? null) : null;
       return {
         id_sub_sls: r.id_sub_sls,
         nama_sls: w?.nama_sls ?? "",
@@ -157,17 +99,25 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         nama_kec: kec.get(w?.kec_id ?? "")?.nama_kec ?? "",
         tugas_id: r.tugas_id,
         nama_petugas: r.tugas_id ? (namaTugas.get(r.tugas_id) ?? "") : "",
+        pengawas_id: pengawasId,
+        nama_pengawas: pengawasId ? (user.get(pengawasId)?.nama_lengkap ?? "") : "",
         status: r.status,
         status_at: r.status_at,
+        milik,
         bisa_ubah: !c.arsip && (c.pengelola || milik),
       };
     });
-    const petugas = c.pengelola
-      ? tugas
-          .filter((t) => t.status_tugas === "PENDATAAN")
-          .map((t) => ({ tugas_id: t.tugas_id, nama: namaTugas.get(t.tugas_id) ?? "" }))
-          .sort((a, b) => a.nama.localeCompare(b.nama, "id"))
-      : [];
+    const pencacah = c.pengelola ? tugas.filter((t) => t.status_tugas === "PENDATAAN") : [];
+    // Domisili singkat (hanya wilayah) untuk membedakan nama yang sama.
+    const profil = await petaBaris("mitra_profil", "user_id", "domisili_dalam, kab_nama, kec_nama, desa_nama", pencacah.map((t) => t.user_id));
+    const petugas = pencacah
+      .map((t) => ({
+        tugas_id: t.tugas_id,
+        nama: namaTugas.get(t.tugas_id) ?? "",
+        status_pegawai: user.get(t.user_id)?.status_pegawai ?? "",
+        domisili: profil.has(t.user_id) ? teksDomisili(profil.get(t.user_id) as unknown as ProfilDomisili) : "",
+      }))
+      .sort((a, b) => a.nama.localeCompare(b.nama, "id"));
 
     return NextResponse.json({ arsip: c.arsip, pengelola: c.pengelola, items, petugas });
   } catch (e) {
@@ -274,7 +224,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     const sb = getSupabaseAdmin();
     const { data: baris, error: eBaca } = await sb
       .from("updating_sls")
-      .select("tugas_id")
+      .select("tugas_id, status")
       .eq("kegiatan_id", c.id)
       .eq("id_sub_sls", idSls)
       .maybeSingle();
@@ -284,6 +234,16 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     if (!c.pengelola) {
       const milik = (await ambilTugas(c.id)).some((t) => t.user_id === c.uid && t.tugas_id === baris.tugas_id);
       if (!milik) return galat(403, "Anda tidak berhak mengubah SLS ini.");
+      // 12.4: setelah sampelnya masuk, pembatalan Selesai hanya oleh pengelola.
+      if (baris.status === "SELESAI" && status !== "SELESAI") {
+        const { count, error } = await sb
+          .from("sampel_lapangan")
+          .select("sampel_id", { count: "exact", head: true })
+          .eq("kegiatan_id", c.id)
+          .eq("id_sub_sls", idSls);
+        if (error) throw new Error(error.message);
+        if (count) return galat(409, "Sampel SLS ini sudah dimasukkan. Hubungi pengelola untuk membatalkan Selesai.");
+      }
     }
 
     let q = sb

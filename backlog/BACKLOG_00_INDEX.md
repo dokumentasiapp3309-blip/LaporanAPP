@@ -14,9 +14,9 @@ Pasangan ROADMAP_MASTER.md v7.0 + PETA_FILE.md + KONTEKS_RINGKAS.md. Satu task =
 | 8 | 08_GLOBAL | Kolom petugas global di semua template (tambahan setelah 03 chat B) | selesai, lulus uji manual |
 | 9 | 09_FIELD | Field terpadu semua template, katalog UI, periksa template, cetak dokumen sendiri oleh petugas | FD.1–FD.4, FD.6, FD.7 lulus uji manual; FD.5 dibatalkan |
 | 10 | 10_TAHAP_OPSIONAL | Tahap opsional & duplikasi | 10.1, 10.2, 10.2b, 10.3 lulus uji manual; 10.3b lulus uji manual; 10.4 lulus uji manual |
-| 11 | 11_SESI_PERTEMUAN | Kelas pelatihan & rapat evaluasi | belum |
-| 12 | 12_UPDATING_SLS | Monitoring updating (opsional) | 12.1, 12.2 berkode, belum uji manual |
-| 13 | 13_SISA_PERJADIN | Sisa perjalanan tidak terealisasi | 13.1, 13.2 lulus uji manual; 13.3 berkode, belum uji manual |
+| 11 | 11_SESI_PERTEMUAN | Kelas pelatihan & rapat evaluasi | 11.1, 11.2a, 11.2b, 11.3 (+ jabatan manual), 11.4 lulus uji manual |
+| 12 | 12_UPDATING_SLS | Monitoring updating (opsional) | 12.1–12.4 lulus uji manual |
+| 13 | 13_SISA_PERJADIN | Sisa perjalanan tidak terealisasi | 13.1, 13.2 lulus uji manual; 13.3 lulus uji manual |
 | 14 | 14_ALOKASI_SAMPEL | Alokasi sampel lewat UI (dibuka lagi) | selesai, lulus uji manual |
 | 15 | 15_RAPIKAN | Foto 429, warna baris | selesai, lulus uji manual |
 | 16 | 16_FOTO_LAPANGAN | Foto opsional, tab Lapangan bertingkat, galeri & unduh | selesai, lulus uji manual |
@@ -41,13 +41,15 @@ Pasangan ROADMAP_MASTER.md v7.0 + PETA_FILE.md + KONTEKS_RINGKAS.md. Satu task =
 * Pulsa (04): penerima per termin = status tugas x pegawai (MITRA/ASN) + pengecualian per orang, hanya dari penugasan. Unggah aktif setelah pengelola menekan "Pulsa sudah dikirim". Petugas tidak bisa menghapus setelah Kirim. Duplikasi kegiatan tidak menyalin pengaturan pulsa. Migrasi terakhir p8-5.
 * Jangan ubah Aturan 1–20 tanpa keputusan tercatat di sini.
 * (2026-12-23) Mengubah Aturan 11/17: verifikasi laporan hanya pengelola (Operator, Admin, Ketua Tim); hanya Mitra dinilai; Supervisi boleh menilai Pendata dan Pengawas Mitra. Rincian di backlog 07.
-* (2026-12-22) Mengubah Aturan 20f: petugas boleh mencetak dokumen miliknya sendiri, yaitu ST (per orang dan lampiran), SPD depan/belakang, Laporan Perjalanan, Kwitansi, Pernyataan Kendaraan Dinas, DP Riil; Daftar Hadir dan Rekap Translok tetap internal pengelola (berkode di FD.4, belum uji manual); nominal di template tidak dibatasi untuk pengelola saja.
+* (2026-12-22) Mengubah Aturan 20f: petugas boleh mencetak dokumen miliknya sendiri, yaitu ST (per orang dan lampiran), SPD depan/belakang, Laporan Perjalanan, Kwitansi, Pernyataan Kendaraan Dinas, DP Riil; Daftar Hadir dan Rekap Translok tetap internal pengelola (FD.4, lulus uji manual); nominal di template tidak dibatasi untuk pengelola saja.
 * Setiap task: tulis ulang hanya file yang berubah; zip; akhiri dengan [UPDATE ROADMAP] (+ update PETA_FILE bila file bertambah) dan [PROMPT CHAT BERIKUTNYA]; centang Status di INDEX.
 * (2026-12-24) Kiriman tiap task = SATU zip berisi `src/` (hanya file kode yang berubah) dan `backlog/` (file backlog terbaru) sejajar; jangan dikirim terpisah.
 
 * Surat Tugas Lampiran = bentuk A: default satu surat per status tugas per Mitra/ASN; pilihan gabung = satu surat per status tugas.
 * Urutan Daftar Hadir: Pendataan, Pengawasan, Supervisi; lalu Mitra, ASN; lalu nama.
 * (2026-12-24) Foto sampel selalu bisa diunggah; "wajib foto" hanya syarat sebelum Berhasil. Sakelarnya juga ada di tab Lapangan (modal). Rincian di backlog 16.
+
+* (2026-12-25) 11.3: Daftar Hadir per sesi (dicetak dari baris sesi; peserta hanya diatur di sesi; file baru kegiatan/[id]/DaftarHadir.tsx); {{gelombang}} dan {{kelas}} khusus DAFTAR_HADIR; lokasi sesi dipilih lewat dropdown. Tanpa migrasi baru.
 
 ## Template prompt chat baru
 ```
@@ -60,5 +62,9 @@ Akhiri: satu zip (src/ berubah + backlog/ sejajar), cara uji, status backlog, pr
 
 * (2026-12-25) Rapat evaluasi insidental, terpisah dari pilihan Pelatihan; ditambahkan kapan saja dengan tanggal dan lokasi sendiri (salin ke backlog 11 saat dikerjakan). Pelatihan = Tidak tidak menyembunyikan Daftar Hadir.
 * (2026-12-25) Kecamatan/desa penugasan disembunyikan dari form Alokasi, tabel Alokasi, dan filter Penilaian; kolom database dan data lama tetap.
-* (2026-12-25) Alokasi: domisili singkat mitra (desa, kecamatan; kabupaten bila luar Boyolali), tanda "nama sama", cari lewat desa/kecamatan. Alamat detail dan data pribadi lain tidak ditampilkan. Berkode, belum uji manual. File baru: src/lib/domisili.ts. Penyembunyian wilayah penugasan lulus uji manual.
-* (2026-12-25) Alokasi: PML/pengawas dipilih lewat ketik-cari; daftar dikelompokkan ASN di atas, Mitra di bawah. Berkode, belum uji manual. File baru: kegiatan/[id]/PilihOrang.tsx. Domisili di Alokasi lulus uji manual.
+* (2026-12-25) Alokasi: domisili singkat mitra (desa, kecamatan; kabupaten bila luar Boyolali), tanda "nama sama", cari lewat desa/kecamatan. Alamat detail dan data pribadi lain tidak ditampilkan. Lulus uji manual. File baru: src/lib/domisili.ts. Penyembunyian wilayah penugasan lulus uji manual.
+* (2026-12-25) Alokasi: PML/pengawas dipilih lewat ketik-cari; daftar dikelompokkan ASN di atas, Mitra di bawah. Lulus uji manual. File baru: kegiatan/[id]/PilihOrang.tsx. Domisili di Alokasi lulus uji manual.
+* (2026-12-25) 11.1: migrasi terakhir p8-9-sesi-pertemuan.sql. File baru: api/admin/jenis-pertemuan/route.ts, admin/jenis-pertemuan/{page,JenisPertemuanClient}.tsx.
+* (2026-12-25) 11.2a: migrasi terakhir p8-10-sesi-gelombang.sql. File baru: api/kegiatan/[id]/sesi/route.ts, kegiatan/[id]/SesiPanel.tsx.
+
+* (2026-12-25) 11.4: unggah per sesi. Dokumen wajib tahap 1 diminta di tiap sesi pelatihan bila sesi > 1; opsional diabaikan. Dokumen tahap 3 per rapat evaluasi tidak menambah kewajiban progres. Jabatan peserta tambahan Daftar Hadir bisa diisi manual (mengganti {{status_tugas}}, tidak disimpan). Tanpa migrasi, tanpa file baru.

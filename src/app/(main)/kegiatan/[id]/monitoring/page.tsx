@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { bolehKegiatanDesktop, getKegiatanHak, verifySession } from "@/lib/auth";
 import { RE_UUID } from "@/lib/validators";
 import MonitoringKegiatanClient from "../MonitoringKegiatanClient";
+import MonitoringPilihan from "../MonitoringPilihan";
 
 /**
  * Halaman monitoring khusus per kegiatan.
@@ -66,7 +67,11 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
         </span>
       </nav>
 
-      <MonitoringKegiatanClient kegiatanId={id} />
+      {kegiatan.tipe_kegiatan === "LAPANGAN" && kegiatan.ada_updating === true ? (
+        <MonitoringPilihan kegiatanId={id} namaKegiatan={namaKegiatan} />
+      ) : (
+        <MonitoringKegiatanClient kegiatanId={id} />
+      )}
     </main>
   );
 }

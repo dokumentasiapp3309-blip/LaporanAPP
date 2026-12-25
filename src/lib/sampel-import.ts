@@ -14,6 +14,11 @@ export interface KonteksSampel {
   desaByKecNama: Map<string, string>;
   /** id_pegawai (huruf kecil) -> tugas_id pada kegiatan ini (hanya petugas yang punya penugasan & aktif). */
   tugasByIdPegawai: Map<string, string>;
+  /**
+   * 12.4 — hanya untuk kegiatan ber-updating: id_sub_sls -> status & pemilik SLS.
+   * `tugasId` null = SLS tanpa petugas; `aktif` = akun pemiliknya masih aktif.
+   */
+  updating?: Map<string, { status: string; tugasId: string | null; aktif: boolean }>;
 }
 
 export interface SampelBaru {
@@ -30,7 +35,7 @@ export interface SampelBaru {
 }
 
 export type HasilPetaBaris =
-  | { ok: true; data: SampelBaru }
+  | { ok: true; data: SampelBaru; petugasDiabaikan?: boolean }
   | { ok: false; kolom: string | null; pesan: string };
 
 export function normNama(s: string | null | undefined): string {
@@ -95,6 +100,7 @@ export function petakanBarisSampel(row: BarisSampelExcel, k: KonteksSampel): Has
   let kecId: string;
   let desaId: string;
   const idSub = row.id_sub_sls ? row.id_sub_sls.trim() : null;
+  if (k.updating && !idSub) return gal("id_sub_sls", "id_sub_sls wajib diisi karena kegiatan ini memakai updating SLS.");
   if (idSub) {
     const w = k.subSls.get(idSub);
     if (!w) return gal("id_sub_sls", `id_sub_sls ${idSub} tidak ada di master Sub SLS (atau nonaktif).`);
@@ -110,8 +116,18 @@ export function petakanBarisSampel(row: BarisSampelExcel, k: KonteksSampel): Has
   }
 
   let tugasId: string | null = null;
+  let petugasDiabaikan = false;
   const idPeg = row.id_pegawai_petugas ? row.id_pegawai_petugas.trim() : "";
-  if (idPeg) {
+  if (k.updating && idSub) {
+    // Sampel baru boleh masuk setelah SLS selesai didata; pemiliknya selalu petugas SLS, apa pun isi file.
+    const u = k.updating.get(idSub);
+    if (!u) return gal("id_sub_sls", `SLS ${idSub} belum dibagi untuk updating.`);
+    if (u.status !== "SELESAI") return gal("id_sub_sls", `SLS ${idSub} belum Selesai updating.`);
+    if (!u.tugasId) return gal("id_sub_sls", `SLS ${idSub} tidak punya petugas. Bagikan dulu di tab Alokasi.`);
+    if (!u.aktif) return gal("id_sub_sls", `Petugas SLS ${idSub} nonaktif. Pindahkan SLS dulu di tab Alokasi.`);
+    tugasId = u.tugasId;
+    petugasDiabaikan = idPeg !== "" && k.tugasByIdPegawai.get(idPeg.toLowerCase()) !== u.tugasId;
+  } else if (idPeg) {
     const t = k.tugasByIdPegawai.get(idPeg.toLowerCase());
     if (!t) return gal("id_pegawai_petugas", `Petugas ${idPeg} tidak ditemukan / nonaktif / belum ada di Penugasan kegiatan ini.`);
     tugasId = t;
@@ -123,6 +139,7 @@ export function petakanBarisSampel(row: BarisSampelExcel, k: KonteksSampel): Has
   };
   return {
     ok: true,
+    petugasDiabaikan,
     data: {
       jenis_sampel: jenis,
       tugas_id: tugasId,

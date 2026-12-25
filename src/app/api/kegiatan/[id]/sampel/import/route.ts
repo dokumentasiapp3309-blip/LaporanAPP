@@ -39,7 +39,7 @@ async function hapusSampelId(ids: string[]): Promise<string | null> {
   return null;
 }
 
-async function siapkanKonteks(kegiatanId: string, subSlsIds: string[]): Promise<KonteksSampel> {
+async function siapkanKonteks(kegiatanId: string, subSlsIds: string[], adaUpdating: boolean): Promise<KonteksSampel> {
   const sb = getSupabaseAdmin();
 
   // Petugas yang punya penugasan di kegiatan ini -> tugas_id (hanya yang aktif).
@@ -48,11 +48,13 @@ async function siapkanKonteks(kegiatanId: string, subSlsIds: string[]): Promise<
   );
   const tugasByIdPegawai = new Map<string, string>();
   const userIds = Array.from(new Set(tugas.map((t) => t.user_id)));
+  const userAktif = new Set<string>();
   const tugasPerUser = new Map(tugas.map((t) => [t.user_id, t.tugas_id]));
   for (const bagian of potong(userIds, 100)) {
     const { data, error } = await sb.from("users").select("user_id, id_pegawai, is_aktif").in("user_id", bagian);
     if (error) throw new Error(error.message);
     for (const u of (data ?? []) as { user_id: string; id_pegawai: string; is_aktif: boolean }[]) {
+      if (u.is_aktif !== false) userAktif.add(u.user_id);
       const t = tugasPerUser.get(u.user_id);
       if (t && u.is_aktif !== false) tugasByIdPegawai.set(String(u.id_pegawai).trim().toLowerCase(), t);
     }
@@ -79,7 +81,20 @@ async function siapkanKonteks(kegiatanId: string, subSlsIds: string[]): Promise<
   const desaByKecNama = new Map<string, string>();
   for (const d of desa) desaByKecNama.set(`${d.kec_id}|${normNama(d.nama_desa)}`, d.desa_id);
 
-  return { subSls, kecByNama, desaByKecNama, tugasByIdPegawai };
+  let updating: KonteksSampel["updating"];
+  if (adaUpdating) {
+    const pemilik = new Map(tugas.map((t) => [t.tugas_id, t.user_id]));
+    updating = new Map();
+    for (const bagian of potong(subSlsIds, 100)) {
+      const { data, error } = await sb.from("updating_sls").select("id_sub_sls, tugas_id, status").eq("kegiatan_id", kegiatanId).in("id_sub_sls", bagian);
+      if (error) throw new Error(error.message);
+      for (const u of (data ?? []) as { id_sub_sls: string; tugas_id: string | null; status: string }[]) {
+        updating.set(u.id_sub_sls, { status: u.status, tugasId: u.tugas_id, aktif: userAktif.has(pemilik.get(u.tugas_id ?? "") ?? "") });
+      }
+    }
+  }
+
+  return { subSls, kecByNama, desaByKecNama, tugasByIdPegawai, updating };
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -122,14 +137,17 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
     // 2) Petakan ke wilayah & petugas (rujukan DB).
     const subSlsIds = Array.from(new Set(hasil.rows.map((r) => (r.id_sub_sls ?? "").trim()).filter(Boolean)));
-    const konteks = await siapkanKonteks(id, subSlsIds);
+    const konteks = await siapkanKonteks(id, subSlsIds, k.kegiatan.ada_updating === true);
     const baru: { baris: number; data: SampelBaru }[] = [];
     const errPeta: GalatBaris[] = [];
+    let petugasDiabaikan = 0;
     for (const r of hasil.rows) {
       const nomor = Number(r.baris) || 0;
       const p = petakanBarisSampel(r, konteks);
-      if (p.ok) baru.push({ baris: nomor, data: p.data });
-      else errPeta.push({ baris: nomor, kolom: p.kolom, pesan: p.pesan });
+      if (p.ok) {
+        baru.push({ baris: nomor, data: p.data });
+        if (p.petugasDiabaikan) petugasDiabaikan++;
+      } else errPeta.push({ baris: nomor, kolom: p.kolom, pesan: p.pesan });
     }
     if (errPeta.length > 0) return galat422("Ada data yang tidak cocok dengan master / penugasan. Tidak ada data yang disimpan.", errPeta);
 
@@ -156,6 +174,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     );
 
     const peringatan: string[] = [];
+    if (petugasDiabaikan) peringatan.push(`${petugasDiabaikan} baris memuat id_pegawai_petugas lain; sampel tetap diberikan ke petugas SLS-nya.`);
     let dilewati = 0;
     let masuk = baru;
     if (mode === "GANTI") {

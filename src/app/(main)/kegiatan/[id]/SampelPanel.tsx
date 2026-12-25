@@ -42,7 +42,7 @@ interface HasilImport {
 const TAMPIL_GALAT = 50;
 
 /** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
-export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true }: { kegiatanId: string; onUbah?: () => void; bisaUbah?: boolean }) {
+export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, adaUpdating = false }: { kegiatanId: string; onUbah?: () => void; bisaUbah?: boolean; adaUpdating?: boolean }) {
   const [data, setData] = useState<DataPanel | null>(null);
   const [sembunyi, setSembunyi] = useState(false);
   const [muat, setMuat] = useState(true);
@@ -55,6 +55,23 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
   const [hasil, setHasil] = useState<HasilImport | null>(null);
   const [alokasi, setAlokasi] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** 12.4 — ringkasan SLS updating; null = bukan ber-updating atau belum termuat (server tetap memeriksa tiap baris). */
+  const [sls, setSls] = useState<{ selesai: number; total: number } | null>(null);
+
+  const muatSls = useCallback(async () => {
+    if (!adaUpdating) return;
+    try {
+      const res = await fetch(`/api/kegiatan/${kegiatanId}/updating`, { cache: "no-store" });
+      const j = (await res.json().catch(() => null)) as { items?: { status: string }[] } | null;
+      if (res.ok && j?.items) setSls({ selesai: j.items.filter((x) => x.status === "SELESAI").length, total: j.items.length });
+    } catch {
+      /* hanya keterangan; abaikan */
+    }
+  }, [adaUpdating, kegiatanId]);
+
+  useEffect(() => {
+    void muatSls();
+  }, [muatSls]);
 
   const base = `/api/kegiatan/${kegiatanId}/sampel`;
 
@@ -89,7 +106,7 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
       setPesanGalat("Pilih file Excel (.xlsx) terlebih dahulu.");
       return;
     }
-    if (mode === "GANTI" && !window.confirm("Semua sampel kegiatan ini akan diganti dengan isi file. Lanjutkan?")) return;
+    if (mode === "GANTI" && !window.confirm(`Semua sampel kegiatan ini${adaUpdating ? ", termasuk dari SLS lain," : ""} akan diganti dengan isi file. Lanjutkan?`)) return;
     setKirim(true);
     setPesanGalat(null);
     setErrors([]);
@@ -185,6 +202,14 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
 
       {bisaUbah && data && (
         <div className="space-y-3">
+          {sls && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+              <strong>
+                {sls.selesai} dari {sls.total} SLS selesai updating.
+              </strong>{" "}
+              Hanya sampel dari SLS yang Selesai yang bisa diimpor, dan petugasnya mengikuti pemilik SLS. Impor bertahap: pakai &quot;Tambah&quot;.
+            </p>
+          )}
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs leading-relaxed text-slate-700">
             <p className="font-semibold text-slate-800">Kolom wajib di file impor</p>
             <ul className="mt-1 list-disc space-y-0.5 pl-4">
@@ -195,7 +220,15 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
                 <code>nama_responden</code>: nama responden / KRT
               </li>
               <li>
-                Wilayah: <code>id_sub_sls</code> (16 digit), <strong>atau</strong> <code>nama_kec</code> dan <code>nama_desa</code>
+                {adaUpdating ? (
+                  <>
+                    Wilayah: <code>id_sub_sls</code> (16 digit)
+                  </>
+                ) : (
+                  <>
+                    Wilayah: <code>id_sub_sls</code> (16 digit), <strong>atau</strong> <code>nama_kec</code> dan <code>nama_desa</code>
+                  </>
+                )}
               </li>
             </ul>
             <p className="mt-1">Kolom lain opsional. Penjelasan lengkap ada di sheet &quot;Petunjuk&quot; pada template.</p>
@@ -205,7 +238,10 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
               ref={inputRef}
               type="file"
               accept=".xlsx"
-              onChange={(e) => setBerkas(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                setBerkas(e.target.files?.[0] ?? null);
+                void muatSls(); // status bisa berubah sejak panel dibuka
+              }}
               aria-label="File Excel sampel"
               className="max-w-full text-sm text-slate-700 file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-blue-300 file:bg-blue-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-blue-700 hover:file:bg-blue-100 disabled:opacity-50"
               disabled={kirim}
@@ -227,7 +263,7 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
             <button
               type="button"
               onClick={() => void unggah()}
-              disabled={kirim || !berkas}
+              disabled={kirim || !berkas || sls?.selesai === 0}
               className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
               {kirim ? "Mengimpor…" : "Impor"}

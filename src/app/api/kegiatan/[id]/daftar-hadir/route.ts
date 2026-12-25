@@ -12,9 +12,11 @@ import { kolomPetugas, type OrangKolom, type TugasKolom } from "@/lib/kolom-petu
 
 /**
  * P3.3 — Daftar Hadir (template Google Docs kode DAFTAR_HADIR).
- *  GET  -> data untuk panel: kegiatan, hak, template_siap, users (nama+jabatan saja), default_peserta_ids
- *  POST -> { mode: "KOSONG", jumlah_baris? } | { mode: "TERISI", peserta_ids[] }  => { ok, pdf_url, docx_url, ... }
- * Hasil disimpan di sub-folder Drive "1 - Pelatihan" (tidak dicatat di DB).
+ *  GET  -> data untuk panel: kegiatan, hak, template_siap, users (nama+jabatan saja), default_peserta_ids, petugas_ids, panitia_ids, sesi
+ *  POST -> { mode: "KOSONG", jumlah_baris? } | { mode: "TERISI", peserta_ids[] }, + { kategori?, sesi_id? }
+ *          TERISI boleh membawa jabatan { user_id: teks } -> mengganti {{status_tugas}} orang itu (tidak disimpan).
+ *  11.3: tanggal, lokasi, {{gelombang}}, {{kelas}} dari sesi; sesi kosong = mengikuti kegiatan.
+ * Hasil disimpan di sub-folder Drive "1 - Pelatihan" (evaluasi: "3 - Lapangan"), tidak dicatat di DB.
  */
 
 const KODE_TEMPLATE = "DAFTAR_HADIR";
@@ -77,6 +79,28 @@ async function bacaKegiatan(id: string): Promise<KegRow | null> {
   return (data as KegRow | null) ?? null;
 }
 
+interface SesiRow {
+  sesi_id: string;
+  jenis_pertemuan_id: string;
+  kategori: "PELATIHAN" | "EVALUASI";
+  gelombang: string;
+  kelas: string;
+  lokasi: string;
+  tgl_mulai: string | null;
+  tgl_selesai: string | null;
+}
+
+async function bacaSesi(kegiatanId: string, adaPelatihan: boolean): Promise<SesiRow[]> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("sesi")
+    .select("sesi_id, jenis_pertemuan_id, kategori, gelombang, kelas, lokasi, tgl_mulai, tgl_selesai")
+    .eq("kegiatan_id", kegiatanId)
+    .order("created_at")
+    .order("sesi_id");
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as SesiRow[]).filter((x) => x.kategori !== "PELATIHAN" || adaPelatihan);
+}
+
 async function idTemplate(): Promise<string | null> {
   const { data, error } = await getSupabaseAdmin()
     .from("master_template_doc")
@@ -106,6 +130,9 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
 
     let users: { user_id: string; nama_lengkap: string; jabatan: string; status_pegawai: string }[] = [];
     let defaultIds: string[] = [];
+    let petugasIds: string[] = [];
+    let panitiaIds: string[] = [];
+    let daftarSesi: { sesi_id: string; kategori: string; label: string; peserta_ids: string[] }[] = [];
     if (bisaUbah) {
       users = await ambilSemua((a, b) =>
         sb.from("users").select("user_id, nama_lengkap, jabatan, status_pegawai").eq("is_aktif", true).order("nama_lengkap").order("user_id").range(a, b),
@@ -127,6 +154,38 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       }
       const aktif = new Set(users.map((u) => u.user_id));
       defaultIds = Array.from(tim).filter((x) => aktif.has(x));
+      petugasIds = Array.from(new Set(tugas.map((t) => t.user_id))).filter((x) => aktif.has(x));
+      const petugasSet = new Set(petugasIds);
+      // Panitia = Ketua Tim / Operator yang tidak punya penugasan.
+      panitiaIds = Array.from(new Set([keg.ketua_tim_id, ...roles.map((r) => r.user_id)])).filter(
+        (x): x is string => !!x && aktif.has(x) && !petugasSet.has(x),
+      );
+
+      const baris = await bacaSesi(id, !!hak.kegiatan.ada_pelatihan);
+      if (baris.length) {
+        const { data: jenis, error } = await sb.from("jenis_pertemuan").select("jenis_pertemuan_id, nama");
+        if (error) throw new Error(error.message);
+        const namaJenis = new Map((jenis ?? []).map((j) => [j.jenis_pertemuan_id as string, j.nama as string]));
+        const peserta = await ambilSemua<{ sesi_id: string; user_id: string }>((a, b) =>
+          sb.from("sesi_peserta").select("sesi_id, user_id").eq("kegiatan_id", id).order("sesi_id").order("user_id").range(a, b),
+        );
+        // Hanya peserta yang masih punya penugasan.
+        const petugas = new Set(tugas.map((t) => t.user_id));
+        daftarSesi = baris.map((x) => ({
+          sesi_id: x.sesi_id,
+          kategori: x.kategori,
+          label: [
+            namaJenis.get(x.jenis_pertemuan_id),
+            x.gelombang && `Gelombang ${x.gelombang}`,
+            x.kelas && `Kelas ${x.kelas}`,
+            x.lokasi,
+            x.tgl_mulai && formatTanggalKegiatan(x.tgl_mulai, x.tgl_selesai ?? x.tgl_mulai),
+          ].filter(Boolean).join(", "),
+          peserta_ids: peserta
+            .filter((p) => p.sesi_id === x.sesi_id && petugas.has(p.user_id) && aktif.has(p.user_id))
+            .map((p) => p.user_id),
+        }));
+      }
     }
 
     const templ = await idTemplate();
@@ -143,6 +202,9 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       baris_kosong: { default: BARIS_KOSONG_DEFAULT, maks: BARIS_KOSONG_MAKS },
       users,
       default_peserta_ids: defaultIds,
+      sesi: daftarSesi,
+      petugas_ids: petugasIds,
+      panitia_ids: panitiaIds,
     });
   } catch (e) {
     console.error("[daftar-hadir GET]", e);
@@ -200,6 +262,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     if (!hak.hak.bisaUbah) {
       return NextResponse.json({ ok: false, error: "Anda tidak berhak membuat daftar hadir kegiatan ini." }, { status: 403 });
+    }
+
+    const kategori = body.kategori === "EVALUASI" ? "EVALUASI" : "PELATIHAN";
+    const pilihanSesi = (await bacaSesi(id, !!hak.kegiatan.ada_pelatihan)).filter((x) => x.kategori === kategori);
+    const dipilih = body.sesi_id
+      ? pilihanSesi.find((x) => x.sesi_id === body.sesi_id)
+      : pilihanSesi.length === 1 ? pilihanSesi[0] : undefined;
+    if (!dipilih && (body.sesi_id || kategori === "EVALUASI" || pilihanSesi.length > 1)) {
+      return NextResponse.json({ ok: false, error: "Pilih sesi. Bila daftar sesi sudah berubah, muat ulang halaman." }, { status: 422 });
     }
 
     const templateId = await idTemplate();
@@ -274,9 +345,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         for (const d of (data ?? []) as { desa_id: string; nama_desa: string }[]) desaNama.set(d.desa_id, d.nama_desa);
       }
 
-      rows = ditemukan.map((u) =>
-        kolomPetugas(u, tugasOrang.get(u.user_id) ?? null, { kecNama, desaNama }, peranTanpaTugas(u.user_id)),
-      );
+      rows = ditemukan.map((u) => {
+        const kolom = kolomPetugas(u, tugasOrang.get(u.user_id) ?? null, { kecNama, desaNama }, peranTanpaTugas(u.user_id));
+        const isian = body.jabatan?.[u.user_id];
+        const manual = typeof isian === "string" ? isian.trim().slice(0, 50) : "";
+        return manual ? { ...kolom, status_tugas: manual } : kolom;
+      });
     }
 
     // Folder Drive kegiatan (dibuat bila belum ada, lalu disimpan).
@@ -288,7 +362,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         namaKegiatan: keg.nama_kegiatan,
         kegiatanFolderId: keg.folder_drive_id ?? undefined,
       });
-      folderId = peta.subfolders.pelatihan;
+      folderId = kategori === "EVALUASI" ? peta.subfolders.lapangan : peta.subfolders.pelatihan;
       if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
         await getSupabaseAdmin().from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
       }
@@ -297,7 +371,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return NextResponse.json({ ok: false, error: "Gagal menyiapkan folder Google Drive." }, { status: 502 });
     }
 
-    const namaBerkas = bersihkanNamaFile(`Daftar Hadir ${mode === "KOSONG" ? "Kosong" : "Terisi"} - ${keg.kode_kegiatan}`, "Daftar Hadir");
+    const tandaSesi = dipilih
+      ? [dipilih.gelombang && `Gel ${dipilih.gelombang}`, dipilih.kelas && `Kelas ${dipilih.kelas}`, dipilih.lokasi].filter(Boolean).join(" ")
+      : "";
+    const namaBerkas = bersihkanNamaFile(
+      [`Daftar Hadir ${mode === "KOSONG" ? "Kosong" : "Terisi"}`, keg.kode_kegiatan, kategori === "EVALUASI" ? "Evaluasi" : "", tandaSesi]
+        .filter(Boolean)
+        .join(" - "),
+      "Daftar Hadir",
+    );
     const fieldUntuk = pengambilField(getSupabaseAdmin(), id);
     let hasil;
     try {
@@ -307,8 +389,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         folderId,
         ...rakitDokumen({ ...(await fieldUntuk(templateId)), tables: [{ marker: "nama", rows: barisTtd(rows), ulangHeader: true }], khusus: {
           nama_kegiatan: keg.nama_kegiatan,
-          tgl_kegiatan: formatTanggalKegiatan(keg.tgl_mulai, keg.tgl_selesai),
-          lokasi_pelatihan: keg.lokasi_pelatihan,
+          tgl_kegiatan: dipilih?.tgl_mulai
+            ? formatTanggalKegiatan(dipilih.tgl_mulai, dipilih.tgl_selesai ?? dipilih.tgl_mulai)
+            : formatTanggalKegiatan(keg.tgl_mulai, keg.tgl_selesai),
+          lokasi_pelatihan: dipilih?.lokasi || keg.lokasi_pelatihan,
+          gelombang: dipilih?.gelombang ?? "",
+          kelas: dipilih?.kelas ?? "",
         } }),
       });
     } catch (e) {

@@ -1,11 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { LABEL_STATUS_UPDATING, MAKS_SLS_SEKALI, STATUS_UPDATING, type StatusUpdating } from "@/lib/updating";
+import { namaKembar } from "@/lib/domisili";
+import BagiSlsMassal from "./BagiSlsMassal";
+import PilihOrang from "./PilihOrang";
 
 /**
- * 12.2 — Updating SLS di tab Persiapan (Tahap 2): pengelola membagi SLS ke Pencacah dan memantau statusnya.
- * Viewer hanya-lihat. Panel menyembunyikan diri (render null) bila API menolak akses / updating tidak aktif.
+ * 12.2/12.2b — Updating SLS. mode "bagi" (tab Alokasi): pengelola membagi, memindah, membatalkan.
+ * mode "pantau" (tab Persiapan): status Belum/Sedang/Selesai, hanya-lihat. Panel menyembunyikan diri (render null) bila API menolak akses / updating tidak aktif.
  */
 
 interface ItemSls {
@@ -22,7 +26,7 @@ interface Data {
   arsip: boolean;
   pengelola: boolean;
   items: ItemSls[];
-  petugas: { tugas_id: string; nama: string }[];
+  petugas: { tugas_id: string; nama: string; status_pegawai: string; domisili: string }[];
 }
 interface Pilihan {
   id: string;
@@ -52,7 +56,15 @@ async function minta<T>(url: string, init?: RequestInit): Promise<{ ok: boolean;
   }
 }
 
-export default function UpdatingPanel({ kegiatanId, bisaUbah }: { kegiatanId: string; bisaUbah: boolean }) {
+interface Props {
+  kegiatanId: string;
+  bisaUbah: boolean;
+  mode: "bagi" | "pantau";
+  /** Naik setelah penugasan berubah agar daftar Pencacah dimuat ulang. */
+  versi?: number;
+}
+
+export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }: Props) {
   const url = `/api/kegiatan/${kegiatanId}/updating`;
   const [data, setData] = useState<Data | null>(null);
   const [sembunyi, setSembunyi] = useState(false);
@@ -87,9 +99,9 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah }: { kegiatanId: st
 
   useEffect(() => {
     void muat();
-  }, [muat]);
+  }, [muat, versi]);
 
-  const bisaKelola = Boolean(data?.pengelola && !data.arsip && bisaUbah);
+  const bisaKelola = Boolean(mode === "bagi" && data?.pengelola && !data.arsip && bisaUbah);
 
   useEffect(() => {
     if (!bisaKelola) return;
@@ -147,7 +159,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah }: { kegiatanId: st
     setProses(false);
   }
 
-  if (sembunyi) return null;
+  if (sembunyi || (mode === "bagi" && data && !bisaKelola)) return null;
   if (!data) {
     return galat ? (
       <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
@@ -185,51 +197,69 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah }: { kegiatanId: st
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-base font-semibold text-slate-800">Updating SLS</h3>
+        <h3 className="text-base font-semibold text-slate-800">{mode === "bagi" ? "SLS untuk Updating" : "Updating SLS"}</h3>
         <button type="button" onClick={() => void muat()} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
           Muat ulang
         </button>
       </div>
 
-      <div className="mt-3 grid grid-cols-3 gap-2">
-        {STATUS_UPDATING.map((s) => (
-          <button
-            key={s}
-            type="button"
-            aria-pressed={fStatus === s}
-            onClick={() => setFStatus(fStatus === s ? "" : s)}
-            className={`rounded-lg p-2 text-center ${WARNA[s]} ${fStatus === s ? "ring-2 ring-blue-500" : ""}`}
-          >
-            <span className="block text-lg font-semibold">{jumlah[s]}</span>
-            <span className="block text-[11px]">{LABEL_STATUS_UPDATING[s]}</span>
-          </button>
-        ))}
-      </div>
-      {total > 0 && (
-        <p className="mt-2 text-xs text-gray-500">
-          {jumlah.SELESAI} dari {total} SLS selesai ({Math.floor((jumlah.SELESAI / total) * 100)}%).
-        </p>
+      {mode === "pantau" && (
+        <>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {STATUS_UPDATING.map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={fStatus === s}
+              onClick={() => setFStatus(fStatus === s ? "" : s)}
+              className={`rounded-lg p-2 text-center ${WARNA[s]} ${fStatus === s ? "ring-2 ring-blue-500" : ""}`}
+            >
+              <span className="block text-lg font-semibold">{jumlah[s]}</span>
+              <span className="block text-[11px]">{LABEL_STATUS_UPDATING[s]}</span>
+            </button>
+          ))}
+        </div>
+        {total > 0 && (
+          <p className="mt-2 text-xs text-gray-500">
+            {jumlah.SELESAI} dari {total} SLS selesai ({Math.floor((jumlah.SELESAI / total) * 100)}%).
+          </p>
+        )}
+          <p className="mt-1 text-xs text-gray-500">
+            Pembagian SLS dilakukan di tab Alokasi.{" "}
+            <Link href={`/kegiatan/${kegiatanId}/monitoring?tab=updating`} className="font-medium text-blue-700 hover:underline">
+              Buka halaman monitoring →
+            </Link>
+          </p>
+        </>
       )}
 
       {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
       {pesan && <p className="mt-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800">{pesan}</p>}
 
       {bisaKelola && (
-        <details className="mt-3 rounded-lg border border-gray-200 p-3" open={total === 0}>
-          <summary className="cursor-pointer text-sm font-medium text-gray-800">Bagi SLS ke Pencacah</summary>
+        <div className="mt-3 rounded-lg border border-gray-200 p-3">
           {data.petugas.length === 0 ? (
-            <p className="mt-2 text-xs text-amber-800">Belum ada Pencacah. Tambahkan dulu di tab Alokasi.</p>
+            <p className="text-xs text-amber-800">Belum ada Pencacah. Tambahkan dulu penugasannya di atas.</p>
           ) : (
-            <div className="mt-3 space-y-2">
-              <div className="grid gap-2 sm:grid-cols-3">
-                <select aria-label="Pencacah tujuan" className={INPUT} value={tujuan} onChange={(e) => setTujuan(e.target.value)}>
-                  <option value="">Pilih Pencacah…</option>
-                  {data.petugas.map((p) => (
-                    <option key={p.tugas_id} value={p.tugas_id}>
-                      {p.nama}
-                    </option>
-                  ))}
-                </select>
+            <>
+              <p className="mb-1 text-xs font-medium text-gray-700">Pencacah</p>
+              <PilihOrang
+                daftar={data.petugas.map((p) => ({ user_id: p.tugas_id, nama_lengkap: p.nama, status_pegawai: p.status_pegawai, domisili: p.domisili }))}
+                kembar={namaKembar(data.petugas.map((p) => ({ user_id: p.tugas_id, nama_lengkap: p.nama })))}
+                nilai={tujuan}
+                onPilih={setTujuan}
+                placeholder="Cari nama Pencacah…"
+              />
+              <BagiSlsMassal
+                kegiatanId={kegiatanId}
+                tugasId={tujuan}
+                namaPetugas={new Map(data.petugas.map((p) => [p.tugas_id, p.nama]))}
+                onSimpan={muat}
+              />
+              <details className="mt-3 border-t border-gray-100 pt-3">
+                <summary className="cursor-pointer text-sm font-medium text-gray-800">Tidak tahu ID-nya? Cari lewat wilayah</summary>
+                <div className="mt-2 space-y-2">
+                  <div className="grid gap-2 sm:grid-cols-2">
                 <select aria-label="Kecamatan" className={INPUT} value={kecId} disabled={!kec} onChange={(e) => setKecId(e.target.value)}>
                   <option value="">{kec ? "Pilih kecamatan…" : "Memuat…"}</option>
                   {(kec ?? []).map((x) => (
@@ -246,7 +276,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah }: { kegiatanId: st
                     </option>
                   ))}
                 </select>
-              </div>
+                  </div>
               {desaId && (
                 <>
                   {belumDibagi.length > 0 && (
@@ -276,9 +306,11 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah }: { kegiatanId: st
               >
                 Bagi {baru.length || ""} SLS
               </button>
-            </div>
+                </div>
+              </details>
+            </>
           )}
-        </details>
+        </div>
       )}
 
       {total === 0 ? (

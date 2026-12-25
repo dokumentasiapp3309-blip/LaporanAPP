@@ -1,0 +1,35 @@
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import { verifySession } from "@/lib/auth";
+import JenisPertemuanClient from "./JenisPertemuanClient";
+
+// Tanpa `export const dynamic` (cacheComponents): data dinamis dibungkus <Suspense>.
+async function Isi() {
+  const s = await verifySession();
+  if (!s) redirect("/login");
+  if (s.mustChange) redirect("/ganti-password");
+  if (s.role !== "ADMIN") {
+    return (
+      <main className="mx-auto max-w-6xl p-4 sm:p-6">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          Halaman ini khusus Admin.
+        </div>
+      </main>
+    );
+  }
+  return <JenisPertemuanClient />;
+}
+
+export default function AdminJenisPertemuanPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto max-w-6xl p-4 sm:p-6">
+          <p className="text-sm text-gray-500">Memuat...</p>
+        </main>
+      }
+    >
+      <Isi />
+    </Suspense>
+  );
+}

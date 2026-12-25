@@ -6,6 +6,7 @@ import {
   analisisSampel,
   bangunProgresKegiatan,
   type DataProgres,
+  labelSesi,
   type JenisRingkas,
   type ProgresKegiatan,
 } from "@/lib/progres";
@@ -19,6 +20,7 @@ interface KegRow {
   kegiatan_id: string;
   tipe_kegiatan: "RAPAT_RUTIN" | "LAPANGAN";
   wajib_foto_sampel: boolean | null;
+  ada_pelatihan: boolean | null;
 }
 
 function kelompok<T extends Record<string, unknown>>(rows: T[], kunci: keyof T & string): Map<string, T[]> {
@@ -39,7 +41,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
 
   const { data: kegData, error: kegErr } = await sb
     .from("kegiatan")
-    .select("kegiatan_id, tipe_kegiatan, wajib_foto_sampel")
+    .select("kegiatan_id, tipe_kegiatan, wajib_foto_sampel, ada_pelatihan")
     .in("kegiatan_id", unik);
   if (kegErr) throw new Error(kegErr.message);
   const kegiatan = (kegData ?? []) as KegRow[];
@@ -53,8 +55,8 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
   if (jenisErr) throw new Error(jenisErr.message);
   const jenis = ((jenisData ?? []) as JenisRingkas[]).map((j) => ({ ...j, tahap: Number(j.tahap) }));
 
-  const dokumen = await ambilSemua<{ kegiatan_id: string; jenis_id: string }>((a, b) =>
-    sb.from("dokumen_kegiatan").select("kegiatan_id, jenis_id").in("kegiatan_id", idKeg).order("doc_id").range(a, b),
+  const dokumen = await ambilSemua<{ kegiatan_id: string; jenis_id: string; sesi_id: string | null }>((a, b) =>
+    sb.from("dokumen_kegiatan").select("kegiatan_id, jenis_id, sesi_id").in("kegiatan_id", idKeg).order("doc_id").range(a, b),
   );
 
   type Tugas = { tugas_id: string; kegiatan_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; sisa_ditutup_at: string | null };
@@ -124,6 +126,23 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
     ]);
   }
 
+  // 11.4: sesi pelatihan hanya untuk kegiatan Lapangan yang ada pelatihannya.
+  type Sesi = { sesi_id: string; kegiatan_id: string; gelombang: string; kelas: string; lokasi: string; tgl_mulai: string | null; tgl_selesai: string | null };
+  const idPelatihan = kegiatan.filter((k) => k.tipe_kegiatan === "LAPANGAN" && k.ada_pelatihan).map((k) => k.kegiatan_id);
+  const sesi = idPelatihan.length
+    ? await ambilSemua<Sesi>((a, b) =>
+        sb
+          .from("sesi")
+          .select("sesi_id, kegiatan_id, gelombang, kelas, lokasi, tgl_mulai, tgl_selesai")
+          .in("kegiatan_id", idPelatihan)
+          .eq("kategori", "PELATIHAN")
+          .order("created_at")
+          .order("sesi_id")
+          .range(a, b),
+      )
+    : [];
+  const sesiPer = kelompok(sesi, "kegiatan_id");
+
   // PN.2: ASN (termasuk pengawas ASN) tidak masuk hitungan penilaian.
   const idAsn = new Set<string>();
   const idOrang = [...new Set(tugas.flatMap((t) => [t.user_id, t.pengawas_id]).filter((x): x is string => !!x))];
@@ -164,6 +183,8 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
       wajibFoto: !!k.wajib_foto_sampel,
       jenis,
       dokumenJenisIds: (dokPer.get(id) ?? []).map((d) => d.jenis_id),
+      dokumenSesi: (dokPer.get(id) ?? []).map((d) => ({ jenis_id: d.jenis_id, sesi_id: d.sesi_id })),
+      sesiPelatihan: (sesiPer.get(id) ?? []).map((s) => ({ sesi_id: s.sesi_id, label: labelSesi(s) })),
       stJumlah: (stPer.get(id) ?? []).length,
       tugas: (tugasPer.get(id) ?? []).map((t) => ({ tugas_id: t.tugas_id, user_id: t.user_id, pengawas_id: t.pengawas_id, max_perjadin: t.max_perjadin, asn: idAsn.has(t.user_id), sisaDitutup: !!t.sisa_ditutup_at })).concat(
         (tugasPer.get(id) ?? []).filter((t) => t.pengawas_id && idAsn.has(t.pengawas_id)).map((t) => ({ tugas_id: "", user_id: t.pengawas_id as string, pengawas_id: t.pengawas_id, max_perjadin: 0, asn: true, sisaDitutup: false })),

@@ -55,6 +55,8 @@ function berlakuField(grup: GrupField, kunci: string): Berlaku {
 const KHUSUS: [string, string, string, Berlaku][] = [
   ["no", "Nomor urut baris", "1", di(["ST_INDIVIDU", "ST_LAMPIRAN", "DAFTAR_HADIR", "LAP_PERJADIN", "REKAP_TRANSLOK"], "tabel")],
   ["jenis_petugas", "Jenis petugas", "Mitra", di(["ST_LAMPIRAN"])],
+  ["gelombang", "Gelombang sesi", "1", di(["DAFTAR_HADIR"])],
+  ["kelas", "Kelas sesi", "A", di(["DAFTAR_HADIR"])],
   ["ttd_kiri", "Kolom tanda tangan kiri", "1.", di(["DAFTAR_HADIR"], "tabel")],
   ["ttd_kanan", "Kolom tanda tangan kanan", "2.", di(["DAFTAR_HADIR"], "tabel")],
   ["judul_kegiatan", "Judul kegiatan", "Survei Contoh 2026", di(["LAP_PERJADIN"])],
