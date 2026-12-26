@@ -68,8 +68,9 @@ async function konteks(uid: string, kegiatanId: string) {
     sb.from("penugasan_petugas").select("user_id, pengawas_id, status_tugas, kec_id").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
   );
 
-  const ketua = akun.isAdmin || keg.data.ketua_tim_id === uid || daftarPeran.has("KETUA_TIM");
-  const lihatSemua = ketua || akun.isViewer || daftarPeran.has("OPERATOR") || keg.data.created_by === uid;
+  // Admin memantau, tetapi tidak menilai kecuali ia juga Ketua Tim/Pengawas/Supervisor di kegiatan ini.
+  const ketua = keg.data.ketua_tim_id === uid || daftarPeran.has("KETUA_TIM");
+  const lihatSemua = ketua || akun.isAdmin || akun.isViewer || daftarPeran.has("OPERATOR") || keg.data.created_by === uid;
   const binaan = new Set(tugas.filter((t) => t.pengawas_id === uid).map((t) => t.user_id));
   const supervisi = tugas.some((t) => t.user_id === uid && t.status_tugas === "SUPERVISI");
 
@@ -104,7 +105,12 @@ async function konteks(uid: string, kegiatanId: string) {
   for (const id of petugas) if (lihatSemua || supervisi || binaan.has(id)) tambah("PENILAIAN", id, binaan.has(id), supervisi);
   for (const id of pengawas) if (lihatSemua || supervisi) tambah("SUPERVISI", id, false, supervisi);
 
-  return { sb, arsip, lihatSemua, sasaran, tugas };
+  const peranKetua = await sb.from("kegiatan_role").select("user_id").eq("kegiatan_id", kegiatanId).eq("peran", "KETUA_TIM");
+  if (peranKetua.error) throw peranKetua.error;
+  const idKetua = new Set((peranKetua.data ?? []).map((p) => String(p.user_id)));
+  if (keg.data.ketua_tim_id) idKetua.add(String(keg.data.ketua_tim_id));
+
+  return { sb, arsip, lihatSemua, sasaran, tugas, idKetua, ketua: ketua && bisaTulis };
 }
 
 async function ambilIndikator(kategori: KategoriNilai): Promise<IndikatorNilai[]> {
@@ -128,7 +134,7 @@ export async function GET(req: Request, { params }: Params) {
     const { id } = await params;
     const k = await konteks(s.uid, id);
     if ("res" in k) return k.res;
-    const { sb, sasaran, lihatSemua, tugas } = k;
+    const { sb, sasaran, lihatSemua, tugas, idKetua } = k;
 
     const header = await semua<Header>((a, b) => {
       let q = sb.from("penilaian_header").select("*").eq("kegiatan_id", id);
@@ -147,7 +153,7 @@ export async function GET(req: Request, { params }: Params) {
       );
     }
 
-    const idOrang = [...new Set([...[...sasaran.values()].map((t) => t.dinilai_id), ...header.map((h) => h.penilai_id), ...tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x)])];
+    const idOrang = [...new Set([...[...sasaran.values()].map((t) => t.dinilai_id), ...tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x)])];
     const nama = new Map<string, string>();
     for (let i = 0; i < idOrang.length; i += 100) {
       const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", idOrang.slice(i, i + 100));
@@ -175,6 +181,7 @@ export async function GET(req: Request, { params }: Params) {
         cari: t.cari && (new URL(req.url).searchParams.has("lapangan") || !lihatSemua),
         pml: nama.get(tugas.find((x) => x.user_id === t.dinilai_id && x.pengawas_id)?.pengawas_id ?? "") ?? null,
         kec: kec.get(tugas.find((x) => x.user_id === t.dinilai_id && x.kec_id)?.kec_id ?? "") ?? null,
+        dinilai_ketua: terkait.some((h) => idKetua.has(h.penilai_id)),
         nama: nama.get(t.dinilai_id) ?? "(tanpa nama)",
         saya: saya
           ? {
@@ -184,22 +191,13 @@ export async function GET(req: Request, { params }: Params) {
               tgl_nilai: saya.tgl_nilai,
             }
           : null,
-        lainnya: lihatSemua
-          ? terkait
-              .filter((h) => h.penilai_id !== s.uid)
-              .map((h) => ({
-                penilai_nama: nama.get(h.penilai_id) ?? "(tanpa nama)",
-                peran_penilai: h.peran_penilai,
-                skor_rata_rata: Number(h.skor_rata_rata),
-                tgl_nilai: h.tgl_nilai,
-              }))
-          : [],
+        rata: lihatSemua && terkait.length ? rataRata(terkait.map((h) => Number(h.skor_rata_rata))) : null,
       };
     });
     target.sort((a, b) => a.nama.localeCompare(b.nama, "id"));
 
     const [penilaian, supervisi] = await Promise.all([ambilIndikator("PENILAIAN"), ambilIndikator("SUPERVISI")]);
-    const hasil: DataPenilaian = { arsip: k.arsip, indikator: { PENILAIAN: penilaian, SUPERVISI: supervisi }, target };
+    const hasil: DataPenilaian = { arsip: k.arsip, pantau: lihatSemua, ketua: k.ketua, indikator: { PENILAIAN: penilaian, SUPERVISI: supervisi }, target };
     return NextResponse.json(hasil);
   } catch (e) {
     console.error("GET penilaian:", e);

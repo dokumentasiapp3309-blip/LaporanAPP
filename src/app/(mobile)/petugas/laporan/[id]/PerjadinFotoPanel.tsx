@@ -3,6 +3,9 @@
 // g2 — Thumbnail memakai FotoThumb (lazy, antrean, retry 429, fallback "Buka foto").
 import { useCallback, useEffect, useRef, useState } from "react";
 import { siapkanFotoSampel } from "@/lib/foto-client";
+import { ProgressUpload, Sibuk, konfirmasi, toast } from "@/components/umpan-balik";
+import { MIN_FOTO_PERJADIN } from "@/lib/perjadin";
+import { uploadXhr } from "@/lib/uploadXhr";
 import FotoThumb from "@/app/(main)/kegiatan/[id]/FotoThumb";
 
 interface Foto {
@@ -27,6 +30,7 @@ export default function PerjadinFotoPanel({
   const [maks, setMaks] = useState(5);
   const [galat, setGalat] = useState("");
   const [sibuk, setSibuk] = useState(false);
+  const [naik, setNaik] = useState<{ nama: string; persen: number } | null>(null);
   const kamera = useRef<HTMLInputElement>(null);
   const galeri = useRef<HTMLInputElement>(null);
   const dasar = `/api/kegiatan/${kegiatanId}/perjadin/foto`;
@@ -56,6 +60,7 @@ export default function PerjadinFotoPanel({
     setGalat("");
     setSibuk(true);
     let sisa = maks - items.length;
+    let berhasil = 0;
     try {
       for (const f of Array.from(files)) {
         if (sisa <= 0) {
@@ -66,18 +71,22 @@ export default function PerjadinFotoPanel({
         const fd = new FormData();
         fd.append("file", siap);
         fd.append("perjadin_id", perjadinId);
-        const r = await fetch(dasar, { method: "POST", body: fd });
-        const j = await r.json().catch(() => ({}));
+        const nama = `foto ${items.length + berhasil + 1}`;
+        const r = await uploadXhr(dasar, fd, (persen) => setNaik({ nama, persen }));
+        const j = (await r.json().catch(() => ({}))) as { error?: string };
         if (!r.ok) {
           setGalat(j?.error ?? "Gagal mengunggah foto.");
           break;
         }
         sisa -= 1;
+        berhasil += 1;
       }
     } catch (e) {
       setGalat(e instanceof Error ? e.message : "Gagal mengunggah foto.");
     } finally {
       setSibuk(false);
+      setNaik(null);
+      if (berhasil) toast(`${berhasil} foto terunggah`);
       if (kamera.current) kamera.current.value = "";
       if (galeri.current) galeri.current.value = "";
       await muat();
@@ -85,13 +94,16 @@ export default function PerjadinFotoPanel({
   }
 
   async function hapus(id: string) {
-    if (!window.confirm("Hapus foto ini?")) return;
+    if (!(await konfirmasi({ judul: "Hapus foto ini?", labelYa: "Hapus", bahaya: true }))) return;
     setSibuk(true);
     setGalat("");
     try {
       const r = await fetch(`${dasar}?foto_id=${id}`, { method: "DELETE" });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) setGalat(j?.error ?? "Gagal menghapus foto.");
+      else toast("Foto dihapus");
+    } catch {
+      setGalat("Gagal menghapus foto. Periksa koneksi.");
     } finally {
       setSibuk(false);
       await muat();
@@ -102,7 +114,7 @@ export default function PerjadinFotoPanel({
   return (
     <div className="space-y-3">
       <div className="text-sm text-gray-600">
-        Foto dokumentasi ({items.length}/{maks}). Minimal 1 foto untuk mengajukan laporan.
+        Foto dokumentasi ({items.length}/{maks}). Minimal {MIN_FOTO_PERJADIN} foto untuk mengajukan laporan.
       </div>
       <div className="grid grid-cols-3 gap-2 lg:grid-cols-5">
         {items.map((f) => (
@@ -113,7 +125,7 @@ export default function PerjadinFotoPanel({
                 type="button"
                 onClick={() => hapus(f.foto_id)}
                 disabled={sibuk}
-                className="absolute right-1 top-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white"
+                className="absolute right-1 top-1 min-h-11 rounded-full bg-black/60 px-3 text-xs font-medium text-white"
                 aria-label={`Hapus foto ${f.urutan}`}
               >
                 Hapus
@@ -145,7 +157,7 @@ export default function PerjadinFotoPanel({
           </button>
         </div>
       )}
-      {sibuk && <p className="text-sm text-gray-500">Memproses…</p>}
+      {naik ? <ProgressUpload {...naik} /> : sibuk && <p className="text-sm text-gray-600"><Sibuk>Memproses…</Sibuk></p>}
       {galat && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
     </div>
   );

@@ -2,6 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import KolomPassword from "@/components/KolomPassword";
+import { Spinner } from "@/components/umpan-balik";
 
 export default function GantiPasswordPage() {
   const router = useRouter();
@@ -51,9 +53,6 @@ export default function GantiPasswordPage() {
     router.refresh();
   }
 
-  const inputCls =
-    "w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200";
-
   return (
     <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
       <form
@@ -71,14 +70,12 @@ export default function GantiPasswordPage() {
           <label htmlFor="lama" className="block text-sm font-medium text-gray-700">
             Password lama
           </label>
-          <input
+          <KolomPassword
             id="lama"
-            type="password"
             autoComplete="current-password"
             required
             value={passwordLama}
             onChange={(e) => setPasswordLama(e.target.value)}
-            className={inputCls}
           />
         </div>
 
@@ -86,32 +83,38 @@ export default function GantiPasswordPage() {
           <label htmlFor="baru" className="block text-sm font-medium text-gray-700">
             Password baru
           </label>
-          <input
+          <KolomPassword
             id="baru"
-            type="password"
             autoComplete="new-password"
             required
             minLength={6}
             value={passwordBaru}
             onChange={(e) => setPasswordBaru(e.target.value)}
-            className={inputCls}
           />
         </div>
+
+        <p className={`text-xs ${passwordBaru.length >= 6 ? "text-green-700" : "text-gray-600"}`}>
+          {passwordBaru.length >= 6 ? "✓ " : ""}Password baru minimal 6 karakter.
+        </p>
 
         <div className="space-y-1">
           <label htmlFor="konfirmasi" className="block text-sm font-medium text-gray-700">
             Ulangi password baru
           </label>
-          <input
+          <KolomPassword
             id="konfirmasi"
-            type="password"
             autoComplete="new-password"
             required
             value={konfirmasi}
             onChange={(e) => setKonfirmasi(e.target.value)}
-            className={inputCls}
           />
         </div>
+
+        {konfirmasi && (
+          <p aria-live="polite" className={`text-xs ${passwordBaru === konfirmasi ? "text-green-700" : "text-amber-800"}`}>
+            {passwordBaru === konfirmasi ? "✓ Ulangan password cocok." : "Ulangan password belum sama."}
+          </p>
+        )}
 
         {error && (
           <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -122,15 +125,15 @@ export default function GantiPasswordPage() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+          className="min-h-11 w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
         >
-          {loading ? "Menyimpan..." : "Simpan Password Baru"}
+          {loading ? <span className="inline-flex items-center gap-2"><Spinner /> Menyimpan…</span> : "Simpan Password Baru"}
         </button>
 
         <button
           type="button"
           onClick={onLogout}
-          className="w-full text-center text-xs text-gray-500 underline"
+          className="ui-btn ui-btn-sekunder w-full"
         >
           Keluar
         </button>

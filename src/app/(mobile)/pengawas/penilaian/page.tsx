@@ -1,50 +1,68 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense } from "react";
 import PenilaianPanel from "@/app/(main)/kegiatan/[id]/PenilaianPanel";
+import { Skeleton } from "@/components/umpan-balik";
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { useDesktop } from "../../useDesktop";
+import { useRingkasanPengawas } from "../../usePerluAlih";
+import { DaftarProgres, TombolKembali, useKegiatanTerpilih } from "../bertingkat";
 
-/** P7.1 — Menu Penilaian: Pengawas menilai petugas binaan, Supervisi menyupervisi pengawas. */
-interface Kegiatan { peran?: ("PENGAWAS" | "SUPERVISI")[];
-  kegiatan_id: string;
-  nama_kegiatan: string;
+/** P7.1 — Menu Penilaian: daftar kegiatan berprogres, lalu penilaian satu kegiatan. */
+export default function PenilaianPengawasPage() {
+  return (
+    <Suspense fallback={<Skeleton baris={4} />}>
+      <Isi />
+    </Suspense>
+  );
 }
 
-export default function PenilaianPengawasPage() {
+function Isi() {
   const desktop = useDesktop();
-  const [items, setItems] = useState<Kegiatan[] | null>(null);
-  const [galat, setGalat] = useState<string | null>(null);
+  const { items, galat, muat } = useRingkasanPengawas(true);
+  const pilih = useKegiatanTerpilih();
+  const k = items?.find((x) => x.kegiatan_id === pilih.id);
+  const peran = (p: string[]) => `Anda ${p.map((x) => (x === "SUPERVISI" ? "Supervisor" : "Pengawas")).join(" dan ")}`;
 
-  const muat = useCallback(async () => {
-    try {
-      const res = await fetch("/api/pengawas/kegiatan", { cache: "no-store" });
-      const json = (await res.json().catch(() => null)) as { items?: Kegiatan[]; error?: string } | null;
-      if (!res.ok || !json?.items) return setGalat(json?.error ?? "Gagal memuat kegiatan.");
-      setItems(json.items);
-      setGalat(null);
-    } catch {
-      setGalat("Gagal terhubung ke server.");
-    }
-  }, []);
-
-  useEffect(() => {
-    void muat();
-  }, [muat]);
+  if (pilih.id) {
+    return (
+      <div className="space-y-2">
+        <TombolKembali onClick={pilih.kembali} />
+        <PenilaianPanel lapangan lipatSelesai key={pilih.id} lebar={desktop === true} kegiatanId={pilih.id} judul={k ? `${k.nama_kegiatan} · ${peran(k.peran)}` : "Penilaian"} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3">
       <h1 className="text-lg font-semibold text-slate-900">Penilaian</h1>
       {galat && (
-        <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+        <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
           {galat}{" "}
-          <button type="button" onClick={() => void muat()} className="font-semibold underline">
+          <button type="button" onClick={muat} className="font-semibold underline">
             Coba lagi
           </button>
         </p>
       )}
-      {!items && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
-      {items?.length === 0 && <p className="text-sm text-slate-600">Belum ada kegiatan tempat Anda menjadi Pengawas atau Supervisi.</p>}
-      {items?.map((k) => <PenilaianPanel lapangan key={k.kegiatan_id} lebar={desktop === true} kegiatanId={k.kegiatan_id} judul={`${k.nama_kegiatan} · Anda ${(k.peran ?? []).map((p) => (p === "SUPERVISI" ? "Supervisor" : "Pengawas")).join(" dan ")}`} />)}
+      {!(galat && !items) && (
+        <DaftarProgres
+          onBuka={pilih.buka}
+          kosong="Belum ada kegiatan tempat Anda menjadi Pengawas atau Supervisi."
+          baris={
+            items &&
+            [...items]
+              .filter((x) => x.nilai.total > 0)
+              .sort((a, b) => String(a.tgl_selesai ?? "9").localeCompare(String(b.tgl_selesai ?? "9")))
+              .map((x) => ({
+                id: x.kegiatan_id,
+                nama: x.nama_kegiatan,
+                hitung: x.nilai,
+                satuan: x.peran.includes("SUPERVISI") ? "orang dinilai" : "petugas dinilai",
+                keterangan: [peran(x.peran), x.tgl_selesai ? `selesai ${formatTanggalKegiatan(x.tgl_selesai, x.tgl_selesai)}` : ""].filter(Boolean).join(" · "),
+              }))
+          }
+        />
+      )}
     </div>
   );
 }

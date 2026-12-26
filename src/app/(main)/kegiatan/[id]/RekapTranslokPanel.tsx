@@ -3,6 +3,8 @@
 /** P6.5b — Panel Rekap Translok (tab Tahap 4). Hanya pengelola: server menjawab 403 untuk yang lain, panel tersembunyi. */
 import { useCallback, useEffect, useState } from "react";
 import { formatRupiah, tglIndo } from "@/lib/spj";
+import PilihCari from "@/components/PilihCari";
+import { Skeleton, TombolProses, toast } from "@/components/umpan-balik";
 
 interface Data {
   hak: { bisaUbah: boolean; bisa_buat: boolean };
@@ -13,8 +15,6 @@ interface Data {
   dokumen: { pdf_url: string | null; docx_url: string | null; generated_at: string | null } | null;
   peringatan: string[];
 }
-
-const tombol = "rounded-lg px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
 
 export default function RekapTranslokPanel({ kegiatanId, onUbah }: { kegiatanId: string; onUbah?: () => void }) {
   const url = `/api/kegiatan/${kegiatanId}/rekap-translok`;
@@ -65,10 +65,12 @@ export default function RekapTranslokPanel({ kegiatanId, onUbah }: { kegiatanId:
         const nama = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
         a.download = nama ? decodeURIComponent(nama) : "Rekap Translok.xlsx";
         a.click();
+        toast("Excel Rekap Translok diunduh");
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       } else {
         const j = await res.json();
         setPeringatanBuat(j.peringatan ?? []);
+        toast("PDF & DOCX Rekap Translok dibuat");
         await muat();
         onUbah?.();
       }
@@ -79,7 +81,7 @@ export default function RekapTranslokPanel({ kegiatanId, onUbah }: { kegiatanId:
   }
 
   if (sembunyi) return null;
-  if (!data) return galat ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs text-red-700">{galat}</p> : null;
+  if (!data) return galat ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs text-red-700">{galat}</p> : <Skeleton baris={3} />;
 
   const { ringkasan: n, siap, dokumen } = data;
   const kurang = [
@@ -99,21 +101,26 @@ export default function RekapTranslokPanel({ kegiatanId, onUbah }: { kegiatanId:
       {[...kurang, ...(data.template_siap ? [] : ["Template Rekap Translok belum diisi (PDF/DOCX belum bisa dibuat)."]), ...peringatan].map((p) => (
         <p key={p} className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{p}</p>
       ))}
-      <label className="block text-xs font-medium text-gray-700">
+      <div className="text-xs font-medium text-gray-700 sm:w-80">
         Pembuat Daftar
-        <select value={pembuat} onChange={(e) => setPembuat(e.target.value)} className="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm font-normal sm:w-80">
-          {data.pembuat.opsi.map((o) => (
-            <option key={o.user_id} value={o.user_id}>{o.nama_lengkap} ({o.peran === "KETUA_TIM" ? "Ketua Tim" : "Operator"})</option>
-          ))}
-        </select>
-      </label>
+        <div className="mt-1 font-normal">
+          <PilihCari
+            label="Pembuat Daftar"
+            value={pembuat}
+            onChange={setPembuat}
+            disabled={sibuk !== null}
+            opsi={data.pembuat.opsi.map((o) => ({ value: o.user_id, label: `${o.nama_lengkap} (${o.peran === "KETUA_TIM" ? "Ketua Tim" : "Operator"})` }))}
+            className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-2.5 text-sm sm:min-h-9"
+          />
+        </div>
+      </div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={sibuk !== null || !data.hak.bisa_buat || !data.template_siap || kurang.length > 0} onClick={() => void buat("DOKUMEN")} className={`${tombol} bg-blue-600 text-white`}>
-          {sibuk === "DOKUMEN" ? "Membuat dokumen…" : dokumen ? "Buat ulang PDF & DOCX" : "Buat PDF & DOCX"}
-        </button>
-        <button type="button" disabled={sibuk !== null || kurang.length > 0} onClick={() => void buat("XLSX")} className={`${tombol} border border-green-600 text-green-700`}>
-          {sibuk === "XLSX" ? "Menyiapkan…" : "Unduh Excel"}
-        </button>
+        <TombolProses sibuk={sibuk === "DOKUMEN"} teksSibuk="Membuat dokumen…" disabled={sibuk !== null || !data.hak.bisa_buat || !data.template_siap || kurang.length > 0} onClick={() => void buat("DOKUMEN")} className="ui-btn ui-btn-utama min-h-11 sm:min-h-9">
+          {dokumen ? "Buat ulang PDF & DOCX" : "Buat PDF & DOCX"}
+        </TombolProses>
+        <TombolProses sibuk={sibuk === "XLSX"} teksSibuk="Menyiapkan…" disabled={sibuk !== null || kurang.length > 0} onClick={() => void buat("XLSX")} className="ui-btn ui-btn-sekunder min-h-11 sm:min-h-9">
+          Unduh Excel
+        </TombolProses>
       </div>
       {galat && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
       {dokumen && (

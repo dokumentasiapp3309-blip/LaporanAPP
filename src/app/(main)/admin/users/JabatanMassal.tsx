@@ -1,5 +1,6 @@
 "use client";
 
+import { Sibuk, toast } from "@/components/umpan-balik";
 import { useState } from "react";
 
 /** Ubah jabatan semua mitra sekaligus (Admin): hitung dulu, konfirmasi, lalu ubah. */
@@ -8,7 +9,9 @@ export default function JabatanMassal({ onSelesai }: { onSelesai: () => void }) 
   const [hanyaKosong, setHanyaKosong] = useState(false);
   const [jumlah, setJumlah] = useState<number | null>(null); // terisi = menunggu konfirmasi
   const [sibuk, setSibuk] = useState(false);
-  const [pesan, setPesan] = useState<{ ok: boolean; teks: string } | null>(null);
+  const setPesan = (p: { ok: boolean; teks: string } | null) => {
+    if (p) toast(p.teks, { gagal: !p.ok });
+  };
 
   async function kirim(hitungSaja: boolean) {
     setSibuk(true);
@@ -76,7 +79,7 @@ export default function JabatanMassal({ onSelesai }: { onSelesai: () => void }) 
           <p>Ubah jabatan <b>{jumlah}</b> mitra menjadi <b>{jabatan.trim()}</b>?</p>
           <div className="flex gap-2">
             <button type="button" disabled={sibuk} onClick={() => void kirim(false)} className={`${tombol} bg-blue-600 text-white hover:bg-blue-700`}>
-              {sibuk ? "Mengubah..." : "Ya, ubah"}
+              {sibuk ? <Sibuk>Mengubah...</Sibuk> : "Ya, ubah"}
             </button>
             <button type="button" disabled={sibuk} onClick={() => setJumlah(null)} className={`${tombol} border border-gray-300 bg-white`}>
               Batal
@@ -85,11 +88,6 @@ export default function JabatanMassal({ onSelesai }: { onSelesai: () => void }) 
         </div>
       )}
 
-      {pesan && (
-        <div role="status" className={`rounded border p-3 text-sm ${pesan.ok ? "border-green-200 bg-green-50 text-green-800" : "border-red-200 bg-red-50 text-red-700"}`}>
-          {pesan.teks}
-        </div>
-      )}
     </section>
   );
 }

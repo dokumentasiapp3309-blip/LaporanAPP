@@ -16,7 +16,7 @@ import {
  * PEMANGGIL WAJIB sudah memastikan hak lihat tiap id (getKegiatanHak); fungsi ini tidak memeriksa hak.
  */
 
-interface KegRow {
+interface KegRow { ketua_tim_id: string | null;
   kegiatan_id: string;
   tipe_kegiatan: "RAPAT_RUTIN" | "LAPANGAN";
   wajib_foto_sampel: boolean | null;
@@ -41,7 +41,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
 
   const { data: kegData, error: kegErr } = await sb
     .from("kegiatan")
-    .select("kegiatan_id, tipe_kegiatan, wajib_foto_sampel, ada_pelatihan")
+    .select("kegiatan_id, tipe_kegiatan, wajib_foto_sampel, ada_pelatihan, ketua_tim_id")
     .in("kegiatan_id", unik);
   if (kegErr) throw new Error(kegErr.message);
   const kegiatan = (kegData ?? []) as KegRow[];
@@ -68,7 +68,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
     menggantikan_sampel_id: string | null;
   };
   type Laporan = { kegiatan_id: string; tugas_id: string; status_laporan: string };
-  type Nilai = { kegiatan_id: string; dinilai_id: string; kategori: string };
+  type Nilai = { kegiatan_id: string; dinilai_id: string; kategori: string; penilai_id: string };
 
   let st: { kegiatan_id: string }[] = [];
   let tugas: Tugas[] = [];
@@ -118,7 +118,7 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
       ambilSemua<Nilai>((a, b) =>
         sb
           .from("penilaian_header")
-          .select("kegiatan_id, dinilai_id, kategori")
+          .select("kegiatan_id, dinilai_id, kategori, penilai_id")
           .in("kegiatan_id", idLapangan)
           .order("nilai_id")
           .range(a, b),
@@ -151,6 +151,13 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
     if (error) throw new Error(error.message);
     for (const u of (data ?? []) as { user_id: string }[]) idAsn.add(u.user_id);
   }
+
+  const peranKetua = idLapangan.length
+    ? await ambilSemua<{ kegiatan_id: string; user_id: string }>((a, b) =>
+        sb.from("kegiatan_role").select("kegiatan_id, user_id").in("kegiatan_id", idLapangan).eq("peran", "KETUA_TIM").order("kegiatan_id").order("user_id").range(a, b),
+      )
+    : [];
+  const ketuaPer = kelompok(peranKetua, "kegiatan_id");
 
   const dokPer = kelompok(dokumen, "kegiatan_id");
   const stPer = kelompok(st, "kegiatan_id");
@@ -198,7 +205,8 @@ export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string
       sampelDenganFoto: fotoPer.get(id) ?? new Set<string>(),
       laporan: (laporanPer.get(id) ?? []).map((l) => ({ tugas_id: l.tugas_id, status_laporan: l.status_laporan })),
       rekapJumlah: (rekapPer.get(id) ?? []).length,
-      nilai: (nilaiPer.get(id) ?? []).map((n) => ({ dinilai_id: n.dinilai_id, kategori: n.kategori })),
+      nilai: (nilaiPer.get(id) ?? []).map((n) => ({ dinilai_id: n.dinilai_id, kategori: n.kategori, penilai_id: n.penilai_id })),
+      ketua: [...(ketuaPer.get(id) ?? []).map((p) => p.user_id), ...(k.ketua_tim_id ? [k.ketua_tim_id] : [])],
     };
     hasil[id] = bangunProgresKegiatan(data, (t) => NAMA_TAHAP[t] ?? `Tahap ${t}`);
   }

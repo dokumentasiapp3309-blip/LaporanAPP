@@ -1,6 +1,9 @@
 "use client";
 
+import { Sibuk, Skeleton, toast } from "@/components/umpan-balik";
 import { useCallback, useEffect, useState } from "react";
+import MenuAksi, { klikBaris } from "@/components/MenuAksi";
+import { IkonFilter, IkonTambah } from "@/components/ikon";
 import { KATEGORI_NILAI, SKALA_MAX, SKALA_MIN, TARGET_PERAN } from "@/lib/validators";
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -50,6 +53,8 @@ export default function IndikatorClient() {
   const [form, setForm] = useState<FormIndikator | null>(null);
   const [menyimpan, setMenyimpan] = useState(false);
   const [galatForm, setGalatForm] = useState("");
+  const [bukaFilter, setBukaFilter] = useState(false);
+  const [prosesId, setProsesId] = useState<string | null>(null);
 
   const muat = useCallback(async () => {
     setMemuat(true);
@@ -99,6 +104,7 @@ export default function IndikatorClient() {
       if (form.indikator_id) await api("/api/admin/indikator", kirim("PUT", { indikator_id: form.indikator_id, ...isi }));
       else await api("/api/admin/indikator", kirim("POST", isi));
       setForm(null);
+      toast("Indikator tersimpan", { daftar: [form.pertanyaan] });
       await muat();
     } catch (e) {
       setGalatForm(e instanceof Error ? e.message : "Gagal menyimpan.");
@@ -108,12 +114,16 @@ export default function IndikatorClient() {
   }
 
   async function toggleAktif(i: Indikator) {
+    setProsesId(i.indikator_id);
     setGalat("");
     try {
       await api("/api/admin/indikator", kirim("PUT", { indikator_id: i.indikator_id, is_aktif: !i.is_aktif }));
+      toast(i.is_aktif ? "Indikator dinonaktifkan" : "Indikator diaktifkan", { daftar: [i.pertanyaan] });
       await muat();
     } catch (e) {
-      setGalat(e instanceof Error ? e.message : "Gagal mengubah status.");
+      toast(e instanceof Error ? e.message : "Gagal mengubah status.", { gagal: true });
+    } finally {
+      setProsesId(null);
     }
   }
 
@@ -125,7 +135,11 @@ export default function IndikatorClient() {
       </p>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
+        <button type="button" aria-label="Filter" title="Filter" aria-expanded={bukaFilter} onClick={() => setBukaFilter(!bukaFilter)} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white hover:bg-gray-50 sm:min-h-9 sm:min-w-9">
+          <IkonFilter />
+          {(fPeran || fKategori || fAktif) && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-blue-600" />}
+        </button>
+        <div className={`order-last w-full flex-wrap gap-2 ${bukaFilter ? "flex" : "hidden"}`}>
           <select value={fPeran} onChange={(e) => setFPeran(e.target.value)} className={`${INPUT} w-auto`} aria-label="Filter target peran">
             <option value="">Semua peran</option>
             {TARGET_PERAN.map((t) => (
@@ -153,16 +167,16 @@ export default function IndikatorClient() {
             setGalatForm("");
             setForm({ ...FORM_KOSONG, target_peran: fPeran || "PETUGAS", kategori: fKategori || "PENILAIAN" });
           }}
-          className={BTN_UTAMA}
+          className={`${BTN_UTAMA} inline-flex min-h-11 items-center gap-2 sm:min-h-9`}
         >
-          Tambah indikator
+          <IkonTambah /> Tambah indikator
         </button>
       </div>
 
       {galat && <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galat}</div>}
 
-      <div className="mt-4 overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
-        <table className="min-w-full text-sm">
+      <div className="mt-4 rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table className="ui-daftar min-w-full text-sm">
           <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600">
             <tr>
               <th className="px-4 py-3">Peran yang dinilai</th>
@@ -170,14 +184,14 @@ export default function IndikatorClient() {
               <th className="px-4 py-3">Urutan</th>
               <th className="px-4 py-3">Pertanyaan</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3 text-right">Aksi</th>
+              <th className="px-4 py-3"><span className="sr-only">Aksi</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {memuat && (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-gray-500">
-                  Memuat...
+                  <Skeleton />
                 </td>
               </tr>
             )}
@@ -189,23 +203,26 @@ export default function IndikatorClient() {
               </tr>
             )}
             {items.map((i) => (
-              <tr key={i.indikator_id} className={i.is_aktif ? "" : "bg-gray-50 text-gray-500"}>
-                <td className="px-4 py-3">{i.target_peran}</td>
-                <td className="px-4 py-3">{i.kategori}</td>
-                <td className="px-4 py-3">{i.urutan ?? "-"}</td>
-                <td className="max-w-md px-4 py-3">{i.pertanyaan}</td>
+              <tr key={i.indikator_id} {...klikBaris(() => bukaUbah(i))} className={i.is_aktif ? "" : "bg-gray-50 text-gray-500"}>
+                <td data-label="Peran" className="px-4 py-3">{i.target_peran}</td>
+                <td data-label="Kategori" className="px-4 py-3">{i.kategori}</td>
+                <td data-label="Urutan" className="px-4 py-3">{i.urutan ?? "-"}</td>
+                <td className="max-w-md px-4 py-3">
+                  <button type="button" onClick={() => bukaUbah(i)} className="text-left font-medium">
+                    {i.pertanyaan}
+                  </button>
+                </td>
                 <td className="px-4 py-3">
                   <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${i.is_aktif ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-600"}`}>
                     {i.is_aktif ? "Aktif" : "Nonaktif"}
                   </span>
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 text-right">
-                  <button onClick={() => bukaUbah(i)} className={BTN_SEKUNDER}>
-                    Ubah
-                  </button>{" "}
-                  <button onClick={() => toggleAktif(i)} className={BTN_SEKUNDER}>
-                    {i.is_aktif ? "Nonaktifkan" : "Aktifkan"}
-                  </button>
+                <td data-aksi className="px-4 py-3 text-right">
+                  <MenuAksi
+                    label={`Lainnya untuk ${i.pertanyaan}`}
+                    sibuk={prosesId === i.indikator_id}
+                    aksi={[{ teks: i.is_aktif ? "Nonaktifkan" : "Aktifkan", nada: i.is_aktif ? "bahaya" : "baik", jalan: () => void toggleAktif(i) }]}
+                  />
                 </td>
               </tr>
             ))}
@@ -268,7 +285,7 @@ export default function IndikatorClient() {
                   Batal
                 </button>
                 <button onClick={simpan} disabled={menyimpan} className={BTN_UTAMA}>
-                  {menyimpan ? "Menyimpan..." : "Simpan"}
+                  {menyimpan ? <Sibuk>Menyimpan...</Sibuk> : "Simpan"}
                 </button>
               </div>
             </div>

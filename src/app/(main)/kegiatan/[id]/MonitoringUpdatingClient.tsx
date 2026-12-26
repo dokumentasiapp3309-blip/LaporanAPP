@@ -1,5 +1,7 @@
 "use client";
 
+import PilihCari from "@/components/PilihCari";
+import { Spinner } from "@/components/umpan-balik";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { INTERVAL_REFRESH_MS } from "@/lib/monitoring";
 import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
@@ -187,7 +189,8 @@ export default function MonitoringUpdatingClient({ kegiatanId, namaKegiatan }: {
             </button>
           )}
           <button type="button" onClick={() => void muat()} disabled={memuat} className={TOMBOL}>
-            {memuat ? "Memuat…" : "Segarkan"}
+            {memuat && <span className="mr-1.5 inline-block align-middle"><Spinner /></span>}
+            Segarkan
           </button>
         </div>
       </header>
@@ -200,7 +203,7 @@ export default function MonitoringUpdatingClient({ kegiatanId, namaKegiatan }: {
           </button>
         </p>
       )}
-      {!items && memuat && <div className="h-48 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />}
+      {!items && memuat && <div className="h-48 animate-pulse rounded-lg bg-slate-200" />}
       {items && g.total === 0 && (
         <p className="rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-500 shadow-sm">
           Belum ada SLS yang dibagi. Bagikan lewat tab Alokasi.
@@ -209,27 +212,32 @@ export default function MonitoringUpdatingClient({ kegiatanId, namaKegiatan }: {
 
       {g.total > 0 && (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Kartu judul="Total SLS" nilai={g.total.toLocaleString("id-ID")} ket={`${orang.length} petugas`} />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Kartu judul="Selesai" nilai={`${persen(g)}%`} ket={`${g.selesai} dari ${g.total} SLS`} />
             <Kartu judul={TENGAH} nilai={String(g.sedang)} ket="SLS" />
             <Kartu judul="Belum" nilai={String(g.belum)} ket="SLS" />
             <Kartu judul="Belum mulai" nilai={`${belumMulai} petugas`} ket={`dari ${orang.length} petugas`} bahaya={belumMulai > 0} />
           </div>
 
+
           <div className="grid gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:grid-cols-2">
             <div className="flex flex-wrap items-center gap-5">
               {/* Angka tengah = persen Selesai; segmen tengah = sedang didata. */}
-              <DonutSampel utama={g.total} ditangani={g.selesai + g.sedang} nonRespon={g.sedang} persen={persen(g)} ukuran={120} tebal={13} judul={namaKegiatan} namaTengah={TENGAH} satuan="SLS" />
+              <DonutSampel utama={g.total} ditangani={g.selesai + g.sedang} nonRespon={g.sedang} persen={persen(g)} ukuran={120} tebal={13} judul={namaKegiatan} namaUtama="Selesai" namaTengah={TENGAH} satuan="SLS" />
               <div className="min-w-[12rem] flex-1 space-y-2">
-                <LegendaDonut namaTengah={TENGAH} />
+                <LegendaDonut namaUtama="Selesai" namaTengah={TENGAH} />
                 <p className="text-xs tabular-nums text-gray-600">
                   {g.selesai} selesai · {g.sedang} sedang didata · {g.belum} belum
                 </p>
               </div>
             </div>
             <div className="border-t border-gray-100 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
-              <BarSebaran sebaran={sebaran} judul="Sebaran petugas menurut persen SLS selesai" />
+              <BarSebaran
+                sebaran={sebaran}
+                judul="Sebaran petugas menurut persen SLS selesai"
+                keterangan="Klik batang untuk melihat petugas."
+                petugas={orang.map((p) => ({ id: p.id, nama: p.nama, pengawas: namaPengawas.get(p.pengawas), persen: persen(p), selesai: p.selesai, total: p.total }))}
+              />
             </div>
           </div>
 
@@ -251,23 +259,24 @@ export default function MonitoringUpdatingClient({ kegiatanId, namaKegiatan }: {
                 ))}
               </div>
             </div>
-            <BarTumpukSeratus items={tumpuk} judul={`Proporsi SLS per ${mode}`} namaTengah={TENGAH} satuan="SLS" />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2.5 shadow-sm sm:px-4">
-            <input value={qNama} onChange={(e) => setQNama(e.target.value)} placeholder="Cari nama petugas…" aria-label="Cari nama petugas" className={`${INPUT} min-w-0 flex-1 sm:max-w-xs`} />
-            <select value={pengawasAktif} onChange={(e) => setPengawas(e.target.value)} aria-label="Filter pengawas" className={INPUT}>
-              <option value="">Semua pengawas</option>
-              {daftarPengawas.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.nama}
-                </option>
-              ))}
-            </select>
-            <label className="flex items-center gap-2 text-sm text-gray-700">
-              <input type="checkbox" checked={hanyaBelum} onChange={(e) => setHanyaBelum(e.target.checked)} />
-              Hanya yang belum selesai
-            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input type="search" value={qNama} onChange={(e) => setQNama(e.target.value)} placeholder="Cari nama petugas" aria-label="Cari nama petugas" className="min-h-11 w-full rounded-lg border border-gray-300 px-3 text-sm sm:min-h-9 sm:w-48" />
+              <div className="w-full sm:w-52">
+                <PilihCari
+                    label="Filter pengawas"
+                    value={pengawasAktif}
+                    onChange={setPengawas}
+                    kosong="Semua pengawas"
+                    opsi={daftarPengawas.map((x) => ({ value: x.id, label: x.nama }))}
+                    className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm sm:min-h-9"
+                  />
+              </div>
+              <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 sm:min-h-9">
+                  <input type="checkbox" checked={hanyaBelum} onChange={(e) => setHanyaBelum(e.target.checked)} />
+                  Hanya yang belum selesai
+                </label>
+            </div>
+            <BarTumpukSeratus items={tumpuk} judul={`Proporsi SLS per ${mode}`} namaUtama="Selesai" namaTengah={TENGAH} satuan="SLS" />
           </div>
 
           {tampil.length === 0 && (
@@ -291,7 +300,7 @@ export default function MonitoringUpdatingClient({ kegiatanId, namaKegiatan }: {
                     <span className="text-xs text-gray-400">{lipat ? "▸ Buka" : "▾ Lipat"}</span>
                   </div>
                   <div className="mt-2">
-                    <BarPersen persen={persen(w)} label={`Updating binaan ${w.nama}`} />
+                    <BarPersen persen={persen(w)} label={`Updating tim ${w.nama}`} />
                   </div>
                 </button>
                 {!lipat && (

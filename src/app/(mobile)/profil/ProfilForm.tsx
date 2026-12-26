@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { JENIS_KELAMIN, PENDIDIKAN, STATUS_KAWIN, kolomBelumLengkap, type ProfilMitra } from "@/lib/mitra";
+import { Spinner, toast } from "@/components/umpan-balik";
 
 type Opsi = { kode: string; nama: string };
 
@@ -60,7 +61,9 @@ export default function ProfilForm({
   const [desa, setDesa] = useState<{ kec: string; items: Opsi[] }>({ kec: "", items: [] });
   const [galatWilayah, setGalatWilayah] = useState(false);
   const [proses, setProses] = useState(false);
-  const [pesan, setPesan] = useState<{ ok: boolean; teks: string } | null>(null);
+  const setPesan = (p: { ok: boolean; teks: string } | null) => {
+    if (p) toast(p.teks, { gagal: !p.ok });
+  };
   const [kurang, setKurang] = useState(() => kolomBelumLengkap(awal));
 
   const ubah = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
@@ -137,6 +140,32 @@ export default function ProfilForm({
     <form onSubmit={simpan} className="max-w-xl space-y-4">
       {kurang.length > 0 && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Belum lengkap: {kurang.join(", ")}.</p>}
 
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="text-sm font-semibold text-slate-900">Identitas</h2>
+      {teks("tempat_lahir", "Tempat lahir (opsional)", 60, false)}
+      <fieldset>
+        <legend className="text-sm font-medium text-slate-700">Tanggal lahir (tanggal, bulan, tahun)</legend>
+        <div className="grid grid-cols-[1fr_2fr_1.3fr] gap-2">
+          <input aria-label="Tanggal" className={KELAS} inputMode="numeric" pattern="0?[1-9]|[12][0-9]|3[01]" maxLength={2} placeholder="Tgl" value={f.hari} onChange={ubah("hari")} required />
+          <select aria-label="Bulan" className={KELAS} value={f.bulan} onChange={ubah("bulan")} required>
+            <option value="">Bulan</option>
+            {BULAN.map((b, i) => (
+              <option key={b} value={String(i + 1).padStart(2, "0")}>{b}</option>
+            ))}
+          </select>
+          <input aria-label="Tahun" className={KELAS} inputMode="numeric" pattern="(19|20)[0-9]{2}" maxLength={4} placeholder="Tahun" value={f.tahun} onChange={ubah("tahun")} required />
+        </div>
+      </fieldset>
+
+      <Isian label="Jenis kelamin">
+        <select className={KELAS} value={f.jenis_kelamin} onChange={ubah("jenis_kelamin")} required>
+          <option value="">Pilih</option>
+          {pilihan(JENIS_KELAMIN)}
+        </select>
+      </Isian>
+      </section>
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="text-sm font-semibold text-slate-900">Alamat</h2>
       <Isian label="Domisili">
         <select className={KELAS} value={f.domisili} onChange={ubah("domisili")} required>
           <option value="">Pilih</option>
@@ -178,27 +207,9 @@ export default function ProfilForm({
         <textarea className={`${KELAS} uppercase`} rows={2} maxLength={200} value={f.alamat_detail} onChange={ubah("alamat_detail")} />
       </Isian>
 
-      {teks("tempat_lahir", "Tempat lahir (opsional)", 60, false)}
-      <fieldset>
-        <legend className="text-sm font-medium text-slate-700">Tanggal lahir (tanggal, bulan, tahun)</legend>
-        <div className="grid grid-cols-[1fr_2fr_1.3fr] gap-2">
-          <input aria-label="Tanggal" className={KELAS} inputMode="numeric" pattern="0?[1-9]|[12][0-9]|3[01]" maxLength={2} placeholder="Tgl" value={f.hari} onChange={ubah("hari")} required />
-          <select aria-label="Bulan" className={KELAS} value={f.bulan} onChange={ubah("bulan")} required>
-            <option value="">Bulan</option>
-            {BULAN.map((b, i) => (
-              <option key={b} value={String(i + 1).padStart(2, "0")}>{b}</option>
-            ))}
-          </select>
-          <input aria-label="Tahun" className={KELAS} inputMode="numeric" pattern="(19|20)[0-9]{2}" maxLength={4} placeholder="Tahun" value={f.tahun} onChange={ubah("tahun")} required />
-        </div>
-      </fieldset>
-
-      <Isian label="Jenis kelamin">
-        <select className={KELAS} value={f.jenis_kelamin} onChange={ubah("jenis_kelamin")} required>
-          <option value="">Pilih</option>
-          {pilihan(JENIS_KELAMIN)}
-        </select>
-      </Isian>
+      </section>
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="text-sm font-semibold text-slate-900">Data lain &amp; kontak</h2>
       <Isian label="Status kawin">
         <select className={KELAS} value={f.status_kawin} onChange={ubah("status_kawin")} required>
           <option value="">Pilih</option>
@@ -216,13 +227,9 @@ export default function ProfilForm({
         <input className={KELAS} type="tel" inputMode="tel" maxLength={25} value={f.no_telp} onChange={ubah("no_telp")} required />
       </Isian>
 
-      {pesan && (
-        <p role={pesan.ok ? "status" : "alert"} className={`rounded-xl p-3 text-sm ${pesan.ok ? "bg-green-50 text-green-800" : "bg-red-50 text-red-700"}`}>
-          {pesan.teks}
-        </p>
-      )}
+      </section>
       <button type="submit" disabled={proses} className="min-h-11 w-full rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-60">
-        {proses ? "Menyimpan…" : "Simpan profil"}
+        {proses ? <span className="inline-flex items-center gap-2"><Spinner /> Menyimpan…</span> : "Simpan profil"}
       </button>
     </form>
   );

@@ -52,8 +52,8 @@ export default function SuratTugasSaya() {
               </p>
             </div>
             <div className="flex gap-2 text-sm font-medium">
-              {s.pdf_url && <a href={s.pdf_url} target="_blank" rel="noreferrer" className="rounded-lg bg-blue-600 px-3 py-2 text-white">PDF</a>}
-              {s.docx_url && <a href={s.docx_url} target="_blank" rel="noreferrer" className="rounded-lg border border-slate-300 px-3 py-2 text-slate-700">DOCX</a>}
+              {s.pdf_url && <a href={s.pdf_url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-lg bg-blue-600 px-4 text-white">PDF</a>}
+              {s.docx_url && <a href={s.docx_url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 text-slate-700">DOCX</a>}
             </div>
           </li>
         ))}

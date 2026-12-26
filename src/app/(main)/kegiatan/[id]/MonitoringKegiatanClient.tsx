@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import PilihCari from "@/components/PilihCari";
+import { Spinner } from "@/components/umpan-balik";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hariIniWib, INTERVAL_REFRESH_MS, statusTempo } from "@/lib/monitoring";
 import type { HasilTempo, PengawasMon, PetugasMon, RiwayatPergantian, SebaranItem } from "@/lib/monitoring";
 import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
 import { BadgeTempo, BarPersen, BarSebaran, BarTumpukSeratus, DonutSampel, LegendaDonut } from "../MonitoringChart";
+import { MemuatPanel } from "@/components/umpan-balik";
 import type { ItemTumpukSeratus } from "../MonitoringChart";
 
 const KUNCI_TANPA = "__tanpa__";
@@ -199,7 +202,7 @@ function DetailPetugas({ kegiatanId, tugasId }: { kegiatanId: string; tugasId: s
 
   return (
     <div className="space-y-3 border-t border-gray-100 bg-gray-50 px-3 py-3 sm:px-4">
-      {memuat && !data && <p className="text-xs text-gray-500">Memuat rincian…</p>}
+      {memuat && !data && <MemuatPanel nama="rincian petugas" />}
       {galat && (
         <p className="text-xs text-red-700" role="alert">
           {galat}{" "}
@@ -304,7 +307,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
   const [ditolak, setDitolak] = useState(false);
   const [diperbarui, setDiperbarui] = useState<Date | null>(null);
 
-  const [modeGrafik, setModeGrafik] = useState<"pengawas" | "petugas">("pengawas");
+  const [modeGrafik, setModeGrafik] = useState<"pengawas" | "petugas">("petugas");
   const [qNama, setQNama] = useState("");
   const [pengawas, setPengawas] = useState("");
   const [hanyaTertinggal, setHanyaTertinggal] = useState(false);
@@ -425,7 +428,9 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
         };
       });
     }
+    // Grafik pencacah: hanya yang memegang sampel.
     const petugasFiltered = data.per_petugas
+      .filter((p) => p.utama > 0)
       .filter((p) => !pengawasAktif || kunciPengawas(p.pengawas_id) === pengawasAktif)
       .filter((p) => !qn || p.nama.toLowerCase().includes(qn))
       .filter((p) => !hanyaTertinggal || (p.utama > 0 && p.ditangani_sendiri < p.utama));
@@ -528,7 +533,8 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
               disabled={memuat}
               className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-40 sm:text-sm"
             >
-              {memuat ? "Memuat…" : "Segarkan"}
+              {memuat && <span className="mr-1.5 inline-block align-middle"><Spinner /></span>}
+              Segarkan
             </button>
           </div>
         </div>
@@ -545,48 +551,46 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
 
       {!data && memuat && (
         <div className="space-y-4" aria-busy="true">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-24 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-24 animate-pulse rounded-lg bg-slate-200" />
             ))}
           </div>
-          <div className="h-48 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
+          <div className="h-48 animate-pulse rounded-lg bg-slate-200" />
         </div>
       )}
 
       {data && g0 && (
         <>
           {/* 5 KPI */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <KartuKpi
               judul="Total sampel utama"
               nilai={g0.utama.toLocaleString("id-ID")}
-              ket={`${g0.belum.toLocaleString("id-ID")} belum ditangani`}
+              ket={`${g0.belum.toLocaleString("id-ID")} belum selesai`}
             />
             <KartuKpi
-              judul="Ditangani"
+              judul="Selesai"
               nilai={g0.utama > 0 ? `${g0.persen}%` : "—"}
-              ket={g0.utama > 0 ? `${g0.ditangani.toLocaleString("id-ID")} dari ${g0.utama.toLocaleString("id-ID")}` : "Belum ada sampel"}
+              ket={g0.utama > 0 ? `${g0.ditangani.toLocaleString("id-ID")} dari ${g0.utama.toLocaleString("id-ID")} · Termasuk non-respon` : "Belum ada sampel"}
             />
             <KartuKpi
               judul="Non-respon"
               nilai={g0.utama > 0 ? `${rasioNonRespon}%` : "—"}
               ket={`${g0.non_respon.toLocaleString("id-ID")} sampel`}
             />
-            <KartuKpi
-              judul="Dialihkan & Diganti"
-              nilai={String(g0.dialihkan + g0.diganti)}
-              ket={`Dialihkan ${g0.dialihkan} · Diganti ${g0.diganti}`}
-            />
+            <button type="button" onClick={() => setHanyaTertinggal((v) => !v)} aria-pressed={hanyaTertinggal} title="Tampilkan hanya yang tertinggal" className={`rounded-lg text-left hover:ring-2 hover:ring-blue-300 ${hanyaTertinggal ? "ring-2 ring-blue-500" : ""}`}>
             <KartuKpi
               judul="Perlu perhatian"
               nilai={`${petugasPerluPerhatian} petugas`}
               ket={`dari ${data.per_petugas.length} petugas`}
               tone={petugasPerluPerhatian > 0 ? "bahaya" : "biasa"}
             />
+            </button>
           </div>
 
-          {/* Donut + Sebaran + BarTumpukSeratus (toggle Pengawas | Petugas) */}
+
+          {/* Donut + Sebaran */}
           <div className="grid gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <div className="flex flex-wrap items-center gap-5">
               <DonutSampel
@@ -601,15 +605,21 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
               <div className="min-w-[12rem] flex-1 space-y-2">
                 <LegendaDonut />
                 <p className="text-xs tabular-nums text-gray-600">
-                  {g0.utama > 0 ? `${g0.ditangani}/${g0.utama} sampel ditangani` : "Belum ada sampel"} · Non-respon {g0.non_respon} · Dialihkan {g0.dialihkan} · Diganti {g0.diganti}
+                  {g0.utama > 0 ? `${g0.ditangani}/${g0.utama} sampel selesai (termasuk non-respon)` : "Belum ada sampel"} · Non-respon {g0.non_respon} · Dialihkan {g0.dialihkan} · Diganti {g0.diganti}
                 </p>
                 <p className="text-[11px] text-gray-500">
-                  Bar pengawas dan petugas memakai ditangani sendiri (tanpa yang dialihkan), sehingga angkanya bisa berbeda dari donut.
+                  Bar pengawas dan petugas memakai selesai sendiri (tanpa yang dialihkan), sehingga angkanya bisa berbeda dari donut.
                 </p>
               </div>
             </div>
             <div className="border-t border-gray-100 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
-              <BarSebaran sebaran={data.sebaran} />
+              <BarSebaran
+                sebaran={data.sebaran}
+                keterangan="Termasuk non-respon. Klik batang untuk melihat petugas."
+                petugas={data.per_petugas
+                  .filter((p) => p.utama > 0)
+                  .map((p) => ({ id: p.tugas_id, nama: p.nama, pengawas: p.pengawas_nama, persen: p.persen, selesai: p.ditangani_sendiri, total: p.utama }))}
+              />
             </div>
           </div>
 
@@ -617,7 +627,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Perbandingan proporsi (100%)</p>
               <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs" role="tablist" aria-label="Pengelompokan grafik proporsi">
-                {(["pengawas", "petugas"] as const).map((m) => (
+                {(["petugas", "pengawas"] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
@@ -628,64 +638,40 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
                       modeGrafik === m ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
                     }`}
                   >
-                    {m === "pengawas" ? "Pengawas" : "Petugas"}
+                    {m === "pengawas" ? "Pengawas" : "Pencacah"}
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input type="search" value={qNama} onChange={(e) => setQNama(e.target.value)} placeholder="Cari nama petugas" aria-label="Cari nama petugas" className="min-h-11 w-full rounded-lg border border-gray-300 px-3 text-sm sm:min-h-9 sm:w-48" />
+              <div className="w-full sm:w-52">
+                <PilihCari
+                    label="Filter pengawas"
+                    value={pengawasAktif}
+                    onChange={setPengawas}
+                    kosong="Semua pengawas"
+                    opsi={data.per_pengawas.map((x) => ({ value: kunciPengawas(x.pengawas_id), label: x.pengawas_nama }))}
+                    className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm sm:min-h-9"
+                  />
+              </div>
+              <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 sm:min-h-9">
+                  <input type="checkbox" checked={hanyaTertinggal} onChange={(e) => setHanyaTertinggal(e.target.checked)} />
+                  Hanya yang tertinggal
+                </label>
             </div>
             {dataTumpuk.length > 0 ? (
               <BarTumpukSeratus
                 items={dataTumpuk}
                 judul={
                   modeGrafik === "pengawas"
-                    ? "Proporsi sampel per pengawas (ditangani sendiri)"
-                    : "Proporsi sampel per petugas (ditangani sendiri)"
+                    ? "Proporsi sampel per pengawas (selesai sendiri, termasuk non-respon)"
+                    : "Proporsi sampel per pencacah (selesai sendiri, termasuk non-respon)"
                 }
               />
             ) : (
               <p className="py-4 text-center text-xs text-gray-500">Belum ada data untuk ditampilkan.</p>
             )}
-          </div>
-
-          {/* Filter petugas */}
-          <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-gray-200 bg-white px-3 py-2.5 shadow-sm sm:gap-3 sm:px-4 sm:py-3">
-            <div className="relative min-w-0 flex-1 sm:max-w-xs lg:max-w-sm">
-              <input
-                value={qNama}
-                onChange={(e) => setQNama(e.target.value)}
-                placeholder="Cari nama petugas…"
-                className={`${input} w-full pr-8`}
-                aria-label="Cari nama petugas"
-              />
-              {qNama && (
-                <button
-                  type="button"
-                  onClick={() => setQNama("")}
-                  aria-label="Hapus pencarian petugas"
-                  className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-gray-400 transition-colors hover:text-gray-700"
-                >
-                  ×
-                </button>
-              )}
-            </div>
-            <select
-              value={pengawasAktif}
-              onChange={(e) => setPengawas(e.target.value)}
-              className={input}
-              aria-label="Filter pengawas"
-              disabled={data.per_pengawas.length === 0}
-            >
-              <option value="">Semua pengawas</option>
-              {data.per_pengawas.map((g) => (
-                <option key={kunciPengawas(g.pengawas_id)} value={kunciPengawas(g.pengawas_id)}>
-                  {g.pengawas_nama}
-                </option>
-              ))}
-            </select>
-            <label className="flex items-center gap-2 text-sm text-gray-700">
-              <input type="checkbox" checked={hanyaTertinggal} onChange={(e) => setHanyaTertinggal(e.target.checked)} />
-              Hanya yang tertinggal
-            </label>
           </div>
 
           {/* Daftar Pengawas / Petugas */}
@@ -719,7 +705,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
                     <div className="min-w-0 flex-1 basis-48">
                       <h2 className="break-words text-sm font-semibold text-gray-900">{g.pengawas_nama}</h2>
                       <p className="text-xs tabular-nums text-gray-500">
-                        {g.jumlah_petugas} petugas · {g.utama > 0 ? `${g.ditangani_sendiri}/${g.utama} sampel ditangani sendiri` : "Belum ada sampel"}
+                        {g.jumlah_petugas} petugas · {g.utama > 0 ? `${g.ditangani_sendiri}/${g.utama} sampel selesai sendiri` : "Belum ada sampel"}
                         {g.tertinggal > 0 && <span className="font-medium text-amber-700"> · {g.tertinggal} tertinggal</span>}
                       </p>
                     </div>
@@ -731,7 +717,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
                     </div>
                   </div>
                   <div className="mt-2">
-                    <BarPersen persen={g.persen} target={tg?.target ?? null} tempo={tg?.status ?? null} label={`Progres binaan ${g.pengawas_nama}`} />
+                    <BarPersen persen={g.persen} target={tg?.target ?? null} tempo={tg?.status ?? null} label={`Progres tim ${g.pengawas_nama}`} />
                   </div>
                 </button>
 

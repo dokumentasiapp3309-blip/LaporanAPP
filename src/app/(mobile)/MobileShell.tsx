@@ -1,9 +1,13 @@
 "use client";
 
+import Logo, { NAMA_APLIKASI } from "@/components/Logo";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { usePulsa } from "./usePulsa";
+import { useRevisiSaya } from "./useRevisiSaya";
+import { bersihkanRingkasan, useRingkasanPengawas } from "./usePerluAlih";
+import { UmpanBalikHost } from "@/components/umpan-balik";
 
 /**
  * P5.1b/P5.3c — Kerangka tampilan mobile.
@@ -78,19 +82,28 @@ export default function MobileShell({
   const [proses, setProses] = useState<null | "keluar" | TampilanMobile>(null);
   const inisial = (nama || "?").trim().charAt(0).toUpperCase();
 
-  const modePengawas = pathname === "/pengawas" || pathname.startsWith("/pengawas/");
+  // Halaman Pulsa dipakai bersama; yang bukan pencacah tetap mendapat menu Pengawasan.
+  const pulsaPengawas = pathname === "/petugas/pulsa" && !pilihan.includes("petugas") && pilihan.includes("pengawas");
+  const modePengawas = pulsaPengawas || pathname === "/pengawas" || pathname.startsWith("/pengawas/");
   const modePemilih = pathname === "/tampilan";
+  const { items: ringkasan } = useRingkasanPengawas(modePengawas);
+  const jumlah = (f: "perlu_alih" | "perlu_nilai") => (ringkasan ?? []).reduce((a, k) => a + k[f], 0);
+  const perluAlih = jumlah("perlu_alih");
+  const perluNilai = jumlah("perlu_nilai");
+  const perluRevisi = (ringkasan ?? []).reduce((a, k) => a + (k.laporan_saya?.revisi ?? 0), 0);
   const modeProfil = pathname === "/profil";
+  const revisiSaya = useRevisiSaya(!modePengawas && !modePemilih).total;
   const saatIni: TampilanMobile = modePengawas ? "pengawas" : "petugas";
   const aktifUtama = modePengawas ? modePengawas : pathname === "/petugas" || pathname.startsWith("/petugas/");
   const aktifLaporan = !modePengawas && pathname.startsWith("/petugas/laporan");
   const aktifKegiatan = aktifUtama && !aktifLaporan && !aktifPulsa;
   const aktifVerifikasi = pathname.startsWith("/pengawas/laporan");
   const aktifPenilaian = pathname.startsWith("/pengawas/penilaian");
-  const aktifMonitoring = modePengawas && !aktifVerifikasi && !aktifPenilaian;
+  const aktifMonitoring = modePengawas && !aktifVerifikasi && !aktifPenilaian && !aktifPulsa;
   // Di /profil semua tampilan ditawarkan, supaya pengguna bisa kembali ke mana pun.
   const lainnya = modeProfil ? pilihan : pilihan.filter((p) => p !== saatIni);
-  const bolehGanti = modeProfil ? lainnya.length > 0 : pilihan.length > 1;
+  // Termasuk saat cookie lama membuka tampilan yang sudah bukan haknya: tombol pindah tetap ada.
+  const bolehGanti = lainnya.length > 0;
 
   // Lembar Akun tidak boleh tersisa terbuka/terkunci: saat halaman disembunyikan (cacheComponents menyimpan state)
   // atau dipulihkan lewat tombol Kembali (bfcache), lapisan itu menutupi layar dan memblokir klik.
@@ -117,6 +130,7 @@ export default function MobileShell({
 
   async function logout() {
     setProses("keluar");
+    bersihkanRingkasan();
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
@@ -136,15 +150,18 @@ export default function MobileShell({
   }
 
   const tab =
-    "group flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors active:opacity-80 lg:flex-none lg:flex-row lg:justify-start lg:gap-2 lg:rounded-xl lg:px-2 lg:text-sm lg:hover:bg-slate-100";
-  const pillAktif = "flex items-center justify-center rounded-full bg-blue-50 px-3.5 py-1 transition-colors";
-  const pillBiasa = "flex items-center justify-center rounded-full px-3.5 py-1 transition-colors group-hover:bg-slate-100";
+    "group flex flex-1 flex-col items-center justify-center min-h-14 gap-0.5 py-1.5 text-xs font-medium transition-colors active:opacity-80 lg:min-h-11 lg:flex-none lg:flex-row lg:justify-start lg:gap-2 lg:rounded-xl lg:px-2 lg:text-sm lg:hover:bg-slate-100";
+  const pillAktif = "flex items-center justify-center rounded-full bg-blue-100 px-4 py-1 transition-colors";
+  const pillBiasa = "flex items-center justify-center rounded-full px-4 py-1 transition-colors group-hover:bg-slate-100";
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className={`sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm ${modePemilih ? "" : "lg:pl-64"}`}>
-        <span className="min-w-0 truncate text-sm font-semibold text-slate-900">
-          {modePemilih ? "Pilih Tampilan" : modeProfil ? "Profil Saya" : modePengawas ? "Pengawasan Lapangan" : "Kegiatan Lapangan"}
+    <div className="ui-mobile min-h-screen bg-slate-50 text-slate-900">
+      <header className={`sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 ${modePemilih ? "" : "lg:pl-64"}`}>
+        <span className="flex min-w-0 items-center gap-2">
+          <Logo className="h-7 w-7" />
+          <span className="truncate text-sm font-semibold text-slate-900">
+            {modePemilih ? "Pilih Tampilan" : modeProfil ? "Profil Saya" : modePengawas ? "Pengawasan Lapangan" : NAMA_APLIKASI}
+          </span>
         </span>
         <div className="flex shrink-0 items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
@@ -154,31 +171,34 @@ export default function MobileShell({
       </header>
 
       <div className={modePemilih ? "" : "lg:pl-56"}>
-        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-24 lg:mx-0 lg:max-w-[1600px] lg:px-8 lg:pb-10 lg:pt-5"}`}>{children}</main>
+        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:mx-0 lg:max-w-[1600px] lg:px-8 lg:pb-10 lg:pt-5"}`}>{children}</main>
       </div>
 
       {!modePemilih && (
-        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)] lg:right-auto lg:top-[49px] lg:w-56 lg:border-r lg:border-t-0 lg:bg-white" aria-label="Menu utama">
+        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:right-auto lg:top-[49px] lg:w-56 lg:border-r lg:border-t-0" aria-label="Menu utama">
           <div className="mx-auto flex max-w-xl lg:flex-col lg:gap-1 lg:p-3">
             {modePengawas ? (
               <>
                 <Link href="/pengawas" aria-current={aktifMonitoring ? "page" : undefined} className={`${tab} ${aktifMonitoring ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
-                  <span className={aktifMonitoring ? pillAktif : pillBiasa}>
+                  <span className={`relative ${aktifMonitoring ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.chart} className="h-5 w-5" />
+                    {perluAlih > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{perluAlih}</span>}
                   </span>
-                  <span>Monitoring</span>
+                  <span>Monitoring{perluAlih > 0 && <span className="sr-only">, {perluAlih} sampel perlu dialihkan</span>}</span>
                 </Link>
                 <Link href="/pengawas/laporan" aria-current={aktifVerifikasi ? "page" : undefined} className={`${tab} ${aktifVerifikasi ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
-                  <span className={aktifVerifikasi ? pillAktif : pillBiasa}>
+                  <span className={`relative ${aktifVerifikasi ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.file} className="h-5 w-5" />
+                    {perluRevisi > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{perluRevisi}</span>}
                   </span>
-                  <span>Laporan</span>
+                  <span>Laporan{perluRevisi > 0 && <span className="sr-only">, {perluRevisi} perlu direvisi</span>}</span>
                 </Link>
                 <Link href="/pengawas/penilaian" aria-current={aktifPenilaian ? "page" : undefined} className={`${tab} ${aktifPenilaian ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
-                  <span className={aktifPenilaian ? pillAktif : pillBiasa}>
+                  <span className={`relative ${aktifPenilaian ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.star} className="h-5 w-5" />
+                    {perluNilai > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{perluNilai}</span>}
                   </span>
-                  <span>Penilaian</span>
+                  <span>Penilaian{perluNilai > 0 && <span className="sr-only">, {perluNilai} belum dinilai</span>}</span>
                 </Link>
               </>
             ) : (
@@ -190,10 +210,11 @@ export default function MobileShell({
                   <span>Kegiatan</span>
                 </Link>
                 <Link href="/petugas/laporan" aria-current={aktifLaporan ? "page" : undefined} className={`${tab} ${aktifLaporan ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
-                  <span className={aktifLaporan ? pillAktif : pillBiasa}>
+                  <span className={`relative ${aktifLaporan ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.file} className="h-5 w-5" />
+                    {revisiSaya > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{revisiSaya}</span>}
                   </span>
-                  <span>Laporan</span>
+                  <span>Laporan{revisiSaya > 0 && <span className="sr-only">, {revisiSaya} perlu direvisi</span>}</span>
                 </Link>
               </>
             )}
@@ -246,7 +267,7 @@ export default function MobileShell({
                 disabled={proses !== null}
                 onClick={() => setAkun(false)}
                 aria-label="Tutup"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
               >
                 <Icon d={ICON.close} className="h-4 w-4" />
               </button>
@@ -256,7 +277,7 @@ export default function MobileShell({
                 <div className="space-y-1.5 pb-1">
                   <p className="flex items-center gap-1.5 px-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">
                     <Icon d={ICON.swap} className="h-3.5 w-3.5" />
-                    Ganti tampilan
+                    Ganti Tampilan
                   </p>
                   {lainnya.map((t) => (
                     <button
@@ -300,12 +321,13 @@ export default function MobileShell({
                 ) : (
                   <Icon d={ICON.logout} className="h-5 w-5" />
                 )}
-                <span>{proses === "keluar" ? "Keluar…" : "Logout"}</span>
+                <span>{proses === "keluar" ? "Keluar…" : "Keluar"}</span>
               </button>
             </div>
           </div>
         </div>
       )}
+      <UmpanBalikHost />
     </div>
   );
 }

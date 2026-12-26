@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import MenuAksi from "@/components/MenuAksi";
+import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
+import { IkonBerkas, IkonCari, IkonFilter } from "@/components/ikon";
+import { labelWilayah, urutKode } from "@/lib/wilayah";
 
 interface SlsRow {
   id_sub_sls: string;
@@ -63,13 +67,19 @@ export default function SubSlsClient() {
   const [kecId, setKecId] = useState("");
   const [aktif, setAktif] = useState("true");
 
-  const [pesan, setPesan] = useState<{ tipe: "ok" | "err"; teks: string } | null>(null);
+  const setPesan = (p: { tipe: "ok" | "err"; teks: string } | null) => {
+    if (p) toast(p.teks, { gagal: p.tipe === "err" });
+  };
 
   const [file, setFile] = useState<File | null>(null);
   const [perbarui, setPerbarui] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importHasil, setImportHasil] = useState<ImportResult | null>(null);
   const [fileKey, setFileKey] = useState(0);
+
+  const [bukaImpor, setBukaImpor] = useState(false);
+  const [bukaFilter, setBukaFilter] = useState(false);
+  const [prosesId, setProsesId] = useState<string | null>(null);
 
   const totalHalaman = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -103,8 +113,9 @@ export default function SubSlsClient() {
 
   async function ubahAktif(r: SlsRow) {
     const aksi = r.is_aktif ? "menonaktifkan" : "mengaktifkan kembali";
-    if (!window.confirm(`Yakin ${aksi} Sub SLS ${r.id_sub_sls}?`)) return;
+    if (!(await konfirmasi({ judul: r.is_aktif ? "Nonaktifkan Sub SLS?" : "Aktifkan Sub SLS?", pesan: `Yakin ${aksi} Sub SLS ${r.id_sub_sls}?`, bahaya: r.is_aktif }))) return;
     setPesan(null);
+    setProsesId(r.id_sub_sls);
     try {
       await callApi(`/api/admin/sub-sls`, {
         method: "PUT",
@@ -115,6 +126,8 @@ export default function SubSlsClient() {
       await muat();
     } catch (err) {
       setPesan({ tipe: "err", teks: (err as Error).message });
+    } finally {
+      setProsesId(null);
     }
   }
 
@@ -152,25 +165,15 @@ export default function SubSlsClient() {
 
   return (
     <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
-      <header>
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Master Sub SLS</h1>
-        <p className="text-sm text-gray-600">
-          Wilayah 16 digit (Prov + Kab + Kec + Desa + SLS + Sub SLS). Kecamatan dan desa terbentuk otomatis dari import.
-        </p>
+        <button type="button" aria-expanded={bukaImpor} onClick={() => setBukaImpor(!bukaImpor)} className="inline-flex min-h-11 items-center gap-2 rounded border border-gray-300 bg-white px-3 text-sm hover:bg-gray-50 sm:min-h-9">
+          <IkonBerkas /> Impor
+        </button>
       </header>
 
-      {pesan && (
-        <div
-          role="status"
-          className={`rounded-lg border p-3 text-sm ${
-            pesan.tipe === "ok" ? "border-green-200 bg-green-50 text-green-800" : "border-red-200 bg-red-50 text-red-700"
-          }`}
-        >
-          {pesan.teks}
-        </div>
-      )}
 
-      <section className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <section hidden={!bukaImpor} className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
         <h2 className="font-medium">Import Excel</h2>
         <p className="text-sm text-gray-600">
           Unduh template, isi di sheet <b>Data</b>, lalu unggah. Kode provinsi dan kabupaten harus sama dengan pengaturan
@@ -190,7 +193,7 @@ export default function SubSlsClient() {
             disabled={!file || importing}
             className="rounded bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
           >
-            {importing ? "Mengimpor..." : "Import"}
+            {importing ? <Sibuk>Mengimpor...</Sibuk> : "Import"}
           </button>
         </form>
 
@@ -226,13 +229,22 @@ export default function SubSlsClient() {
       <section className="space-y-3">
         <form onSubmit={cari} className="flex flex-wrap items-center gap-2">
           <input
-            className="w-64 rounded border border-gray-300 px-3 py-2 text-sm"
+            className="min-h-11 min-w-0 flex-1 rounded border border-gray-300 px-3 text-sm sm:min-h-9 sm:max-w-xs"
             placeholder="Cari 16 digit ID atau nama SLS..."
             value={qInput}
             onChange={(e) => setQInput(e.target.value)}
           />
+          <button type="submit" aria-label="Cari" title="Cari" className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white hover:bg-gray-50 sm:min-h-9 sm:min-w-9">
+            <IkonCari />
+          </button>
+          <button type="button" aria-label="Filter" title="Filter" aria-expanded={bukaFilter} onClick={() => setBukaFilter(!bukaFilter)} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white hover:bg-gray-50 sm:min-h-9 sm:min-w-9">
+            <IkonFilter />
+            {(kecId !== "" || aktif !== "true") && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-blue-600" />}
+          </button>
+          {bukaFilter && (
+            <div className="order-last flex w-full flex-wrap gap-2">
           <select
-            className="rounded border border-gray-300 px-2 py-2 text-sm"
+            className="min-h-11 rounded border border-gray-300 px-2 sm:min-h-9 text-sm"
             value={kecId}
             onChange={(e) => {
               setPage(1);
@@ -240,14 +252,14 @@ export default function SubSlsClient() {
             }}
           >
             <option value="">Semua kecamatan</option>
-            {kecOpsi.map((k) => (
+            {urutKode(kecOpsi, (k) => k.kode_kec).map((k) => (
               <option key={k.kec_id} value={k.kec_id}>
-                {k.kode_kec} - {k.nama_kec}
+                {labelWilayah(k.kode_kec, k.nama_kec)}
               </option>
             ))}
           </select>
           <select
-            className="rounded border border-gray-300 px-2 py-2 text-sm"
+            className="min-h-11 rounded border border-gray-300 px-2 sm:min-h-9 text-sm"
             value={aktif}
             onChange={(e) => {
               setPage(1);
@@ -256,16 +268,15 @@ export default function SubSlsClient() {
           >
             <option value="true">Aktif</option>
             <option value="false">Nonaktif</option>
-            <option value="">Semua</option>
+            <option value="">Aktif &amp; nonaktif</option>
           </select>
-          <button type="submit" className="rounded border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
-            Cari
-          </button>
+            </div>
+          )}
           <span className="ml-auto text-sm text-gray-600">{total} Sub SLS</span>
         </form>
 
-        <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-          <table className="min-w-full text-left text-sm">
+        <div className="rounded-lg border border-gray-200 bg-white">
+          <table className="ui-daftar min-w-full text-left text-sm">
             <thead className="bg-gray-50 text-xs uppercase text-gray-600">
               <tr>
                 <th className="px-3 py-2">ID Sub SLS</th>
@@ -273,14 +284,14 @@ export default function SubSlsClient() {
                 <th className="px-3 py-2">Desa</th>
                 <th className="px-3 py-2">Nama SLS</th>
                 <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2 text-right">Aksi</th>
+                <th className="px-3 py-2"><span className="sr-only">Aksi</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading && items.length === 0 && (
                 <tr>
                   <td colSpan={6} className="px-3 py-6 text-center text-gray-500">
-                    Memuat...
+                    <Skeleton />
                   </td>
                 </tr>
               )}
@@ -294,19 +305,16 @@ export default function SubSlsClient() {
               {items.map((r) => (
                 <tr key={r.id_sub_sls} className={r.is_aktif ? "" : "bg-gray-50 text-gray-500"}>
                   <td className="px-3 py-2 font-mono text-xs">{r.id_sub_sls}</td>
-                  <td className="px-3 py-2">{r.nama_kec}</td>
-                  <td className="px-3 py-2">{r.nama_desa}</td>
-                  <td className="px-3 py-2">{r.nama_sls ?? "-"}</td>
+                  <td data-label="Kecamatan" className="px-3 py-2">{r.nama_kec}</td>
+                  <td data-label="Desa" className="px-3 py-2">{r.nama_desa}</td>
+                  <td data-label="SLS" className="px-3 py-2">{r.nama_sls ?? "-"}</td>
                   <td className="px-3 py-2">{r.is_aktif ? "Aktif" : "Nonaktif"}</td>
-                  <td className="px-3 py-2 text-right">
-                    <button
-                      onClick={() => ubahAktif(r)}
-                      className={`rounded border px-3 py-1.5 text-xs font-medium ${
-                        r.is_aktif ? "border-red-300 text-red-700 hover:bg-red-50" : "border-green-300 text-green-700 hover:bg-green-50"
-                      }`}
-                    >
-                      {r.is_aktif ? "Nonaktifkan" : "Aktifkan"}
-                    </button>
+                  <td data-aksi className="px-3 py-2 text-right">
+                    <MenuAksi
+                      label={`Lainnya untuk ${r.id_sub_sls}`}
+                      sibuk={prosesId === r.id_sub_sls}
+                      aksi={[{ teks: r.is_aktif ? "Nonaktifkan" : "Aktifkan", nada: r.is_aktif ? "bahaya" : "baik", jalan: () => void ubahAktif(r) }]}
+                    />
                   </td>
                 </tr>
               ))}

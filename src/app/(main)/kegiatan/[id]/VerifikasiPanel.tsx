@@ -3,6 +3,8 @@
 /** P6.5b — Verifikasi laporan perjadin satu kegiatan (tab Tahap 4 & /pengawas/laporan). Tombol mengikuti `aksi_verifikasi[]` dari server. */
 import { useCallback, useEffect, useState } from "react";
 import type { ItemLaporan } from "@/app/(mobile)/petugas/laporan/[id]/LaporanWizard";
+import { klikBaris } from "@/components/MenuAksi";
+import { konfirmasi, toast, MemuatPanel } from "@/components/umpan-balik";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import {
   MAKS_CATATAN_VERIFIKASI,
@@ -37,6 +39,7 @@ export default function VerifikasiPanel({
   sertakanMilikSaya = false,
   onUbah,
   lebar = false,
+  lipatSelesai = false,
 }: {
   kegiatanId: string;
   judul?: string;
@@ -44,6 +47,8 @@ export default function VerifikasiPanel({
   onUbah?: () => void;
   /** UI.7: baris bergaya tabel (halaman Pengawas di desktop). Tab Tahap 4 tidak memakainya. */
   lebar?: boolean;
+  /** Halaman Pengawas: semua yang belum disetujui tampil, yang disetujui dilipat. */
+  lipatSelesai?: boolean;
 }) {
   const url = `/api/kegiatan/${kegiatanId}/perjadin`;
   const [items, setItems] = useState<Item[] | null>(null);
@@ -51,6 +56,7 @@ export default function VerifikasiPanel({
   const [rekap, setRekap] = useState<Rekap | null>(null);
   const [galat, setGalat] = useState("");
   const [semua, setSemua] = useState(false);
+  const [saring, setSaring] = useState<"" | "kirim" | "tidak" | "belum">("");
   const [buka, setBuka] = useState<string | null>(null);
   const [revisi, setRevisi] = useState<{ id: string; catatan: string } | null>(null);
   const [sibuk, setSibuk] = useState<string | null>(null);
@@ -74,9 +80,10 @@ export default function VerifikasiPanel({
 
   // PN.1: satu permintaan per laporan, sehingga validasi server sama dengan "Setujui" satuan.
   async function setujuiSemua(daftarSetuju: Item[]) {
-    if (!window.confirm(`Setujui ${daftarSetuju.length} laporan yang menunggu?`)) return;
+    if (!(await konfirmasi({ judul: `Setujui ${daftarSetuju.length} laporan yang menunggu?`, labelYa: "Setujui semua" }))) return;
     setGalat("");
     let gagal = 0;
+    const beres: string[] = [];
     let pesan = "";
     for (const [n, it] of daftarSetuju.entries()) {
       setSibuk(`semua ${n + 1}/${daftarSetuju.length}`);
@@ -86,7 +93,8 @@ export default function VerifikasiPanel({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ aksi: "SETUJUI", perjadin_id: it.perjadin_id }),
         });
-        if (!r.ok) {
+        if (r.ok) beres.push(`${it.petugas_nama ?? "-"} (ke-${it.perjadin_ke})`);
+        else {
           gagal++;
           pesan = (await r.json().catch(() => null))?.error ?? "Gagal menyimpan.";
         }
@@ -97,12 +105,13 @@ export default function VerifikasiPanel({
     }
     await muat();
     onUbah?.();
+    if (beres.length) toast(`${beres.length} laporan disetujui`, { daftar: beres });
     if (gagal) setGalat(`${gagal} dari ${daftarSetuju.length} laporan gagal disetujui. ${pesan}`);
     setSibuk(null);
   }
 
   async function kirim(it: Item, aksi: AksiVerifikasi, catatan?: string) {
-    if (aksi === "SETUJUI" && !window.confirm(`Setujui laporan ke-${it.perjadin_ke} ${it.petugas_nama ?? ""}?`)) return;
+    if (aksi === "SETUJUI" && !(await konfirmasi({ judul: `Setujui laporan ke-${it.perjadin_ke} ${it.petugas_nama ?? ""}?`, labelYa: "Setujui" }))) return;
     setSibuk(it.perjadin_id);
     setGalat("");
     try {
@@ -115,6 +124,7 @@ export default function VerifikasiPanel({
       if (!r.ok) setGalat(j?.error ?? "Gagal menyimpan verifikasi.");
       else {
         setRevisi(null);
+        toast(`${aksi === "SETUJUI" ? "Disetujui" : "Dikembalikan untuk revisi"}: ${it.petugas_nama ?? "-"} (ke-${it.perjadin_ke})`);
         onUbah?.();
       }
       await muat();
@@ -125,13 +135,16 @@ export default function VerifikasiPanel({
   }
 
   async function batalTutup(s: BarisRekap) {
-    if (!window.confirm(`Batalkan "tidak terealisasi" untuk ${s.petugas_nama}? Petugas bisa membuat ${s.tidak} laporan lagi.`)) return;
+    if (!(await konfirmasi({ judul: `Batalkan "tidak terealisasi" untuk ${s.petugas_nama}?`, pesan: `Petugas bisa membuat ${s.tidak} laporan lagi.`, labelYa: "Batalkan tanda" }))) return;
     setSibuk(s.tugas_id);
     setGalat("");
     try {
       const r = await fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aksi: "BATAL_TUTUP", tugas_id: s.tugas_id }) });
       if (!r.ok) setGalat((await r.json().catch(() => null))?.error ?? "Gagal membatalkan.");
-      else onUbah?.();
+      else {
+        toast(`Tanda dibatalkan: ${s.petugas_nama}`);
+        onUbah?.();
+      }
       await muat();
     } catch {
       setGalat("Gagal terhubung ke server.");
@@ -142,75 +155,20 @@ export default function VerifikasiPanel({
   if (sembunyi) return null;
   const dasar = (items ?? []).filter((i) => i.status_laporan !== "DRAFT" && (sertakanMilikSaya || !i.milik_saya));
   const menunggu = dasar.filter((i) => i.status_laporan === "DIAJUKAN");
-  const daftar = semua ? dasar : menunggu;
+  const disetujui = dasar.filter((i) => i.status_laporan === "DISETUJUI").length;
+  const daftar = semua ? dasar : lipatSelesai ? dasar.filter((i) => i.status_laporan !== "DISETUJUI") : menunggu;
   const bisaDisetujui = menunggu.filter((i) => i.aksi_verifikasi?.includes("SETUJUI"));
 
   return (
     <div className="space-y-4">
-      {rekap && rekap.petugas.length > 0 && (
-        <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <h2 className="text-base font-semibold text-gray-900">Rekap perjalanan{lebar ? ` · ${judul}` : ""}</h2>
-          <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {(
-              [
-                ["Total alokasi", rekap.jatah, "bg-slate-50 text-slate-800"],
-                ["Sudah kirim", rekap.kirim, "bg-green-50 text-green-800"],
-                ["Tidak diambil", rekap.tidak, "bg-gray-100 text-gray-700"],
-                ["Belum lapor", rekap.belum, "bg-amber-50 text-amber-800"],
-              ] as const
-            ).map(([label, n, warna]) => (
-              <div key={label} className={`rounded-lg p-3 ${warna}`}>
-                <dt className="text-xs">{label}</dt>
-                <dd className="text-2xl font-semibold tabular-nums">{n}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b border-gray-200 text-xs text-gray-500">
-                <tr>
-                  <th className="py-2 pr-2 text-left font-medium">Petugas</th>
-                  <th className="px-2 py-2 text-right font-medium">Jatah</th>
-                  <th className="px-2 py-2 text-right font-medium">Sudah kirim</th>
-                  <th className="px-2 py-2 text-right font-medium">Tidak diambil</th>
-                  <th className="px-2 py-2 text-right font-medium">Belum lapor</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 text-gray-700">
-                {rekap.petugas.map((p) => (
-                  <tr key={p.tugas_id} className="align-top">
-                    <td className="py-2 pr-2">
-                      <span className="font-medium text-gray-900">{p.petugas_nama || "-"}</span>
-                      {p.bisa_batal && (
-                        <button type="button" disabled={sibuk !== null} onClick={() => void batalTutup(p)} className="mt-1 block text-xs font-medium text-blue-700 disabled:opacity-50">
-                          {sibuk === p.tugas_id ? "Menyimpan…" : "Batalkan \"tidak diambil\""}
-                        </button>
-                      )}
-                    </td>
-                    <td className="px-2 py-2 text-right tabular-nums">{p.jatah}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{p.kirim}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{p.tidak}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">
-                      {p.belum}
-                      {(p.draf > 0 || p.revisi > 0) && (
-                        <span className="block text-xs text-gray-500">{[p.draf > 0 ? `${p.draf} draf` : "", p.revisi > 0 ? `${p.revisi} revisi` : ""].filter(Boolean).join(", ")}</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
     <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-gray-900">{judul}</h2>
           {items && <p className="text-xs text-gray-500">{menunggu.length} menunggu persetujuan dari {dasar.length} laporan</p>}
         </div>
-        <button type="button" onClick={() => setSemua(!semua)} className="shrink-0 text-xs font-medium text-blue-700">
-          {semua ? "Yang menunggu saja" : "Tampilkan semua"}
+        <button type="button" onClick={() => setSemua(!semua)} className="min-h-11 shrink-0 text-xs font-medium text-blue-700 sm:min-h-8">
+          {lipatSelesai ? (semua ? "Sembunyikan yang disetujui" : `Disetujui (${disetujui})`) : semua ? "Yang menunggu saja" : "Tampilkan semua"}
         </button>
       </div>
       {bisaDisetujui.length > 0 && (
@@ -219,9 +177,9 @@ export default function VerifikasiPanel({
         </button>
       )}
       {galat && <p role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-xs text-red-700">{galat}</p>}
-      {!items && !galat && <p className="mt-2 text-sm text-gray-500">Memuat…</p>}
+      {!items && !galat && <MemuatPanel nama="laporan" />}
       {items && daftar.length === 0 && (
-        <p className="mt-2 text-sm text-gray-500">{semua ? "Belum ada laporan yang diajukan." : "Tidak ada laporan yang menunggu."}</p>
+        <p className="mt-2 text-sm text-gray-500">{semua || !dasar.length ? "Belum ada laporan yang diajukan." : lipatSelesai ? "Semua laporan yang diajukan sudah disetujui." : "Tidak ada laporan yang menunggu."}</p>
       )}
 
       {lebar && daftar.length > 0 && (
@@ -239,7 +197,7 @@ export default function VerifikasiPanel({
           const kerja = sibuk === it.perjadin_id;
           const isiRevisi = revisi?.id === it.perjadin_id ? revisi.catatan : null;
           return (
-            <li key={it.perjadin_id} className={`text-sm text-gray-700 ${lebar ? `${KOLOM} px-3 py-3 hover:bg-slate-50/60` : "space-y-2 py-3"}`}>
+            <li key={it.perjadin_id} {...klikBaris(() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id))} className={`cursor-pointer text-sm text-gray-700 hover:shadow-[inset_4px_0_0_var(--color-blue-600)] ${lebar ? `${KOLOM} px-3 py-3 hover:bg-slate-50/60` : "space-y-2 py-3"}`}>
               <div className={lebar ? "contents" : "flex items-start justify-between gap-2"}>
                 <p className="font-medium text-gray-900">{it.petugas_nama ?? "-"} · ke-{it.perjadin_ke}</p>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${lebar ? "order-3 justify-self-start" : ""} ${WARNA[it.status_laporan] ?? "bg-gray-100"}`}>
@@ -255,7 +213,7 @@ export default function VerifikasiPanel({
                 {buka === it.perjadin_id ? "Tutup detail" : `Lihat detail (${it.kegiatan.length} butir, ${it.foto.length} foto)`}
               </button>
               {buka === it.perjadin_id && (
-                <div className={`space-y-2 ${lebar ? "order-7 col-span-full rounded-lg bg-slate-50 p-3" : ""}`}>
+                <div data-menu className={`space-y-2 ${lebar ? "order-7 col-span-full rounded-lg bg-slate-50 p-3" : ""}`}>
                   <p className="whitespace-pre-line">Dikunjungi: {it.nama_dikunjungi}</p>
                   <ol className="list-decimal pl-5">
                     {it.kegiatan.map((b) => (
@@ -273,7 +231,7 @@ export default function VerifikasiPanel({
                 </div>
               )}
               {isiRevisi !== null ? (
-                <div className={`space-y-2 ${lebar ? "order-8 col-span-full ml-auto w-full max-w-xl" : ""}`}>
+                <div data-menu className={`space-y-2 ${lebar ? "order-8 col-span-full ml-auto w-full max-w-xl" : ""}`}>
                   <label className="block text-xs font-medium">
                     Apa yang harus diperbaiki?
                     <textarea
@@ -318,6 +276,68 @@ export default function VerifikasiPanel({
         })}
       </ul>
     </section>
+      {rekap && rekap.petugas.length > 0 && (
+        <details className="rounded-xl border border-gray-200 bg-white px-4 py-1 shadow-sm">
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-gray-900">Rekap perjalanan: {rekap.kirim} terkirim, {rekap.belum} belum lapor</summary>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(
+              [
+                ["Total alokasi", rekap.jatah, "bg-slate-50 text-slate-800", ""],
+                ["Sudah kirim", rekap.kirim, "bg-green-50 text-green-800", "kirim"],
+                ["Tidak diambil", rekap.tidak, "bg-gray-100 text-gray-700", "tidak"],
+                ["Belum lapor", rekap.belum, "bg-amber-50 text-amber-800", "belum"],
+              ] as const
+            ).map(([label, n, warna, kunci]) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={saring === kunci}
+                onClick={() => setSaring(saring === kunci ? "" : kunci)}
+                className={`rounded-lg p-3 text-left hover:ring-2 hover:ring-blue-400 ${warna} ${saring === kunci && kunci ? "ring-2 ring-blue-600" : ""}`}
+              >
+                <span className="block text-xs">{label}</span>
+                <span className="block text-2xl font-semibold tabular-nums">{n}</span>
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b border-gray-200 text-xs text-gray-500">
+                <tr>
+                  <th className="py-2 pr-2 text-left font-medium">Petugas</th>
+                  <th className="px-2 py-2 text-right font-medium">Jatah</th>
+                  <th className="px-2 py-2 text-right font-medium">Sudah kirim</th>
+                  <th className="px-2 py-2 text-right font-medium">Tidak diambil</th>
+                  <th className="px-2 py-2 text-right font-medium">Belum lapor</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 text-gray-700">
+                {rekap.petugas.filter((p) => !saring || p[saring] > 0).map((p) => (
+                  <tr key={p.tugas_id} className="align-top">
+                    <td className="py-2 pr-2">
+                      <span className="font-medium text-gray-900">{p.petugas_nama || "-"}</span>
+                      {p.bisa_batal && (
+                        <button type="button" disabled={sibuk !== null} onClick={() => void batalTutup(p)} className="mt-1 block text-xs font-medium text-blue-700 disabled:opacity-50">
+                          {sibuk === p.tugas_id ? "Menyimpan…" : "Batalkan \"tidak diambil\""}
+                        </button>
+                      )}
+                    </td>
+                    <td className="px-2 py-2 text-right tabular-nums">{p.jatah}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">{p.kirim}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">{p.tidak}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">
+                      {p.belum}
+                      {(p.draf > 0 || p.revisi > 0) && (
+                        <span className="block text-xs text-gray-500">{[p.draf > 0 ? `${p.draf} draf` : "", p.revisi > 0 ? `${p.revisi} revisi` : ""].filter(Boolean).join(", ")}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

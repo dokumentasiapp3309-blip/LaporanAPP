@@ -160,10 +160,12 @@ export function bolehUbahLaporan(status: string): boolean {
   return status === "DRAFT" || status === "REVISI";
 }
 
+export const MIN_FOTO_PERJADIN = 2;
+
 export function periksaAjukan(p: { status: string; jumlahFoto: number; jumlahButir: number }): string | null {
   if (!bolehUbahLaporan(p.status)) return "Laporan ini tidak bisa diajukan pada status sekarang.";
   if (p.jumlahButir < 1) return "Isi minimal 1 butir kegiatan berjam.";
-  if (p.jumlahFoto < 1) return "Unggah minimal 1 foto dokumentasi.";
+  if (p.jumlahFoto < MIN_FOTO_PERJADIN) return `Unggah minimal ${MIN_FOTO_PERJADIN} foto dokumentasi.`;
   if (p.jumlahFoto > MAKS_FOTO_PERJADIN) return `Foto maksimal ${MAKS_FOTO_PERJADIN}.`;
   return null;
 }

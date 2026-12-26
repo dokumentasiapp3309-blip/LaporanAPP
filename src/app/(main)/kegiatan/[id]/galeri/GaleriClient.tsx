@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import FotoThumb from "../FotoThumb";
+import PilihCari from "@/components/PilihCari";
+import { Skeleton, Spinner, toast } from "@/components/umpan-balik";
 import { FOTO_PER_ZIP, bersih, unduhSemua, type FotoUnduh } from "./unduh";
 
 /** 16.5 — 10 foto per halaman (5 x 2; HP 2 kolom), filter pengawas/petugas. 16.6: unduh semua foto (ZIP). */
@@ -19,8 +21,8 @@ interface Data {
   petugas: Pilihan[];
 }
 
-const INPUT = "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900";
-const TOMBOL = "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50";
+const INPUT = "min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900 sm:min-h-9";
+const TOMBOL = "ui-btn ui-btn-sekunder min-h-11 sm:min-h-9";
 
 const waktu = (v: string | null) =>
   v ? new Date(v).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
@@ -84,6 +86,7 @@ export default function GaleriClient({ kegiatanId, namaKegiatan }: { kegiatanId:
             ? `${items.length - gagal.length} dari ${items.length} foto terunduh. ${gagal.length} gagal (daftarnya di gagal.txt dalam ZIP); coba unduh lagi.`
             : `${items.length} foto terunduh.`,
         );
+        if (!gagal.length) toast(`${items.length} foto terunduh`);
       }
     } catch (e) {
       setPesanUnduh(ac.signal.aborted ? "Unduhan dibatalkan." : e instanceof Error ? e.message : "Unduhan gagal.");
@@ -96,46 +99,40 @@ export default function GaleriClient({ kegiatanId, namaKegiatan }: { kegiatanId:
   return (
     <section className="mt-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          value={pengawas}
-          onChange={(e) => {
-            setPengawas(e.target.value);
-            setPetugas("");
-            setPage(1);
-          }}
-          className={INPUT}
-          aria-label="Filter pengawas"
-        >
-          <option value="">Semua pengawas</option>
-          {data?.pengawas.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.nama}
-            </option>
-          ))}
-        </select>
-        <select
-          value={petugas}
-          onChange={(e) => {
-            setPetugas(e.target.value);
-            setPage(1);
-          }}
-          className={INPUT}
-          aria-label="Filter petugas"
-        >
-          <option value="">Semua petugas</option>
-          {data?.petugas.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.nama}
-            </option>
-          ))}
-        </select>
+        <div className="w-full sm:w-64">
+          <PilihCari
+              label="Filter pengawas"
+              value={pengawas}
+              onChange={(v) => {
+                setPengawas(v);
+                setPetugas("");
+                setPage(1);
+              }}
+              kosong="Semua pengawas"
+              opsi={(data?.pengawas ?? []).map((x) => ({ value: x.id, label: x.nama }))}
+              className={INPUT}
+            />
+        </div>
+        <div className="w-full sm:w-64">
+          <PilihCari
+            label="Filter petugas"
+            value={petugas}
+            onChange={(v) => {
+              setPetugas(v);
+              setPage(1);
+            }}
+            kosong="Semua petugas"
+            opsi={(data?.petugas ?? []).map((x) => ({ value: x.id, label: x.nama }))}
+            className={INPUT}
+          />
+        </div>
         {data && <span className="text-xs text-gray-500">{data.total} foto</span>}
         {unduh ? (
           <button type="button" onClick={() => pembatal.current?.abort()} className={`${TOMBOL} ml-auto`}>
             Batalkan unduhan
           </button>
         ) : (
-          <button type="button" onClick={() => void mulaiUnduh()} className="ml-auto rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700">
+          <button type="button" onClick={() => void mulaiUnduh()} className="ui-btn ui-btn-utama ml-auto min-h-11 sm:min-h-9">
             Unduh semua foto
           </button>
         )}
@@ -153,7 +150,8 @@ export default function GaleriClient({ kegiatanId, namaKegiatan }: { kegiatanId:
       {pesanUnduh && <p className="mt-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700">{pesanUnduh}</p>}
 
       {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
-      {!data && !galat && <p className="mt-3 text-sm text-gray-500">Memuat foto…</p>}
+      {!data && !galat && <Skeleton baris={6} />}
+      {data && muat && <p role="status" className="mt-3 flex items-center gap-2 text-sm text-gray-600"><Spinner /> Memuat foto…</p>}
       {data && data.total === 0 && <p className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center text-sm text-gray-500">Belum ada foto.</p>}
 
       {data && (

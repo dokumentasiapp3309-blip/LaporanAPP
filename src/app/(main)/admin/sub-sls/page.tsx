@@ -1,3 +1,4 @@
+import { Skeleton } from "@/components/umpan-balik";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
@@ -9,7 +10,7 @@ import SubSlsClient from "./SubSlsClient";
  */
 export default function AdminSubSlsPage() {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 text-sm text-gray-500 sm:p-6">Memuat...</main>}>
+    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 text-sm text-gray-500 sm:p-6"><Skeleton /></main>}>
       <Isi />
     </Suspense>
   );

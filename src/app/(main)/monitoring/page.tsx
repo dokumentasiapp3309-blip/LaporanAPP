@@ -12,7 +12,7 @@ export default function MonitoringPage() {
         <h1 className="text-xl font-semibold text-gray-900">Monitoring</h1>
         <p className="mt-1 text-sm text-gray-600">Ketercapaian pendataan lapangan per Ketua Tim.</p>
       </header>
-      <Suspense fallback={<div className="h-40 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />}>
+      <Suspense fallback={<div className="h-40 animate-pulse rounded-lg bg-slate-200" />}>
         <MonitoringTab />
       </Suspense>
     </main>

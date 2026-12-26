@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import KatalogField from "./KatalogField";
 import PeriksaTemplate from "./PeriksaTemplate";
+import MenuAksi, { klikBaris } from "@/components/MenuAksi";
+import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
 import {
   FORMAT_IZIN_OPSI,
   KODE_TEMPLATE_STANDAR,
@@ -27,9 +29,10 @@ function kirim(method: string, body: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
-const INPUT = "w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
-const BTN_UTAMA = "rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
-const BTN_SEKUNDER = "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50";
+const INPUT = "min-h-11 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const BTN_UTAMA = "ui-btn ui-btn-utama min-h-11 sm:min-h-9";
+const BTN_SEKUNDER = "ui-btn ui-btn-sekunder min-h-11 sm:min-h-9";
+const TAUTAN = "text-left font-medium text-gray-900 hover:text-blue-700";
 
 function Modal({ judul, onTutup, children }: { judul: string; onTutup: () => void; children: React.ReactNode }) {
   return (
@@ -37,7 +40,7 @@ function Modal({ judul, onTutup, children }: { judul: string; onTutup: () => voi
       <div className="my-8 w-full max-w-xl rounded-lg bg-white shadow-xl" role="dialog" aria-modal="true" aria-label={judul}>
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
           <h2 className="text-base font-semibold text-gray-900">{judul}</h2>
-          <button onClick={onTutup} aria-label="Tutup" className="rounded p-1 text-gray-500 hover:bg-gray-100">
+          <button onClick={onTutup} aria-label="Tutup" className="min-h-11 min-w-11 rounded text-gray-500 hover:bg-gray-100">
             ✕
           </button>
         </div>
@@ -91,6 +94,7 @@ function PanelTemplate() {
   const [menyimpan, setMenyimpan] = useState(false);
   const [galatForm, setGalatForm] = useState("");
   const [periksa, setPeriksa] = useState<TemplateItem | null>(null);
+  const [sibukId, setSibukId] = useState("");
 
   const muat = useCallback(async () => {
     setMemuat(true);
@@ -168,6 +172,7 @@ function PanelTemplate() {
         await api("/api/admin/template", kirim("POST", { kode_template: form.kode_template, ...isi }));
       }
       setForm(null);
+      toast(`Template "${form.nama_template}" tersimpan`);
       await muat();
     } catch (e) {
       setGalatForm(e instanceof Error ? e.message : "Gagal menyimpan.");
@@ -177,12 +182,21 @@ function PanelTemplate() {
   }
 
   async function toggleAktif(t: TemplateItem) {
+    if (sibukId) return;
+    if (t.is_aktif) {
+      const ya = await konfirmasi({ judul: "Nonaktifkan template?", pesan: `Template ${t.kode_template} tidak akan dipakai saat membuat dokumen sampai diaktifkan lagi.`, bahaya: true });
+      if (!ya) return;
+    }
+    setSibukId(t.template_id);
     setGalat("");
     try {
       await api("/api/admin/template", kirim("PUT", { template_id: t.template_id, is_aktif: !t.is_aktif }));
+      toast(`Template "${t.nama_template}" ${t.is_aktif ? "dinonaktifkan" : "diaktifkan"}`);
       await muat();
     } catch (e) {
-      setGalat(e instanceof Error ? e.message : "Gagal mengubah status.");
+      toast(e instanceof Error ? e.message : "Gagal mengubah status.", { gagal: true });
+    } finally {
+      setSibukId("");
     }
   }
 
@@ -195,24 +209,14 @@ function PanelTemplate() {
           <PeriksaTemplate templateId={periksa.template_id} onTersimpan={muat} />
         </Modal>
       )}
-      <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+      <details className="text-sm text-gray-600">
+        <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Cara pakai</summary>
+        <p>
         Tempel <b>link Google Docs</b> (atau ID-nya) untuk tiap kode template; sistem mengurai ID otomatis. Dokumen harus
         milik akun Google yang dipakai aplikasi, atau dibagikan ke akun itu. Gunakan placeholder berbentuk{" "}
         <code className="rounded bg-white px-1">{"{{nama_kunci}}"}</code> di dalam dokumen.
-      </div>
-
-      {belumAda.length > 0 && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-          <p className="text-sm font-medium text-amber-900">Kode standar yang belum diisi ({belumAda.length})</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {belumAda.map((k) => (
-              <button key={k.kode} onClick={() => bukaTambah(k.kode)} className="rounded-full border border-amber-300 bg-white px-3 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100">
-                {k.kode}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+        </p>
+      </details>
 
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold text-gray-900">Template Dokumen</h2>
@@ -223,57 +227,51 @@ function PanelTemplate() {
 
       {galat && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galat}</div>}
 
-      <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
-        <table className="min-w-full text-sm">
-          <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600">
+      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table className="ui-daftar w-full text-left text-sm">
+          <thead className="bg-gray-50 text-xs font-semibold text-gray-600">
             <tr>
-              <th className="px-4 py-3">Kode</th>
-              <th className="px-4 py-3">Nama</th>
-              <th className="px-4 py-3">Dokumen</th>
+              <th className="px-4 py-3">Template</th>
               <th className="px-4 py-3">Placeholder</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3 text-right">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {memuat && (
+            {memuat && items.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-gray-500">
-                  Memuat...
-                </td>
+                <td colSpan={4} className="px-4 py-6 text-center text-gray-500"><Skeleton /></td>
               </tr>
             )}
-            {!memuat && items.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-gray-500">
-                  Belum ada template. Isi dari daftar kode standar di atas.
-                </td>
-              </tr>
-            )}
-            {items.map((t) => (
-              <tr key={t.template_id} className={t.is_aktif ? "" : "bg-gray-50 text-gray-500"}>
-                <td className="px-4 py-3 font-mono text-xs">{t.kode_template}</td>
-                <td className="px-4 py-3">{t.nama_template}</td>
+            {!(memuat && items.length === 0) && !galat && belumAda.map((k) => (
+              <tr key={k.kode} {...klikBaris(() => bukaTambah(k.kode))}>
                 <td className="px-4 py-3">
-                  <a href={urlBukaGoogleDoc(t.google_doc_id)} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline" title={t.google_doc_id}>
-                    Buka di Docs
-                  </a>
-                  <span className="ml-2 font-mono text-[11px] text-gray-400">…{t.google_doc_id.slice(-6)}</span>
+                  <button type="button" onClick={() => bukaTambah(k.kode)} className={TAUTAN}>{k.nama}</button>
+                  <span className="block font-mono text-xs text-gray-500">{k.kode}</span>
                 </td>
-                <td className="px-4 py-3" title={t.daftar_placeholder.join(", ")}>
-                  {t.daftar_placeholder.length} kunci
+                <td className="px-4 py-3 text-gray-400">-</td>
+                <td className="px-4 py-3"><Badge warna="abu">Belum diisi</Badge></td>
+                <td className="px-4 py-3" />
+              </tr>
+            ))}
+            {items.map((t) => (
+              <tr key={t.template_id} {...klikBaris(() => bukaUbah(t))}>
+                <td className="px-4 py-3">
+                  <button type="button" onClick={() => bukaUbah(t)} className={TAUTAN}>{t.nama_template}</button>
+                  <span className="block font-mono text-xs text-gray-500">{t.kode_template}</span>
                 </td>
+                <td data-label="Placeholder" className="px-4 py-3">{t.daftar_placeholder.length} kunci</td>
                 <td className="px-4 py-3">{t.is_aktif ? <Badge warna="hijau">Aktif</Badge> : <Badge warna="abu">Nonaktif</Badge>}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right">
-                  <button onClick={() => setPeriksa(t)} className={BTN_SEKUNDER}>
-                    Periksa
-                  </button>{" "}
-                  <button onClick={() => bukaUbah(t)} className={BTN_SEKUNDER}>
-                    Ubah
-                  </button>{" "}
-                  <button onClick={() => toggleAktif(t)} className={BTN_SEKUNDER}>
-                    {t.is_aktif ? "Nonaktifkan" : "Aktifkan"}
-                  </button>
+                <td data-aksi className="px-4 py-3 text-right">
+                  <MenuAksi
+                    label={`Lainnya untuk ${t.nama_template}`}
+                    sibuk={sibukId === t.template_id}
+                    aksi={[
+                      { teks: "Periksa dokumen", jalan: () => setPeriksa(t) },
+                      { teks: "Buka di Docs", jalan: () => window.open(urlBukaGoogleDoc(t.google_doc_id), "_blank", "noopener,noreferrer") },
+                      { teks: t.is_aktif ? "Nonaktifkan" : "Aktifkan", nada: t.is_aktif ? "awas" : "baik", jalan: () => toggleAktif(t) },
+                    ]}
+                  />
                 </td>
               </tr>
             ))}
@@ -320,6 +318,8 @@ function PanelTemplate() {
                   </span>
                 ))}
             </Label>
+            <details>
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-700 sm:min-h-8">Daftar placeholder</summary>
             <Label teks="Daftar placeholder (satu per baris)">
               <textarea
                 value={form.placeholder_teks}
@@ -332,6 +332,7 @@ function PanelTemplate() {
                 Tanpa kurung {"{{ }}"}. Dikosongkan = memakai daftar standar untuk kode ini (bila ada). Hanya catatan: diperbarui otomatis dari isi dokumen saat tombol Periksa ditekan.
               </span>
             </Label>
+            </details>
             <label className="flex items-center gap-2 text-sm text-gray-700">
               <input type="checkbox" checked={form.is_aktif} onChange={(e) => setForm({ ...form, is_aktif: e.target.checked })} />
               Aktif (dipakai saat membuat dokumen)
@@ -343,9 +344,9 @@ function PanelTemplate() {
               <button onClick={() => setForm(null)} className={BTN_SEKUNDER}>
                 Batal
               </button>
-              <button onClick={simpan} disabled={menyimpan} className={BTN_UTAMA}>
-                {menyimpan ? "Menyimpan..." : "Simpan"}
-              </button>
+              <TombolProses sibuk={menyimpan} teksSibuk="Menyimpan..." onClick={simpan} className={BTN_UTAMA}>
+                Simpan
+              </TombolProses>
             </div>
           </div>
         </Modal>
@@ -384,6 +385,7 @@ function PanelJenis() {
   const [galat, setGalat] = useState("");
   const [fTipe, setFTipe] = useState("");
   const [fTahap, setFTahap] = useState("");
+  const [sibukId, setSibukId] = useState("");
   const [form, setForm] = useState<FormJenis | null>(null);
   const [menyimpan, setMenyimpan] = useState(false);
   const [galatForm, setGalatForm] = useState("");
@@ -450,6 +452,7 @@ async function simpan() {
       if (form.jenis_id) await api("/api/admin/jenis-upload", kirim("PUT", { jenis_id: form.jenis_id, ...isi }));
       else await api("/api/admin/jenis-upload", kirim("POST", isi));
       setForm(null);
+      toast(`Jenis upload "${form.nama_dokumen}" tersimpan`);
       await muat();
     } catch (e) {
       setGalatForm(e instanceof Error ? e.message : "Gagal menyimpan.");
@@ -459,13 +462,19 @@ async function simpan() {
   }
 
   async function hapus(j: JenisItem) {
-    if (!window.confirm(`Hapus jenis upload "${j.nama_dokumen}"?`)) return;
+    if (sibukId) return;
+    const ya = await konfirmasi({ judul: "Hapus jenis upload?", pesan: `"${j.nama_dokumen}" akan dihapus permanen.`, bahaya: true });
+    if (!ya) return;
+    setSibukId(j.jenis_id);
     setGalat("");
     try {
       await api(`/api/admin/jenis-upload?jenis_id=${encodeURIComponent(j.jenis_id)}`, { method: "DELETE" });
+      toast(`Jenis upload "${j.nama_dokumen}" dihapus`);
       await muat();
     } catch (e) {
-      setGalat(e instanceof Error ? e.message : "Gagal menghapus.");
+      toast(e instanceof Error ? e.message : "Gagal menghapus.", { gagal: true });
+    } finally {
+      setSibukId("");
     }
   }
 
@@ -475,10 +484,13 @@ async function simpan() {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+      <details className="text-sm text-gray-600">
+        <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Cara pakai</summary>
+        <p>
         Daftar dokumen default yang diunggah pada tiap tahap kegiatan. Tipe <b>SEMUA</b> berlaku untuk Rapat Rutin dan Lapangan; Rapat Rutin hanya
         memiliki Tahap 1.
-      </div>
+        </p>
+      </details>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2">
@@ -512,53 +524,39 @@ async function simpan() {
 
       {galat && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galat}</div>}
 
-      <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
-        <table className="min-w-full text-sm">
-          <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600">
+      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table className="ui-daftar w-full text-left text-sm">
+          <thead className="bg-gray-50 text-xs font-semibold text-gray-600">
             <tr>
+              <th className="px-4 py-3">Nama dokumen</th>
               <th className="px-4 py-3">Tahap</th>
               <th className="px-4 py-3">Tipe</th>
-              <th className="px-4 py-3">Nama dokumen</th>
               <th className="px-4 py-3">Wajib</th>
-              <th className="px-4 py-3">Format</th>
-              <th className="px-4 py-3">Urutan</th>
               <th className="px-4 py-3 text-right">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {memuat && (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-gray-500">
-                  Memuat...
-                </td>
+                <td colSpan={5} className="px-4 py-6 text-center text-gray-500"><Skeleton /></td>
               </tr>
             )}
             {!memuat && items.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-gray-500">
-                  Belum ada jenis upload.
-                </td>
+                <td colSpan={5} className="px-4 py-6 text-center text-gray-500">Belum ada jenis upload.</td>
               </tr>
             )}
-            {items.map((j) => (
-              <tr key={j.jenis_id}>
-<td className="whitespace-nowrap px-4 py-3">
-                  {j.tahap === null ? "—" : `${j.tahap} — ${NAMA_TAHAP[j.tahap] ?? ""}`}
-                </td>
+            {!memuat && items.map((j) => (
+              <tr key={j.jenis_id} {...klikBaris(() => bukaUbah(j))}>
                 <td className="px-4 py-3">
-                  <Badge warna={j.tipe_kegiatan === "SEMUA" ? "biru" : "abu"}>{j.tipe_kegiatan}</Badge>
+                  <button type="button" onClick={() => bukaUbah(j)} className={TAUTAN}>{j.nama_dokumen}</button>
+                  <span className="block text-xs text-gray-500">Format: {j.format_izin}. Urutan: {j.urutan ?? "-"}</span>
                 </td>
-                <td className="px-4 py-3">{j.nama_dokumen}</td>
-                <td className="px-4 py-3">{j.is_wajib ? <Badge warna="hijau">Wajib</Badge> : <span className="text-gray-400">Opsional</span>}</td>
-                <td className="px-4 py-3 font-mono text-xs">{j.format_izin}</td>
-                <td className="px-4 py-3">{j.urutan ?? "-"}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right">
-                  <button onClick={() => bukaUbah(j)} className={BTN_SEKUNDER}>
-                    Ubah
-                  </button>{" "}
-                  <button onClick={() => hapus(j)} className={`${BTN_SEKUNDER} text-red-600`}>
-                    Hapus
-                  </button>
+                <td data-label="Tahap" className="px-4 py-3">{j.tahap === null ? "-" : `${j.tahap}. ${NAMA_TAHAP[j.tahap] ?? ""}`}</td>
+                <td data-label="Tipe" className="px-4 py-3">{j.tipe_kegiatan}</td>
+                <td className="px-4 py-3">{j.is_wajib ? <Badge warna="biru">Wajib</Badge> : <Badge warna="abu">Opsional</Badge>}</td>
+                <td data-aksi className="px-4 py-3 text-right">
+                  <MenuAksi label={`Lainnya untuk ${j.nama_dokumen}`} sibuk={sibukId === j.jenis_id} aksi={[{ teks: "Hapus", nada: "bahaya", jalan: () => hapus(j) }]} />
                 </td>
               </tr>
             ))}
@@ -629,9 +627,9 @@ async function simpan() {
               <button onClick={() => setForm(null)} className={BTN_SEKUNDER}>
                 Batal
               </button>
-              <button onClick={simpan} disabled={menyimpan} className={BTN_UTAMA}>
-                {menyimpan ? "Menyimpan..." : "Simpan"}
-              </button>
+              <TombolProses sibuk={menyimpan} teksSibuk="Menyimpan..." onClick={simpan} className={BTN_UTAMA}>
+                Simpan
+              </TombolProses>
             </div>
           </div>
         </Modal>
@@ -648,7 +646,7 @@ export default function TemplateClient() {
     <button
       onClick={() => setTab(id)}
       aria-current={tab === id ? "page" : undefined}
-      className={`border-b-2 px-4 py-2 text-sm font-medium ${tab === id ? "border-blue-600 text-blue-700" : "border-transparent text-gray-500 hover:text-gray-700"}`}
+      className={`min-h-11 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium ${tab === id ? "border-blue-600 text-blue-700" : "border-transparent text-gray-500 hover:text-gray-700"}`}
     >
       {label}
     </button>
@@ -658,7 +656,7 @@ export default function TemplateClient() {
     <main className="mx-auto max-w-6xl p-4 sm:p-6">
       <h1 className="text-xl font-semibold text-gray-900">Template &amp; Upload</h1>
       <p className="mt-1 text-sm text-gray-500">Template Google Docs dan daftar dokumen default per tahap kegiatan.</p>
-      <div className="mt-4 flex gap-2 border-b border-gray-200">
+      <div className="mt-4 flex gap-2 overflow-x-auto border-b border-gray-200">
         {tombol("template", "Template Dokumen")}
         {tombol("jenis", "Jenis Upload")}
         {tombol("field", "Katalog Field")}

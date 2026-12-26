@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NAMA_STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
+import MenuAksi, { klikBaris } from "@/components/MenuAksi";
+import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
+import PilihCari from "@/components/PilihCari";
 
 /**
  * P4.2 — Surat Tugas mode PER_ORANG (template ST_INDIVIDU): nomor beda per orang.
@@ -107,6 +110,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   const sudahAwal = useRef(false);
   const [saringTugas, setSaringTugas] = useState("");
   const [saringPegawai, setSaringPegawai] = useState("");
+  const [cari, setCari] = useState("");
 
   const muat = useCallback(async () => {
     try {
@@ -146,7 +150,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   }, [muat, versi]);
 
   if (galatMuat) return <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galatMuat}</p>;
-  if (!data) return null;
+  if (!data) return <Skeleton />;
   if (data.items.length === 0) {
     return bisaUbahInduk && data.hak.bisaUbah ? (
       <div className={CARD}>
@@ -164,6 +168,10 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   const tampil = data.items.filter((i) => (!saringTugas || i.status_tugas === saringTugas) && (!saringPegawai || i.status_pegawai === saringPegawai));
   const terpilihTampil = tampil.filter((i) => terpilih.has(i.tugas_id));
   const dibuatUlang = terpilihTampil.filter((i) => i.st).length;
+  // Cari nama hanya mengubah yang terlihat; centang tetap berlaku.
+  const terlihat = tampil.filter((i) => i.nama.toLowerCase().includes(cari.trim().toLowerCase()));
+  const tersembunyi = terpilihTampil.filter((i) => !terlihat.includes(i)).length;
+  const jumlahSaring = Number(!!saringTugas) + Number(!!saringPegawai);
   const aktifLamp = aktifDari(data, gabung);
   const dibuatUlangLamp = aktifLamp.filter((k) => terpilihLamp.has(k.kunci) && k.st).length;
 
@@ -197,7 +205,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   }
 
   async function hapus(st: StInfo, label: string) {
-    if (!window.confirm(`Hapus surat tugas ${st.no_surat} (${label})?\nFile PDF/DOCX dipindah ke Sampah Drive. SPD/SPJ yang sudah dicetak dengan nomor ini tidak ikut berubah.`)) return;
+    if (!(await konfirmasi({ judul: `Hapus surat tugas ${st.no_surat}?`, pesan: `Untuk ${label}. File PDF/DOCX dipindah ke Sampah Drive. SPD/SPJ yang sudah dicetak dengan nomor ini tidak ikut berubah.`, labelYa: "Hapus", bahaya: true }))) return;
     setProses(true);
     setGalat(null);
     setHasil(null);
@@ -205,6 +213,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
       const res = await fetch(`${url}?st_id=${encodeURIComponent(st.st_id)}`, { method: "DELETE" });
       const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
       if (!res.ok || !json?.ok) return setGalat(json?.error ?? "Gagal menghapus surat tugas.");
+      toast(`Surat tugas ${st.no_surat} dihapus`);
       sudahAwal.current = false;
       await muat();
       onUbah?.();
@@ -216,10 +225,28 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   }
 
   const tombolHapus = (st: StInfo, label: string) => (
-    <button type="button" onClick={() => void hapus(st, label)} disabled={proses} className="font-medium text-red-600 hover:underline disabled:opacity-50">
-      Hapus
-    </button>
+    <MenuAksi label={`Aksi surat ${label}`} sibuk={proses} aksi={[{ teks: "Hapus surat tugas", nada: "bahaya", jalan: () => void hapus(st, label) }]} />
   );
+
+  // Berkas diunduh langsung dari Drive. Pilihan yang sudah bersurat didahulukan; bila tidak ada, semua yang tampil.
+  const bersurat = (lampiran ? aktifLamp.map((k) => ({ st: k.st, pilih: terpilihLamp.has(k.kunci) })) : tampil.map((i) => ({ st: i.st, pilih: terpilih.has(i.tugas_id) })));
+  const dipilihAda = bersurat.some((x) => x.st && x.pilih);
+  const unik = [...new Map(bersurat.filter((x) => x.st && (!dipilihAda || x.pilih)).map((x) => [x.st!.st_id, x.st!])).values()];
+
+  async function unduh(jenis: "pdf_url" | "docx_url") {
+    const ids = unik.map((st) => st[jenis]?.match(/\/d\/([^/]+)/)?.[1]).filter((id): id is string => !!id);
+    setProses(true);
+    toast(`Memulai unduhan ${ids.length} berkas. Izinkan bila browser meminta.`);
+    for (const id of ids) {
+      const bingkai = document.createElement("iframe");
+      bingkai.hidden = true;
+      bingkai.src = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
+      document.body.appendChild(bingkai);
+      setTimeout(() => bingkai.remove(), 60_000);
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    setProses(false);
+  }
 
   function isiOtomatis() {
     if (!pola.includes("{n}")) return setGalat("Pola nomor harus memuat {n}, mis. B-{n}/33090/KP.01/12/2026.");
@@ -245,6 +272,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
     setProses(false);
     setInfo(null);
     setHasil(gabung);
+    if (gabung.berhasil.length) toast(`${gabung.berhasil.length} surat tugas dibuat`, { daftar: gabung.berhasil.map((b) => b.nama) });
     // Yang berhasil dibuat dilepas centangnya; yang gagal tetap tercentang untuk dicoba lagi.
     const jadi = new Set(gabung.berhasil.map((b) => b.tugas_id ?? b.kunci));
     setPilih((p) => p.filter((id) => !jadi.has(id)));
@@ -259,7 +287,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
     const kosong = daftar.find((i) => !(nomor[i.tugas_id] ?? "").trim());
     if (kosong) return setGalat(`Nomor surat ${kosong.nama} belum diisi.`);
     if (!pejabat) return setGalat("Pilih pejabat penandatangan.");
-    if (dibuatUlang > 0 && !window.confirm(`${dibuatUlang} surat tugas lama akan diganti (file lama dipindah ke Sampah Drive). Lanjutkan?`)) return;
+    if (dibuatUlang > 0 && !(await konfirmasi({ judul: `Ganti ${dibuatUlang} surat tugas lama?`, pesan: "File lama dipindah ke Sampah Drive.", bahaya: true }))) return;
 
     setProses(true);
     setGalat(null);
@@ -300,12 +328,12 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
     const kosong = daftar.find((k) => !(nomorLamp[k.kunci] ?? "").trim());
     if (kosong) return setGalat(`Nomor surat ${kosong.nama_kelompok} belum diisi.`);
     if (!pejabat) return setGalat("Pilih pejabat penandatangan.");
-    if (dibuatUlangLamp > 0 && !window.confirm(`${dibuatUlangLamp} surat tugas lampiran lama akan diganti (file lama dipindah ke Sampah Drive). Lanjutkan?`)) return;
+    if (dibuatUlangLamp > 0 && !(await konfirmasi({ judul: `Ganti ${dibuatUlangLamp} surat lampiran lama?`, pesan: "File lama dipindah ke Sampah Drive.", bahaya: true }))) return;
 
     setProses(true);
     setGalat(null);
     setHasil(null);
-    const gabung: Hasil = { berhasil: [], gagal: [], peringatan: [] };
+    const total: Hasil = { berhasil: [], gagal: [], peringatan: [] };
     try {
       setInfo(`Membuat ${daftar.length} surat tugas lampiran…`);
       const res = await fetch(url, {
@@ -323,14 +351,14 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
       if (!res.ok || !json || json.error) {
         setGalat(json?.error ?? "Gagal membuat surat tugas.");
       } else {
-        gabung.berhasil.push(...(json.berhasil ?? []));
-        gabung.gagal.push(...(json.gagal ?? []));
-        gabung.peringatan.push(...(json.peringatan ?? []));
+        total.berhasil.push(...(json.berhasil ?? []));
+        total.gagal.push(...(json.gagal ?? []));
+        total.peringatan.push(...(json.peringatan ?? []));
       }
     } catch {
       setGalat("Gagal terhubung ke server.");
     } finally {
-      await selesai(gabung);
+      await selesai(total);
     }
   }
 
@@ -366,12 +394,27 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
         ))}
       </div>
 
-      <p className="mt-2.5 text-xs leading-relaxed text-gray-500">
+      <p className="mt-2.5 text-sm font-medium text-gray-700">
+        {data.items.filter((i) => i.st).length} dari {data.items.length} petugas sudah punya surat
+      </p>
+      {unik.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-xs text-gray-600">Unduh {unik.length} surat {dipilihAda ? "terpilih" : "yang tampil"}:</span>
+          {(["pdf_url", "docx_url"] as const).map((j) => (
+            <button key={j} type="button" disabled={proses} onClick={() => void unduh(j)} className="ui-btn ui-btn-sekunder">
+              {j === "pdf_url" ? "PDF" : "DOCX"}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <details className="mt-2 text-xs leading-relaxed text-gray-500">
+        <summary className="min-h-11 cursor-pointer py-3 font-medium text-gray-700 sm:min-h-0 sm:py-1">Cara kerja</summary>
         {lampiran
           ? "Default: satu surat per status tugas (Pencacah / Pengawas / Supervisor) untuk Mitra dan ASN secara terpisah, masing-masing bernomor sendiri; centang \"Gabungkan\" untuk satu surat per status tugas. Petugas dicantumkan di tabel lampiran (PDF & DOCX). Memilih kelompok yang sudah punya surat membuatnya ulang dengan daftar petugas terbaru."
           : "Satu surat tugas per petugas dengan nomor berbeda (PDF & DOCX). Memilih petugas yang sudah punya surat membuatnya ulang."}{" "}
         Hasil disimpan di folder Drive kegiatan, sub-folder Persiapan.
-      </p>
+      </details>
 
       {bisaUbah && !templateSiap && (
         <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -387,15 +430,13 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-gray-700">Pejabat penandatangan</label>
-            <select value={pejabat} onChange={(e) => setPejabat(e.target.value)} className={`${inp} w-full`}>
-              <option value="">— pilih —</option>
-              {data.users.map((u) => (
-                <option key={u.user_id} value={u.user_id}>
-                  {u.nama_lengkap}
-                  {u.jabatan && u.jabatan !== "-" ? ` — ${u.jabatan}` : ""}
-                </option>
-              ))}
-            </select>
+            <PilihCari
+              value={pejabat}
+              onChange={setPejabat}
+              label="Pejabat penandatangan"
+              className={`${inp} w-full`}
+              opsi={data.users.map((u) => ({ value: u.user_id, label: u.jabatan && u.jabatan !== "-" ? `${u.nama_lengkap} — ${u.jabatan}` : u.nama_lengkap }))}
+            />
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block text-xs font-medium text-gray-700">
@@ -418,7 +459,11 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
 
       {!lampiran && (
         <>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-start gap-2">
+            <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama" aria-label="Cari nama petugas" className={`${inp} min-h-11 w-full sm:min-h-9 sm:w-64`} />
+            <details className="text-sm">
+              <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-9">Filter{jumlahSaring ? ` (${jumlahSaring})` : ""}</summary>
+              <div className="flex flex-wrap gap-2">
             <select value={saringTugas} onChange={(e) => setSaringTugas(e.target.value)} className={`${inp} py-1.5 text-xs`} aria-label="Saring status tugas">
               <option value="">Semua status tugas</option>
               {Object.entries(NAMA_STATUS_TUGAS).map(([kode, nama]) => (
@@ -432,10 +477,13 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
               <option value="ASN">ASN</option>
               <option value="MITRA">Mitra</option>
             </select>
-            <span className="text-xs text-gray-500">
-              Tampil {tampil.length} dari {data.items.length}
+              </div>
+            </details>
+            <span className="ml-auto self-center text-xs text-gray-500">
+              Tampil {terlihat.length} dari {data.items.length}
             </span>
           </div>
+          {bisaUbah && tersembunyi > 0 && <p className="mt-1 text-xs text-amber-800">{tersembunyi} petugas tercentang tidak terlihat karena pencarian, tetapi tetap ikut dibuat.</p>}
 
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
             <span className="font-medium text-gray-700">{bisaUbah ? `${terpilihTampil.length} petugas dipilih` : `${tampil.length} petugas`}</span>
@@ -454,53 +502,78 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
             )}
           </div>
 
-          <div className="mt-2 max-h-80 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
-            {tampil.length === 0 && <p className="px-3 py-3 text-xs text-gray-500">Tidak ada petugas yang cocok dengan saringan.</p>}
-            {tampil.map((i) => (
-              <div key={i.tugas_id} className="flex flex-wrap items-center gap-2.5 px-3 py-2.5 text-sm hover:bg-gray-50/50">
-                {bisaUbah && <input type="checkbox" checked={terpilih.has(i.tugas_id)} disabled={!dapatDipilih(i)} onChange={() => ganti(i.tugas_id)} />}
-                <div className="min-w-0 flex-1 basis-40">
-                  <div className="truncate font-medium text-gray-900">{i.nama}</div>
-                  <div className="text-xs text-gray-500">
-                    {NAMA_STATUS_TUGAS[i.status_tugas] ?? i.status_tugas}
-                    {i.status_pegawai ? ` · ${i.status_pegawai === "ASN" ? "ASN" : "Mitra"}` : ""}
-                  </div>
-                </div>
-                {bisaUbah && dapatDipilih(i) && (
-                  <input
-                    value={nomor[i.tugas_id] ?? ""}
-                    onChange={(e) => setNomor((n) => ({ ...n, [i.tugas_id]: e.target.value }))}
-                    placeholder="Nomor surat"
-                    maxLength={100}
-                    className={`${inp} w-56 py-1.5`}
-                  />
-                )}
-                <div className="flex items-center gap-2 text-xs">
-                  {i.st ? (
-                    <>
-                      {!bisaUbah && <span className="text-gray-600">{i.st.no_surat}</span>}
-                      {i.st.mode_cetak !== "PER_ORANG" && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-500">Mode Lampiran</span>}
-                      <TautanBerkas st={i.st} />
-                      {bisaUbah && i.st.mode_cetak === "PER_ORANG" && tombolHapus(i.st, i.nama)}
-                    </>
-                  ) : (
-                    <span className="text-gray-400">Belum dibuat</span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+          {terlihat.length === 0 ? (
+            <p className="mt-2 rounded-lg border border-gray-200 px-3 py-3 text-sm text-gray-500">Tidak ada petugas yang cocok.</p>
+          ) : (
+            <table className="ui-daftar mt-2 w-full rounded-lg border border-gray-200 text-left text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-600">
+                <tr>
+                  {bisaUbah && <th className="w-12 px-3 py-2"><span className="sr-only">Pilih</span></th>}
+                  <th className="px-3 py-2">Nama</th>
+                  <th className="px-3 py-2">Nomor surat</th>
+                  <th className="px-3 py-2">Berkas</th>
+                  <th className="w-16 px-3 py-2"><span className="sr-only">Aksi</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {terlihat.map((i) => (
+                  <tr key={i.tugas_id} {...(bisaUbah && dapatDipilih(i) ? klikBaris(() => ganti(i.tugas_id)) : {})}>
+                    {bisaUbah && (
+                      <td className="px-3 py-2">
+                        <input type="checkbox" aria-label={`Pilih ${i.nama}`} className="h-5 w-5" checked={terpilih.has(i.tugas_id)} disabled={!dapatDipilih(i)} onChange={() => ganti(i.tugas_id)} />
+                      </td>
+                    )}
+                    <td className="px-3 py-2">
+                      <div className="font-medium text-gray-900">{i.nama}</div>
+                      <div className="text-xs text-gray-500">
+                        {NAMA_STATUS_TUGAS[i.status_tugas] ?? i.status_tugas}
+                        {i.status_pegawai ? `, ${i.status_pegawai === "ASN" ? "ASN" : "Mitra"}` : ""}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2" data-label="Nomor surat">
+                      {bisaUbah && dapatDipilih(i) ? (
+                        <input
+                          value={nomor[i.tugas_id] ?? ""}
+                          onChange={(e) => setNomor((n) => ({ ...n, [i.tugas_id]: e.target.value }))}
+                          aria-label={`Nomor surat ${i.nama}`}
+                          placeholder="Nomor surat"
+                          maxLength={100}
+                          className={`${inp} min-h-11 w-full max-w-64 sm:min-h-9`}
+                        />
+                      ) : (
+                        <span className="text-gray-600">{i.st?.no_surat ?? "-"}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-xs" data-label="Berkas">
+                      {i.st ? (
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          {i.st.mode_cetak !== "PER_ORANG" && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">Mode Lampiran</span>}
+                          <TautanBerkas st={i.st} />
+                        </span>
+                      ) : (
+                        <span className="text-gray-500">Belum dibuat</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2" data-aksi>
+                      {bisaUbah && i.st?.mode_cetak === "PER_ORANG" && tombolHapus(i.st, i.nama)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
 
           {bisaUbah && (
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <button
+            <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-gray-200 bg-white px-4 py-3 sm:-mx-5 sm:px-5">
+              <TombolProses
                 type="button"
+                sibuk={proses}
+                teksSibuk="Memproses…"
                 onClick={() => void buat()}
-                disabled={proses || !data.template_siap || terpilihTampil.length === 0}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!data.template_siap || terpilihTampil.length === 0}
               >
-                {proses ? "Membuat…" : `Buat ${terpilihTampil.length} surat tugas`}
-              </button>
+                Buat {terpilihTampil.length} surat tugas
+              </TombolProses>
               {info && <span className="text-xs text-gray-600">{info}</span>}
             </div>
           )}
@@ -536,7 +609,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
 
           <div className="mt-2 rounded-lg border border-gray-200 divide-y divide-gray-100">
             {aktifLamp.map((k) => (
-              <div key={k.kunci} className="flex flex-wrap items-center gap-2.5 px-3 py-2.5 text-sm hover:bg-gray-50/50">
+              <div key={k.kunci} {...(bisaUbah && dapatDipilihLamp(k) ? klikBaris(() => gantiLamp(k.kunci)) : {})} className={`flex flex-wrap items-center gap-2.5 px-3 py-2.5 text-sm ${bisaUbah && dapatDipilihLamp(k) ? "cursor-pointer hover:bg-blue-50" : ""}`}>
                 {bisaUbah && (
                   <input type="checkbox" checked={terpilihLamp.has(k.kunci)} disabled={!dapatDipilihLamp(k)} onChange={() => gantiLamp(k.kunci)} />
                 )}
@@ -586,15 +659,16 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           </div>
 
           {bisaUbah && (
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <button
+            <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-gray-200 bg-white px-4 py-3 sm:-mx-5 sm:px-5">
+              <TombolProses
                 type="button"
+                sibuk={proses}
+                teksSibuk="Memproses…"
                 onClick={() => void buatLampiran()}
-                disabled={proses || !data.template_lampiran_siap || pilihLamp.length === 0}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!data.template_lampiran_siap || pilihLamp.length === 0}
               >
-                {proses ? "Membuat…" : `Buat ${pilihLamp.length} surat tugas lampiran`}
-              </button>
+                Buat {pilihLamp.length} surat tugas lampiran
+              </TombolProses>
               {info && <span className="text-xs text-gray-600">{info}</span>}
             </div>
           )}
@@ -604,7 +678,6 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
       {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
       {hasil && (
         <div className="mt-3 space-y-1.5 text-xs">
-          {hasil.berhasil.length > 0 && <p className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-green-800">{hasil.berhasil.length} surat tugas berhasil dibuat.</p>}
           {hasil.gagal.map((g, idx) => (
             <p key={g.kunci ?? g.tugas_id ?? idx} className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">
               {g.nama}: {g.error}

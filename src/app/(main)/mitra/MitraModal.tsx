@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Bintang from "../Bintang";
 import ProfilForm from "@/app/(mobile)/profil/ProfilForm";
 import { JENIS_KELAMIN, PENDIDIKAN, STATUS_KAWIN, type NilaiMitra, type ProfilMitra, type RiwayatTahun } from "@/lib/mitra";
 
@@ -10,6 +11,8 @@ interface Kegiatan {
   tahun_anggaran: number;
   status_tugas: string[];
   nilai: NilaiMitra;
+  berjalan?: boolean;
+  tgl_selesai?: string | null;
 }
 interface Detail {
   mitra: { nama: string; id_pegawai?: string; is_aktif: boolean };
@@ -26,6 +29,18 @@ const ya = (v: boolean | null | undefined) => (v == null ? null : v ? "Ya" : "Ti
 function tautanWa(telp: string | null | undefined) {
   const n = (telp ?? "").replace(/\D/g, "").replace(/^0/, "62").replace(/^8/, "628");
   return n.length >= 10 && n.length <= 15 ? `https://wa.me/${n}` : null;
+}
+
+const inisial = (nama: string) => nama.trim().split(/\s+/).slice(0, 2).map((k) => k[0]).join("").toUpperCase();
+
+function Angka({ label, nilai, ket }: { label: string; nilai: React.ReactNode; ket?: string }) {
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white px-3 py-2">
+      <p className="text-[11px] text-gray-500">{label}</p>
+      <p className="text-lg font-semibold tabular-nums text-gray-900">{nilai}</p>
+      {ket && <p className="text-[11px] text-gray-500">{ket}</p>}
+    </div>
+  );
 }
 
 export default function MitraModal({ id, admin, onClose, onUbah }: { id: string; admin: boolean; onClose: () => void; onUbah: () => void }) {
@@ -85,78 +100,161 @@ export default function MitraModal({ id, admin, onClose, onUbah }: { id: string;
       })
     : [];
 
+  const berjalan = d?.riwayat.flatMap((t) => t.kegiatan).filter((k) => k.berjalan) ?? [];
+  const domisili = p ? [p.desa_nama, p.kec_nama, p.kab_nama].filter(Boolean).join(", ") : "";
+  const ringkas = (
+    p
+      ? [
+          ["Umur", d?.umur != null ? `${d.umur} tahun` : null],
+          ["Jenis kelamin", p.jenis_kelamin && JENIS_KELAMIN[p.jenis_kelamin]],
+          ["Pendidikan", p.pendidikan && PENDIDIKAN[p.pendidikan]],
+          ["Pekerjaan", p.pekerjaan],
+        ]
+      : []
+  ).filter((x): x is [string, string] => !!x[1]);
+  const bekal = p
+    ? ([["Punya motor", p.punya_motor], ["Bisa naik motor", p.bisa_motor], ["HP Android", p.punya_hp_android], ["Laptop", p.punya_laptop], ["Pengalaman CAPI", p.pengalaman_capi]] as const).filter(([, v]) => v != null)
+    : [];
+
   return (
-    <dialog ref={ref} onClose={onClose} aria-label="Detail mitra" className="m-auto max-h-[90vh] w-[min(42rem,95vw)] overflow-y-auto rounded-xl p-5 text-slate-900 backdrop:bg-black/40">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">{d?.mitra.nama ?? "Detail mitra"}</h2>
-          {d?.mitra.id_pegawai && <p className="text-sm text-gray-500">{d.mitra.id_pegawai}</p>}
-          {d && !d.mitra.is_aktif && <p className="text-sm text-red-700">Nonaktif</p>}
+    <dialog ref={ref} onClose={onClose} aria-label="Detail mitra" style={{ width: "min(42rem, 96vw)", maxWidth: "96vw", maxHeight: "88vh", marginTop: "6vh", marginBottom: "auto" }} className="ui-dialog mx-auto flex-col overflow-hidden rounded-2xl p-0 text-slate-900 backdrop:bg-black/40 open:flex">
+      <div className="flex items-start gap-3 border-b border-gray-200 p-4 sm:p-5">
+        <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-100 text-base font-semibold text-blue-800">
+          {d ? inisial(d.mitra.nama) : ""}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="break-words text-lg font-semibold leading-snug">{d?.mitra.nama ?? "Detail mitra"}</h2>
+          {d?.mitra.id_pegawai && <p className="text-xs tabular-nums text-gray-500">{d.mitra.id_pegawai}</p>}
+          {domisili && <p className="text-sm text-gray-600">{domisili}</p>}
+          {d && !d.mitra.is_aktif && <span className="mt-1 inline-block rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">Nonaktif</span>}
         </div>
-        <button type="button" className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm" onClick={() => ref.current?.close()}>Tutup</button>
+        <button type="button" aria-label="Tutup" className="h-11 w-11 shrink-0 rounded-lg text-xl text-gray-500 hover:bg-gray-100" onClick={() => ref.current?.close()}>×</button>
       </div>
 
-      {galat && <p role="alert" className="mt-4 text-sm text-red-700">{galat}</p>}
-      {!d && !galat && <p className="mt-4 text-sm text-gray-500">Memuat...</p>}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5" style={{ scrollbarGutter: "stable" }}>
+        {galat && <p role="alert" className="text-sm text-red-700">{galat}</p>}
+        {!d && !galat && <p className="text-sm text-gray-500">Memuat...</p>}
 
-      {d && ubah && (
-        <div className="mt-4 space-y-3">
-          <button type="button" className="text-sm text-blue-700 hover:underline" onClick={() => setUbah(false)}>Batal ubah</button>
-          <ProfilForm
-            awal={d.profil as ProfilMitra | null}
-            url={`/api/mitra/${id}`}
-            onTersimpan={() => {
-              setUbah(false);
-              setVersi((n) => n + 1);
-              onUbah();
-            }}
-          />
-        </div>
-      )}
+        {d && ubah && (
+          <div className="space-y-3">
+            <button type="button" className="min-h-11 text-sm text-blue-700 hover:underline" onClick={() => setUbah(false)}>Batal ubah</button>
+            <ProfilForm
+              awal={d.profil as ProfilMitra | null}
+              url={`/api/mitra/${id}`}
+              onTersimpan={() => {
+                setUbah(false);
+                setVersi((n) => n + 1);
+                onUbah();
+              }}
+            />
+          </div>
+        )}
 
-      {d && !ubah && (
-        <div className="mt-4 space-y-4 text-sm">
-          {admin && (
-            <button type="button" className="rounded-lg bg-blue-600 px-3 py-1.5 font-medium text-white" onClick={() => setUbah(true)}>Ubah profil</button>
-          )}
-          {biodata.length ? (
-            <dl className="grid grid-cols-[9rem_1fr] gap-x-3 gap-y-1">
-              {biodata.map(([k, v]) => (
-                <div key={k} className="contents">
-                  <dt className="text-gray-500">{k}</dt>
-                  <dd className="break-words">
-                    {v == null || v === "" ? "-" : String(v)}
-                    {k === "No. telepon" && wa && (
-                      <a href={wa} target="_blank" rel="noopener noreferrer" className="ml-2 inline-block rounded-lg bg-green-700 px-2.5 py-1 text-xs font-medium text-white">
-                        Chat WhatsApp
-                      </a>
-                    )}
-                  </dd>
+        {d && !ubah && (
+          <div className="flex flex-col gap-5 text-sm">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Angka label="Nilai rata-rata" nilai={<Bintang nilai={d.nilai.gabungan?.rata ?? null} />} ket={d.nilai.gabungan ? `dari ${d.nilai.gabungan.jumlah_kegiatan} kegiatan` : "belum dinilai"} />
+              <Angka label="Sebagai pencacah" nilai={<Bintang nilai={d.nilai.pencacah?.rata ?? null} />} ket={d.nilai.pencacah ? `dari ${d.nilai.pencacah.jumlah_kegiatan} kegiatan` : "belum dinilai"} />
+              <Angka label="Sebagai pengawas" nilai={<Bintang nilai={d.nilai.pengawas?.rata ?? null} />} ket={d.nilai.pengawas ? `dari ${d.nilai.pengawas.jumlah_kegiatan} kegiatan` : "belum dinilai"} />
+              <Angka label="Tugas berjalan" nilai={berjalan.length} />
+            </div>
+
+            {berjalan.length > 0 && (
+              <section className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
+                <h3 className="text-xs font-medium text-blue-800">Sedang dikerjakan</h3>
+                <ul className="divide-y divide-blue-100">
+                  {berjalan.map((k) => (
+                    <li key={k.kegiatan_id} className="py-1.5">
+                      <span className="block break-words font-medium">{k.nama_kegiatan}</span>
+                      <span className="block text-xs text-gray-600">
+                        {k.status_tugas.map((x) => LABEL_TUGAS[x] ?? x).join(", ")}
+                        {k.tgl_selesai ? `, sampai ${k.tgl_selesai.split("-").reverse().join("-")}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {(wa || admin) && (
+              <div className="flex flex-wrap gap-2">
+                {wa && (
+                  <a href={wa} target="_blank" rel="noopener noreferrer" className="flex min-h-11 flex-1 items-center justify-center rounded-lg bg-green-700 px-4 font-semibold text-white hover:bg-green-800">
+                    Chat WhatsApp
+                  </a>
+                )}
+                {admin && (
+                  <button type="button" className="min-h-11 rounded-lg border border-gray-300 px-4 font-medium hover:bg-gray-50" onClick={() => setUbah(true)}>Ubah profil</button>
+                )}
+              </div>
+            )}
+
+            {(ringkas.length > 0 || bekal.length > 0) && (
+              <div className="flex flex-col gap-3">
+                {ringkas.length > 0 && (
+                  <dl className="grid grid-cols-2 gap-3">
+                    {ringkas.map(([label, v]) => (
+                      <div key={label}>
+                        <dt className="text-xs text-gray-500">{label}</dt>
+                        <dd className="break-words font-semibold text-gray-900">{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                <ul className="flex flex-wrap gap-2">
+                  {bekal.map(([nama, v]) => (
+                    <li key={nama} className={`rounded-full px-2.5 py-1 text-xs ${v ? "bg-blue-50 font-medium text-blue-800" : "bg-gray-100 text-gray-500 line-through"}`}>
+                      {nama}
+                      <span className="sr-only">: {v ? "ya" : "tidak"}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <section>
+              <h3 className="font-semibold">Riwayat kegiatan</h3>
+              {!d.riwayat.length && <p className="mt-1 text-gray-500">Belum ada riwayat.</p>}
+              {d.riwayat.map((t) => (
+                <div key={t.tahun} className="mt-3">
+                  <h4 className="text-xs font-medium text-gray-500">{t.tahun}{t.terdaftar ? ", terdaftar sebagai mitra" : ""}</h4>
+                  <ul className="mt-1 divide-y divide-gray-100 border-l-2 border-blue-200 pl-3">
+                    {t.kegiatan.map((k) => (
+                      <li key={k.kegiatan_id} className="flex items-start justify-between gap-3 py-2">
+                        <span className="min-w-0">
+                          <span className="block break-words font-medium">{k.nama_kegiatan}</span>
+                          {k.berjalan && <span className="mr-1.5 inline-block rounded bg-blue-100 px-1.5 text-[11px] font-medium text-blue-800">Berjalan</span>}
+                          <span className="text-xs text-gray-500">{k.status_tugas.map((x) => LABEL_TUGAS[x] ?? x).join(", ")}</span>
+                        </span>
+                        <span className="shrink-0 text-right tabular-nums">
+                          {k.nilai.gabungan ? <Bintang nilai={k.nilai.gabungan.rata} /> : <span className="text-xs text-gray-400">Belum dinilai</span>}
+                        </span>
+                      </li>
+                    ))}
+                    {!t.kegiatan.length && <li className="py-2 text-gray-500">Tidak ada kegiatan</li>}
+                  </ul>
                 </div>
               ))}
-            </dl>
-          ) : (
-            <p className="text-gray-500">Biodata belum diisi.</p>
-          )}
-          <p>Nilai rata-rata: <b>{d.nilai.gabungan?.rata ?? "belum dinilai"}</b></p>
-          <h3 className="font-semibold">Riwayat kegiatan</h3>
-          {!d.riwayat.length && <p className="text-gray-500">Belum ada riwayat.</p>}
-          {d.riwayat.map((t) => (
-            <section key={t.tahun}>
-              <h4 className="font-medium">{t.tahun}{t.terdaftar ? " (terdaftar sebagai mitra)" : ""}</h4>
-              <ul className="list-disc pl-5">
-                {t.kegiatan.map((k) => (
-                  <li key={k.kegiatan_id}>
-                    {k.nama_kegiatan}: {k.status_tugas.map((s) => LABEL_TUGAS[s] ?? s).join(", ")}
-                    {k.nilai.gabungan ? `, nilai ${k.nilai.gabungan.rata}` : ""}
-                  </li>
-                ))}
-                {!t.kegiatan.length && <li className="text-gray-500">Tidak ada kegiatan</li>}
-              </ul>
             </section>
-          ))}
-        </div>
-      )}
+
+            {biodata.length ? (
+              <details className="ui-lipat rounded-lg border border-gray-200">
+                <summary className="min-h-11 cursor-pointer px-3 py-3 font-semibold">Biodata lengkap</summary>
+                <dl className="grid grid-cols-1 gap-x-4 gap-y-3 border-t border-gray-200 p-3 sm:grid-cols-2">
+                  {biodata.map(([k, v]) => (
+                    <div key={k}>
+                      <dt className="text-xs text-gray-500">{k}</dt>
+                      <dd className="break-words">{v == null || v === "" ? "-" : String(v)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            ) : (
+              <p className="text-gray-500">Biodata belum diisi.</p>
+            )}
+          </div>
+        )}
+      </div>
     </dialog>
   );
 }

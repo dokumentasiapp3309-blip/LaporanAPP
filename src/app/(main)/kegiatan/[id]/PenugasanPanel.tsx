@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AlokasiForm from "./AlokasiForm";
 import { Fragment } from "react";
 import PilihOrang, { namaKelompok, urutPegawai } from "./PilihOrang";
 import { namaKembar } from "@/lib/domisili";
-import { TranslokAktif, BlokIsian, bedaDari, isianBawaan, isianLengkap, type Isian } from "./isian-tugas";
+import MenuAksi, { klikBaris, type Aksi } from "@/components/MenuAksi";
+import { IkonTambah, IkonUbah } from "@/components/ikon";
+import { konfirmasi, Sibuk, Skeleton, TombolProses, toast } from "@/components/umpan-balik";
+import { TranslokAktif, BlokIsian, LipatIsian, tglSingkat, bedaDari, isianBawaan, isianLengkap, type Isian } from "./isian-tugas";
 import { NAMA_STATUS_TUGAS, STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
 
 /**
@@ -60,15 +63,6 @@ interface Form {
 }
 
 const INPUT = "rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
-const BTN = "rounded-md px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
-
-function formatTgl(a: string, b: string): string {
-  const f = (s: string) => {
-    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
-    return m ? `${Number(m[3])}/${Number(m[2])}/${m[1]}` : "-";
-  };
-  return a === b ? f(a) : `${f(a)} – ${f(b)}`;
-}
 
 /** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
 export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, versi = 0, adaTranslok = true }: { adaTranslok?: boolean; kegiatanId: string; onUbah: () => void; bisaUbah?: boolean; versi?: number }) {
@@ -83,12 +77,22 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   const [centang, setCentang] = useState<string[]>([]);
   const [pengawasMassal, setPengawasMassal] = useState("");
   const [proses, setProses] = useState(false);
-  const [galat, setGalat] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
+  const setGalat = (teks: string | null) => {
+    if (teks) toast(teks, { gagal: true });
+  };
   const [alokasi, setAlokasi] = useState(false);
   const [disentuh, setDisentuh] = useState<string[]>([]); // kolom yang diketik manual
   const [ubahPml, setUbahPml] = useState<Partial<Isian>>({});
   const [terapkan, setTerapkan] = useState(false);
+
+  const [cariTim, setCariTim] = useState("");
+  const [tutup, setTutup] = useState<string[]>([]);
+  const akar = useRef<HTMLDivElement>(null);
+  const terbuka = alokasi || !!form;
+  // Form menggantikan daftar; pastikan terlihat.
+  useEffect(() => {
+    if (terbuka) akar.current?.scrollIntoView({ block: "start" });
+  }, [terbuka]);
 
   const muat = useCallback(async () => {
     try {
@@ -113,7 +117,6 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   async function kirim(method: string, body: unknown, target = url): Promise<{ ok: boolean; json: Record<string, unknown> | null }> {
     setProses(true);
     setGalat(null);
-    setInfo(null);
     try {
       const res = await fetch(target, {
         method,
@@ -137,7 +140,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   }
 
   if (galatMuat) return <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galatMuat}</p>;
-  if (!data) return <div className="mt-3 h-24 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />;
+  if (!data) return <Skeleton />;
 
   const { opsi } = data;
   const bisaUbah = bisaUbahInduk && data.hak.bisaUbah;
@@ -149,7 +152,6 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
     setCariPetugas("");
     setCariPengawas("");
     setGalat(null);
-    setInfo(null);
     setDisentuh([]);
     setUbahPml({});
     setForm({
@@ -167,7 +169,6 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
     setTerapkan(false);
     setCariPengawas("");
     setGalat(null);
-    setInfo(null);
     setForm({
       status_tugas: (STATUS_TUGAS as readonly string[]).includes(i.status_tugas) ? (i.status_tugas as StatusTugas) : "PENDATAAN",
       uraian_kegiatan: i.uraian_kegiatan,
@@ -183,6 +184,8 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   async function simpan() {
     if (!form) return;
     const bidang = { ...form, pengawas: pmlIsian };
+    const namaDari = (id: string) => data!.opsi?.users.find((u) => u.user_id === id)?.nama_lengkap ?? "-";
+    const dipilihNama = pilihPetugas.map(namaDari);
     const lamaEdit = data!.items.find((i) => i.tugas_id === editId);
     const berubah =
       terapkan && lamaEdit && lamaEdit.status_tugas === form.status_tugas
@@ -193,22 +196,28 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
       : await kirim("POST", { user_ids: pilihPetugas, ...bidang });
     if (r.ok) {
       const w = Array.isArray(r.json?.peringatan) ? (r.json?.peringatan as string[]) : [];
-      setInfo(editId ? `Penugasan diperbarui${Number(r.json?.diterapkan) ? `, juga diterapkan ke ${r.json?.diterapkan} lainnya` : ""}. ${w.join(" ")}`.trim() : `${String(r.json?.dibuat ?? "")} penugasan dibuat.`);
+      if (editId) {
+        toast(`Penugasan ${lamaEdit?.nama_petugas ?? ""} diperbarui`, {
+          daftar: [...(Number(r.json?.diterapkan) ? [`Juga diterapkan ke ${r.json?.diterapkan} lainnya`] : []), ...w],
+        });
+      } else toast(`${dipilihNama.length} penugasan dibuat`, { daftar: dipilihNama });
       setForm(null);
       setEditId(null);
     }
   }
 
   async function hapus(i: Item) {
-    if (!window.confirm(`Hapus penugasan ${i.nama_petugas}?`)) return;
+    if (!(await konfirmasi({ judul: "Hapus penugasan?", pesan: i.nama_petugas, labelYa: "Hapus", bahaya: true }))) return;
     const r = await kirim("DELETE", undefined, `${url}?tugas_id=${i.tugas_id}`);
-    if (r.ok) setInfo("Penugasan dihapus.");
+    if (r.ok) toast(`Penugasan ${i.nama_petugas} dihapus`);
   }
 
   async function terapkanPengawas() {
+    const orang = data!.items.filter((i) => centang.includes(i.tugas_id)).map((i) => i.nama_petugas);
+    const pml = data!.opsi?.users.find((u) => u.user_id === pengawasMassal)?.nama_lengkap ?? "-";
     const r = await kirim("PATCH", { tugas_ids: centang, pengawas_id: pengawasMassal || null, pengawas: pmlIsian });
     if (r.ok) {
-      setInfo(`Pengawas diatur untuk ${String(r.json?.diubah ?? "")} penugasan.`);
+      toast(`Pengawas dipindah ke ${pml}`, { daftar: orang });
       setCentang([]);
     }
   }
@@ -224,6 +233,11 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   const statusDari = new Map(data.items.map((i) => [i.user_id, i.status_tugas]));
   const sudahPml = new Set(data.items.flatMap((i) => (i.pengawas_id && i.pengawas_id !== i.user_id ? [i.pengawas_id] : [])));
   const bolehPml = (u: string) => (statusDari.get(u) ?? "PENGAWASAN") === "PENGAWASAN";
+  async function batalForm() {
+    if (!editId && (pilihPetugas.length || disentuh.length) && !(await konfirmasi({ judul: "Buang isian yang belum disimpan?", labelYa: "Buang", bahaya: true }))) return;
+    setForm(null);
+    setEditId(null);
+  }
   // AL.8 — tiap penugasan masuk tepat satu kelompok. Kunci "~" = bukan kelompok PML.
   const kelompok = new Map<string, { nama: string; items: Item[] }>();
   for (const i of data.items) {
@@ -241,11 +255,8 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
     else g.items.push(i);
     kelompok.set(kunci, g);
   }
-  const grup = Array.from(kelompok, ([kunci, g]) => ({ kunci, ...g })).sort((a, b) => {
-    const urutA = a.kunci.startsWith("~") ? a.kunci : "";
-    const urutB = b.kunci.startsWith("~") ? b.kunci : "";
-    return urutA.localeCompare(urutB) || a.nama.localeCompare(b.nama, "id");
-  });
+  const urutan = (kunci: string) => (kunci === "~1" ? 0 : kunci === "~2" ? 2 : 1);
+  const grup = Array.from(kelompok, ([kunci, g]) => ({ kunci, ...g })).sort((a, b) => urutan(a.kunci) - urutan(b.kunci) || a.nama.localeCompare(b.nama, "id"));
 
   const bawaan = (status: string) => isianBawaan(data.items, status, data.kegiatan.tgl_mulai, data.kegiatan.tgl_selesai);
   const pmlIsian: Isian = { ...bawaan("PENGAWASAN"), ...ubahPml };
@@ -287,77 +298,89 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
     />
   );
 
-  /** `ppl` terisi = baris PML sebagai judul kelompok. */
-  const barisTugas = (i: Item, ppl: number | null) => (
-                <tr key={i.tugas_id} className={`align-top ${ppl === null ? "border-b border-gray-100" : "border-b border-t-2 border-b-blue-200 border-t-blue-600 bg-blue-100"}`}>
-                  {bisaUbah && (
-                    <td className="py-2 pl-2">
-                      <input
-                        type="checkbox"
-                        aria-label={`Pilih ${i.nama_petugas}`}
-                        checked={centang.includes(i.tugas_id)}
-                        onChange={() => setCentang((c) => (c.includes(i.tugas_id) ? c.filter((x) => x !== i.tugas_id) : [...c, i.tugas_id]))}
-                      />
-                    </td>
-                  )}
-                  <td className="py-2 pr-2">
-                    <div className={ppl === null ? "font-medium text-gray-900" : "font-semibold text-blue-900"}>
-                      {ppl === null ? i.nama_petugas : `PML: ${i.nama_petugas}`}
-                      {ppl !== null && <span className="ml-2 rounded bg-blue-600 px-1.5 py-0.5 text-xs font-medium text-white">{ppl} PPL</span>}
-                      {kembar.has(i.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
-                    </div>
-                    {i.domisili && <div className="text-xs text-gray-500">{i.domisili}</div>}
-                    {i.jabatan && i.jabatan !== "-" && <div className="text-xs text-gray-500">{i.jabatan}</div>}
-                  </td>
-                  <td className="py-2 pr-2">
-                    <span className={`rounded ${ppl === null ? "bg-blue-50" : "bg-white"} px-1.5 py-0.5 text-xs font-medium text-blue-700`}>{NAMA_STATUS_TUGAS[i.status_tugas as StatusTugas] ?? i.status_tugas}</span>
-                    <div className="mt-1 max-w-xs text-xs text-gray-600">{i.uraian_kegiatan}</div>
-                    {bisaUbah && peringatan(i).map((w) => <div key={w} className="mt-0.5 text-xs text-amber-700">{w}</div>)}
-                    {data.hak.lihat_semua && bedaDari(data.items, i).length > 0 && (
-                      <span className="mt-0.5 inline-block rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">beda: {bedaDari(data.items, i).join(", ")}</span>
-                    )}
-                    {i.sudah_st && <div className="mt-0.5 text-xs text-green-700">Sudah ada ST</div>}
-                  </td>
-                  <td className="whitespace-nowrap py-2 pr-2 text-xs text-gray-700">{formatTgl(i.tgl_mulai_tugas, i.tgl_selesai_tugas)}</td>
-                  {adaTranslok && <td className="py-2 pr-2 text-right text-xs text-gray-700">{i.max_perjadin}</td>}
-                  {bisaUbah && (
-                    <td className="whitespace-nowrap py-2 pr-2 text-right text-xs">
-                      <button type="button" disabled={proses} onClick={() => bukaUbah(i)} className="text-blue-700 hover:underline disabled:opacity-50">
-                        Ubah
-                      </button>
-                      {" · "}
-                      <button type="button" disabled={proses} onClick={() => void hapus(i)} className="text-red-700 hover:underline disabled:opacity-50">
-                        Hapus
-                      </button>
-                    </td>
-                  )}
-                </tr>
+  const q = cariTim.trim().toLowerCase();
+  const cocok = (i: Item) => `${i.nama_petugas} ${i.domisili ?? ""}`.toLowerCase().includes(q);
+  const grupTampil = grup.flatMap((g) => {
+    const items = !q || g.nama.toLowerCase().includes(q) ? g.items : g.items.filter((i) => i.user_id === g.kunci || cocok(i));
+    return !q || g.nama.toLowerCase().includes(q) || items.some(cocok) ? [{ ...g, items }] : [];
+  });
+  const centangi = (id: string) => setCentang((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
+
+  /** Hanya yang berbeda dari kebanyakan; tanpa hak lihat semua, tanggal selalu ditampilkan. */
+  const catatan = (i: Item) => {
+    if (!data.hak.lihat_semua) return [tglSingkat(i.tgl_mulai_tugas, i.tgl_selesai_tugas)];
+    return bedaDari(data.items, i).map((k) =>
+      k === "tanggal" ? `tanggal: ${tglSingkat(i.tgl_mulai_tugas, i.tgl_selesai_tugas)}` : k === "perjadin" ? `perjadin: ${i.max_perjadin}` : `uraian: ${i.uraian_kegiatan}`,
+    ).filter((x) => adaTranslok || !x.startsWith("perjadin"));
+  };
+
+  const aksiBaris = (i: Item) => {
+    const aksi: Aksi[] = [];
+    if (i.status_tugas === "PENDATAAN") aksi.push({ teks: i.pengawas_id ? "Pindahkan ke PML lain" : "Pasang PML", jalan: () => setCentang([i.tugas_id]) });
+    aksi.push({ teks: "Hapus penugasan", nada: "bahaya", jalan: () => void hapus(i) });
+    return (
+      <div className="flex shrink-0 items-center gap-1">
+        {i.status_tugas === "PENDATAAN" && !i.pengawas_id && (
+          <button type="button" disabled={proses} onClick={() => setCentang([i.tugas_id])} className="ui-btn ui-btn-sekunder">
+            Pasang PML
+          </button>
+        )}
+        <button type="button" disabled={proses} onClick={() => bukaUbah(i)} aria-label={`Ubah penugasan ${i.nama_petugas}`} title="Ubah" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-50 sm:min-h-8 sm:min-w-8">
+          <IkonUbah />
+        </button>
+        <MenuAksi label={`Aksi lain untuk ${i.nama_petugas}`} sibuk={proses} aksi={aksi} />
+      </div>
+    );
+  };
+
+  const isiBaris = (i: Item) => (
+    <>
+      {bisaUbah && (
+        <label className="flex min-h-11 min-w-8 cursor-pointer items-center justify-center">
+          <input type="checkbox" aria-label={`Pilih ${i.nama_petugas}`} checked={centang.includes(i.tugas_id)} onChange={() => centangi(i.tugas_id)} />
+        </label>
+      )}
+      <div className="min-w-0 flex-1 py-1">
+        <span className="text-sm font-medium text-gray-900">{i.nama_petugas}</span>
+        {kembar.has(i.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+        {i.domisili && <span className="ml-2 text-xs text-gray-500">{i.domisili}</span>}
+        {catatan(i).map((w) => <span key={w} className="block break-words text-xs text-gray-700">{w}</span>)}
+        {bisaUbah && peringatan(i).filter((w) => w !== "Belum ada pengawas").map((w) => <span key={w} className="block text-xs text-amber-700">{w}</span>)}
+        {i.sudah_st && <span className="block text-xs text-green-700">Sudah ada ST</span>}
+      </div>
+      {bisaUbah && aksiBaris(i)}
+    </>
   );
+
+  const barisOrang = (i: Item) => (
+    <li key={i.tugas_id} {...(bisaUbah ? klikBaris(() => bukaUbah(i)) : {})} className={`flex items-center gap-2 px-2 ${bisaUbah ? "cursor-pointer hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]" : ""}`}>
+      {isiBaris(i)}
+    </li>
+  );
+
+  const ringkasStatus = (["PENDATAAN", "PENGAWASAN"] as const)
+    .filter((s) => data.items.some((i) => i.status_tugas === s))
+    .map((s) => ({ s, v: bawaan(s) }));
 
   return (
     <TranslokAktif.Provider value={adaTranslok}>
-    <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+    <div ref={akar} className="mt-3 scroll-mt-16 rounded-lg border border-gray-200 bg-white p-3 shadow-sm sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold text-gray-900">Penugasan Petugas</h2>
-          <p className="mt-0.5 text-xs text-gray-500">
-            {data.items.length} penugasan{!data.hak.lihat_semua ? " (hanya yang terkait Anda)" : ""}. Satu petugas satu penugasan per kegiatan.
-          </p>
-        </div>
-        {bisaUbah && !form && !alokasi && (
+        <h2 className="text-base font-semibold text-gray-900">
+          Penugasan <span className="text-sm font-normal text-gray-500">{data.items.length} orang{!data.hak.lihat_semua ? " (terkait Anda)" : ""}</span>
+        </h2>
+        {bisaUbah && !terbuka && (
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => { setGalat(null); setInfo(null); setAlokasi(true); }} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
+            <button type="button" onClick={() => { setGalat(null); setCentang([]); setAlokasi(true); }} className="ui-btn ui-btn-utama">
               Alokasi PML–PPL
             </button>
-            <button type="button" onClick={bukaTambah} className={`${BTN} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
-              + Tambah penugasan
+            <button type="button" onClick={bukaTambah} className="ui-btn ui-btn-sekunder">
+              <IkonTambah /> Tambah
             </button>
           </div>
         )}
       </div>
 
-      {galat && <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
-      {info && <p className="mt-3 rounded border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800">{info}</p>}
 
       {bisaUbah && alokasi && opsi && (
         <AlokasiForm
@@ -376,7 +399,11 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
             const r = await kirim("POST", body);
             if (!r.ok) return;
             const w = Array.isArray(r.json?.peringatan) ? (r.json.peringatan as string[]).join(" ") : "";
-            setInfo(`Alokasi disimpan: ${r.json?.dibuat} PPL baru, ${r.json?.dipasangkan} PPL lama diberi PML, ${r.json?.pml_dibuat} penugasan PML baru. ${w}`.trim());
+            const nama = new Map(opsi.users.map((u) => [u.user_id, u.nama_lengkap]));
+            const grupBaru = (body.alokasi as { pengawas_id: string; user_ids: string[] }[]).filter((x) => x.user_ids.length);
+            toast(`Alokasi disimpan: ${grupBaru.reduce((n, x) => n + x.user_ids.length, 0)} PPL`, {
+              daftar: [...grupBaru.map((x) => `PML ${nama.get(x.pengawas_id)}: ${x.user_ids.map((u) => nama.get(u)).join(", ")}`), ...(w ? [w] : [])],
+            });
             setAlokasi(false);
           }}
         />
@@ -437,15 +464,15 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
               </select>
             </label>
             <div className="sm:col-span-2">
-              <BlokIsian nilai={form} maks={data.maks_perjadin} onUbah={ubahIsian} />
+              {editId ? <BlokIsian nilai={form} maks={data.maks_perjadin} onUbah={ubahIsian} /> : <LipatIsian judul="Isian" nilai={form} maks={data.maks_perjadin} onUbah={ubahIsian} />}
             </div>
             {form.status_tugas === "PENDATAAN" && (
               <div className="text-xs font-medium text-gray-700 sm:col-span-2">
                 Pengawas (wajib)
                 {selectPengawas(form.pengawas_id, (v) => setForm({ ...form, pengawas_id: v }), opsi.users, editId ? [itemEdit?.user_id ?? ""] : pilihPetugas)}
                 {pmlBaruForm && (
-                  <div className="mt-3 rounded-lg border border-gray-200 bg-white p-3">
-                    <BlokIsian judul="Penugasan Pengawas untuk orang ini (dibuat otomatis)" nilai={pmlIsian} maks={data.maks_perjadin} onUbah={(u) => setUbahPml((l) => ({ ...l, ...u }))} />
+                  <div className="mt-2">
+                    <LipatIsian judul="Isian PML baru" nilai={pmlIsian} maks={data.maks_perjadin} onUbah={(u) => setUbahPml((l) => ({ ...l, ...u }))} />
                   </div>
                 )}
               </div>
@@ -459,88 +486,98 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
             </label>
           )}
 
-          <div className="mt-3 flex gap-2">
-            <button type="button" disabled={proses || (!editId && pilihPetugas.length === 0) || (form.status_tugas === "PENDATAAN" && !form.pengawas_id) || !isianLengkap(form) || (pmlBaruForm && !isianLengkap(pmlIsian))} onClick={() => void simpan()} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
-              {proses ? "Menyimpan…" : editId ? "Simpan perubahan" : `Simpan${pilihPetugas.length ? ` (${pilihPetugas.length})` : ""}`}
+          <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-3 flex flex-wrap justify-end gap-2 rounded-b-lg border-t border-blue-200 bg-white px-3 py-2">
+            <button type="button" disabled={proses || (!editId && pilihPetugas.length === 0) || (form.status_tugas === "PENDATAAN" && !form.pengawas_id) || !isianLengkap(form) || (pmlBaruForm && !isianLengkap(pmlIsian))} onClick={() => void simpan()} className="ui-btn ui-btn-utama">
+              {proses ? <Sibuk>Menyimpan…</Sibuk> : editId ? "Simpan perubahan" : `Simpan${pilihPetugas.length ? ` (${pilihPetugas.length})` : ""}`}
             </button>
-            <button type="button" disabled={proses} onClick={() => { setForm(null); setEditId(null); }} className={`${BTN} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
+            <button type="button" disabled={proses} onClick={() => void batalForm()} className="ui-btn ui-btn-sekunder">
               Batal
             </button>
           </div>
         </div>
       )}
 
-      {bisaUbah && opsi && centang.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs">
-          <span className="font-medium text-gray-700">{centang.length} dipilih — atur pengawas:</span>
-          {selectPengawas(
-            pengawasMassal,
-            setPengawasMassal,
-            opsi.users,
-            data.items.filter((i) => centang.includes(i.tugas_id)).map((i) => i.user_id),
-          )}
-          {centangBukanPencacah && <span className="text-red-700">Pilih Pencacah saja.</span>}
-          <button type="button" disabled={proses || !pengawasMassal || centangBukanPencacah || (pmlBaruMassal && !isianLengkap(pmlIsian))} onClick={() => void terapkanPengawas()} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
-            Terapkan
-          </button>
-          <button type="button" onClick={() => setCentang([])} className="text-gray-600 hover:underline">
-            Batal pilih
-          </button>
-          {pmlBaruMassal && (
-            <div className="w-full rounded-lg border border-gray-200 bg-white p-3">
-              <BlokIsian judul="Penugasan Pengawas untuk orang ini (dibuat otomatis)" nilai={pmlIsian} maks={data.maks_perjadin} onUbah={(u) => setUbahPml((l) => ({ ...l, ...u }))} />
-            </div>
-          )}
-        </div>
-      )}
-
-      {data.items.length === 0 ? (
+      {!terbuka && (data.items.length === 0 ? (
         <p className="mt-3 text-sm text-gray-500">Belum ada penugasan.</p>
       ) : (
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-gray-200 text-xs text-gray-500">
-                {bisaUbah && (
-                  <th className="w-8 py-2">
-                    <input
-                      type="checkbox"
-                      aria-label="Pilih semua"
-                      checked={centang.length === data.items.length}
-                      onChange={(e) => setCentang(e.target.checked ? data.items.map((i) => i.tugas_id) : [])}
-                    />
-                  </th>
-                )}
-                <th className="py-2 pr-2">Petugas</th>
-                <th className="py-2 pr-2">Tugas</th>
-                <th className="py-2 pr-2">Tanggal</th>
-                {adaTranslok && <th className="py-2 pr-2 text-right">Perjadin</th>}
-                {bisaUbah && <th className="py-2" />}
-              </tr>
-            </thead>
-            {grup.map((g) => {
-              // Baris penugasan PML menjadi judul kelompoknya, jadi tidak diulang di daftar PPL.
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {bisaUbah && (
+              <label className="flex min-h-11 items-center gap-1.5 px-2 text-xs text-gray-600">
+                <input type="checkbox" checked={centang.length === data.items.length} onChange={(e) => setCentang(e.target.checked ? data.items.map((i) => i.tugas_id) : [])} />
+                Semua
+              </label>
+            )}
+            <input value={cariTim} onChange={(e) => setCariTim(e.target.value)} aria-label="Cari petugas" placeholder="Cari nama atau desa…" className={`${INPUT} min-w-0 flex-1 sm:max-w-xs`} />
+            <button type="button" onClick={() => setTutup(tutup.length ? [] : grup.map((g) => g.kunci))} className="min-h-11 text-xs font-medium text-blue-700 hover:underline sm:min-h-8">
+              {tutup.length ? "Buka semua" : "Tutup semua"}
+            </button>
+          </div>
+          {data.hak.lihat_semua && ringkasStatus.map(({ s, v }) => (
+            <details key={s} className="mt-1 text-xs text-gray-600">
+              <summary className="cursor-pointer py-1">
+                {NAMA_STATUS_TUGAS[s]}: {tglSingkat(v.tgl_mulai_tugas, v.tgl_selesai_tugas)}
+                {adaTranslok ? ` · ${v.max_perjadin} perjadin` : ""} · uraian
+              </summary>
+              <p className="pl-4">{v.uraian_kegiatan}</p>
+            </details>
+          ))}
+
+          <div className="mt-2 space-y-2">
+            {grupTampil.map((g) => {
               const kepala = g.items[0]?.user_id === g.kunci && g.items[0].status_tugas === "PENGAWASAN" ? g.items[0] : null;
               const anggota = kepala ? g.items.slice(1) : g.items;
-              const bukanPml = g.kunci.startsWith("~");
-              const jumlahPpl = g.items.filter((i) => i.status_tugas === "PENDATAAN").length;
+              const bukaGrup = !!q || !tutup.includes(g.kunci);
+              const tanpa = g.kunci === "~1";
+              const jumlah = g.kunci.startsWith("~") ? `${anggota.length} orang` : `PML · ${anggota.filter((i) => i.status_tugas === "PENDATAAN").length} PPL`;
               return (
-                <tbody key={g.kunci}>
-                  {kepala ? (
-                    barisTugas(kepala, jumlahPpl)
-                  ) : (
-                    <tr className="border-b border-t-2 border-b-blue-200 border-t-blue-600 bg-blue-100">
-                      <th colSpan={(bisaUbah ? 6 : 4) - (adaTranslok ? 0 : 1)} scope="rowgroup" className="px-2 py-2 text-left text-sm font-semibold text-blue-900">
-                        {bukanPml ? g.nama : `PML: ${g.nama}`}
-                        <span className="ml-2 text-xs font-normal text-blue-800">{bukanPml ? `${g.items.length} orang` : `${jumlahPpl} PPL`}</span>
-                      </th>
-                    </tr>
-                  )}
-                  {anggota.map((i) => barisTugas(i, null))}
-                </tbody>
+                <div key={g.kunci} className={`rounded-lg border ${tanpa ? "border-amber-300" : "border-gray-200"}`}>
+                  <div {...(kepala && bisaUbah ? klikBaris(() => bukaUbah(kepala)) : {})} className={`flex items-center gap-2 px-2 ${tanpa ? "bg-amber-50" : "bg-blue-50"} rounded-t-lg ${kepala && bisaUbah ? "cursor-pointer hover:shadow-[inset_4px_0_0_var(--color-blue-600)]" : ""}`}>
+                    <button type="button" aria-expanded={bukaGrup} aria-label={`${bukaGrup ? "Tutup" : "Buka"} ${g.nama}`} onClick={() => setTutup((l) => (l.includes(g.kunci) ? l.filter((x) => x !== g.kunci) : [...l, g.kunci]))} className="min-h-11 min-w-8 shrink-0 text-gray-600">
+                      {bukaGrup ? "▾" : "▸"}
+                    </button>
+                    {kepala ? isiBaris(kepala) : <span className="min-h-11 flex-1 content-center text-sm font-semibold text-gray-900">{tanpa ? "Tanpa PML" : g.nama}</span>}
+                    <span className={`shrink-0 text-xs font-medium ${tanpa ? "text-amber-800" : "text-blue-800"}`}>{jumlah}</span>
+                  </div>
+                  {bukaGrup && anggota.length > 0 && <ul className="divide-y divide-gray-100">{anggota.map(barisOrang)}</ul>}
+                </div>
               );
             })}
-          </table>
+            {grupTampil.length === 0 && <p className="text-sm text-gray-500">Tidak ada yang cocok.</p>}
+          </div>
+        </>
+      ))}
+
+      {bisaUbah && opsi && !terbuka && centang.length > 0 && (
+        <div className="sticky bottom-0 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-blue-300 bg-white p-2 text-xs shadow-lg">
+          <span className="font-medium text-gray-700">
+            {centang.length === 1 ? data.items.find((i) => i.tugas_id === centang[0])?.nama_petugas : `${centang.length} dipilih`}
+          </span>
+          <div className="min-w-0 flex-1 basis-56">
+            <PilihOrang
+              keAtas
+              nilai={pengawasMassal}
+              onPilih={setPengawasMassal}
+              kembar={kembar}
+              placeholder="Ketik nama PML tujuan…"
+              daftar={opsi.users
+                .filter((u) => bolehPml(u.user_id) && !data.items.some((i) => i.user_id === u.user_id && centang.includes(i.tugas_id)))
+                .sort((a, b) => Number(statusDari.has(b.user_id)) - Number(statusDari.has(a.user_id)))
+                .map((u) => ({ ...u, ket: statusDari.has(u.user_id) ? "" : "belum bertugas" }))}
+            />
+          </div>
+          {centangBukanPencacah && <span className="text-red-700">Pilih Pencacah saja.</span>}
+          <TombolProses sibuk={proses} disabled={!pengawasMassal || centangBukanPencacah || (pmlBaruMassal && !isianLengkap(pmlIsian))} onClick={() => void terapkanPengawas()}>
+            Terapkan
+          </TombolProses>
+          <button type="button" onClick={() => setCentang([])} className="ui-btn ui-btn-sekunder">
+            Batal
+          </button>
+          {pmlBaruMassal && (
+            <div className="max-h-60 w-full overflow-y-auto">
+              <LipatIsian judul="Isian PML baru" nilai={pmlIsian} maks={data.maks_perjadin} onUbah={(u) => setUbahPml((l) => ({ ...l, ...u }))} />
+            </div>
+          )}
         </div>
       )}
     </div>

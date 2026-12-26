@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import DaftarHadir from "./DaftarHadir";
+import MenuAksi, { klikBaris } from "@/components/MenuAksi";
+import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
 
 /** 11.2a — Daftar sesi: tambah (bisa banyak kelas sekaligus), ubah, hapus. */
 
@@ -66,7 +68,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
   }, [url, kategori]);
   useEffect(() => void muat(), [muat]);
 
-  async function kirim(alamat: string, init: RequestInit) {
+  async function kirim(alamat: string, init: RequestInit, pesan: string) {
     setProses(true);
     setGalat(null);
     try {
@@ -74,6 +76,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
       const j = await res.json().catch(() => null);
       if (!res.ok) setGalat(j?.error ?? "Gagal menyimpan.");
       else {
+        toast(pesan);
         setForm(null);
         setBuka(null);
         setCetak(null);
@@ -87,7 +90,8 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
     }
   }
 
-  if (!data?.aktif) return galat ? <p className="text-xs text-red-600">{galat}</p> : null;
+  if (!data) return galat ? <p className="text-xs text-red-600">{galat}</p> : <Skeleton />;
+  if (!data.aktif) return galat ? <p className="text-xs text-red-600">{galat}</p> : null;
 
   const kosong: Form = {
     sesi_id: "",
@@ -117,12 +121,50 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
     setPilih(n);
   };
 
+  // Hanya satu panel terbuka; centang peserta yang belum disimpan ditanyakan dulu.
+  async function bolehTutup() {
+    if (!buka || !ps) return true;
+    const tersimpan = new Set(ps.peserta.filter((p) => p.sesi_id === buka).map((p) => p.user_id));
+    const kini = ps.petugas.filter((p) => pilih.has(p.user_id));
+    const lama = ps.petugas.filter((p) => tersimpan.has(p.user_id));
+    if (kini.length === lama.length && kini.every((p) => tersimpan.has(p.user_id))) return true;
+    return konfirmasi({ judul: "Tutup tanpa menyimpan?", pesan: "Perubahan peserta belum disimpan.", labelYa: "Buang perubahan", bahaya: true });
+  }
+  async function bukaPeserta(id: string) {
+    if (!ps || !(await bolehTutup())) return;
+    setGalat(null);
+    setCari("");
+    setHanyaBelum(false);
+    setPilih(new Set(ps.peserta.filter((p) => p.sesi_id === id).map((p) => p.user_id)));
+    setBuka(buka === id ? null : id);
+    setCetak(null);
+    setForm(null);
+  }
+  async function bukaCetak(id: string) {
+    if (!(await bolehTutup())) return;
+    setBuka(null);
+    setForm(null);
+    setCetak(cetak === id ? null : id);
+  }
+  async function bukaIsian(isi: Form) {
+    if (!(await bolehTutup())) return;
+    setBuka(null);
+    setCetak(null);
+    setGalat(null);
+    setLokasiBaru(false);
+    setForm(isi);
+  }
+  async function hapus(id: string) {
+    if (!(await konfirmasi({ judul: "Hapus sesi ini?", pesan: "Daftar pesertanya ikut terhapus.", labelYa: "Hapus", bahaya: true }))) return;
+    await kirim(`${url}?sesi_id=${id}`, { method: "DELETE" }, "Sesi dihapus");
+  }
+
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-4">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-gray-900">{evaluasi ? "Rapat evaluasi" : "Sesi pelatihan"}</h2>
         {!form && (
-          <button type="button" onClick={() => { setGalat(null); setLokasiBaru(false); setForm(kosong); }} className="text-sm font-medium text-blue-700 hover:underline">
+          <button type="button" onClick={() => void bukaIsian(kosong)} className="ui-btn ui-btn-utama">
             Tambah sesi
           </button>
         )}
@@ -144,7 +186,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
         )}
         {data.items.map((s) => (
           <li key={s.sesi_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-            <div>
+            <div {...(ps ? klikBaris(() => void bukaPeserta(s.sesi_id)) : {})} className="min-w-0 flex-1 basis-48 cursor-pointer px-2 py-1 hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
               <p className="font-medium text-gray-900">
                 {[data.jenis.find((j) => j.jenis_pertemuan_id === s.jenis_pertemuan_id)?.nama, s.gelombang && `Gelombang ${s.gelombang}`, s.kelas && `Kelas ${s.kelas}`].filter(Boolean).join(", ")}
               </p>
@@ -154,52 +196,27 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
                 {s.lokasi || `${data.kegiatan.lokasi || "-"} (ikut kegiatan)`}
               </p>
             </div>
-            <div className="flex gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
               {ps && (
-                <button
-                  type="button"
-                  className="text-blue-700 hover:underline"
-                  onClick={() => {
-                    setGalat(null);
-                    setCari("");
-                    setHanyaBelum(false);
-                    setPilih(new Set(ps.peserta.filter((p) => p.sesi_id === s.sesi_id).map((p) => p.user_id)));
-                    setBuka(buka === s.sesi_id ? null : s.sesi_id);
-                    setCetak(null);
-                  }}
-                >
-                  Peserta (
-                  {ps.peserta.filter((p) => p.sesi_id === s.sesi_id).length ||
-                    (!evaluasi && data.items.length === 1 ? "semua" : 0)}
-                  )
+                <button type="button" className="ui-btn ui-btn-sekunder" aria-expanded={buka === s.sesi_id} onClick={() => void bukaPeserta(s.sesi_id)}>
+                  Peserta ({ps.peserta.filter((p) => p.sesi_id === s.sesi_id).length || (!evaluasi && data.items.length === 1 ? "semua" : 0)})
                 </button>
               )}
-              <button
-                type="button"
-                className="text-blue-700 hover:underline"
-                onClick={() => { setBuka(null); setCetak(cetak === s.sesi_id ? null : s.sesi_id); }}
-              >
+              <button type="button" className="ui-btn ui-btn-sekunder" aria-expanded={cetak === s.sesi_id} onClick={() => void bukaCetak(s.sesi_id)}>
                 Daftar Hadir
               </button>
-              <button
-                type="button"
-                className="text-blue-700 hover:underline"
-                onClick={() => { setGalat(null); setLokasiBaru(false); setForm({ ...s, tgl_mulai: s.tgl_mulai ?? "", tgl_selesai: s.tgl_selesai ?? "" }); }}
-              >
-                Ubah
-              </button>
-              <button
-                type="button"
-                disabled={proses}
-                className="text-red-600 hover:underline"
-                onClick={() => window.confirm("Hapus sesi ini beserta daftar pesertanya?") && void kirim(`${url}?sesi_id=${s.sesi_id}`, { method: "DELETE" })}
-              >
-                Hapus
-              </button>
+              <MenuAksi
+                label="Aksi sesi"
+                sibuk={proses}
+                aksi={[
+                  { teks: "Ubah sesi", jalan: () => void bukaIsian({ ...s, tgl_mulai: s.tgl_mulai ?? "", tgl_selesai: s.tgl_selesai ?? "" }) },
+                  { teks: "Hapus sesi", nada: "bahaya", jalan: () => void hapus(s.sesi_id) },
+                ]}
+              />
             </div>
             {cetak === s.sesi_id && <DaftarHadir kegiatanId={kegiatanId} kategori={kategori} sesiId={s.sesi_id} />}
             {buka === s.sesi_id && ps && (
-              <div className="w-full rounded-lg border border-gray-200 p-3">
+              <div className="w-full border-l-2 border-blue-200 pl-3">
                 <input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama, Pencacah, Pengawas, Mitra…" className={INPUT} />
                 <div className="my-2 flex flex-wrap items-center gap-3 text-xs">
                   <span className="font-medium text-gray-700">{pilih.size} dipilih</span>
@@ -216,7 +233,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
                 </div>
                 <div className="max-h-64 overflow-y-auto">
                   {tampil.map((p) => (
-                    <label key={p.user_id} className="flex items-center gap-2 py-1 text-sm text-gray-800">
+                    <label key={p.user_id} className="flex min-h-11 items-center gap-2 py-1 text-sm text-gray-800 sm:min-h-8">
                       <input type="checkbox" checked={pilih.has(p.user_id)} onChange={(e) => centang([p.user_id], e.target.checked)} />
                       <span>{p.nama}</span>
                       <span className="text-xs text-gray-500">
@@ -227,19 +244,20 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
                   ))}
                   {!tampil.length && <p className="text-xs text-gray-500">Tidak ada petugas. Atur penugasan di tab Alokasi.</p>}
                 </div>
-                <button
+                <TombolProses
                   type="button"
-                  disabled={proses}
-                  className="mt-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                  sibuk={proses}
+                  teksSibuk="Menyimpan…"
+                  className="ui-btn ui-btn-utama mt-2"
                   onClick={() => void kirim(url, {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
                     // Peserta yang penugasannya sudah dihapus tidak ikut dikirim.
                     body: JSON.stringify({ sesi_id: s.sesi_id, user_ids: ps.petugas.map((p) => p.user_id).filter((i) => pilih.has(i)) }),
-                  })}
+                  }, "Peserta disimpan")}
                 >
-                  {proses ? "Menyimpan…" : "Simpan peserta"}
-                </button>
+                  Simpan peserta
+                </TombolProses>
               </div>
             )}
           </li>
@@ -284,18 +302,18 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
           {isian("gelombang", "Gelombang (boleh kosong)")}
           {isian("kelas", form.sesi_id ? "Kelas (boleh kosong)" : "Kelas (boleh kosong; A, B, C = tiga sesi)")}
           <div className="flex gap-3 sm:col-span-2">
-            <button
+            <TombolProses
               type="button"
-              disabled={proses}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              sibuk={proses}
+              teksSibuk="Menyimpan…"
               onClick={() => void kirim(url, {
                 method: form.sesi_id ? "PUT" : "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ ...form, kategori }),
-              })}
+              }, "Sesi disimpan")}
             >
-              {proses ? "Menyimpan…" : "Simpan"}
-            </button>
+              Simpan
+            </TombolProses>
             <button type="button" onClick={() => { setForm(null); setGalat(null); }} className="text-sm text-gray-600 hover:underline">Batal</button>
           </div>
         </div>

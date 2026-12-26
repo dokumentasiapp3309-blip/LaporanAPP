@@ -33,13 +33,6 @@ export interface NilaiSaya {
   tgl_nilai: string;
 }
 
-export interface NilaiLain {
-  penilai_nama: string;
-  peran_penilai: string;
-  skor_rata_rata: number;
-  tgl_nilai: string;
-}
-
 export interface TargetNilai {
   dinilai_id: string;
   nama: string;
@@ -51,14 +44,20 @@ export interface TargetNilai {
   pml: string | null;
   /** PN.3: PML binaannya sendiri sudah memberi nilai. */
   dinilai_pml: boolean;
+  /** Ketua Tim kegiatan sudah memberi nilai. */
+  dinilai_ketua: boolean;
   kec: string | null;
   saya: NilaiSaya | null;
-  /** Nilai dari penilai lain; hanya dikirim kepada pengelola & Viewer. */
-  lainnya: NilaiLain[];
+  /** Rata-rata semua penilai tanpa nama; hanya untuk pengelola & Viewer. */
+  rata: number | null;
 }
 
 export interface DataPenilaian {
   arsip: boolean;
+  /** Pemanggil boleh memantau siapa yang sudah menilai. */
+  pantau: boolean;
+  /** Pemanggil Ketua Tim kegiatan ini: boleh "Nilai semua". */
+  ketua: boolean;
   indikator: Record<KategoriNilai, IndikatorNilai[]>;
   target: TargetNilai[];
 }

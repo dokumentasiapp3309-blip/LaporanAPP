@@ -1,5 +1,6 @@
 "use client";
 
+import { Sibuk } from "@/components/umpan-balik";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { BedaImpor, PilihanImpor, PratinjauImpor, RingkasanImpor } from "@/lib/mitra-impor-data";
 
@@ -244,7 +245,7 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
           className="text-sm"
         />
         <button type="submit" disabled={!file || !tahun || !!sibuk} className={`${tombol} bg-blue-600 text-white hover:bg-blue-700`}>
-          {sibuk === "pratinjau" ? "Memeriksa..." : "Pratinjau"}
+          {sibuk === "pratinjau" ? <Sibuk>Memeriksa...</Sibuk> : "Pratinjau"}
         </button>
       </form>
 
@@ -383,7 +384,7 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
               </p>
               <div className="flex gap-2">
                 <button type="button" disabled={!!sibuk} onClick={terapkan} className={`${tombol} bg-green-600 text-white hover:bg-green-700`}>
-                  {sibuk === "terapkan" ? "Menerapkan, jangan tutup halaman..." : "Ya, terapkan"}
+                  {sibuk === "terapkan" ? <Sibuk>Menerapkan, jangan tutup halaman...</Sibuk> : "Ya, terapkan"}
                 </button>
                 <button type="button" disabled={!!sibuk} onClick={() => setKonfirmasi(false)} className={`${tombol} border border-gray-300 bg-white`}>
                   Batal

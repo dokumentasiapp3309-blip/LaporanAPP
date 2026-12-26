@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { bolehCetak, tglIndo } from "@/lib/spj";
+import { toast, MemuatPanel, TombolProses } from "@/components/umpan-balik";
+import { unduhDrive } from "@/lib/unduh-drive";
 
 /**
  * P6.1d — Nomor SPD oleh Ketua Tim/Operator (Aturan 20c), di tab Tahap 4 (pola SuratTugasPanel).
@@ -56,6 +58,10 @@ const PAKET = [
   ["SPD_DEPAN", "SPD_BELAKANG"],
   ["KWITANSI", "DP_RIIL"],
 ];
+const NAMA_DOK: Record<string, string> = {
+  LAP_PERJADIN: "Laporan", PERNYATAAN_KENDARAAN: "Pernyataan kendaraan", SPD_DEPAN: "SPD depan",
+  SPD_BELAKANG: "SPD belakang", KWITANSI: "Kwitansi", DP_RIIL: "Daftar pengeluaran riil",
+};
 const NAMA_STATUS: Record<string, string> = { DRAFT: "Draf", DIAJUKAN: "Diajukan", REVISI: "Revisi", DISETUJUI: "Disetujui" };
 const GAYA_STATUS: Record<string, string> = {
   DIAJUKAN: "bg-blue-50 text-blue-700",
@@ -95,6 +101,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
   const [proses, setProses] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
+  const [mengunduh, setMengunduh] = useState(false);
   const [cetakId, setCetakId] = useState<string | null>(null);
   const [langkah, setLangkah] = useState(0);
   const [hasil, setHasil] = useState<Record<string, HasilCetak | string>>({});
@@ -139,7 +146,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
 
   if (sembunyi) return null;
   if (galatMuat) return <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galatMuat}</p>;
-  if (!data) return null;
+  if (!data) return <MemuatPanel nama="nomor SPD" />;
   if (!data.peran.lihat_semua && !data.peran.pengelola) return null;
 
   const daftar = data.items
@@ -260,7 +267,8 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
         }
         tersimpan += json.diubah ?? bagian.length;
       }
-      setInfo(`${tersimpan} laporan tersimpan. Bila dokumen sudah pernah dicetak, cetak ulang agar nomornya ikut berubah.`);
+      toast(`Nomor SPD ${tersimpan} laporan tersimpan`);
+      setInfo(`Bila dokumen sudah pernah dicetak, cetak ulang agar nomornya ikut berubah.`);
       await muat();
     } catch {
       setGalat("Gagal terhubung ke server.");
@@ -324,7 +332,9 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
       </p>
 
       {bisaUbah && (
-        <div className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+        <details className="mt-3 rounded-lg border border-gray-200 bg-gray-50 px-3">
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-gray-800">Isi otomatis</summary>
+        <div className="flex flex-wrap items-end gap-3 pb-3">
           <fieldset className="flex w-full flex-wrap gap-4 text-sm text-gray-800">
             <legend className="sr-only">Cara penomoran SPD</legend>
             {([[false, "Berurutan (pola {n})"], [true, "Sama untuk semua"]] as const).map(([nilai, label]) => (
@@ -395,10 +405,32 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
             Isi tanggal yang kosong
           </button>
         </div>
+        </details>
       )}
 
+      {(["pdf_url", "docx_url"] as const).some((j) => daftar.some((l) => (dok[l.perjadin_id] ?? []).some((d) => d[j]))) && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-xs text-gray-600">Unduh semua SPJ yang sudah dicetak:</span>
+          {(["pdf_url", "docx_url"] as const).map((j) => (
+            <button
+              key={j}
+              type="button"
+              disabled={mengunduh}
+              className="ui-btn ui-btn-sekunder"
+              onClick={() => {
+                const tautan = daftar.flatMap((l) => (dok[l.perjadin_id] ?? []).map((d) => d[j])).filter(Boolean);
+                setMengunduh(true);
+                toast(`Memulai unduhan ${tautan.length} berkas. Izinkan bila browser meminta.`);
+                void unduhDrive(tautan).finally(() => setMengunduh(false));
+              }}
+            >
+              {j === "pdf_url" ? "PDF" : "DOCX"}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="mt-3 overflow-x-auto rounded-lg border border-gray-200">
-        <table className="w-full min-w-[680px] text-left text-sm">
+        <table className="ui-daftar w-full text-left text-sm sm:min-w-[680px]">
           <thead className="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
             <tr>
               <th className="px-3 py-2.5 font-semibold">Pelaksana</th>
@@ -427,7 +459,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
                       </span>
                     </div>
                   </td>
-                  <td className="px-3 py-2.5 text-xs text-gray-700">
+                  <td data-label="Perjalanan" className="px-3 py-2.5 text-xs text-gray-700">
                     <div>{rentang(l)} ({l.lama_hari} hari)</div>
                     <div className="mt-0.5 text-gray-500">{lokasi(l)}</div>
                   </td>
@@ -463,9 +495,9 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
                     </>
                   ) : (
                     <>
-                      <td className="px-3 py-2.5 text-gray-800">{l.no_spd || <span className="text-gray-400">belum diisi</span>}</td>
-                      <td className="px-3 py-2.5 text-gray-700">{tglIndo(l.tgl_spd) || <span className="text-gray-400">-</span>}</td>
-                      <td className="px-3 py-2.5 text-gray-700">{tglIndo(l.tgl_kwitansi) || <span className="text-gray-400">-</span>}</td>
+                      <td data-label="No. SPD" className="px-3 py-2.5 text-gray-800">{l.no_spd || <span className="text-gray-400">belum diisi</span>}</td>
+                      <td data-label="Tgl SPD" className="px-3 py-2.5 text-gray-700">{tglIndo(l.tgl_spd) || <span className="text-gray-400">-</span>}</td>
+                      <td data-label="Tgl kwitansi" className="px-3 py-2.5 text-gray-700">{tglIndo(l.tgl_kwitansi) || <span className="text-gray-400">-</span>}</td>
                     </>
                   )}
                   {bisaUbah && (
@@ -479,6 +511,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
                       >
                         {cetakId === l.perjadin_id ? `Mencetak ${langkah}/${PAKET.length}…` : terakhir.length ? "Cetak ulang" : "Cetak"}
                       </button>
+                      {(!dapatCetak || kotor) && <p className="mt-1 text-amber-700">{!dapatCetak ? "Laporan berstatus Revisi belum bisa dicetak." : "Simpan perubahan nomor dulu."}</p>}
                       {typeof h === "string" && <p className="mt-1.5 max-w-[16rem] text-red-700">{h}</p>}
                       {h && typeof h !== "string" && (
                         <div className="mt-1.5 max-w-[16rem] space-y-0.5">
@@ -486,12 +519,12 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
                             <p key={x.kode} className="text-green-700">
                               {x.nama}:{" "}
                               {x.pdf_url && (
-                                <a href={x.pdf_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
+                                <a href={x.pdf_url} target="_blank" rel="noreferrer" className="ui-btn ui-btn-sekunder">
                                   PDF
                                 </a>
                               )}{" "}
                               {x.docx_url && (
-                                <a href={x.docx_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
+                                <a href={x.docx_url} target="_blank" rel="noreferrer" className="ui-btn ui-btn-sekunder">
                                   DOCX
                                 </a>
                               )}
@@ -516,10 +549,10 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
                             <span key={d.kode_template} className="mr-1.5">
                               {d.pdf_url ? (
                                 <a href={d.pdf_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
-                                  {d.kode_template}
+                                  {NAMA_DOK[d.kode_template] ?? d.kode_template}
                                 </a>
                               ) : (
-                                d.kode_template
+                                NAMA_DOK[d.kode_template] ?? d.kode_template
                               )}
                             </span>
                           ))}
@@ -535,15 +568,10 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
       </div>
 
       {bisaUbah && (
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => void simpan()}
-            disabled={proses || berubah.length === 0}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {proses ? "Menyimpan…" : berubah.length ? `Simpan ${berubah.length} perubahan` : "Simpan"}
-          </button>
+        <div className={`mt-4 flex flex-wrap items-center gap-3 ${berubah.length ? "sticky bottom-20 z-10 rounded-lg border border-blue-200 bg-white p-2 shadow-lg lg:bottom-2" : ""}`}>
+          <TombolProses type="button" sibuk={proses} teksSibuk="Menyimpan…" onClick={() => void simpan()} disabled={berubah.length === 0}>
+            {berubah.length ? `Simpan ${berubah.length} perubahan` : "Simpan"}
+          </TombolProses>
           {info && <span className="text-xs text-green-700">{info}</span>}
         </div>
       )}

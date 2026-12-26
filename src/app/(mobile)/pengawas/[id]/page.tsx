@@ -35,6 +35,7 @@ interface BarisPetugas {
   tugas_id: string;
   user_id: string;
   nama: string;
+  pengawas_nama?: string | null;
   utama: number;
   ditangani_sendiri: number;
   dialihkan: number;
@@ -230,7 +231,7 @@ export default function MonitoringPengawas() {
     <div className="space-y-3">
       <Link href="/pengawas" className="inline-block text-sm font-medium text-blue-700">← Monitoring</Link>
 
-      <div className="space-y-3 lg:grid lg:grid-cols-2 lg:items-stretch lg:gap-3 lg:space-y-0">
+      <div>
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-1.5">
           {data?.peran.pengawas && <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-800">Pengawas</span>}
@@ -243,17 +244,14 @@ export default function MonitoringPengawas() {
               <DonutSampel utama={g.utama} ditangani={g.ditangani} nonRespon={g.non_respon} persen={g.persen} ukuran={96} tebal={11} judul={data?.kegiatan.nama_kegiatan ?? "Kegiatan"} />
               <div className="min-w-0 flex-1 space-y-1.5">
                 <LegendaDonut />
-                <p className="text-xs tabular-nums text-slate-700">{g.utama > 0 ? `Ditangani ${g.ditangani} / ${g.utama} sampel` : "Belum ada sampel"}</p>
+                <p className="text-xs tabular-nums text-slate-700">{g.utama > 0 ? `Selesai ${g.ditangani} / ${g.utama} sampel (termasuk non-respon)` : "Belum ada sampel"}</p>
                 <BadgeTempo tempo={tempoDari(g.persen, g.utama)} />
               </div>
-            </div>
-            <div className="mt-3">
-              <BarPersen persen={g.persen} target={tempoDari(g.persen, g.utama)?.target ?? null} tempo={tempoDari(g.persen, g.utama)?.status ?? null} label="Progres kegiatan" />
             </div>
             <p className="mt-2 text-xs text-slate-600">
               Non-respon {g.non_respon} · Dialihkan {g.dialihkan} · Diganti {g.diganti}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">Donut menghitung sampel yang dialihkan sebagai ditangani; bar petugas memakai ditangani sendiri, jadi angkanya bisa berbeda.</p>
+            <details className="mt-1 text-[11px] text-slate-500"><summary className="min-h-11 cursor-pointer content-center">Mengapa angka petugas bisa berbeda?</summary>Donut menghitung sampel yang dialihkan sebagai selesai; bar petugas memakai selesai sendiri.</details>
             {data?.arsip && <p className="mt-2 text-xs text-amber-700">Kegiatan diarsipkan: hanya-lihat.</p>}
           </div>
         )}
@@ -267,22 +265,17 @@ export default function MonitoringPengawas() {
         </div>
       </div>
 
-      {data?.sebaran && data.per_petugas.length > 0 && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <BarSebaran sebaran={data.sebaran} />
-        </div>
-      )}
       </div>
 
       {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
       {!data && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
 
-      {bisaAlih && <AntreanPengalihanPanel kegiatanId={id} versi={versi} onUbah={() => void setelahAlih()} />}
+      {bisaAlih && <AntreanPengalihanPanel sembunyiKosong kegiatanId={id} versi={versi} onUbah={() => void setelahAlih()} />}
 
       {data && (
         <section className="space-y-2">
           <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {sebagaiSupervisi ? "Semua petugas (persen terendah dulu)" : "Petugas binaan (persen terendah dulu)"}
+            {sebagaiSupervisi ? "Semua petugas (persen terendah dulu)" : "Pencacah Anda (persen terendah dulu)"}
           </h2>
 
           {data.per_petugas.length === 0 && (
@@ -290,7 +283,7 @@ export default function MonitoringPengawas() {
           )}
 
           {data.per_petugas.length > 0 && (
-            <div className="flex flex-wrap items-center gap-3 px-1">
+            <div className="flex items-center gap-3 px-1">
               <input
                 value={qNama}
                 onChange={(e) => {
@@ -299,9 +292,9 @@ export default function MonitoringPengawas() {
                 }}
                 placeholder="Cari nama petugas…"
                 aria-label="Cari nama petugas"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 lg:w-80"
+                className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 lg:max-w-80"
               />
-              <label className="flex items-center gap-2 text-sm text-slate-700">
+              <label className="flex min-h-11 shrink-0 items-center gap-2 text-sm text-slate-700">
                 <input
                   type="checkbox"
                   checked={hanyaTertinggal}
@@ -310,7 +303,7 @@ export default function MonitoringPengawas() {
                     setHalaman(0);
                   }}
                 />
-                Hanya yang tertinggal
+                Tertinggal saja
               </label>
             </div>
           )}
@@ -330,12 +323,10 @@ export default function MonitoringPengawas() {
                     <th className="hidden px-2 py-2 lg:table-cell">Progres</th>
                     <th className="hidden px-2 py-2 lg:table-cell">Status jadwal</th>
                     <th className="px-2 py-2 text-right">Selesai</th>
-                    <th className="hidden px-2 py-2 text-right lg:table-cell">Belum</th>
-                    <th className="px-2 py-2 text-right">Non-respon</th>
-                    <th className="px-2 py-2 text-right">Dialihkan</th>
-                    <th className="px-2 py-2 text-right">Diganti</th>
+                    <th className="hidden px-2 py-2 text-right lg:table-cell">Non-respon</th>
+                    <th className="hidden px-2 py-2 text-right lg:table-cell">Dialihkan</th>
+                    <th className="hidden px-2 py-2 text-right lg:table-cell">Diganti</th>
                     <th className="px-3 py-2 text-right">%</th>
-                    <th className="hidden w-24 px-3 py-2 text-right lg:table-cell">Rincian</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -372,6 +363,18 @@ export default function MonitoringPengawas() {
           )}
         </section>
       )}
+
+      {data?.sebaran && data.per_petugas.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <BarSebaran
+            sebaran={data.sebaran}
+            keterangan="Termasuk non-respon. Ketuk batang untuk melihat petugas."
+            petugas={data.per_petugas
+              .filter((p) => p.utama > 0)
+              .map((p) => ({ id: p.tugas_id, nama: p.nama, pengawas: p.pengawas_nama, persen: p.persen, selesai: p.ditangani_sendiri, total: p.utama }))}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -397,22 +400,25 @@ function FragmenBaris({
     <>
       <tr onClick={onKlik} className={`cursor-pointer active:bg-slate-50 ${aktif ? "bg-blue-50/50" : ""}`}>
         <td className="px-3 py-3 text-sm font-medium text-slate-900">
-          {p.nama}
-          <div className="mt-1 w-28 lg:hidden"><BarPersen persen={p.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} tanpaAngka label={`Progres ${p.nama}`} /></div>
+          <button type="button" aria-expanded={aktif} className="text-left">{p.nama}</button>
+          <div className="mt-1 lg:hidden"><BarPersen persen={p.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} tanpaAngka label={`Progres ${p.nama}`} /></div>
+          <div className="mt-1 flex flex-wrap gap-1 text-[11px] font-medium lg:hidden">
+            {p.non_respon > 0 && <span className="rounded bg-amber-100 px-1.5 text-amber-800">Non-respon {p.non_respon}</span>}
+            {p.dialihkan > 0 && <span className="rounded bg-purple-100 px-1.5 text-purple-800">Dialihkan {p.dialihkan}</span>}
+            {p.diganti > 0 && <span className="rounded bg-purple-100 px-1.5 text-purple-800">Diganti {p.diganti}</span>}
+          </div>
         </td>
         <td className="hidden w-64 px-2 py-3 lg:table-cell"><BarPersen persen={p.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} tanpaAngka label={`Progres ${p.nama}`} /></td>
         <td className="hidden px-2 py-3 lg:table-cell">{tempo ? <BadgeTempo tempo={tempo} /> : <span className="text-slate-400">-</span>}</td>
         <td className="px-2 py-3 text-right tabular-nums">{p.ditangani_sendiri}/{p.utama}</td>
-        <td className="hidden px-2 py-3 text-right tabular-nums lg:table-cell">{p.belum}</td>
-        <td className="px-2 py-3 text-right tabular-nums text-amber-700">{p.non_respon}</td>
-        <td className="px-2 py-3 text-right tabular-nums text-purple-700">{p.dialihkan}</td>
-        <td className="px-2 py-3 text-right tabular-nums text-purple-700">{p.diganti}</td>
+        <td className="hidden px-2 py-3 text-right tabular-nums text-amber-700 lg:table-cell">{p.non_respon}</td>
+        <td className="hidden px-2 py-3 text-right tabular-nums text-purple-700 lg:table-cell">{p.dialihkan}</td>
+        <td className="hidden px-2 py-3 text-right tabular-nums text-purple-700 lg:table-cell">{p.diganti}</td>
         <td className="px-3 py-3 text-right text-sm font-semibold tabular-nums">{p.persen}%</td>
-        <td className="hidden px-3 py-3 text-right text-xs font-medium text-blue-700 lg:table-cell">{aktif ? "Tutup" : "Lihat"}</td>
       </tr>
       {aktif && (
         <tr>
-          <td colSpan={10} className="bg-slate-50 px-3 py-3">
+          <td colSpan={8} className="bg-slate-50 px-3 py-3">
             {muat && <p className="text-sm text-slate-500">Memuat rincian…</p>}
             {galat && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{galat}</p>}
             {rinci && <Rincian rinci={rinci} />}

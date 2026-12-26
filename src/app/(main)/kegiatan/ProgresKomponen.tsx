@@ -11,8 +11,8 @@ import { NAMA_STATUS_TAHAP } from "@/lib/progres";
 export const GAYA_STATUS: Record<StatusTahap, { bar: string; teks: string; titik: string }> = {
   LENGKAP: { bar: "bg-green-500", teks: "text-green-700", titik: "bg-green-500" },
   SEBAGIAN: { bar: "bg-amber-500", teks: "text-amber-700", titik: "bg-amber-500" },
-  BELUM: { bar: "bg-red-400", teks: "text-red-600", titik: "bg-red-400" },
-  TIDAK_ADA_TARGET: { bar: "bg-gray-300", teks: "text-gray-500", titik: "bg-gray-300" },
+  BELUM: { bar: "bg-gray-400", teks: "text-gray-700", titik: "bg-gray-400" },
+  TIDAK_ADA_TARGET: { bar: "bg-green-500", teks: "text-green-700", titik: "bg-green-500" },
   MENYUSUL: { bar: "bg-gray-300", teks: "text-gray-500", titik: "bg-gray-300" },
 };
 
@@ -21,43 +21,35 @@ export function labelPersen(t: Pick<TahapProgres, "persen" | "status">): string 
   return t.status === "MENYUSUL" ? "Menyusul" : "—";
 }
 
-/** Satu baris/blok bar untuk satu tahap. */
-export function BarTahap({
-  t,
-  terpilih = false,
-  onKlik,
-}: {
-  t: TahapProgres;
-  terpilih?: boolean;
-  onKlik?: () => void;
-}) {
+/** Blok satu tahap. Tanpa target dianggap hijau (tidak ada yang kurang). */
+export function BarTahap({ t, terpilih = false, onKlik }: { t: TahapProgres; terpilih?: boolean; onKlik?: () => void }) {
   const g = GAYA_STATUS[t.status];
-  const lebar = t.persen ?? 0;
+  const hijau = t.status === "LENGKAP" || t.status === "TIDAK_ADA_TARGET";
+  const lebar = t.status === "TIDAK_ADA_TARGET" ? 100 : (t.persen ?? 0);
+  const nilai = hijau ? "✓ Lengkap" : t.status === "BELUM" ? "Belum diisi" : labelPersen(t);
+  const latar = hijau ? "border-green-200 bg-green-50" : t.status === "SEBAGIAN" ? "border-amber-300 bg-amber-50" : "border-gray-300 bg-white";
   const isi = (
     <>
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="truncate font-medium text-gray-700">
-          {t.tahap}. {t.nama}
-        </span>
-        <span className={`shrink-0 font-semibold ${g.teks}`}>{labelPersen(t)}</span>
-      </div>
-      <div
-        className="mt-1 h-2 w-full overflow-hidden rounded-full bg-gray-100"
+      <span className="block text-xs font-medium text-gray-700">
+        {t.tahap}. {t.nama}
+      </span>
+      <span className={`mt-1 block text-sm font-semibold sm:mt-auto ${g.teks}`}>{nilai}</span>
+      <span
+        className="mt-1 block h-1.5 w-full overflow-hidden rounded-full bg-gray-200"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={t.persen ?? undefined}
-        aria-label={`Progres tahap ${t.tahap} ${t.nama}`}
+        aria-valuenow={lebar}
+        aria-label={`Progres tahap ${t.tahap} ${t.nama}: ${t.status === "TIDAK_ADA_TARGET" ? "tidak ada target" : NAMA_STATUS_TAHAP[t.status]}`}
       >
-        <div className={`h-full rounded-full ${g.bar}`} style={{ width: `${lebar}%` }} />
-      </div>
-      <p className="mt-1 truncate text-[11px] text-gray-500">{NAMA_STATUS_TAHAP[t.status]}</p>
+        <span className={`block h-full rounded-full ${g.bar}`} style={{ width: `${lebar}%` }} />
+      </span>
     </>
   );
-  const kelas = `block w-full rounded-lg border p-2 text-left ${terpilih ? "border-blue-400 bg-blue-50/40" : "border-gray-200 bg-white"}`;
+  const kelas = `flex w-full flex-col rounded-lg border p-2 text-left ${latar} ${terpilih ? "ring-2 ring-blue-500" : ""}`;
   if (!onKlik) return <div className={kelas}>{isi}</div>;
   return (
-    <button type="button" onClick={onKlik} aria-pressed={terpilih} className={`${kelas} hover:border-blue-300`}>
+    <button type="button" onClick={onKlik} aria-pressed={terpilih} className={`${kelas} min-h-11 hover:border-blue-400`}>
       {isi}
     </button>
   );

@@ -23,7 +23,7 @@ export default function MonitoringPilihan({ kegiatanId, namaKegiatan }: { kegiat
             role="tab"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium ${tab === t ? "border-blue-600 bg-blue-50/60 text-blue-700" : "border-transparent text-gray-600 hover:bg-gray-50"}`}
+            className={`min-h-11 rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium ${tab === t ? "border-blue-600 bg-blue-50/60 text-blue-700" : "border-transparent text-gray-600 hover:bg-gray-50"}`}
           >
             {t === "updating" ? "Updating SLS" : "Pendataan lapangan"}
           </button>

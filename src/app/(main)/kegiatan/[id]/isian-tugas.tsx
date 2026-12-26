@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext } from "react";
+import { createContext, useContext, useState } from "react";
 
 /** 10.3b — false bila translok nonaktif: isian maks. perjadin disembunyikan (nilainya tetap). */
 export const TranslokAktif = createContext(true);
@@ -83,5 +83,31 @@ export function BlokIsian({ judul, nilai, maks, onUbah }: { judul?: string; nila
         <span className="mt-1 block font-normal text-gray-500">Isi 0 berarti petugas tidak bisa membuat laporan perjadin.</span>
       </label>}
     </fieldset>
+  );
+}
+
+export const tglSingkat = (a: string, b: string) => {
+  const f = (s: string) => s.split("-").reverse().map(Number).join("/");
+  return a === b ? f(a) : `${f(a)} – ${f(b)}`;
+};
+
+/** Blok isian terlipat jadi satu baris; terbuka sendiri bila uraian belum lengkap. */
+export function LipatIsian({ judul, ...p }: { judul: string; nilai: Isian; maks: number; onUbah: (u: Partial<Isian>) => void }) {
+  const adaTranslok = useContext(TranslokAktif);
+  const [buka, setBuka] = useState(!isianLengkap(p.nilai));
+  if (!buka && !isianLengkap(p.nilai)) setBuka(true);
+  const v = p.nilai;
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white p-2 text-xs">
+      <button type="button" aria-expanded={buka} onClick={() => setBuka(!buka)} className="flex min-h-11 w-full items-center gap-2 text-left sm:min-h-8">
+        <span className="shrink-0 font-semibold text-gray-900">{judul}</span>
+        <span className="min-w-0 flex-1 truncate text-gray-600">
+          {tglSingkat(v.tgl_mulai_tugas, v.tgl_selesai_tugas)}
+          {adaTranslok ? ` · ${v.max_perjadin} perjadin` : ""} · {v.uraian_kegiatan || "uraian belum diisi"}
+        </span>
+        <span className="shrink-0 font-medium text-blue-700">{buka ? "Tutup" : "Ubah"}</span>
+      </button>
+      {buka && <div className="mt-2"><BlokIsian {...p} /></div>}
+    </div>
   );
 }

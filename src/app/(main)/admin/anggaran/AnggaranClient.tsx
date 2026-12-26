@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import MenuAksi, { klikBaris } from "@/components/MenuAksi";
+import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
+import { IkonBerkas, IkonCari, IkonTambah } from "@/components/ikon";
+import { labelWilayah, urutKode } from "@/lib/wilayah";
 
 /** P2.4 — Tab "Anggaran" (CRUD + import Excel) dan "Tarif Transport" (per kecamatan asal). */
 
@@ -105,7 +109,9 @@ function PanelAnggaran() {
   const [aktif, setAktif] = useState("true");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
+  const setInfo = (teks: string | null) => {
+    if (teks) toast(teks);
+  };
   const [form, setForm] = useState<{ id: string | null; v: Record<string, string> } | null>(null);
   const [formErr, setFormErr] = useState("");
   const [saving, setSaving] = useState(false);
@@ -115,6 +121,9 @@ function PanelAnggaran() {
   const [importing, setImporting] = useState(false);
   const [importErr, setImportErr] = useState<ErrBaris[]>([]);
   const [importMsg, setImportMsg] = useState("");
+
+  const [bukaImpor, setBukaImpor] = useState(false);
+  const [prosesId, setProsesId] = useState<string | null>(null);
 
   const pageSize = 20;
   const maxPage = Math.max(1, Math.ceil(total / pageSize));
@@ -168,6 +177,7 @@ function PanelAnggaran() {
   }
 
   async function ubahAktif(a: Anggaran) {
+    setProsesId(a.anggaran_id);
     setInfo("");
     setError("");
     try {
@@ -178,7 +188,9 @@ function PanelAnggaran() {
       });
       await muat();
     } catch (e) {
-      setError((e as Error).message);
+      toast((e as Error).message, { gagal: true });
+    } finally {
+      setProsesId(null);
     }
   }
 
@@ -212,7 +224,7 @@ function PanelAnggaran() {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <div hidden={!bukaImpor} className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
         <h2 className="text-sm font-semibold text-gray-900">Import dari Excel</h2>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <a href="/api/admin/anggaran/template" className={btn}>
@@ -229,7 +241,7 @@ function PanelAnggaran() {
             Perbarui label bila kombinasi sudah ada
           </label>
           <button onClick={unggah} disabled={!berkas || importing} className={btnPrimary}>
-            {importing ? "Mengunggah..." : "Unggah"}
+            {importing ? <Sibuk>Mengunggah...</Sibuk> : "Unggah"}
           </button>
         </div>
         {importMsg && <p className="mt-3 text-sm text-gray-700">{importMsg}</p>}
@@ -259,9 +271,11 @@ function PanelAnggaran() {
               value={qInput}
               onChange={(e) => setQInput(e.target.value)}
               placeholder="Cari label, program, akun..."
-              className={`${input} w-64`}
+              className={`${input} min-w-0 sm:w-64`}
             />
-            <button className={btn}>Cari</button>
+            <button className={btn} aria-label="Cari" title="Cari">
+              <IkonCari />
+            </button>
           </form>
           <select
             value={aktif}
@@ -275,58 +289,71 @@ function PanelAnggaran() {
             <option value="false">Nonaktif</option>
             <option value="semua">Semua</option>
           </select>
-          <button onClick={() => buka()} className={`${btnPrimary} ml-auto`}>
-            + Tambah anggaran
-          </button>
+          <div className="ml-auto flex gap-2">
+            <button type="button" aria-expanded={bukaImpor} onClick={() => setBukaImpor(!bukaImpor)} className="inline-flex min-h-11 items-center gap-2 rounded border border-gray-300 bg-white px-3 text-sm hover:bg-gray-50 sm:min-h-9">
+          <IkonBerkas /> Impor
+        </button>
+            <button onClick={() => buka()} className={`${btnPrimary} inline-flex min-h-11 items-center gap-2 sm:min-h-9`}>
+              <IkonTambah /> Tambah anggaran
+            </button>
+          </div>
         </div>
 
-        {info && <p className="px-4 pt-3 text-sm text-green-700">{info}</p>}
         {error && <p className="px-4 pt-3 text-sm text-red-700">{error}</p>}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+        <div>
+          <table className="ui-daftar w-full text-left text-sm">
             <thead className="bg-gray-50 text-xs uppercase text-gray-500">
               <tr>
                 <th className="px-4 py-2">Label</th>
-                <th className="px-4 py-2">Program</th>
-                <th className="px-4 py-2">Kegiatan</th>
-                <th className="px-4 py-2">Output</th>
-                <th className="px-4 py-2">Komponen</th>
-                <th className="px-4 py-2">Akun</th>
+                <th className="px-4 py-2">Rincian</th>
                 <th className="px-4 py-2">Status</th>
-                <th className="px-4 py-2" />
+                <th className="px-4 py-2">
+                  <span className="sr-only">Aksi</span>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-6 text-center text-gray-500">
-                    Memuat...
+                  <td colSpan={4} className="px-4 py-6 text-center text-gray-500">
+                    <Skeleton />
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-6 text-center text-gray-500">
+                  <td colSpan={4} className="px-4 py-6 text-center text-gray-500">
                     Belum ada data.
                   </td>
                 </tr>
               ) : (
                 items.map((a) => (
-                  <tr key={a.anggaran_id} className={a.is_aktif ? "" : "text-gray-400"}>
-                    <td className="px-4 py-2 font-medium">{a.label_ringkas}</td>
-                    <td className="px-4 py-2">{a.program}</td>
-                    <td className="px-4 py-2">{a.kegiatan_anggaran}</td>
-                    <td className="px-4 py-2">{a.output}</td>
-                    <td className="px-4 py-2">{a.komponen}</td>
-                    <td className="px-4 py-2">{a.akun}</td>
+                  <tr key={a.anggaran_id} {...klikBaris(() => buka(a))} className={a.is_aktif ? "" : "text-gray-400"}>
+                    <td className="px-4 py-2">
+                      <button type="button" onClick={() => buka(a)} aria-label={`Ubah ${a.label_ringkas}`} className="text-left font-medium">
+                        {a.label_ringkas}
+                      </button>
+                    </td>
+                    <td className="px-4 py-2">
+                      <details>
+                        <summary className="flex min-h-11 cursor-pointer items-center text-xs font-medium text-blue-700 sm:min-h-8">Detail</summary>
+                        <dl className="space-y-0.5 pb-1 text-xs">
+                          {FIELDS.filter((f) => f.key !== "label_ringkas").map((f) => (
+                            <div key={f.key}>
+                              <dt className="inline text-gray-500">{f.label}: </dt>
+                              <dd className="inline">{a[f.key]}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </details>
+                    </td>
                     <td className="px-4 py-2">{a.is_aktif ? "Aktif" : "Nonaktif"}</td>
-                    <td className="space-x-2 whitespace-nowrap px-4 py-2 text-right">
-                      <button onClick={() => buka(a)} className="text-blue-600 hover:underline">
-                        Ubah
-                      </button>
-                      <button onClick={() => ubahAktif(a)} className="text-gray-600 hover:underline">
-                        {a.is_aktif ? "Nonaktifkan" : "Aktifkan"}
-                      </button>
+                    <td data-aksi className="px-4 py-2 text-right">
+                      <MenuAksi
+                        label={`Lainnya untuk ${a.label_ringkas}`}
+                        sibuk={prosesId === a.anggaran_id}
+                        aksi={[{ teks: a.is_aktif ? "Nonaktifkan" : "Aktifkan", nada: a.is_aktif ? "bahaya" : "baik", jalan: () => void ubahAktif(a) }]}
+                      />
                     </td>
                   </tr>
                 ))
@@ -373,7 +400,7 @@ function PanelAnggaran() {
                 Batal
               </button>
               <button className={btnPrimary} onClick={simpan} disabled={saving}>
-                {saving ? "Menyimpan..." : "Simpan"}
+                {saving ? <Sibuk>Menyimpan...</Sibuk> : "Simpan"}
               </button>
             </div>
           </div>
@@ -390,7 +417,9 @@ function PanelTarif() {
   const [asal, setAsal] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
+  const setInfo = (teks: string | null) => {
+    if (teks) toast(teks);
+  };
   const [edit, setEdit] = useState<Record<string, string>>({});
   const [nominal, setNominal] = useState("100000");
   const [bekerja, setBekerja] = useState(false);
@@ -427,7 +456,7 @@ function PanelTarif() {
       setInfo(sukses(d));
       await muat(asal);
     } catch (e) {
-      setError((e as Error).message);
+      toast((e as Error).message, { gagal: true });
     } finally {
       setBekerja(false);
     }
@@ -436,7 +465,23 @@ function PanelTarif() {
   const nominalAngka = Number(nominal);
   const nominalOk = nominal.trim() !== "" && Number.isFinite(nominalAngka) && nominalAngka >= 0;
 
-  if (loading && !data) return <p className="text-sm text-gray-500">Memuat...</p>;
+  async function jadikanDefault() {
+    const nama = data?.kecamatan.find((k) => k.kec_id === asal)?.nama_kec ?? "kecamatan ini";
+    const ya = await konfirmasi({
+      judul: "Jadikan kecamatan asal default?",
+      pesan: `Jadikan ${nama} sebagai kecamatan asal default instansi? Laporan perjalanan dinas baru yang tidak memilih kecamatan asal akan memakai tarif dari sini.`,
+    });
+    if (!ya) return;
+    await kirim("PUT", { aksi: "SET_DEFAULT_ASAL", kec_asal_id: asal }, () => `${nama} dijadikan kecamatan asal default.`);
+  }
+
+  async function ubahSemua() {
+    const ya = await konfirmasi({ judul: "Ubah semua tarif aktif?", pesan: `Ubah SEMUA tarif aktif dari kecamatan ini menjadi Rp ${rp(nominalAngka)}?`, bahaya: true });
+    if (!ya) return;
+    await kirim("PUT", { kec_asal_id: asal, tarif_rp: nominalAngka }, (d) => `${d.diubah} tarif diubah.`);
+  }
+
+  if (loading && !data) return <Skeleton />;
 
   return (
     <div className="space-y-4">
@@ -445,13 +490,13 @@ function PanelTarif() {
           <p className="font-semibold">Kecamatan asal default instansi belum diatur.</p>
           <p className="mt-1">
             Selama belum diatur, petugas harus memilih sendiri kecamatan asal saat membuat laporan perjalanan dinas, dan laporan yang
-            tidak memilihnya akan ditolak. Pilih kecamatan asal di bawah, lalu klik &quot;Jadikan default&quot;.
+            tidak memilihnya akan ditolak. Pilih kecamatan asal di bawah, lalu pilih &quot;Jadikan default&quot; di menu ⋮.
           </p>
         </div>
       )}
       {data && data.default_kec_asal_id && data.default_valid === false && (
         <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Kecamatan asal default saat ini tidak ditemukan atau sudah nonaktif. Pilih kecamatan asal yang benar lalu klik &quot;Jadikan default&quot;.
+          Kecamatan asal default saat ini tidak ditemukan atau sudah nonaktif. Pilih kecamatan asal yang benar lalu pilih &quot;Jadikan default&quot; di menu ⋮.
         </div>
       )}
       {data && data.default_kec_asal_id && data.default_valid !== false && data.default_jumlah_tarif === 0 && (
@@ -469,10 +514,10 @@ function PanelTarif() {
               onChange={(e) => muat(e.target.value)}
               className="mt-1 block rounded-lg border border-gray-300 px-3 py-1.5 text-sm"
             >
-              {data?.kecamatan.map((k) => (
+              {urutKode(data?.kecamatan ?? [], (k) => k.kode_kec).map((k) => (
                 <option key={k.kec_id} value={k.kec_id}>
-                  {k.nama_kec}
-                  {k.kec_id === data.default_kec_asal_id ? " (default)" : ""}
+                  {labelWilayah(k.kode_kec, k.nama_kec)}
+                  {k.kec_id === data?.default_kec_asal_id ? " (default)" : ""}
                 </option>
               ))}
             </select>
@@ -487,21 +532,7 @@ function PanelTarif() {
               className={`${input} mt-1 w-40`}
             />
           </label>
-          {asal && data && asal === data.default_kec_asal_id ? (
-            <span className="pb-2 text-sm font-medium text-green-700">✓ Kecamatan asal default</span>
-          ) : (
-            <button
-              className={btn}
-              disabled={!asal || bekerja}
-              onClick={() => {
-                const nama = data?.kecamatan.find((k) => k.kec_id === asal)?.nama_kec ?? "kecamatan ini";
-                if (!confirm(`Jadikan ${nama} sebagai kecamatan asal default instansi? Laporan perjalanan dinas baru yang tidak memilih kecamatan asal akan memakai tarif dari sini.`)) return;
-                kirim("PUT", { aksi: "SET_DEFAULT_ASAL", kec_asal_id: asal }, () => `${nama} dijadikan kecamatan asal default.`);
-              }}
-            >
-              Jadikan default
-            </button>
-          )}
+          {asal && data && asal === data.default_kec_asal_id && <span className="pb-2 text-sm font-medium text-green-700">✓ Kecamatan asal default</span>}
           <button
             className={btnPrimary}
             disabled={!asal || !nominalOk || bekerja}
@@ -513,27 +544,24 @@ function PanelTarif() {
           >
             Buat tarif ke semua kecamatan
           </button>
-          <button
-            className={btn}
-            disabled={!asal || !nominalOk || bekerja || !data?.items.length}
-            onClick={() => {
-              if (!confirm(`Ubah SEMUA tarif aktif dari kecamatan ini menjadi Rp ${rp(nominalAngka)}?`)) return;
-              kirim("PUT", { kec_asal_id: asal, tarif_rp: nominalAngka }, (d) => `${d.diubah} tarif diubah.`);
-            }}
-          >
-            Ubah semua tarif aktif
-          </button>
+          <MenuAksi
+            label="Lainnya untuk kecamatan asal"
+            sibuk={bekerja}
+            aksi={[
+              ...(asal && data && asal === data.default_kec_asal_id ? [] : [{ teks: "Jadikan default", mati: !asal, jalan: () => void jadikanDefault() }]),
+              { teks: "Ubah semua tarif aktif", nada: "awas" as const, mati: !asal || !nominalOk || !data?.items.length, jalan: () => void ubahSemua() },
+            ]}
+          />
         </div>
         <p className="mt-3 text-xs text-gray-500">
           Tarif flat awal Rp 100.000. Tombol &quot;Buat tarif&quot; hanya menambah pasangan yang belum ada; tarif lama tidak ditimpa.
         </p>
       </div>
 
-      {info && <p className="text-sm text-green-700">{info}</p>}
       {error && <p className="text-sm text-red-700">{error}</p>}
 
-      <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
-        <table className="w-full text-left text-sm">
+      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table className="ui-daftar w-full text-left text-sm">
           <thead className="bg-gray-50 text-xs uppercase text-gray-500">
             <tr>
               <th className="px-4 py-2">Kecamatan tujuan</th>
@@ -566,9 +594,9 @@ function PanelTarif() {
                         className={`${input} w-36`}
                       />
                     </td>
-                    <td className="px-4 py-2">{t.berlaku_mulai ?? "-"}</td>
-                    <td className="px-4 py-2">{t.is_aktif ? "Aktif" : "Nonaktif"}</td>
-                    <td className="space-x-2 whitespace-nowrap px-4 py-2 text-right">
+                    <td data-label="Berlaku mulai" className="px-4 py-2">{t.berlaku_mulai ?? "-"}</td>
+                    <td data-label="Status" className="px-4 py-2">{t.is_aktif ? "Aktif" : "Nonaktif"}</td>
+                    <td className="space-x-2 whitespace-nowrap px-4 py-2 sm:text-right">
                       {berubah && (
                         <button
                           disabled={bekerja}
@@ -580,17 +608,17 @@ function PanelTarif() {
                           Simpan
                         </button>
                       )}
-                      <button
-                        disabled={bekerja}
-                        className="text-gray-600 hover:underline"
-                        onClick={() =>
-                          kirim("PUT", { tarif_id: t.tarif_id, is_aktif: !t.is_aktif }, () =>
-                            t.is_aktif ? "Tarif dinonaktifkan." : "Tarif diaktifkan."
-                          )
-                        }
-                      >
-                        {t.is_aktif ? "Nonaktifkan" : "Aktifkan"}
-                      </button>
+                        <MenuAksi
+                          label={`Lainnya untuk ${t.nama_tujuan}`}
+                          sibuk={bekerja}
+                          aksi={[
+                            {
+                              teks: t.is_aktif ? "Nonaktifkan" : "Aktifkan",
+                              nada: t.is_aktif ? "bahaya" : "baik",
+                              jalan: () => void kirim("PUT", { tarif_id: t.tarif_id, is_aktif: !t.is_aktif }, () => (t.is_aktif ? "Tarif dinonaktifkan." : "Tarif diaktifkan.")),
+                            },
+                          ]}
+                        />
                     </td>
                   </tr>
                 );

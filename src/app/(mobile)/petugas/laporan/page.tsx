@@ -1,110 +1,94 @@
 "use client";
-// P6.1 — /petugas/laporan : HP = pilih kegiatan; desktop (UI.7) = semua kegiatan beserta laporannya dalam tabel.
-import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+// Tahap 18 — /petugas/laporan : daftar kegiatan berprogres, lalu laporan satu kegiatan (?kegiatan=…).
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { Skeleton } from "@/components/umpan-balik";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
-import { NAMA_STATUS_LAPORAN, type StatusLaporan } from "@/lib/perjadin";
+import type { Hitung } from "@/lib/ringkasan-pengawas";
 import { useDesktop } from "../../useDesktop";
+import { DaftarProgres, TombolKembali, useKegiatanTerpilih } from "../../pengawas/bertingkat";
 import LaporanKegiatan from "./LaporanKegiatan";
-import type { ItemLaporan } from "./[id]/LaporanWizard";
 
 interface Kegiatan {
   kegiatan_id: string;
   nama_kegiatan: string;
   tgl_mulai: string | null;
   tgl_selesai: string | null;
+  hitung: (Hitung & { revisi: number }) | null;
 }
 
-export default function PilihKegiatanLaporan() {
+export default function LaporanPetugasPage() {
+  return (
+    <Suspense fallback={<Skeleton baris={4} />}>
+      <Isi />
+    </Suspense>
+  );
+}
+
+function Isi() {
+  const desktop = useDesktop();
+  const pilih = useKegiatanTerpilih();
   const [items, setItems] = useState<Kegiatan[] | null>(null);
   const [galat, setGalat] = useState("");
-  const desktop = useDesktop();
-  const [laporan, setLaporan] = useState<Record<string, ItemLaporan[]>>({});
-  const [saring, setSaring] = useState("");
-  const [formDi, setFormDi] = useState<string | null>(null);
-  const [versi, setVersi] = useState(0);
-  const terimaData = useCallback((id: string, daftar: ItemLaporan[]) => setLaporan((p) => ({ ...p, [id]: daftar })), []);
+  const [formTerbuka, setFormTerbuka] = useState(false);
 
-  useEffect(() => {
-    let batal = false;
-    (async () => {
-      try {
-        const r = await fetch("/api/petugas/kegiatan", { cache: "no-store" });
-        const j = await r.json();
-        if (batal) return;
-        if (!r.ok) setGalat(j?.error ?? "Gagal memuat kegiatan.");
-        else setItems(((j.items ?? []) as (Kegiatan & { ada_translok?: boolean })[]).filter((x) => x.ada_translok !== false));
-      } catch {
-        if (!batal) setGalat("Gagal memuat kegiatan.");
-      }
-    })();
-    return () => {
-      batal = true;
-    };
+  const muat = useCallback(async () => {
+    try {
+      const r = await fetch("/api/petugas/ringkasan?rinci=1", { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok) return setGalat(j?.error ?? "Gagal memuat kegiatan.");
+      setGalat("");
+      setItems(j.kegiatan ?? []);
+    } catch {
+      setGalat("Gagal memuat kegiatan.");
+    }
   }, []);
 
-  if (desktop === null) return <p className="p-4 text-sm text-gray-500">Memuat…</p>;
+  useEffect(() => {
+    if (!pilih.id) void muat();
+  }, [pilih.id, muat]);
 
-  if (desktop) {
-    const semua = Object.values(laporan).flat();
-    const chip = [["", "Semua"], ...(["DRAFT", "DIAJUKAN", "REVISI", "DISETUJUI"] as const).map((x) => [x, NAMA_STATUS_LAPORAN[x as StatusLaporan]])];
+  if (pilih.id) {
     return (
-      <div className="space-y-4">
-        {!formDi && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-lg font-semibold text-gray-900">Laporan Perjalanan Dinas</h1>
-            <div className="flex flex-wrap gap-2">
-              {chip.map(([kode, nama]) => (
-                <button
-                  key={kode}
-                  type="button"
-                  aria-pressed={saring === kode}
-                  onClick={() => setSaring(kode)}
-                  className={`rounded-full border px-3 py-1 text-sm ${saring === kode ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}
-                >
-                  {nama} <b className="tabular-nums">{kode ? semua.filter((x) => x.status_laporan === kode).length : semua.length}</b>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {galat && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
-        {!items && !galat && <p className="text-sm text-gray-500">Memuat…</p>}
-        {items && items.length === 0 && <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-600">Belum ada kegiatan Lapangan untuk Anda.</p>}
-        {saring && !formDi && semua.every((x) => x.status_laporan !== saring) && <p className="text-sm text-slate-500">Tidak ada laporan berstatus ini.</p>}
-        {items?.map((it) => (
-          <LaporanKegiatan
-            key={`${it.kegiatan_id}-${versi}`}
-            id={it.kegiatan_id}
-            gabungan
-            saring={saring}
-            tersembunyi={formDi !== null && formDi !== it.kegiatan_id}
-            onData={terimaData}
-            onForm={(terbuka) => setFormDi(terbuka ? it.kegiatan_id : null)}
-            onPindah={() => setVersi((v) => v + 1)}
-          />
-        ))}
+      <div className={`space-y-2 ${desktop || formTerbuka ? "" : "p-4"}`}>
+        {!formTerbuka && <TombolKembali onClick={pilih.kembali} />}
+        <LaporanKegiatan key={pilih.id} id={pilih.id} gabungan hanyaMilik onForm={setFormTerbuka} onPindah={pilih.kembali} />
       </div>
     );
   }
 
+  const ada = items?.filter((x) => x.hitung) ?? [];
+  const tanpa = items?.filter((x) => !x.hitung) ?? [];
+  ada.sort((a, b) => (b.hitung?.revisi ?? 0) - (a.hitung?.revisi ?? 0));
+  const baris = items && ada.map((x) => ({
+    id: x.kegiatan_id,
+    nama: x.nama_kegiatan,
+    keterangan: formatTanggalKegiatan(x.tgl_mulai ?? "", x.tgl_selesai ?? ""),
+    hitung: x.hitung!,
+    revisi: x.hitung!.revisi,
+    satuan: "laporan disetujui",
+  }));
+
   return (
-    <div className="space-y-3 p-4">
-      <h1 className="text-lg font-semibold text-gray-900">Laporan Perjalanan Dinas</h1>
-      <p className="text-sm text-gray-600">Pilih kegiatan untuk membuat atau melihat laporan Anda.</p>
-      {galat && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
-      {!items && !galat && <p className="text-sm text-gray-500">Memuat…</p>}
-      {items && items.length === 0 && <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-600">Belum ada kegiatan Lapangan untuk Anda.</p>}
-      {items?.map((it) => (
-        <Link
-          key={it.kegiatan_id}
-          href={`/petugas/laporan/${it.kegiatan_id}`}
-          className="block rounded-lg border border-gray-200 bg-white p-4 shadow-sm active:bg-gray-50"
-        >
-          <div className="font-medium text-gray-900">{it.nama_kegiatan}</div>
-          <div className="mt-1 text-xs text-gray-500">{formatTanggalKegiatan(it.tgl_mulai ?? "", it.tgl_selesai ?? "")}</div>
-        </Link>
-      ))}
+    <div className={`space-y-3 ${desktop ? "" : "p-4"}`}>
+      <h1 className="text-lg font-semibold text-slate-900">Laporan Perjalanan Dinas</h1>
+      {galat && (
+        <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+          {galat} <button type="button" onClick={() => void muat()} className="min-h-11 font-semibold underline">Coba lagi</button>
+        </p>
+      )}
+      {!(galat && !items) && (ada.length > 0 || !tanpa.length) && <DaftarProgres baris={baris} onBuka={pilih.buka} kosong="Belum ada kegiatan yang memerlukan laporan Anda." />}
+      {tanpa.length > 0 && (
+        <details>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-blue-700">Tanpa jatah laporan ({tanpa.length})</summary>
+          <ul className="space-y-2">
+            {tanpa.map((x) => (
+              <li key={x.kegiatan_id}>
+                <button type="button" onClick={() => pilih.buka(x.kegiatan_id)} className="min-h-11 w-full rounded-xl border border-slate-200 bg-white px-4 py-2 text-left text-sm hover:bg-blue-50">{x.nama_kegiatan}</button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

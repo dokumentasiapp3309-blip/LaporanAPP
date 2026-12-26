@@ -67,6 +67,7 @@ export const MODUL_TERSEDIA: Record<string, boolean> = {
   T4_DISETUJUI: true, // P6.5 (selesai)
   T4_REKAP: true, // P6.5 (selesai)
   T5_NILAI: true, // P7.1 (selesai)
+  T5_KETUA: true,
   T5_SUPERVISI: true, // P7.1 (selesai)
 };
 
@@ -172,7 +173,9 @@ export interface DataProgres {
   laporan: { tugas_id: string; status_laporan: string }[];
   /** Jumlah dokumen_spj ber-kode REKAP_TRANSLOK. */
   rekapJumlah: number;
-  nilai: { dinilai_id: string; kategori: string }[];
+  nilai: { dinilai_id: string; kategori: string; penilai_id: string }[];
+  /** user_id Ketua Tim kegiatan. */
+  ketua: string[];
 }
 
 const TANGANI = new Set(["BERHASIL", "NON_RESPON"]);
@@ -289,7 +292,7 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
       const a = analisisSampel(d.sampel);
       items.push({
         kode: "T3_SAMPEL",
-        label: "Sampel utama sudah ditangani",
+        label: "Sampel utama selesai (termasuk non-respon)",
         selesai: a.ditangani,
         total: a.totalUtama,
         catatan: a.totalUtama === 0 ? "Belum ada sampel" : undefined,
@@ -331,22 +334,24 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
     }
 
     if (t === 5) {
-      const dinilai = (kategori: string, himpunan: Set<string>) =>
-        new Set(d.nilai.filter((n) => n.kategori === kategori && himpunan.has(n.dinilai_id)).map((n) => n.dinilai_id)).size;
+      // Lengkap bila tiap Pengawas menilai binaannya DAN Ketua Tim menilai semua petugas serta pengawas.
+      const ketua = new Set(d.ketua);
+      const sudah = (kategori: string, id: string, oleh: Set<string | null>) =>
+        d.nilai.some((n) => n.kategori === kategori && n.dinilai_id === id && oleh.has(n.penilai_id));
+      const pml = (id: string) => new Set(d.tugas.filter((x) => x.user_id === id && x.pengawas_id && x.pengawas_id !== id).map((x) => x.pengawas_id));
+      const binaan = [...tugasPetugas].filter((id) => pml(id).size > 0);
+      if (binaan.length > 0) {
+        items.push({ kode: "T5_NILAI", label: "Petugas dinilai Pengawas", selesai: binaan.filter((id) => sudah("PENILAIAN", id, pml(id))).length, total: binaan.length });
+      }
       items.push({
-        kode: "T5_NILAI",
-        label: "Petugas sudah dinilai",
-        selesai: dinilai("PENILAIAN", tugasPetugas),
+        kode: "T5_KETUA",
+        label: "Petugas dinilai Ketua Tim",
+        selesai: [...tugasPetugas].filter((id) => sudah("PENILAIAN", id, ketua)).length,
         total: tugasPetugas.size,
         catatan: tugasPetugas.size === 0 ? "Belum ada penugasan" : undefined,
       });
       if (pengawas.size > 0) {
-        items.push({
-          kode: "T5_SUPERVISI",
-          label: "Pengawas sudah disupervisi",
-          selesai: dinilai("SUPERVISI", pengawas),
-          total: pengawas.size,
-        });
+        items.push({ kode: "T5_SUPERVISI", label: "Pengawas dinilai Ketua Tim", selesai: [...pengawas].filter((id) => sudah("SUPERVISI", id, ketua)).length, total: pengawas.size });
       }
     }
 

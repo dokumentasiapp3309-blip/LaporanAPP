@@ -4,6 +4,7 @@ import SuratTugasSaya from "../SuratTugasSaya";
 import Link from "next/link";
 import PulsaBeranda from "../PulsaBeranda";
 import { useEffect, useState } from "react";
+import { useRingkasanPengawas } from "../usePerluAlih";
 
 /** P5.3c — /pengawas: kegiatan Lapangan tempat saya Pengawas (binaan) dan/atau Supervisi (semua petugas), dengan progres pendataan. */
 
@@ -15,6 +16,7 @@ interface ItemKegiatan {
   status_kegiatan: string;
   peran: string[];
   jumlah_petugas: number;
+  perlu_alih?: number;
   progres: { ditangani: number; utama: number; persen: number };
 }
 
@@ -24,9 +26,15 @@ function tgl(v: string | null): string {
   return Number.isNaN(d.getTime()) ? v : d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 }
 
+const urutan = (p: { utama: number; persen: number }) => (p.utama <= 0 ? 200 : p.persen);
+
 export default function PengawasBeranda() {
   const [items, setItems] = useState<ItemKegiatan[] | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
+
+  const { items: ringkasan } = useRingkasanPengawas(true);
+  const perluNilai = ringkasan?.reduce((a, k) => a + k.perlu_nilai, 0) ?? 0;
+  const perluRevisi = ringkasan?.reduce((a, k) => a + (k.laporan_saya?.revisi ?? 0), 0) ?? 0;
 
   useEffect(() => {
     let batal = false;
@@ -53,9 +61,22 @@ export default function PengawasBeranda() {
         <p className="text-xs text-slate-500">Pilih kegiatan untuk melihat progres pendataan petugas.</p>
       </div>
 
-      <SuratTugasSaya />
-
-      <PulsaBeranda />
+      {(
+        [
+          [perluNilai, "/pengawas/penilaian", "Penilaian belum diisi"],
+          [perluRevisi, "/pengawas/laporan", "Laporan Anda perlu direvisi"],
+        ] as const
+      ).map(([n, href, teks]) =>
+        n > 0 ? (
+          <Link key={href} href={href} className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-900">
+            <span>{teks}</span>
+            <span className="flex items-center gap-2">
+              <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">{n}</span>
+              <span aria-hidden="true">→</span>
+            </span>
+          </Link>
+        ) : null,
+      )}
 
       {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
       {!items && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
@@ -65,9 +86,20 @@ export default function PengawasBeranda() {
         </p>
       )}
 
-      {items?.map((k) => {
+      {/* Persen terendah dulu; yang selesai atau belum ada sampel di bawah. */}
+      {[...(items ?? [])].sort((a, b) => urutan(a.progres) - urutan(b.progres)).map((k) => {
         const p = k.progres;
         const selesai = p.utama > 0 && p.persen === 100;
+        // Pengawas tanpa pencacah belum punya monitoring (API menolak); arahkan ke laporannya sendiri.
+        if (k.jumlah_petugas === 0 && !k.peran.includes("SUPERVISI")) {
+          return (
+            <Link key={k.kegiatan_id} href={`/pengawas/laporan?kegiatan=${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm active:bg-slate-50 lg:hover:border-blue-300">
+              <p className="text-base font-semibold leading-snug text-slate-900">{k.nama_kegiatan}</p>
+              <p className="mt-0.5 text-xs text-slate-500">Belum ada pencacah yang ditugaskan kepada Anda.</p>
+              <p className="mt-2 text-right text-sm font-medium text-blue-700">Buka laporan saya →</p>
+            </Link>
+          );
+        }
         return (
           <Link key={k.kegiatan_id} href={`/pengawas/${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm active:bg-slate-50 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_200px] lg:items-center lg:gap-8 lg:hover:border-blue-300">
             <div>
@@ -79,6 +111,7 @@ export default function PengawasBeranda() {
               ))}
             </div>
             <p className="mt-1 text-base font-semibold leading-snug text-slate-900">{k.nama_kegiatan}</p>
+            {!!k.perlu_alih && <p className="mt-1 inline-block rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">{k.perlu_alih} sampel perlu dialihkan</p>}
             <p className="mt-0.5 text-xs text-slate-500">
               {[tgl(k.tgl_mulai), tgl(k.tgl_selesai)].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" – ") || "Tanggal belum diisi"}
               {" · "}
@@ -87,7 +120,7 @@ export default function PengawasBeranda() {
             </div>
             <div className="mt-3 lg:mt-0">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-700">{p.utama > 0 ? `Ditangani ${p.ditangani} / ${p.utama} sampel` : "Belum ada sampel"}</span>
+                <span className="font-medium text-slate-700">{p.utama > 0 ? `Selesai ${p.ditangani} / ${p.utama} sampel (termasuk non-respon)` : "Belum ada sampel"}</span>
                 <span className="font-semibold text-slate-900">{p.persen}%</span>
               </div>
               <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -98,6 +131,9 @@ export default function PengawasBeranda() {
           </Link>
         );
       })}
+
+      <SuratTugasSaya />
+      <PulsaBeranda />
     </div>
   );
 }

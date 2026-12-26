@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { MODE_GLOBAL_KAB } from "@/lib/sampel-alih";
+import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
 
 /**
  * P5.4c — Antrean "Perlu pengalihan" (Aturan 15, mode `GLOBAL_KAB`) di tab Tahap 3, dirender oleh `SampelTugasPanel`.
@@ -57,17 +58,18 @@ export default function AntreanPengalihanPanel({
   versi = 0,
   onUbah,
   hanyaLihat = false,
+  sembunyiKosong = false,
 }: {
   kegiatanId: string;
   versi?: number;
   onUbah?: () => void;
   hanyaLihat?: boolean;
+  sembunyiKosong?: boolean;
 }) {
   const base = `/api/kegiatan/${kegiatanId}/sampel`;
   const [data, setData] = useState<DataAntrean | null>(null);
   const [sembunyi, setSembunyi] = useState(false);
   const [galat, setGalat] = useState<string | null>(null);
-  const [pesanOk, setPesanOk] = useState<string | null>(null);
   const [terbuka, setTerbuka] = useState<string | null>(null);
   const [cadId, setCadId] = useState("");
   const [galatForm, setGalatForm] = useState<string | null>(null);
@@ -109,10 +111,9 @@ export default function AntreanPengalihanPanel({
   async function alihkan(it: ItemAntrean, t: Tujuan, c: CadPilihan) {
     if (hanyaLihat) return;
     const tujuan = t.petugas_nama || "Tanpa pemilik";
-    if (!window.confirm(`Alihkan slot "${it.utama.nama_responden}" ke cadangan "${c.nama_responden}" (milik: ${tujuan})?`)) return;
+    if (!(await konfirmasi({ judul: `Alihkan slot "${it.utama.nama_responden}"?`, pesan: `Ke cadangan "${c.nama_responden}" (milik: ${tujuan}).`, labelYa: "Alihkan" }))) return;
     setKirim(true);
     setGalatForm(null);
-    setPesanOk(null);
     try {
       const res = await fetch(base, {
         method: "PATCH",
@@ -126,8 +127,9 @@ export default function AntreanPengalihanPanel({
       }
       setTerbuka(null);
       setCadId("");
-      setPesanOk(`Slot "${it.utama.nama_responden}" dialihkan ke cadangan ${c.nama_responden}.`);
+      toast(`Slot "${it.utama.nama_responden}" dialihkan ke cadangan ${c.nama_responden}.`);
       await muatData();
+      window.dispatchEvent(new Event("pengalihan-berubah"));
       onUbah?.();
     } catch {
       setGalatForm("Pengalihan gagal. Periksa koneksi lalu coba lagi.");
@@ -136,8 +138,9 @@ export default function AntreanPengalihanPanel({
     }
   }
 
-  if (sembunyi) return null;
+  if (sembunyi || (sembunyiKosong && data?.total === 0 && !galat)) return null;
   if (!data) {
+    if (!galat) return <Skeleton />;
     return galat ? (
       <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galat}</p>
     ) : null;
@@ -153,12 +156,12 @@ export default function AntreanPengalihanPanel({
           </span>
         )}
       </div>
-      <p className="mt-1 text-xs leading-relaxed text-amber-800">
+      <details className="mt-1 text-xs leading-relaxed text-amber-800">
+        <summary className="min-h-11 cursor-pointer py-3 font-medium sm:min-h-0 sm:py-1">Penjelasan</summary>
         Sampel utama non-respon yang petugasnya sudah tidak punya cadangan. Pilih cadangan milik petugas lain sebagai pengganti slot (cadangan tetap milik petugas tersebut).
-      </p>
+      </details>
 
       {galat && <p className="mt-2.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
-      {pesanOk && <p className="mt-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{pesanOk}</p>}
       {data.total === 0 && <p className="mt-2.5 text-xs text-amber-900/70">Tidak ada sampel yang perlu dialihkan.</p>}
       {data.total > data.items.length && (
         <p className="mt-2.5 text-xs text-gray-600">
@@ -179,7 +182,7 @@ export default function AntreanPengalihanPanel({
                     <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-amber-100 text-amber-800">Non-respon</span>
                     {it.ditandai_habis && (
                       <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-red-100 text-red-700">
-                        Petugas menandai cadangan habis
+                        Cadangan petugas habis
                       </span>
                     )}
                   </div>
@@ -250,17 +253,18 @@ export default function AntreanPengalihanPanel({
                         ))}
                       </div>
                       {cadId !== "" && t.cadangan.some((c) => c.sampel_id === cadId) && (
-                        <button
+                        <TombolProses
                           type="button"
-                          disabled={kirim}
+                          sibuk={kirim}
+                          teksSibuk="Menyimpan…"
+                          className="ui-btn ui-btn-utama mt-2.5"
                           onClick={() => {
                             const c = t.cadangan.find((x) => x.sampel_id === cadId);
                             if (c) void alihkan(it, t, c);
                           }}
-                          className="mt-2.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
                         >
-                          {kirim ? "Menyimpan…" : "Alihkan ke cadangan ini"}
-                        </button>
+                          Alihkan ke cadangan ini
+                        </TombolProses>
                       )}
                     </div>
                   ))}

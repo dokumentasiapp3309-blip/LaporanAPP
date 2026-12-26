@@ -1,5 +1,9 @@
 "use client";
 
+import PilihCari from "@/components/PilihCari";
+import { labelWilayah, urutKode } from "@/lib/wilayah";
+import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
+import { IkonPeringatan } from "@/components/ikon";
 import { useCallback, useEffect, useState } from "react";
 
 interface Instansi {
@@ -43,6 +47,8 @@ const KOSONG: Instansi = {
   default_pejabat_ttd_st_id: null,
 };
 
+const judulGrup = "text-sm font-semibold text-gray-900";
+
 const input =
   "mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
 const label = "block text-sm font-medium text-gray-700";
@@ -52,11 +58,15 @@ export default function InstansiForm() {
   const [form, setForm] = useState<Instansi>(KOSONG);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const setMsg = (p: { type: "ok" | "err"; text: string } | null) => {
+    if (p) toast(p.text, { gagal: p.type === "err" });
+  };
 
   const [tahunBaru, setTahunBaru] = useState<number>(KOSONG.tahun_aktif + 1);
   const [archiving, setArchiving] = useState(false);
-  const [arsipMsg, setArsipMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const setArsipMsg = (p: { type: "ok" | "err"; text: string } | null) => {
+    if (p) toast(p.text, { gagal: p.type === "err" });
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -109,9 +119,11 @@ export default function InstansiForm() {
   async function arsipkan() {
     const tahunAktif = data?.instansi?.tahun_aktif;
     if (!tahunAktif) return;
-    const ok = window.confirm(
-      `Semua kegiatan dengan tahun anggaran sebelum ${tahunBaru} akan diarsipkan, dan Tahun Aktif menjadi ${tahunBaru}.\n\nKegiatan tetap bisa dilihat di tab Arsip. Lanjutkan?`
-    );
+    const ok = await konfirmasi({
+      judul: "Arsipkan kegiatan tahun sebelumnya?",
+      pesan: `Semua kegiatan dengan tahun anggaran sebelum ${tahunBaru} akan diarsipkan, dan Tahun Aktif menjadi ${tahunBaru}. Kegiatan tetap bisa dilihat di tab Arsip.`,
+      bahaya: true,
+    });
     if (!ok) return;
     setArchiving(true);
     setArsipMsg(null);
@@ -135,8 +147,8 @@ export default function InstansiForm() {
     }
   }
 
-  if (loading && !data) return <p className="text-sm text-gray-500">Memuat…</p>;
-  if (!data) return <Notice m={msg} />;
+  if (loading && !data) return <Skeleton />;
+  if (!data) return <p className="text-sm text-red-700">Data belum bisa dimuat. Muat ulang halaman.</p>;
 
   const { users, kecamatan } = data.opsi;
   const userLabel = (u: UserOpt) => `${u.nama_lengkap} (${u.id_pegawai})`;
@@ -151,57 +163,60 @@ export default function InstansiForm() {
           </p>
         )}
 
+        <h2 className={judulGrup}>Instansi</h2>
         <div>
           <label className={label} htmlFor="nama_instansi">Nama Instansi</label>
           <input id="nama_instansi" className={input} value={form.nama_instansi}
             onChange={(e) => set("nama_instansi", e.target.value)} required />
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className="sm:col-span-1">
+        <div>
+          <div>
             <label className={label} htmlFor="nama_kabupaten">Nama Kabupaten</label>
             <input id="nama_kabupaten" className={input} value={form.nama_kabupaten}
               onChange={(e) => set("nama_kabupaten", e.target.value)} required />
           </div>
+        </div>
+        <details>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-blue-700 sm:min-h-8">
+            Kode wilayah ({form.kode_prov || "–"}/{form.kode_kab || "–"})
+          </summary>
+          <div className="grid gap-4 pb-3 pt-1 sm:grid-cols-2">
           <div>
             <label className={label} htmlFor="kode_prov">Kode Provinsi</label>
-            <input id="kode_prov" className={input} inputMode="numeric" maxLength={2} value={form.kode_prov}
+            <input id="kode_prov" className={input} inputMode="numeric" maxLength={2} value={form.kode_prov} onInvalid={(e) => { e.currentTarget.closest("details")!.open = true; }}
               onChange={(e) => set("kode_prov", e.target.value.replace(/\D/g, ""))} required />
           </div>
           <div>
             <label className={label} htmlFor="kode_kab">Kode Kabupaten</label>
-            <input id="kode_kab" className={input} inputMode="numeric" maxLength={2} value={form.kode_kab}
+            <input id="kode_kab" className={input} inputMode="numeric" maxLength={2} value={form.kode_kab} onInvalid={(e) => { e.currentTarget.closest("details")!.open = true; }}
               onChange={(e) => set("kode_kab", e.target.value.replace(/\D/g, ""))} required />
           </div>
-        </div>
-        <p className="-mt-2 text-xs text-gray-500">
+          </div>
+        <p className="text-xs text-gray-500">
           Kode provinsi/kabupaten dipakai untuk validasi import Sub SLS 16 digit. Ubah hanya bila benar-benar perlu.
         </p>
+        </details>
 
+        <h2 className={`border-t border-gray-100 pt-4 ${judulGrup}`}>Pejabat &amp; default</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className={label} htmlFor="bendahara_id">Bendahara</label>
-            <select id="bendahara_id" className={input} value={form.bendahara_id ?? ""}
-              onChange={(e) => set("bendahara_id", e.target.value || null)} required>
-              <option value="">— pilih —</option>
-              {users.map((u) => <option key={u.user_id} value={u.user_id}>{userLabel(u)}</option>)}
-            </select>
+            <PilihCari id="bendahara_id" className={input} value={form.bendahara_id ?? ""} required
+              onChange={(v) => set("bendahara_id", v || null)}
+              opsi={users.map((u) => ({ value: u.user_id, label: userLabel(u) }))} />
           </div>
           <div>
             <label className={label} htmlFor="ppk_id">PPK</label>
-            <select id="ppk_id" className={input} value={form.ppk_id ?? ""}
-              onChange={(e) => set("ppk_id", e.target.value || null)} required>
-              <option value="">— pilih —</option>
-              {users.map((u) => <option key={u.user_id} value={u.user_id}>{userLabel(u)}</option>)}
-            </select>
+            <PilihCari id="ppk_id" className={input} value={form.ppk_id ?? ""} required
+              onChange={(v) => set("ppk_id", v || null)}
+              opsi={users.map((u) => ({ value: u.user_id, label: userLabel(u) }))} />
           </div>
           <div>
             <label className={label} htmlFor="default_kec_asal_id">Kecamatan Asal Default</label>
-            <select id="default_kec_asal_id" className={input} value={form.default_kec_asal_id ?? ""}
-              onChange={(e) => set("default_kec_asal_id", e.target.value || null)} required>
-              <option value="">— pilih —</option>
-              {kecamatan.map((k) => <option key={k.kec_id} value={k.kec_id}>{k.nama_kec} ({k.kode_kec})</option>)}
-            </select>
+            <PilihCari id="default_kec_asal_id" className={input} value={form.default_kec_asal_id ?? ""} required
+              onChange={(v) => set("default_kec_asal_id", v || null)}
+              opsi={urutKode(kecamatan, (k) => k.kode_kec).map((k) => ({ value: k.kec_id, label: labelWilayah(k.kode_kec, k.nama_kec) }))} />
             {kecamatan.length === 0 && (
               <p className="mt-1 text-xs text-amber-700">
                 Belum ada kecamatan. Kecamatan terbentuk dari import Sub SLS (P2.3).
@@ -210,14 +225,13 @@ export default function InstansiForm() {
           </div>
           <div>
             <label className={label} htmlFor="default_pejabat_ttd_st_id">Pejabat TTD Surat Tugas (opsional)</label>
-            <select id="default_pejabat_ttd_st_id" className={input} value={form.default_pejabat_ttd_st_id ?? ""}
-              onChange={(e) => set("default_pejabat_ttd_st_id", e.target.value || null)}>
-              <option value="">— tidak diatur —</option>
-              {users.map((u) => <option key={u.user_id} value={u.user_id}>{userLabel(u)}</option>)}
-            </select>
+            <PilihCari id="default_pejabat_ttd_st_id" className={input} value={form.default_pejabat_ttd_st_id ?? ""} kosong="— tidak diatur —"
+              onChange={(v) => set("default_pejabat_ttd_st_id", v || null)}
+              opsi={users.map((u) => ({ value: u.user_id, label: userLabel(u) }))} />
           </div>
         </div>
 
+        <h2 className={`border-t border-gray-100 pt-4 ${judulGrup}`}>Tahun aktif</h2>
         <div className="max-w-xs">
           <label className={label} htmlFor="tahun_aktif">Tahun Aktif</label>
           <input id="tahun_aktif" type="number" min={2000} max={2100} className={input} value={form.tahun_aktif}
@@ -227,11 +241,10 @@ export default function InstansiForm() {
           </p>
         </div>
 
-        <Notice m={msg} />
         <div className="flex items-center gap-3">
           <button type="submit" disabled={saving}
             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
-            {saving ? "Menyimpan…" : "Simpan"}
+            {saving ? <Sibuk>Menyimpan…</Sibuk> : "Simpan"}
           </button>
           {data.instansi?.updated_at && (
             <span className="text-xs text-gray-500">
@@ -242,8 +255,11 @@ export default function InstansiForm() {
       </form>
 
       {!belumAda && (
-        <section className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 sm:p-6">
-          <h2 className="text-base font-semibold text-gray-900">Ganti Tahun & Arsipkan Kegiatan Tahun Sebelumnya</h2>
+        <details className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 sm:p-6">
+          <summary className="cursor-pointer text-base font-semibold text-gray-900">
+            <IkonPeringatan className="mr-2 inline h-4 w-4 text-amber-600" />
+            Ganti Tahun &amp; Arsipkan Kegiatan Tahun Sebelumnya
+          </summary>
           <p className="text-sm text-gray-700">
             Tahun Aktif saat ini <strong>{data.instansi?.tahun_aktif}</strong>. Kegiatan tahun anggaran sebelum
             Tahun Aktif yang belum diarsipkan: <strong>{data.kegiatanBelumArsip}</strong>.
@@ -257,21 +273,14 @@ export default function InstansiForm() {
             </div>
             <button type="button" onClick={arsipkan} disabled={archiving}
               className="rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-60">
-              {archiving ? "Memproses…" : "Arsipkan Kegiatan Tahun Sebelumnya"}
+              {archiving ? <Sibuk>Memproses…</Sibuk> : "Arsipkan Kegiatan Tahun Sebelumnya"}
             </button>
           </div>
           <p className="text-xs text-gray-600">
             Kegiatan tidak dihapus: statusnya menjadi ARSIP dan tetap bisa dibuka di tab Arsip.
           </p>
-          <Notice m={arsipMsg} />
-        </section>
+        </details>
       )}
     </div>
   );
-}
-
-function Notice({ m }: { m: { type: "ok" | "err"; text: string } | null }) {
-  if (!m) return null;
-  const cls = m.type === "ok" ? "bg-green-50 text-green-700 border-green-200" : "bg-red-50 text-red-700 border-red-200";
-  return <div className={`rounded-md border p-3 text-sm ${cls}`} role="status">{m.text}</div>;
 }

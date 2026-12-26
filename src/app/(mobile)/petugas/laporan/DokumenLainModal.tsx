@@ -1,6 +1,7 @@
 "use client";
 // FD.6 — modal "Dokumen lain": centang dokumen yang akan dibuat / dibuat ulang. Yang terkunci tidak pernah dikirim.
 import { useEffect, useRef, useState } from "react";
+import { useLapis } from "@/components/tombolKembali";
 import { KODE_SPJ_AKTIF, NAMA_SPJ } from "@/lib/spj";
 
 export interface SuratTugas {
@@ -28,6 +29,7 @@ export default function DokumenLainModal({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [pilih, setPilih] = useState<string[]>([]);
+  const tutup = useLapis(true, () => tutup(onTutup));
   useEffect(() => {
     if (!ref.current?.open) ref.current?.showModal();
   }, []);
@@ -37,7 +39,7 @@ export default function DokumenLainModal({
   const ganti = (k: string, ya: boolean) => setPilih((p) => (ya ? [...p, k] : p.filter((x) => x !== k)));
 
   return (
-    <dialog ref={ref} onClose={onTutup} aria-label={judul} className="m-auto w-[min(34rem,calc(100%-2rem))] rounded-2xl bg-white p-4 text-sm text-slate-800 shadow-xl backdrop:bg-black/40">
+    <dialog ref={ref} onClose={() => tutup(onTutup)} aria-label={judul} className="m-auto w-[min(34rem,calc(100%-2rem))] rounded-2xl bg-white p-4 text-sm text-slate-800 shadow-xl backdrop:bg-black/40">
       <h2 className="text-base font-semibold text-slate-900">{judul}</h2>
       <p className="text-xs text-slate-500">Centang dokumen yang akan dicetak. Yang belum ada dibuat dulu.</p>
       <ul className="mt-2 divide-y divide-slate-100">
@@ -47,7 +49,7 @@ export default function DokumenLainModal({
           return (
             <li key={k} className="py-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-2">
+                <label className="flex min-h-11 flex-1 cursor-pointer items-center gap-3">
                   <input
                     type="checkbox"
                     disabled={!bisa(k)}
@@ -67,7 +69,7 @@ export default function DokumenLainModal({
           );
         })}
         <li className="flex flex-wrap items-center justify-between gap-2 py-2">
-          <label className="flex items-center gap-2">
+          <label className="flex min-h-11 flex-1 cursor-pointer items-center gap-3">
             <input type="checkbox" disabled={!bisa("SURAT_TUGAS")} checked={bisa("SURAT_TUGAS") && pilih.includes("SURAT_TUGAS")} onChange={(e) => ganti("SURAT_TUGAS", e.target.checked)} />
             Surat Tugas
           </label>
@@ -78,9 +80,9 @@ export default function DokumenLainModal({
           )}
         </li>
       </ul>
-      <div className="mt-3 flex justify-end gap-2">
-        <button type="button" onClick={() => ref.current?.close()} className="rounded-lg border border-slate-300 px-3 py-2">Tutup</button>
-        <button type="button" disabled={kirim.length === 0} onClick={() => onCetak(kirim)} className="rounded-lg bg-blue-600 px-3 py-2 font-medium text-white disabled:opacity-50">
+      <div className="sticky -bottom-4 -mx-4 -mb-4 mt-3 flex justify-end gap-2 border-t border-slate-200 bg-white p-4">
+        <button type="button" onClick={() => tutup(onTutup)} className="min-h-11 rounded-lg border border-slate-300 px-3 py-2">Tutup</button>
+        <button type="button" disabled={kirim.length === 0} onClick={() => tutup(() => onCetak(kirim))} className="min-h-11 rounded-lg bg-blue-600 px-3 py-2 font-medium text-white disabled:opacity-50">
           Cetak terpilih ({kirim.length})
         </button>
       </div>

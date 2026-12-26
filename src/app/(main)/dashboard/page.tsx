@@ -8,7 +8,7 @@ const TAHAP = [
   { no: 1, judul: "Pelatihan / Rapat", ket: "Dokumen & daftar hadir" },
   { no: 2, judul: "Persiapan", ket: "Penugasan, surat tugas, sampel" },
   { no: 3, judul: "Lapangan", ket: "Status sampel & monitoring" },
-  { no: 4, judul: "Perjadin & SPJ", ket: "Laporan, kwitansi, rekap translok" },
+  { no: 4, judul: "Perjadin & Adm.", ket: "Laporan, kwitansi, rekap translok" },
   { no: 5, judul: "Penilaian", ket: "Supervisi & skor 1–10" },
 ];
 
@@ -44,8 +44,8 @@ async function Isi() {
 
       <DashboardClient tahunAktif={tahunAktif} bolehBuat={bolehBuat} />
 
-      <section>
-        <h2 className="mb-3 text-sm font-semibold text-gray-700">Alur setiap kegiatan</h2>
+      <details>
+        <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-blue-700">Lihat alur kegiatan</summary>
         <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {TAHAP.map((t) => (
             <li key={t.no} className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
@@ -55,22 +55,17 @@ async function Isi() {
             </li>
           ))}
         </ol>
-      </section>
+      </details>
 
       {isAdmin && (
-        <section>
-          <h2 className="mb-3 text-sm font-semibold text-gray-700">Pintasan Admin</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Link href="/admin/instansi" className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm hover:border-blue-300">
-              <p className="text-sm font-medium">Pengaturan Instansi</p>
-              <p className="mt-0.5 text-xs text-gray-500">Tahun aktif, Bendahara, PPK, arsip tahun lama</p>
-            </Link>
-            <Link href="/admin/users" className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm hover:border-blue-300">
-              <p className="text-sm font-medium">Master Petugas</p>
-              <p className="mt-0.5 text-xs text-gray-500">Tambah, import Excel, reset password</p>
-            </Link>
-          </div>
-        </section>
+        <nav aria-label="Pintasan Admin" className="flex flex-wrap gap-x-5 text-sm">
+          <Link href="/admin/instansi" className="flex min-h-11 items-center font-medium text-blue-700 hover:underline">
+            Pengaturan Instansi
+          </Link>
+          <Link href="/admin/users" className="flex min-h-11 items-center font-medium text-blue-700 hover:underline">
+            Master Petugas
+          </Link>
+        </nav>
       )}
     </main>
   );

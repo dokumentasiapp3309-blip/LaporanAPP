@@ -3,6 +3,7 @@ import { getAkunAktif, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { analisisSampel } from "@/lib/progres";
+import { antreanPengalihan, type SampelAlih } from "@/lib/sampel-alih";
 import { persenDitangani } from "@/lib/sampel-mobile";
 
 /**
@@ -57,20 +58,21 @@ export async function GET() {
     const sb = getSupabaseAdmin();
 
     const kolomTugas = "tugas_id, kegiatan_id, user_id, pengawas_id, status_tugas";
-    const [binaan, supervisi] = await Promise.all([
+    const [binaan, milikSaya] = await Promise.all([
       ambilSemua<BarisTugas>((a, b) => sb.from("penugasan_petugas").select(kolomTugas).eq("pengawas_id", userId).order("tugas_id").range(a, b)),
       ambilSemua<BarisTugas>((a, b) =>
-        sb.from("penugasan_petugas").select(kolomTugas).eq("user_id", userId).eq("status_tugas", "SUPERVISI").order("tugas_id").range(a, b),
+        sb.from("penugasan_petugas").select(kolomTugas).eq("user_id", userId).in("status_tugas", ["SUPERVISI", "PENGAWASAN"]).order("tugas_id").range(a, b),
       ),
     ]);
-    const idKegiatan = Array.from(new Set([...binaan, ...supervisi].map((t) => t.kegiatan_id)));
+    const supervisi = milikSaya.filter((t) => t.status_tugas === "SUPERVISI");
+    const idKegiatan = Array.from(new Set([...binaan, ...milikSaya].map((t) => t.kegiatan_id)));
     if (idKegiatan.length === 0) return NextResponse.json({ items: [] });
 
     const kegiatan: BarisKegiatan[] = [];
     for (const bagian of potong(idKegiatan, 100)) {
       const { data, error } = await sb
         .from("kegiatan")
-        .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, status_kegiatan, ada_translok")
+        .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, status_kegiatan, ada_translok, mode_cadangan")
         .in("kegiatan_id", bagian)
         .eq("tipe_kegiatan", "LAPANGAN")
         .neq("status_kegiatan", "ARSIP");
@@ -83,7 +85,7 @@ export async function GET() {
       const peranSupervisi = supervisi.some((t) => t.kegiatan_id === k.kegiatan_id);
       const tugasBinaan = binaan.filter((t) => t.kegiatan_id === k.kegiatan_id && t.user_id !== userId);
       const peran: string[] = [];
-      if (tugasBinaan.length > 0) peran.push("PENGAWAS");
+      if (tugasBinaan.length > 0 || milikSaya.some((t) => t.kegiatan_id === k.kegiatan_id && t.status_tugas === "PENGAWASAN")) peran.push("PENGAWAS");
       if (peranSupervisi) peran.push("SUPERVISI");
       if (peran.length === 0) continue;
 
@@ -124,6 +126,12 @@ export async function GET() {
       }
 
       const a = analisisSampel(sampel);
+      // Sama dengan antrean "Perlu pengalihan", dibatasi binaan sendiri (yang memang harus ditindaklanjuti).
+      const idBinaan = new Set(tugasBinaan.map((t) => t.tugas_id));
+      const perluAlih =
+        (k as { mode_cadangan?: string }).mode_cadangan === "GLOBAL_KAB"
+          ? antreanPengalihan(sampel as unknown as SampelAlih[]).filter((u) => u.tugas_id !== null && idBinaan.has(u.tugas_id)).length
+          : 0;
       items.push({
         kegiatan_id: k.kegiatan_id,
         nama_kegiatan: String(k.nama_kegiatan ?? ""),
@@ -132,6 +140,7 @@ export async function GET() {
         status_kegiatan: String(k.status_kegiatan ?? ""),
           ada_translok: k.ada_translok !== false,
         peran,
+        perlu_alih: perluAlih,
         jumlah_petugas: jumlahPetugas,
         progres: { ditangani: a.ditangani, utama: a.totalUtama, persen: persenDitangani(a.ditangani, a.totalUtama) },
       });

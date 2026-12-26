@@ -1,3 +1,4 @@
+import { Skeleton } from "@/components/umpan-balik";
 import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { verifySession } from "@/lib/auth";
@@ -15,7 +16,7 @@ async function Isi() {
 
 export default function HalamanProfil() {
   return (
-    <Suspense fallback={<p className="text-sm text-slate-500">Memuat…</p>}>
+    <Suspense fallback={<Skeleton baris={5} />}>
       <Isi />
     </Suspense>
   );

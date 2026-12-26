@@ -1,21 +1,217 @@
 @import "tailwindcss";
 
-:root {
-  /* Aplikasi hanya punya tema terang: cegah teks isian jadi abu-abu saat HP memakai mode gelap. */
-  color-scheme: light;
-  --background: #ffffff;
-  --foreground: #171717;
+/* Tema terang: Data-Dense + Accessible (desktop), Flat Touch-First (mobile).
+   Ubah warna/radius/bayangan di sini. Hijau, amber, dan merah (warna status) sengaja tidak disentuh. */
+@theme {
+  /* gray dan slate disatukan menjadi satu netral; 400/500 dipergelap agar teks terbaca di lapangan */
+  --color-gray-50: #f7f9fc;
+  --color-gray-100: #eef2f7;
+  --color-gray-200: #dfe6ef;
+  --color-gray-300: #c6d0de;
+  --color-gray-400: #64748b;
+  --color-gray-500: #56657a;
+  --color-gray-600: #46546a;
+  --color-gray-700: #334155;
+  --color-gray-800: #1e293b;
+  --color-gray-900: #0f172a;
+  --color-gray-950: #020617;
+  --color-slate-50: #f7f9fc;
+  --color-slate-100: #eef2f7;
+  --color-slate-200: #dfe6ef;
+  --color-slate-300: #c6d0de;
+  --color-slate-400: #64748b;
+  --color-slate-500: #56657a;
+  --color-slate-600: #46546a;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+  --color-slate-950: #020617;
+
+  /* primer: biru enterprise */
+  --color-blue-50: #eef4ff;
+  --color-blue-100: #dbe7ff;
+  --color-blue-200: #bcd2fd;
+  --color-blue-300: #8fb3fa;
+  --color-blue-400: #5a8cf0;
+  --color-blue-500: #2f6fe4;
+  --color-blue-600: #1d58c7;
+  --color-blue-700: #1a489f;
+  --color-blue-800: #193d80;
+  --color-blue-900: #172f5e;
+  --color-blue-950: #0f1f42;
+
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.875rem;
+
+  --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.06);
+  --shadow-md: 0 2px 6px -1px rgb(15 23 42 / 0.1);
+  --shadow-lg: 0 6px 16px -4px rgb(15 23 42 / 0.14);
+  --shadow-xl: 0 12px 28px -8px rgb(15 23 42 / 0.2);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Roboto Mono", Consolas, monospace;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+:root {
+  /* Aplikasi hanya punya tema terang: cegah teks isian jadi abu-abu saat HP memakai mode gelap. */
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: var(--color-slate-900);
+  --focus-ring: var(--color-blue-600);
+  --touch-target: 2.75rem; /* 44px */
+  --table-head-bg: var(--color-slate-100);
+  --text-min-desktop: 0.6875rem; /* 11px */
+  --text-min-mobile: 0.75rem; /* 12px */
+}
+
+@layer base {
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+  }
+  table { font-variant-numeric: tabular-nums; }
+  input:where([type="checkbox"], [type="radio"]) { accent-color: var(--color-blue-600); }
+  button, a, summary { touch-action: manipulation; }
+  /* kepala tabel desktop; utilitas bg-* pada komponen tetap menang */
+  .ui-main :where(thead) { background-color: var(--table-head-bg); }
+  /* :where = prioritas rendah, warna baris berstatus dari utilitas tetap menang */
+  .ui-main :where(tbody tr):hover { background-color: var(--color-slate-50); }
+}
+
+/* Di luar @layer supaya tidak tertimpa utilitas focus:outline-none */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+:where(#isi):focus-visible { outline: none; }
+
+/* Batas bawah ukuran teks. Di luar @layer agar menang atas utilitas text-[..px]. */
+.ui-main .text-\[10px\] { font-size: var(--text-min-desktop); }
+.ui-mobile :is(.text-\[10px\], .text-\[11px\]) { font-size: var(--text-min-mobile); }
+
+/* Layar sentuh tampilan lapangan */
+@media (max-width: 1023px), (pointer: coarse) {
+  .ui-mobile :where(button, select, textarea, input:not([type="checkbox"], [type="radio"], [type="hidden"])) {
+    min-height: var(--touch-target);
+  }
+  .ui-mobile :where(summary) { min-height: var(--touch-target); align-content: center; }
+  .ui-mobile :where(button[aria-label]) { min-width: var(--touch-target); }
+  .ui-mobile :where(input, select, textarea) { font-size: 1rem; } /* cegah zoom otomatis iOS */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Tahap 3: kontrol, badge, dan tabel seragam. @layer base + :where = utilitas komponen tetap menang. */
+@layer base {
+  :where(.ui-main, .ui-mobile) :where(button, input, select, textarea):disabled { cursor: not-allowed; }
+  :where(.ui-main) :where(select, input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"])) { min-height: 2.25rem; }
+  :where(.ui-main, .ui-mobile) :where(input, select, textarea) { border-color: var(--color-slate-300); background-color: #fff; }
+}
+
+/* Badge status: warna asli dipertahankan, hanya diberi bobot dan garis tepi */
+:where(.ui-main, .ui-mobile) span.rounded-full:is(.text-xs, .text-\[11px\], .text-\[10px\]) {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
+}
+
+:where(.ui-main, .ui-mobile) thead th { font-weight: 600; border-bottom: 1px solid var(--color-slate-300); }
+
+/* Tahap 4: tombol berbingkai/berlatar seragam; target sentuh juga untuk halaman desktop yang dibuka di HP. */
+@layer base {
+  .ui-main :where(button:is([class*="border"], [class*="bg-"])) { min-height: 2.25rem; }
+  @media (pointer: coarse) {
+    .ui-main :where(button, select, input:not([type="checkbox"], [type="radio"], [type="hidden"])) { min-height: var(--touch-target); }
+  }
+}
+
+/* Tabel menjadi kartu di layar HP (kelas ui-kartu; label mengikuti urutan kolom Laporan) */
+@media (max-width: 639px) {
+  .ui-kartu, .ui-kartu tbody, .ui-kartu td { display: block; }
+  .ui-kartu thead { display: none; }
+  .ui-kartu tr { display: block; padding-block: 0.5rem; }
+  .ui-kartu td { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); column-gap: 0.75rem; padding: 0.25rem 1rem; overflow-wrap: anywhere; }
+  .ui-kartu td::before { content: ""; grid-column: 1; grid-row: 1 / span 20; font-size: 0.75rem; font-weight: 600; color: var(--color-slate-500); }
+  .ui-kartu td > * { grid-column: 2; justify-self: start; }
+  .ui-kartu td:nth-child(1)::before { content: "Ke"; }
+  .ui-kartu td:nth-child(2)::before { content: "Tanggal"; }
+  .ui-kartu td:nth-child(3)::before { content: "Tujuan"; }
+  .ui-kartu td:nth-child(4)::before { content: "Status"; }
+  .ui-kartu td:nth-child(5)::before { content: "Dokumen"; }
+  .ui-kartu td:nth-child(6)::before { content: "Aksi"; }
+  .ui-kartu td:empty { display: none; }
+  .ui-kartu td[colspan] { display: block; }
+  .ui-kartu td[colspan]::before { content: none; }
+}
+
+/* Di luar @layer agar menang atas utilitas border-* pada isian */
+:where(.ui-main, .ui-mobile) [aria-invalid="true"] { border-color: var(--color-red-600); }
+.ui-kartu td:nth-child(6) > * { justify-self: stretch; }
+@media (max-width: 639px) { .ui-kartu td:nth-child(6) > div { justify-content: flex-start; } }
+
+/* Tahap 0: standar tombol */
+@layer components {
+  .ui-btn { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.5rem; border: 1px solid transparent; border-radius: var(--radius-lg); padding: 0.25rem 0.875rem; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+  .ui-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+  .ui-btn-utama { background: var(--color-blue-600); color: #fff; }
+  .ui-btn-sekunder { background: #fff; border-color: var(--color-slate-300); color: var(--color-slate-800); }
+  .ui-btn-bahaya { background: var(--color-red-700); color: #fff; }
+  .ui-btn-link { border-color: var(--color-slate-200); color: var(--color-blue-700); }
+  .ui-btn-link:hover { text-decoration: underline; }
+  @media (pointer: coarse), (max-width: 1023px) { .ui-btn { min-height: var(--touch-target); min-width: var(--touch-target); } }
+}
+
+/* Daftar tabel (Tahap 4+): baris bisa diklik, dan menjadi kartu di HP. */
+.ui-daftar tbody tr[data-klik] { cursor: pointer; }
+.ui-daftar tbody tr[data-klik]:hover { background-color: var(--color-blue-50); box-shadow: inset 4px 0 0 var(--color-blue-600); }
+@media (max-width: 639px) {
+  .ui-daftar, .ui-daftar tbody, .ui-daftar tr, .ui-daftar td { display: block; }
+  .ui-daftar thead { display: none; }
+  .ui-daftar tr { position: relative; padding: 0.5rem 4rem 0.5rem 0.75rem; }
+  .ui-daftar td { padding: 0.125rem 0; max-width: none; overflow-wrap: anywhere; }
+  .ui-daftar td[data-label]::before { content: attr(data-label) ": "; font-size: 0.75rem; color: var(--color-slate-500); }
+  .ui-daftar td[data-aksi] { position: absolute; top: 0.5rem; right: 0.5rem; }
+}
+
+/* Toast: geser masuk/keluar; garis waktu juga yang menutup toast, jadi tetap berjalan saat gerak dikurangi. */
+.ui-toast { animation: ui-toast-masuk 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+.ui-toast-keluar { animation: ui-toast-pergi 0.2s ease-in forwards; }
+.ui-toast-waktu { transform-origin: left; animation: ui-toast-habis linear forwards; }
+.ui-toast:hover .ui-toast-waktu, .ui-toast:focus-within .ui-toast-waktu { animation-play-state: paused; }
+@keyframes ui-toast-masuk { from { opacity: 0; transform: translateX(110%); } }
+@keyframes ui-toast-pergi { to { opacity: 0; transform: translateX(110%); } }
+@keyframes ui-toast-habis { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .ui-toast, .ui-toast-keluar { animation: none; } }
+
+/* Grafik monitoring tumbuh saat pertama tampil. */
+@keyframes ui-grafik-x { from { transform: scaleX(0); } }
+@keyframes ui-grafik-y { from { transform: scaleY(0); } }
+@keyframes ui-grafik-donat { from { stroke-dasharray: 0 9999; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ui-grafik-x { transform-origin: left; animation: ui-grafik-x 0.8s ease-out; }
+  .ui-grafik-y { transform-origin: bottom; animation: ui-grafik-y 0.8s ease-out; }
+  .ui-grafik-donat { animation: ui-grafik-donat 0.8s ease-out; }
+}
+
+/* Animasi buka dialog dan bagian lipat */
+@keyframes ui-dialog-masuk { from { opacity: 0; transform: translateY(12px) scale(0.97); } }
+@keyframes ui-pudar { from { opacity: 0; } }
+@keyframes ui-lipat-masuk { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .ui-dialog[open] { animation: ui-dialog-masuk 0.24s ease-out; }
+  .ui-dialog[open]::backdrop { animation: ui-pudar 0.24s ease-out; }
+  .ui-lipat[open] > :not(summary) { animation: ui-lipat-masuk 0.22s ease-out; }
 }

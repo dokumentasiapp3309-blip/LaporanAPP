@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import AlokasiSampelModal from "./AlokasiSampelModal";
+import AlokasiSampelModal, { type SaringanAwal } from "./AlokasiSampelModal";
+import { konfirmasi, toast, TombolProses, Skeleton, ProgressUpload } from "@/components/umpan-balik";
+import { uploadXhr } from "@/lib/uploadXhr";
 
 /**
  * P4.4 — Panel Sampel Lapangan di tab Tahap 2 (hanya Lapangan; hanya pengelola).
@@ -53,7 +55,8 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
   const [errors, setErrors] = useState<GalatBaris[]>([]);
   const [jumlahError, setJumlahError] = useState(0);
   const [hasil, setHasil] = useState<HasilImport | null>(null);
-  const [alokasi, setAlokasi] = useState(false);
+  const [alokasi, setAlokasi] = useState<SaringanAwal | null>(null);
+  const [persen, setPersen] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   /** 12.4 — ringkasan SLS updating; null = bukan ber-updating atau belum termuat (server tetap memeriksa tiap baris). */
   const [sls, setSls] = useState<{ selesai: number; total: number } | null>(null);
@@ -106,18 +109,20 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
       setPesanGalat("Pilih file Excel (.xlsx) terlebih dahulu.");
       return;
     }
-    if (mode === "GANTI" && !window.confirm(`Semua sampel kegiatan ini${adaUpdating ? ", termasuk dari SLS lain," : ""} akan diganti dengan isi file. Lanjutkan?`)) return;
+    if (mode === "GANTI" && !(await konfirmasi({ judul: "Ganti semua sampel?", pesan: `Semua sampel kegiatan ini${adaUpdating ? ", termasuk dari SLS lain," : ""} akan diganti dengan isi file.`, labelYa: "Ganti semua", bahaya: true }))) return;
     setKirim(true);
     setPesanGalat(null);
     setErrors([]);
     setJumlahError(0);
     setHasil(null);
+    setPersen(0);
     try {
       const fd = new FormData();
       fd.append("file", berkas);
       fd.append("mode", mode);
-      const res = await fetch(`${base}/import`, { method: "POST", body: fd });
-      const j = await res.json().catch(() => null);
+      const res = await uploadXhr(`${base}/import`, fd, setPersen);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const j: any = await res.json().catch(() => null);
       if (res.status === 422 && j?.errors) {
         setErrors(j.errors as GalatBaris[]);
         setJumlahError(Number(j.jumlahError ?? j.errors.length));
@@ -129,6 +134,7 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
         return;
       }
       setHasil(j as HasilImport);
+      toast(`${j.ditambah} sampel ditambahkan`);
       setBerkas(null);
       if (inputRef.current) inputRef.current.value = "";
       setMode("TAMBAH");
@@ -153,26 +159,36 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
           <p className="text-xs text-slate-500">Impor daftar sampel UTAMA & CADANGAN dari Excel. Petugas dapat dikaitkan lewat kolom id_pegawai_petugas.</p>
         </div>
         {bisaUbah && (
-          <a href={`${base}/template`} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+          <a href={`${base}/template`} className="ui-btn ui-btn-sekunder min-h-11 sm:min-h-9">
             Unduh template Excel
           </a>
         )}
       </div>
 
-      {muat && <p className="text-sm text-slate-500">Memuat…</p>}
+      {muat && !data && <Skeleton />}
+      {kirim && berkas && <ProgressUpload nama={berkas.name} persen={persen} />}
 
       {r && (
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {[
-            ["Total sampel", r.total],
-            ["Utama", r.utama],
-            ["Cadangan", r.cadangan],
-            ["Belum ada petugas", r.tanpa_petugas],
-          ].map(([label, nilai]) => (
-            <div key={String(label)} className="rounded-lg bg-slate-50 p-2 text-center">
-              <div className="text-lg font-semibold text-slate-800">{nilai}</div>
-              <div className="text-xs text-slate-500">{label}</div>
-            </div>
+          {(
+            [
+              ["Total sampel", r.total, {}],
+              ["Utama", r.utama, { jenis: "UTAMA" }],
+              ["Cadangan", r.cadangan, { jenis: "CADANGAN" }],
+              ["Belum ada petugas", r.tanpa_petugas, { pemilik: "-" }],
+            ] as [string, number, SaringanAwal][]
+          ).map(([label, nilai, saringan]) => (
+            <button
+              key={label}
+              type="button"
+              disabled={!bisaUbah || nilai === 0}
+              onClick={() => setAlokasi(saringan)}
+              className={`min-h-11 rounded-lg border p-2 text-center enabled:hover:border-blue-600 enabled:hover:bg-blue-50 ${saringan.pemilik && nilai > 0 ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-slate-50"}`}
+            >
+              <span className="block text-lg font-semibold text-slate-800">{nilai}</span>
+              <span className="block text-xs text-slate-600">{label}</span>
+              {bisaUbah && nilai > 0 && <span className="block text-xs font-medium text-blue-700">Lihat daftar</span>}
+            </button>
           ))}
         </div>
       )}
@@ -180,8 +196,8 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
       {bisaUbah && r && r.total > 0 && (
         <button
           type="button"
-          onClick={() => setAlokasi(true)}
-          className="mb-4 rounded-lg border border-blue-300 bg-blue-50 px-4 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-100"
+          onClick={() => setAlokasi({})}
+          className="ui-btn ui-btn-utama mb-4"
         >
           Alokasikan sampel
         </button>
@@ -189,9 +205,10 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
 
       {alokasi && (
         <AlokasiSampelModal
+          awal={alokasi}
           kegiatanId={kegiatanId}
           onTutup={(berubah) => {
-            setAlokasi(false);
+            setAlokasi(null);
             if (berubah) {
               void muatData();
               onUbah?.();
@@ -201,6 +218,8 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
       )}
 
       {bisaUbah && data && (
+        <details key={r?.total ? "ada" : "kosong"} open={!r?.total}>
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-slate-800">Impor sampel</summary>
         <div className="space-y-3">
           {sls && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
@@ -246,11 +265,11 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
               className="max-w-full text-sm text-slate-700 file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-blue-300 file:bg-blue-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-blue-700 hover:file:bg-blue-100 disabled:opacity-50"
               disabled={kirim}
             />
-            <label className="flex items-center gap-1 text-sm text-slate-700">
+            <label className="flex min-h-11 items-center gap-1 text-sm text-slate-700 sm:min-h-8">
               <input type="radio" name={`mode-${kegiatanId}`} checked={mode === "TAMBAH"} onChange={() => setMode("TAMBAH")} disabled={kirim} />
               Tambah (lewati yang sama)
             </label>
-            <label className={`flex items-center gap-1 text-sm ${data.bisa_ganti ? "text-slate-700" : "text-slate-400"}`}>
+            <label className={`flex min-h-11 items-center gap-1 text-sm sm:min-h-8 ${data.bisa_ganti ? "text-slate-700" : "text-slate-400"}`}>
               <input
                 type="radio"
                 name={`mode-${kegiatanId}`}
@@ -260,20 +279,16 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
               />
               Ganti semua
             </label>
-            <button
-              type="button"
-              onClick={() => void unggah()}
-              disabled={kirim || !berkas || sls?.selesai === 0}
-              className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {kirim ? "Mengimpor…" : "Impor"}
-            </button>
+            <TombolProses type="button" sibuk={kirim} teksSibuk="Mengimpor…" onClick={() => void unggah()} disabled={!berkas || sls?.selesai === 0}>
+              Impor
+            </TombolProses>
           </div>
           {!data.bisa_ganti && <p className="text-xs text-slate-500">&quot;Ganti semua&quot; dinonaktifkan karena sudah ada sampel yang diproses petugas.</p>}
           <p className="text-xs text-slate-500">
             Maks {Math.round(data.maks_byte / 1024 / 1024)} MB & {data.maks_baris.toLocaleString("id-ID")} baris. Semua baris harus valid; bila ada yang salah, tidak ada data yang disimpan.
           </p>
         </div>
+        </details>
       )}
 
       {pesanGalat && <p className="mt-3 rounded-lg bg-red-50 p-2 text-sm text-red-700">{pesanGalat}</p>}

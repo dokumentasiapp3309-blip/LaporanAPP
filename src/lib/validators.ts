@@ -127,7 +127,7 @@ export const NAMA_TAHAP: Record<number, string> = {
   1: "Pelatihan / Rapat",
   2: "Persiapan",
   3: "Lapangan",
-  4: "Perjadin & SPJ",
+  4: "Perjadin & Adm.",
   5: "Penilaian",
 };
 

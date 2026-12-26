@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "@/components/umpan-balik";
 import { useRef, useState } from "react";
 import { ketGalat, LABEL_KET_BAGI, pecahSls, type EntriBagi, type KetBagi } from "@/lib/updating";
 
@@ -35,14 +36,14 @@ export default function BagiSlsMassal(props: {
   const [asalKetik, setAsalKetik] = useState(false);
   const [pindahkan, setPindahkan] = useState(false);
   const [proses, setProses] = useState(false);
-  const [galat, setGalat] = useState("");
-  const [pesan, setPesan] = useState("");
+  const setGalat = (teks: string | null) => {
+    if (teks) toast(teks, { gagal: true });
+  };
   const berkasRef = useRef<HTMLInputElement>(null);
 
   async function kirim<T>(body: BodyInit, json: boolean): Promise<T | null> {
     setProses(true);
     setGalat("");
-    setPesan("");
     try {
       const res = await fetch(url, { method: "POST", body, headers: json ? { "Content-Type": "application/json" } : undefined });
       const j = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
@@ -79,7 +80,9 @@ export default function BagiSlsMassal(props: {
     if (!j) return;
     setPratinjau(null);
     if (asalKetik) setTeks("");
-    setPesan(`${j.disimpan} SLS disimpan.${j.dilewati ? ` ${j.dilewati} milik petugas lain tidak dipindahkan.` : ""}`);
+    toast(`${j.disimpan} SLS disimpan`, {
+      daftar: [...new Set(pratinjau.baris.map((b) => props.namaPetugas.get(b.tugas_id) ?? "-"))].map((n) => `Untuk ${n}`).concat(j.dilewati ? [`${j.dilewati} milik petugas lain tidak dipindahkan`] : []),
+    });
     await props.onSimpan();
   }
 
@@ -127,8 +130,6 @@ export default function BagiSlsMassal(props: {
       </div>
 
       {proses && <p className="text-xs text-gray-500">Memproses…</p>}
-      {galat && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
-      {pesan && <p className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800">{pesan}</p>}
 
       {pratinjau && (
         <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-2">

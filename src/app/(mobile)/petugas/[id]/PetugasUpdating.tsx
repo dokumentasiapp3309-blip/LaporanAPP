@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Sibuk, Skeleton, konfirmasi, toast } from "@/components/umpan-balik";
 import { LABEL_STATUS_UPDATING, STATUS_UPDATING, type StatusUpdating } from "@/lib/updating";
 
 /**
@@ -30,6 +31,7 @@ export default function PetugasUpdating({ kegiatanId }: { kegiatanId: string }) 
   const [galat, setGalat] = useState("");
   const [sibuk, setSibuk] = useState<string | null>(null);
   const [buka, setBuka] = useState<boolean | null>(null);
+  const [memuat, setMemuat] = useState(true);
 
   const muat = useCallback(async () => {
     try {
@@ -42,6 +44,8 @@ export default function PetugasUpdating({ kegiatanId }: { kegiatanId: string }) 
       setGalat("");
     } catch {
       setGalat("Gagal memuat SLS updating. Periksa koneksi Anda.");
+    } finally {
+      setMemuat(false);
     }
   }, [url]);
 
@@ -52,8 +56,9 @@ export default function PetugasUpdating({ kegiatanId }: { kegiatanId: string }) 
   async function ubah(x: Item, status: StatusUpdating) {
     if (status === x.status) return;
     // Selesai dipakai sebagai tanda sampel siap; minta konfirmasi sebelum ditetapkan maupun dibatalkan.
-    if (status === "SELESAI" && !window.confirm(`Tandai "${x.nama_sls || x.id_sub_sls}" selesai didata?`)) return;
-    if (x.status === "SELESAI" && !window.confirm(`"${x.nama_sls || x.id_sub_sls}" sudah Selesai. Ubah ke ${LABEL_STATUS_UPDATING[status]}?`)) return;
+    const nama = x.nama_sls || x.id_sub_sls;
+    if (status === "SELESAI" && !(await konfirmasi({ judul: `Tandai "${nama}" selesai didata?`, labelYa: "Tandai selesai" }))) return;
+    if (x.status === "SELESAI" && !(await konfirmasi({ judul: `"${nama}" sudah Selesai. Ubah ke ${LABEL_STATUS_UPDATING[status]}?`, labelYa: "Ubah", bahaya: true }))) return;
     setSibuk(x.id_sub_sls);
     setGalat("");
     let pesan = "";
@@ -66,10 +71,12 @@ export default function PetugasUpdating({ kegiatanId }: { kegiatanId: string }) 
     }
     // Selalu muat ulang: pembagian bisa saja sudah dipindah pengelola.
     await muat();
-    if (pesan) setGalat(pesan);
+    if (pesan) toast(`${nama}: ${pesan}`, { gagal: true });
+    else toast(`${nama}: ${LABEL_STATUS_UPDATING[status]}.`);
     setSibuk(null);
   }
 
+  if (memuat) return <Skeleton baris={1} />;
   if (!items.length) return galat ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p> : null;
 
   const selesai = items.filter((x) => x.status === "SELESAI").length;
@@ -110,9 +117,9 @@ export default function PetugasUpdating({ kegiatanId }: { kegiatanId: string }) 
                     aria-pressed={x.status === s}
                     disabled={!x.bisa_ubah || sibuk !== null}
                     onClick={() => void ubah(x, s)}
-                    className={`min-h-10 rounded-lg px-1 text-xs font-semibold disabled:opacity-60 ${x.status === s ? AKTIF[s] : "border border-slate-300 bg-white text-slate-600"}`}
+                    className={`min-h-11 rounded-lg px-1 text-xs font-semibold disabled:opacity-60 ${x.status === s ? AKTIF[s] : "border border-slate-300 bg-white text-slate-600"}`}
                   >
-                    {sibuk === x.id_sub_sls && x.status !== s ? "…" : LABEL_STATUS_UPDATING[s]}
+                    {sibuk === x.id_sub_sls && x.status !== s ? <Sibuk>…</Sibuk> : LABEL_STATUS_UPDATING[s]}
                   </button>
                 ))}
               </div>

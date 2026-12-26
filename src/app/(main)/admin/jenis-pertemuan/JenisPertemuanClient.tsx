@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { toast, Skeleton } from "@/components/umpan-balik";
+import { useCallback, useEffect, useRef, useState } from "react";
+import MenuAksi, { klikBaris } from "@/components/MenuAksi";
 
 async function api<T>(method: string, body?: unknown): Promise<T> {
   const r = await fetch("/api/admin/jenis-pertemuan", {
@@ -34,6 +36,13 @@ export default function JenisPertemuanClient() {
   const [galat, setGalat] = useState("");
   const [form, setForm] = useState<Form>({ nama: "", kategori: "PELATIHAN" });
 
+  const inputNama = useRef<HTMLInputElement>(null);
+  // Mengisi form di atas dan memindahkan fokus ke sana.
+  const ubah = (i: Jenis) => {
+    setForm({ jenis_pertemuan_id: i.jenis_pertemuan_id, nama: i.nama, kategori: i.kategori });
+    inputNama.current?.focus();
+  };
+
   const muat = useCallback(async () => {
     try {
       setItems((await api<{ items: Jenis[] }>("GET")).items);
@@ -54,9 +63,12 @@ export default function JenisPertemuanClient() {
     try {
       await api(method, body);
       sesudah?.();
+      const b = body as { nama?: string; jenis_pertemuan_id?: string } | undefined;
+      const nama = b?.nama ?? items.find((x) => x.jenis_pertemuan_id === b?.jenis_pertemuan_id)?.nama ?? "";
+      toast(`Jenis pertemuan ${nama} ${method === "DELETE" ? "dihapus" : "tersimpan"}`);
       await muat();
     } catch (e) {
-      setGalat(e instanceof Error ? e.message : "Gagal menyimpan.");
+      toast(e instanceof Error ? e.message : "Gagal menyimpan.", { gagal: true });
     } finally {
       setSibuk(false);
     }
@@ -70,7 +82,7 @@ export default function JenisPertemuanClient() {
       <p className="mt-1 text-sm text-gray-500">Pilihan jenis untuk sesi pelatihan dan rapat evaluasi di dalam kegiatan.</p>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <input value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} maxLength={80} placeholder="Nama jenis" aria-label="Nama jenis" className={`${INPUT} w-full sm:w-72`} />
+        <input ref={inputNama} value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} maxLength={80} placeholder="Nama jenis" aria-label="Nama jenis" className={`${INPUT} w-full sm:w-72`} />
         <select value={form.kategori} onChange={(e) => setForm({ ...form, kategori: e.target.value })} aria-label="Kategori" className={INPUT}>
           {Object.entries(KATEGORI).map(([k, v]) => (
             <option key={k} value={k}>
@@ -90,36 +102,45 @@ export default function JenisPertemuanClient() {
 
       {galat && <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galat}</div>}
 
-      <div className="mt-4 overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
-        <table className="min-w-full text-sm">
+      <div className="mt-4 rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table className="ui-daftar min-w-full text-sm">
           <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600">
             <tr>
               <th className="px-4 py-3">Nama</th>
               <th className="px-4 py-3">Kategori</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3 text-right">Aksi</th>
+              <th className="px-4 py-3"><span className="sr-only">Aksi</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {(memuat || items.length === 0) && (
               <tr>
                 <td colSpan={4} className="px-4 py-6 text-center text-gray-500">
-                  {memuat ? "Memuat..." : "Belum ada jenis pertemuan."}
+                  {memuat ? <Skeleton /> : "Belum ada jenis pertemuan."}
                 </td>
               </tr>
             )}
             {items.map((i) => (
-              <tr key={i.jenis_pertemuan_id} className={i.is_aktif ? "" : "bg-gray-50 text-gray-500"}>
-                <td className="px-4 py-3">{i.nama}</td>
+              <tr key={i.jenis_pertemuan_id} {...klikBaris(() => ubah(i))} className={i.is_aktif ? "" : "bg-gray-50 text-gray-500"}>
+                <td className="px-4 py-3">
+                  <button type="button" onClick={() => ubah(i)} className="text-left font-medium">
+                    {i.nama}
+                  </button>
+                </td>
                 <td className="px-4 py-3">{KATEGORI[i.kategori] ?? i.kategori}</td>
                 <td className="px-4 py-3">{i.is_aktif ? "Aktif" : "Nonaktif"}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-right">
-                  <button onClick={() => setForm({ jenis_pertemuan_id: i.jenis_pertemuan_id, nama: i.nama, kategori: i.kategori })} className={BTN_SEKUNDER}>
-                    Ubah
-                  </button>{" "}
-                  <button onClick={() => jalankan("PUT", { jenis_pertemuan_id: i.jenis_pertemuan_id, is_aktif: !i.is_aktif })} disabled={sibuk} className={BTN_SEKUNDER}>
-                    {i.is_aktif ? "Nonaktifkan" : "Aktifkan"}
-                  </button>
+                <td data-aksi className="px-4 py-3 text-right">
+                  <MenuAksi
+                    label={`Lainnya untuk ${i.nama}`}
+                    sibuk={sibuk}
+                    aksi={[
+                      {
+                        teks: i.is_aktif ? "Nonaktifkan" : "Aktifkan",
+                        nada: i.is_aktif ? "bahaya" : "baik",
+                        jalan: () => void jalankan("PUT", { jenis_pertemuan_id: i.jenis_pertemuan_id, is_aktif: !i.is_aktif }),
+                      },
+                    ]}
+                  />
                 </td>
               </tr>
             ))}

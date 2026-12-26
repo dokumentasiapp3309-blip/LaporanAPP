@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import type { HasilTempo, KodeTempo } from "@/lib/monitoring";
 
 /**
@@ -25,6 +28,7 @@ export function DonutSampel({
   ukuran = 128,
   tebal = 14,
   judul = "Sampel",
+  namaUtama = "Berhasil",
   namaTengah = "Non-respon",
   satuan = "sampel",
 }: {
@@ -35,6 +39,7 @@ export function DonutSampel({
   ukuran?: number;
   tebal?: number;
   judul?: string;
+  namaUtama?: string;
   namaTengah?: string;
   satuan?: string;
 }) {
@@ -71,7 +76,7 @@ export function DonutSampel({
       height={ukuran}
       viewBox={`0 0 ${ukuran} ${ukuran}`}
       role="img"
-      aria-label={`${judul}: ${persen} persen. Selesai ${selesai}, ${namaTengah.toLowerCase()} ${non}, belum ${belum} dari ${utama} ${satuan}.`}
+      aria-label={`${judul}: ${persen} persen. ${namaUtama} ${selesai}, ${namaTengah.toLowerCase()} ${non}, belum ${belum} dari ${utama} ${satuan}.`}
       className="shrink-0"
     >
       <circle cx={pusat} cy={pusat} r={r} fill="none" stroke={WARNA.kosong} strokeWidth={tebal} />
@@ -90,7 +95,7 @@ export function DonutSampel({
             strokeDasharray={`${panjang} ${Math.max(0, c - panjang)}`}
             strokeDashoffset={-geser}
             transform={`rotate(-90 ${pusat} ${pusat})`}
-            className="transition-all duration-300"
+            className="ui-grafik-donat transition-all duration-300"
           />
         );
         geser += panjang;
@@ -113,12 +118,12 @@ export function DonutSampel({
 }
 
 /** Legenda warna donut (3 segmen). */
-export function LegendaDonut({ namaTengah = "Non-respon" }: { namaTengah?: string }) {
+export function LegendaDonut({ namaUtama = "Berhasil", namaTengah = "Non-respon" }: { namaUtama?: string; namaTengah?: string }) {
   return (
     <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-600">
       <li className="flex items-center gap-1">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: WARNA.selesai }} aria-hidden="true" />
-        Selesai
+        {namaUtama}
       </li>
       <li className="flex items-center gap-1">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: WARNA.nonRespon }} aria-hidden="true" />
@@ -179,7 +184,7 @@ export function BarPersen({
         aria-valuenow={p}
         aria-label={label}
       >
-        <div className={`h-full rounded-full transition-all duration-300 ${warna}`} style={{ width: `${p}%` }} />
+        <div className={`ui-grafik-x h-full rounded-full transition-all duration-300 ${warna}`} style={{ width: `${p}%` }} />
         {typeof target === "number" && target > 0 && target < 100 && (
           <div
             className="absolute inset-y-0 w-[2px] -translate-x-1/2 bg-slate-900/80 ring-1 ring-white/80"
@@ -196,37 +201,86 @@ export function BarPersen({
 
 const WARNA_SEBARAN = ["bg-red-400", "bg-orange-400", "bg-amber-400", "bg-lime-500", "bg-emerald-500"];
 
+export interface PetugasSebaran {
+  id: string;
+  nama: string;
+  pengawas?: string | null;
+  persen: number;
+  selesai: number;
+  total: number;
+}
+
+/** Sama dengan rentang `sebaranPersen` di lib/monitoring. */
+const indeksRentang = (persen: number) => (persen >= 100 ? 4 : persen >= 75 ? 3 : persen >= 50 ? 2 : persen >= 25 ? 1 : 0);
+
 /**
  * P5.3f — Sebaran jumlah petugas per rentang persen (0–24, 25–49, 50–74, 75–99, 100). Batang horizontal CSS murni;
- * jumlah selalu tertulis. `sebaran` datang dari API/`sebaranPersen` (hanya petugas ber-sampel utama).
+ * jumlah selalu tertulis. Batang diklik = daftar petugas di rentang itu (nama, pengawas, persen).
+ * `petugas` hanya berisi petugas yang ikut dihitung di `sebaran`.
  */
-export function BarSebaran({ sebaran, judul = "Sebaran petugas menurut persen ditangani" }: { sebaran: { rentang: string; jumlah: number }[]; judul?: string }) {
+export function BarSebaran({
+  sebaran,
+  petugas,
+  judul = "Sebaran petugas menurut persen selesai",
+  keterangan,
+}: {
+  sebaran: { rentang: string; jumlah: number }[];
+  petugas: PetugasSebaran[];
+  judul?: string;
+  keterangan?: string;
+}) {
+  const [pilih, setPilih] = useState<number | null>(null);
   const total = sebaran.reduce((a, s) => a + s.jumlah, 0);
   const maks = Math.max(1, ...sebaran.map((s) => s.jumlah));
-  const ringkas = sebaran.map((s) => `${s.rentang} persen: ${s.jumlah} petugas`).join("; ");
+  const daftar =
+    pilih === null
+      ? []
+      : petugas.filter((p) => indeksRentang(p.persen) === pilih).sort((a, b) => a.persen - b.persen || a.nama.localeCompare(b.nama, "id"));
   return (
     <div>
       <p className="text-xs font-medium text-gray-700">{judul}</p>
+      {keterangan && <p className="text-[11px] text-gray-500">{keterangan}</p>}
       {total === 0 ? (
         <p className="mt-1 text-xs text-gray-500">Belum ada petugas dengan sampel utama.</p>
       ) : (
-        <ul className="mt-2 space-y-1.5" role="img" aria-label={`${judul}. ${ringkas}.`}>
+        <ul className="mt-2 space-y-1">
           {sebaran.map((s, i) => (
-            <li
-              key={s.rentang}
-              className="-mx-1 flex items-center gap-2 rounded px-1 py-0.5 text-[11px] text-gray-600 transition-colors hover:bg-gray-50"
-              title={`${s.rentang}%: ${s.jumlah} petugas (${Math.round((s.jumlah / total) * 100)}%)`}
-            >
-              <span className="w-12 shrink-0 tabular-nums">{s.rentang}%</span>
-              <span className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-gray-100 ring-1 ring-inset ring-gray-200/60" aria-hidden="true">
-                {s.jumlah > 0 && (
-                  <span
-                    className={`absolute inset-y-0 left-0 rounded-full transition-all duration-300 ${WARNA_SEBARAN[i] ?? "bg-blue-500"}`}
-                    style={{ width: `${(s.jumlah / maks) * 100}%` }}
-                  />
-                )}
-              </span>
-              <span className="w-8 shrink-0 text-right font-semibold tabular-nums text-gray-800">{s.jumlah}</span>
+            <li key={s.rentang}>
+              <button
+                type="button"
+                disabled={s.jumlah === 0}
+                onClick={() => setPilih(pilih === i ? null : i)}
+                aria-expanded={pilih === i && s.jumlah > 0}
+                aria-label={`${s.rentang} persen: ${s.jumlah} petugas (${Math.round((s.jumlah / total) * 100)}% dari ${total})`}
+                className={`flex min-h-11 w-full items-center gap-2 rounded px-1 text-left text-[11px] text-gray-600 transition-colors enabled:hover:bg-gray-50 sm:min-h-8 ${pilih === i && s.jumlah > 0 ? "bg-blue-50" : ""}`}
+              >
+                <span className="w-12 shrink-0 tabular-nums">{s.rentang}%</span>
+                <span className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-gray-100 ring-1 ring-inset ring-gray-200/60" aria-hidden="true">
+                  {s.jumlah > 0 && (
+                    <span
+                      className={`ui-grafik-x absolute inset-y-0 left-0 rounded-full transition-all duration-300 ${WARNA_SEBARAN[i] ?? "bg-blue-500"}`}
+                      style={{ width: `${(s.jumlah / maks) * 100}%` }}
+                    />
+                  )}
+                </span>
+                <span className="w-8 shrink-0 text-right font-semibold tabular-nums text-gray-800">{s.jumlah}</span>
+              </button>
+              {pilih === i && daftar.length > 0 && (
+                <ul className="my-1 max-h-64 divide-y divide-gray-100 overflow-y-auto rounded-md border border-gray-200 bg-white">
+                  {daftar.map((p) => (
+                    <li key={p.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                      <span className="min-w-0">
+                        <span className="block break-words font-medium text-gray-900">{p.nama || "-"}</span>
+                        <span className="block break-words text-[11px] text-gray-500">Pengawas: {p.pengawas || "Tanpa pengawas"}</span>
+                      </span>
+                      <span className="shrink-0 text-right tabular-nums">
+                        <span className="block font-semibold text-gray-900">{p.persen}%</span>
+                        <span className="block text-[11px] text-gray-500">{p.selesai}/{p.total}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
           ))}
         </ul>
@@ -251,11 +305,13 @@ export interface ItemTumpukSeratus {
 export function BarTumpukSeratus({
   items,
   judul = "Proporsi sampel (100%)",
+  namaUtama = "Berhasil",
   namaTengah = "Non-respon",
   satuan = "sampel",
 }: {
   items: ItemTumpukSeratus[];
   judul?: string;
+  namaUtama?: string;
   namaTengah?: string;
   satuan?: string;
 }) {
@@ -271,7 +327,7 @@ export function BarTumpukSeratus({
       const pS = Math.round((s / tot) * 100);
       const pN = Math.round((n / tot) * 100);
       const pB = Math.max(0, 100 - pS - pN);
-      return `${it.label}: selesai ${pS}%, ${namaTengah.toLowerCase()} ${pN}%, belum ${pB}%`;
+      return `${it.label}: ${namaUtama.toLowerCase()} ${pS}%, ${namaTengah.toLowerCase()} ${pN}%, belum ${pB}%`;
     })
     .join("; ");
 
@@ -279,7 +335,7 @@ export function BarTumpukSeratus({
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-semibold text-gray-800">{judul}</p>
-        <LegendaDonut namaTengah={namaTengah} />
+        <LegendaDonut namaUtama={namaUtama} namaTengah={namaTengah} />
       </div>
 
       <div className="overflow-x-auto pb-1">
@@ -307,12 +363,12 @@ export function BarTumpukSeratus({
               const pB = tot > 0 ? Math.max(0, 100 - pS - pN) : 0;
               const tip =
                 tot > 0
-                  ? `${it.label}\nSelesai: ${s} (${pS}%)\n${namaTengah}: ${n} (${pN}%)\nBelum: ${b} (${pB}%)\nTotal: ${tot} ${satuan}`
+                  ? `${it.label}\n${namaUtama}: ${s} (${pS}%)\n${namaTengah}: ${n} (${pN}%)\nBelum: ${b} (${pB}%)\nTotal: ${tot} ${satuan}`
                   : `${it.label}\nBelum ada ${satuan}`;
 
               return (
                 <div key={it.id} className="group flex w-[4.5rem] shrink-0 flex-col items-center sm:w-20" title={tip}>
-                  <div className="relative flex h-40 w-10 flex-col overflow-hidden rounded-t-md ring-1 ring-inset ring-black/5 transition-all group-hover:brightness-95 sm:w-12">
+                  <div className="ui-grafik-y relative flex h-40 w-10 flex-col overflow-hidden rounded-t-md ring-1 ring-inset ring-black/5 transition-all group-hover:brightness-95 sm:w-12">
                     {tot <= 0 ? (
                       <div className="flex h-full w-full items-center justify-center text-[10px] font-medium text-gray-500" style={{ background: WARNA.kosong }}>
                         0
@@ -360,6 +416,11 @@ export function BarTumpukSeratus({
               <div key={it.id} className="w-[4.5rem] shrink-0 text-center sm:w-20" title={it.label}>
                 <p className="line-clamp-3 break-words text-[11px] font-medium leading-tight text-gray-700">{it.label}</p>
                 {it.sublabel && <p className="break-words text-[10px] tabular-nums text-gray-400">{it.sublabel}</p>}
+                <p className="mt-0.5 text-[11px] tabular-nums leading-tight">
+                  <span className="block text-emerald-700">{Math.max(0, it.selesai)} {namaUtama.toLowerCase()}</span>
+                  <span className="block text-amber-700">{Math.max(0, it.nonRespon)} {namaTengah.toLowerCase()}</span>
+                  <span className="block text-slate-600">{Math.max(0, it.belum)} belum</span>
+                </p>
               </div>
             ))}
           </div>

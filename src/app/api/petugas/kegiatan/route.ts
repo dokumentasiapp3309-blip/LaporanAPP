@@ -7,7 +7,7 @@ import { persenDitangani } from "@/lib/sampel-mobile";
 
 /**
  * P5.1b — Daftar kegiatan Lapangan (bukan ARSIP) tempat pengguna login bertugas sebagai petugas
- * (penugasan_petugas.user_id = saya, status_tugas selain SUPERVISI), untuk tampilan mobile /petugas.
+ * (penugasan_petugas.user_id = saya, status_tugas PENDATAAN), untuk tampilan mobile /petugas.
  *  GET -> { items[{ kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, status_kegiatan, wajib_foto_sampel,
  *                   progres{ ditangani, utama, persen } }] }   (urut tgl_mulai terbaru)
  * Progres PRIBADI: hanya sampel ber-`tugas_id` milik pengguna; ditangani/utama dari `analisisSampel` (aturan sama dengan progres kegiatan).
@@ -50,7 +50,7 @@ export async function GET() {
         .from("penugasan_petugas")
         .select("tugas_id, kegiatan_id")
         .eq("user_id", userId)
-        .neq("status_tugas", "SUPERVISI")
+        .eq("status_tugas", "PENDATAAN")
         .order("tugas_id")
         .range(a, b),
     );

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DOKUMEN_MAX_BYTES, NAMA_TAHAP, ekstensiFile, periksaFileUpload } from "@/lib/validators";
 import { NAMA_STATUS_TAHAP, type ProgresKegiatan, type TahapProgres } from "@/lib/progres";
-import { ChecklistTahap, GAYA_STATUS } from "../ProgresKomponen";
+import { BarTahap } from "../ProgresKomponen";
 import PenugasanPanel from "./PenugasanPanel";
 import SuratTugasPanel from "./SuratTugasPanel";
 import SampelPanel from "./SampelPanel";
@@ -17,6 +17,8 @@ import CetakPanel from "./CetakPanel";
 import PulsaPanel from "./PulsaPanel";
 import SesiPanel from "./SesiPanel";
 import DaftarHadir from "./DaftarHadir";
+import { ProgressUpload, konfirmasi, toast, Sibuk } from "@/components/umpan-balik";
+import { uploadXhr } from "@/lib/uploadXhr";
 
 /**
  * P3.2 — Isi halaman detail kegiatan: tab per tahap (sama dengan sub-folder Drive)
@@ -71,9 +73,19 @@ interface Props {
   adaUpdating: boolean;
 }
 
-const TAB_PULSA = 6; // bukan tahap; tidak masuk progres
-const TAB_CETAK = 8; // FD.7: menu cetak pengelola; bukan tahap
+const TAB_PULSA = 6; // hanya Rapat Rutin (tanpa Tahap 4); bukan tahap, tidak masuk progres
 const TAB_ALOKASI = 7; // AL.2: tampil sebelum Tahap 1; bukan tahap, tidak masuk progres
+/** Kode item progres -> bagian tempat mengerjakannya. */
+function bagianDari(kode: string): string {
+  if (kode.startsWith("DOK_")) return "dokumen";
+  if (kode === "T2_PENUGASAN") return "alokasi";
+  if (kode === "T2_ST") return "st";
+  if (kode === "T2_SAMPEL" || kode.startsWith("T3_")) return "sampel";
+  if (kode === "T4_REKAP") return "rekap";
+  if (kode.startsWith("T4_")) return "verifikasi";
+  return "nilai";
+}
+
 const BATAS_KOMPRES_BYTE = 2 * 1024 * 1024;
 const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
 const INPUT =
@@ -104,15 +116,56 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
   const [versiVerifikasi, setVersiVerifikasi] = useState(0); // P6.5b: muat ulang panel SPD & Rekap
   const [versiTugas, setVersiTugas] = useState(0);
   const [versiSt, setVersiSt] = useState(0);
-  const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5].filter((t) => t !== 4 || adaTranslok) : [1];
+  const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5].filter((t) => t !== 4 || adaTranslok || adaPulsa) : [1];
   const [tahap, setTahap] = useState(1);
   const [versiSesi, setVersiSesi] = useState(0); // 11.3: sesi/peserta berubah -> Daftar Hadir dimuat ulang
   const [progres, setProgres] = useState<ProgresKegiatan | null>(null);
 
+  const [bagian, setBagian] = useState<string | null>(null);
+  const [siap, setSiap] = useState(tipeKegiatan !== "LAPANGAN");
+  const sudahPilih = useRef(false);
+  const areaBagian = useRef<HTMLDivElement>(null);
+
+  // SPJ yang menunggu persetujuan user ini: dicek saat dibuka, setelah verifikasi, dan saat kembali ke tab browser.
+  const [menunggu, setMenunggu] = useState(0);
+  const [adaBaru, setAdaBaru] = useState(0);
+  const jumlahLama = useRef<number | null>(null);
+  useEffect(() => {
+    if (tipeKegiatan !== "LAPANGAN" || !adaTranslok) return;
+    let batal = false;
+    async function cek() {
+      try {
+        const res = await fetch(`/api/kegiatan/${kegiatanId}/perjadin`, { cache: "no-store" });
+        const json = (await res.json().catch(() => null)) as { items?: { status_laporan: string; aksi_verifikasi?: string[] }[] } | null;
+        if (batal || !res.ok || !json?.items) return;
+        const n = json.items.filter((i) => i.status_laporan === "DIAJUKAN" && i.aksi_verifikasi?.includes("SETUJUI")).length;
+        // Hanya muat ulang panel Verifikasi bila ada laporan baru.
+        if (jumlahLama.current !== null && n > jumlahLama.current) setAdaBaru((v) => v + 1);
+        jumlahLama.current = n;
+        setMenunggu(n);
+      } catch {
+        /* penanda saja; panel Verifikasi menampilkan galatnya sendiri */
+      }
+    }
+    const lihat = () => {
+      if (document.visibilityState === "visible") void cek();
+    };
+    void cek();
+    document.addEventListener("visibilitychange", lihat);
+    return () => {
+      batal = true;
+      document.removeEventListener("visibilitychange", lihat);
+    };
+  }, [kegiatanId, tipeKegiatan, adaTranslok, versiVerifikasi]);
+
   // ?tahap=N (tautan dari halaman /kegiatan) -> buka tab itu. Dibaca setelah mount agar tidak beda dengan HTML server.
   useEffect(() => {
     const n = Number(new URLSearchParams(window.location.search).get("tahap"));
-    if (Number.isInteger(n) && daftarTahap.includes(n)) setTahap(n);
+    if (Number.isInteger(n) && daftarTahap.includes(n)) {
+      sudahPilih.current = true;
+      setTahap(n);
+      setSiap(true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -120,11 +173,24 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
     try {
       const res = await fetch(`/api/kegiatan/progres?ids=${kegiatanId}`, { cache: "no-store" });
       const json = (await res.json().catch(() => null)) as { items?: Record<string, ProgresKegiatan> } | null;
-      if (res.ok && json?.items?.[kegiatanId]) setProgres(json.items[kegiatanId]);
+      if (res.ok && json?.items?.[kegiatanId]) {
+        const hasil = json.items[kegiatanId];
+        setProgres(hasil);
+        // Buka otomatis tahap pertama yang belum lengkap (sekali, bila belum ada pilihan).
+        if (!sudahPilih.current) {
+          sudahPilih.current = true;
+          const penugasan = hasil.tahap.flatMap((x) => x.items).find((i) => i.kode === "T2_PENUGASAN");
+          const t = hasil.tahap.find((x) => (x.status === "BELUM" || x.status === "SEBAGIAN") && (x.tahap !== 4 || adaTranslok));
+          if (penugasan && penugasan.selesai === 0) setTahap(TAB_ALOKASI);
+          else if (t) setTahap(t.tahap);
+        }
+      }
     } catch {
       /* progres hanya pelengkap; abaikan galat */
+    } finally {
+      setSiap(true);
     }
-  }, [kegiatanId]);
+  }, [kegiatanId, adaTranslok]);
 
   useEffect(() => {
     void muatProgres();
@@ -132,205 +198,305 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
   const tahapProgres = (t: number): TahapProgres | null => progres?.tahap.find((x) => x.tahap === t) ?? null;
   const aktifProgres = tahapProgres(tahap);
+  const lapangan = tipeKegiatan === "LAPANGAN";
+  const diTahap = tahap <= 5;
+  const tanpaTranslok = tahap === 4 && !adaTranslok; // Tahap 4 hanya berisi Pulsa
+  const kurang = tanpaTranslok ? [] : (aktifProgres?.items.filter((i) => i.tersedia && i.selesai < i.total) ?? []);
+  const penugasan = tahapProgres(2)?.items.find((i) => i.kode === "T2_PENUGASAN");
+
+  // Urutan bagian per tahap = urutan kerja; bagian yang tidak boleh diakses tidak dibuat.
+  const daftarBagian: { id: string; nama: string }[] = [];
+  const tambah = (id: string, nama: string, ada = true) => ada && daftarBagian.push({ id, nama });
+  if (tahap === 1) {
+    tambah("dokumen", "Dokumen");
+    tambah("sesi", lapangan ? "Sesi & Daftar Hadir" : "Daftar Hadir", bisaUbah);
+  } else if (tahap === 2) {
+    tambah("st", "Surat Tugas");
+    tambah("sampel", "Sampel");
+    tambah("dokumen", "Dokumen");
+    tambah("updating", "Updating SLS", adaUpdating);
+  } else if (tahap === 3) {
+    tambah("sampel", "Sampel");
+    tambah("dokumen", "Dokumen");
+    tambah("sesi", "Rapat Evaluasi", bisaUbah);
+  } else if (tahap === 4) {
+    tambah("verifikasi", "Verifikasi", adaTranslok);
+    tambah("spd", "Nomor SPD", adaTranslok);
+    tambah("rekap", "Rekap Translok", adaTranslok);
+    tambah("cetak", "Cetak Dokumen", adaTranslok && bisaUbah);
+    tambah("pulsa", "Pulsa", adaPulsa);
+    tambah("dokumen", "Dokumen", adaTranslok);
+  } else if (tahap === 5) {
+    tambah("nilai", "Penilaian");
+    tambah("dokumen", "Dokumen");
+  }
+  const aktifBagian =
+    daftarBagian.find((b) => b.id === bagian)?.id ??
+    daftarBagian.find((b) => kurang.some((i) => bagianDari(i.kode) === b.id))?.id ??
+    daftarBagian[0]?.id;
+
+  function pilihTahap(t: number) {
+    sudahPilih.current = true;
+    setTahap(t);
+    setBagian(null);
+  }
+
+  function kerjakan(kode: string) {
+    const tujuan = bagianDari(kode);
+    if (tujuan === "alokasi") return pilihTahap(TAB_ALOKASI);
+    setBagian(tujuan);
+    requestAnimationFrame(() => areaBagian.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+
+  /** Bagian tetap terpasang (hanya disembunyikan) agar isian tidak hilang saat pindah bagian. */
+  const isi = (id: string, anak: React.ReactNode) => (
+    <div hidden={aktifBagian !== id} className="space-y-4">
+      {anak}
+    </div>
+  );
+
+  const alat = [
+    { id: TAB_PULSA, nama: "Pulsa", ada: adaPulsa && !lapangan },
+  ].filter((a) => a.ada);
+
+  if (!siap) {
+    return <div className="mt-4 h-64 animate-pulse rounded-lg border border-gray-200 bg-white" aria-busy="true" />;
+  }
 
   return (
     <section className="mt-4 space-y-4">
-      {!bisaUbah && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
-          <span className="mt-0.5 inline-flex shrink-0 rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
-            Hanya Lihat
-          </span>
-          <p className="leading-relaxed">
-            Anda membuka halaman ini dalam mode hanya-lihat. Perubahan data, pembuatan dokumen, dan unggah file tidak tersedia untuk akses Anda.
-          </p>
-        </div>
-      )}
+      {!bisaUbah && <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">Mode hanya-lihat.</p>}
 
-      {progres && progres.persen_total !== null && (
-        <div className={CARD}>
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-gray-700">Kelengkapan keseluruhan</span>
-            <span className={`font-semibold ${progres.persen_total === 100 ? "text-green-700" : "text-gray-900"}`}>
-              {progres.persen_total}%
-            </span>
-          </div>
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-gray-100">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${progres.persen_total === 100 ? "bg-green-500" : "bg-blue-600"}`}
-              style={{ width: `${progres.persen_total}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {(daftarTahap.length > 1 || adaPulsa) && (
-        <div className="overflow-x-auto" role="tablist" aria-label="Tahap kegiatan">
-          <div className="flex min-w-max gap-1 border-b border-gray-200">
-            {tipeKegiatan === "LAPANGAN" && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tahap === TAB_ALOKASI}
-                onClick={() => setTahap(TAB_ALOKASI)}
-                className={`whitespace-nowrap rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
-                  tahap === TAB_ALOKASI ? "border-blue-600 bg-blue-50/60 text-blue-700" : "border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900"
-                }`}
-              >
-                Alokasi
-              </button>
-            )}
-            {daftarTahap.map((t) => {
-              const tp = tahapProgres(t);
-              const aktif = tahap === t;
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  role="tab"
-                  aria-selected={aktif}
-                  onClick={() => setTahap(t)}
-                  className={`flex items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
-                    aktif
-                      ? "border-blue-600 bg-blue-50/60 text-blue-700"
-                      : "border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900"
-                  }`}
-                >
-                  {tp && <span className={`inline-block h-2 w-2 rounded-full ${GAYA_STATUS[tp.status].titik}`} aria-hidden="true" />}
-                  <span>
-                    {t}. {NAMA_TAHAP[t]}
-                  </span>
-                  {tp && tp.persen !== null && (
-                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${aktif ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-600"}`}>
-                      {tp.persen}%
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-            {bisaUbah && adaTranslok && tipeKegiatan === "LAPANGAN" && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tahap === TAB_CETAK}
-                onClick={() => setTahap(TAB_CETAK)}
-                className={`whitespace-nowrap rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
-                  tahap === TAB_CETAK ? "border-blue-600 bg-blue-50/60 text-blue-700" : "border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900"
-                }`}
-              >
-                Cetak Dokumen
-              </button>
-            )}
-            {adaPulsa && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tahap === TAB_PULSA}
-                onClick={() => setTahap(TAB_PULSA)}
-                className={`whitespace-nowrap rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
-                  tahap === TAB_PULSA ? "border-blue-600 bg-blue-50/60 text-blue-700" : "border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900"
-                }`}
-              >
-                Pulsa
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {aktifProgres && (
-        <div className={CARD}>
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-gray-900">Kelengkapan Tahap {tahap}</h2>
-            <span className={`rounded-md bg-gray-50 px-2 py-0.5 text-xs font-semibold ${GAYA_STATUS[aktifProgres.status].teks}`}>
-              {NAMA_STATUS_TAHAP[aktifProgres.status]}
-              {aktifProgres.persen !== null ? ` · ${aktifProgres.persen}%` : ""}
-            </span>
-          </div>
-          <ChecklistTahap t={aktifProgres} />
-        </div>
-      )}
-
-      {tahap === 4 && adaTranslok && tipeKegiatan === "LAPANGAN" && (
-        <div className="space-y-4">
-          <VerifikasiPanel
-            kegiatanId={kegiatanId}
-            sertakanMilikSaya
-            onUbah={() => {
-              setVersiVerifikasi((v) => v + 1);
-              void muatProgres();
+      {menunggu > 0 && !(tahap === 4 && aktifBagian === "verifikasi") && (
+        <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">
+          {menunggu} laporan SPJ menunggu persetujuan Anda
+          <button
+            type="button"
+            onClick={() => {
+              pilihTahap(4);
+              setBagian("verifikasi");
             }}
-          />
-          <SpdPanel key={`spd-${versiVerifikasi}`} kegiatanId={kegiatanId} bisaUbah={bisaUbah} />
-          <RekapTranslokPanel key={`rekap-${versiVerifikasi}`} kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
-          <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
-            Laporan perjalanan dinas diisi petugas lewat aplikasi (menu Laporan). Dokumen lain dapat diunggah
-            di sini sesuai daftar yang ditetapkan Admin.
-          </p>
+            className="ui-btn ui-btn-utama min-h-11 shrink-0 sm:min-h-9"
+          >
+            Periksa
+          </button>
         </div>
       )}
 
-      {tahap === 5 && tipeKegiatan === "LAPANGAN" && <PenilaianPanel ringkas kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />}
+      <nav aria-label="Tahap kegiatan" className="space-y-2">
+        {lapangan && (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
+            <button
+              type="button"
+              onClick={() => pilihTahap(TAB_ALOKASI)}
+              aria-pressed={tahap === TAB_ALOKASI}
+              className={`min-h-11 rounded-lg border p-2 text-left sm:w-36 ${penugasan?.selesai ? "border-green-200 bg-green-50" : "border-gray-300 bg-white"} ${tahap === TAB_ALOKASI ? "ring-2 ring-blue-500" : ""}`}
+            >
+              <span className="block text-xs font-medium text-gray-700">Langkah awal: Alokasi</span>
+              <span className={`block text-sm font-semibold ${penugasan?.selesai ? "text-green-700" : "text-gray-700"}`}>
+                {!penugasan ? "…" : penugasan.selesai ? `✓ ${penugasan.catatan ?? "Terisi"}` : "Belum diisi"}
+              </span>
+            </button>
+            <span aria-hidden="true" className="hidden self-center text-gray-400 sm:block">›</span>
+            <div className="hidden flex-1 grid-cols-5 gap-2 sm:grid">
+              {[1, 2, 3, 4, 5].map((n) => {
+                const tp = tahapProgres(n);
+                if (!daftarTahap.includes(n) || !tp || (n === 4 && !adaTranslok)) {
+                  const berlaku = daftarTahap.includes(n);
+                  return (
+                    <button key={n} type="button" disabled={!berlaku} onClick={() => pilihTahap(n)} className="rounded-lg border border-gray-200 bg-gray-50 p-2 text-left text-xs text-gray-600">
+                      {n}. {NAMA_TAHAP[n]}
+                      <span className="block">{!berlaku ? "Tidak berlaku (tanpa translok)" : n === 4 && !adaTranslok ? "Pulsa" : ""}</span>
+                    </button>
+                  );
+                }
+                return <BarTahap key={n} t={tp} terpilih={tahap === n} onKlik={() => pilihTahap(n)} />;
+              })}
+            </div>
+            <div className="flex justify-between gap-1 sm:hidden">
+              {[1, 2, 3, 4, 5].map((n) => {
+                const st = n === 4 && !adaTranslok ? undefined : tahapProgres(n)?.status;
+                const warna =
+                  st === "LENGKAP" || st === "TIDAK_ADA_TARGET" ? "border-green-300 bg-green-50 text-green-800" : st === "SEBAGIAN" ? "border-amber-300 bg-amber-50 text-amber-800" : "border-gray-300 bg-white text-gray-700";
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    disabled={!daftarTahap.includes(n)}
+                    onClick={() => pilihTahap(n)}
+                    aria-pressed={tahap === n}
+                    aria-label={`Tahap ${n} ${NAMA_TAHAP[n]}${st ? `, ${NAMA_STATUS_TAHAP[st]}` : ""}`}
+                    className={`min-h-11 flex-1 rounded-lg border text-sm font-semibold disabled:opacity-40 ${warna} ${tahap === n ? "ring-2 ring-blue-500" : ""}`}
+                  >
+                    {st === "LENGKAP" || st === "TIDAK_ADA_TARGET" ? `✓ ${n}` : n}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {diTahap && lapangan && <p className="mr-auto text-sm font-semibold text-gray-900 sm:hidden">{tahap}. {NAMA_TAHAP[tahap]}</p>}
+          {!lapangan && alat.length > 0 && (
+            <button type="button" onClick={() => pilihTahap(1)} aria-pressed={diTahap} className={`min-h-11 rounded-lg border px-3 text-sm font-medium sm:min-h-9 ${diTahap ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-300 bg-white"}`}>
+              Rapat
+            </button>
+          )}
+          {alat.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => pilihTahap(a.id)}
+              aria-pressed={tahap === a.id}
+              className={`min-h-11 rounded-lg border px-3 text-sm font-medium sm:min-h-9 ${tahap === a.id ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-300 bg-white text-gray-700"}`}
+            >
+              {a.nama}
+            </button>
+          ))}
+          {progres && progres.persen_total !== null && <p className="ml-auto text-sm text-gray-600">Total {progres.persen_total}%</p>}
+        </div>
+      </nav>
 
-      {tahap === TAB_CETAK && bisaUbah && adaTranslok && <CetakPanel kegiatanId={kegiatanId} />}
+      {diTahap && kurang.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-sm">
+          <span className="font-semibold text-amber-800">Kurang:</span>
+          {kurang.map((i) => (
+            <button
+              key={i.kode}
+              type="button"
+              onClick={() => kerjakan(i.kode)}
+              title={i.kurang?.join(", ")}
+              className="min-h-11 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-left text-gray-800 hover:border-amber-500 sm:min-h-8"
+            >
+              {i.label} <span className="font-semibold tabular-nums">{i.selesai}/{i.total}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
+      {diTahap && (daftarBagian.length > 1 || tanpaTranslok) && (
+        <div ref={areaBagian} className="flex scroll-mt-2 gap-2 overflow-x-auto p-0.5">
+          {daftarBagian.map((b) => {
+            const item = aktifProgres?.items.filter((i) => i.tersedia && bagianDari(i.kode) === b.id) ?? [];
+            const belum = item.some((i) => i.selesai < i.total);
+            return (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => setBagian(b.id)}
+                aria-pressed={aktifBagian === b.id}
+                className={`min-h-11 whitespace-nowrap rounded-full border px-4 text-sm font-medium sm:min-h-9 ${aktifBagian === b.id ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 bg-white text-gray-700"}`}
+              >
+                {b.nama}
+                {b.id === "verifikasi" && menunggu > 0 && <span className="ml-1.5 rounded-full bg-amber-200 px-1.5 text-xs text-amber-900">{menunggu} menunggu</span>}
+                {item.length > 0 && (
+                  <>
+                    <span aria-hidden="true" className="ml-1.5">{belum ? "!" : "✓"}</span>
+                    <span className="sr-only">{belum ? ", belum lengkap" : ", lengkap"}</span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {diTahap && (
+        <div key={tahap}>
+          {tahap === 1 &&
+            bisaUbah &&
+            isi(
+              "sesi",
+              <>
+                {lapangan && (
+                  <SesiPanel
+                    kegiatanId={kegiatanId}
+                    kategori="PELATIHAN"
+                    onUbah={() => {
+                      setVersiSesi((v) => v + 1);
+                      void muatProgres();
+                    }}
+                  />
+                )}
+                {/* Hanya tampil bila belum ada sesi pelatihan; bila ada, cetak dari baris sesi. */}
+                <DaftarHadir kegiatanId={kegiatanId} kategori="PELATIHAN" versi={versiSesi} />
+              </>,
+            )}
+          {tahap === 2 && (
+            <>
+              {isi(
+                "st",
+                <SuratTugasPanel
+                  kegiatanId={kegiatanId}
+                  bisaUbah={bisaUbah}
+                  versi={versiTugas}
+                  onUbah={() => {
+                    setVersiSt((v) => v + 1);
+                    void muatProgres();
+                  }}
+                />,
+              )}
+              {isi("sampel", <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} adaUpdating={adaUpdating} onUbah={() => void muatProgres()} />)}
+              {adaUpdating && isi("updating", <UpdatingPanel mode="pantau" kegiatanId={kegiatanId} bisaUbah={bisaUbah} />)}
+            </>
+          )}
+          {tahap === 3 && (
+            <>
+              {isi("sampel", <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
+              {bisaUbah &&
+                isi(
+                  "sesi",
+                  <SesiPanel
+                    kegiatanId={kegiatanId}
+                    kategori="EVALUASI"
+                    onUbah={() => {
+                      setVersiSesi((v) => v + 1);
+                      void muatProgres();
+                    }}
+                  />,
+                )}
+            </>
+          )}
+          {tahap === 4 && adaTranslok && (
+            <>
+              {isi(
+                "verifikasi",
+                <VerifikasiPanel
+                  key={`ver-${adaBaru}`}
+                  kegiatanId={kegiatanId}
+                  sertakanMilikSaya
+                  onUbah={() => {
+                    setVersiVerifikasi((v) => v + 1);
+                    void muatProgres();
+                  }}
+                />,
+              )}
+              {isi("spd", <SpdPanel key={`spd-${versiVerifikasi}`} kegiatanId={kegiatanId} bisaUbah={bisaUbah} />)}
+              {isi("rekap", <RekapTranslokPanel key={`rekap-${versiVerifikasi}`} kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
+              {bisaUbah && isi("cetak", <CetakPanel kegiatanId={kegiatanId} />)}
+            </>
+          )}
+          {tahap === 4 && adaPulsa && isi("pulsa", <PulsaPanel kegiatanId={kegiatanId} />)}
+          {tahap === 5 && isi("nilai", <PenilaianPanel ringkas kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
+          {!tanpaTranslok && isi("dokumen", <DokumenPanel versiSesi={versiSesi} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />)}
+        </div>
+      )}
+
+      {tahap === TAB_PULSA && <PulsaPanel kegiatanId={kegiatanId} />}
       {tahap === TAB_ALOKASI && (
         <div className="space-y-4">
-        <PenugasanPanel
-          kegiatanId={kegiatanId}
-          bisaUbah={bisaUbah}
-          versi={versiSt}
-          adaTranslok={adaTranslok}
-          onUbah={() => {
-            setVersiTugas((v) => v + 1);
-            void muatProgres();
-          }}
-        />
-        {adaUpdating && <UpdatingPanel mode="bagi" versi={versiTugas} kegiatanId={kegiatanId} bisaUbah={bisaUbah} />}
-        </div>
-      )}
-
-      {tahap === 2 && tipeKegiatan === "LAPANGAN" && (
-        <div className="space-y-4">
-          <SuratTugasPanel
+          <PenugasanPanel
             kegiatanId={kegiatanId}
             bisaUbah={bisaUbah}
-            versi={versiTugas}
+            versi={versiSt}
+            adaTranslok={adaTranslok}
             onUbah={() => {
-              setVersiSt((v) => v + 1);
+              setVersiTugas((v) => v + 1);
               void muatProgres();
             }}
           />
-          {adaUpdating && <UpdatingPanel mode="pantau" kegiatanId={kegiatanId} bisaUbah={bisaUbah} />}
-          <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} adaUpdating={adaUpdating} onUbah={() => void muatProgres()} />
-          <p className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
-            Penugasan petugas diatur di tab Alokasi. Dokumen diunggah di sini sesuai daftar yang ditetapkan Admin.
-          </p>
+          {adaUpdating && <UpdatingPanel mode="bagi" versi={versiTugas} kegiatanId={kegiatanId} bisaUbah={bisaUbah} />}
         </div>
-      )}
-
-      {tahap === 3 && tipeKegiatan === "LAPANGAN" && (
-        <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
-      )}
-
-      {tipeKegiatan === "LAPANGAN" && bisaUbah && (tahap === 1 || tahap === 3) && (
-        <SesiPanel
-          key={`sesi-${tahap}`}
-          kegiatanId={kegiatanId}
-          kategori={tahap === 1 ? "PELATIHAN" : "EVALUASI"}
-          onUbah={() => {
-            setVersiSesi((v) => v + 1);
-            void muatProgres();
-          }}
-        />
-      )}
-
-      {/* Hanya tampil bila belum ada sesi pelatihan; bila ada, cetak dari baris sesi. */}
-      {tahap === 1 && bisaUbah && <DaftarHadir key="dh" kegiatanId={kegiatanId} kategori="PELATIHAN" versi={versiSesi} />}
-
-      {tahap === TAB_PULSA ? (
-        <PulsaPanel kegiatanId={kegiatanId} />
-      ) : tahap === TAB_ALOKASI || tahap === TAB_CETAK ? null : (
-        <DokumenPanel key={tahap} versiSesi={versiSesi} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />
       )}
     </section>
   );
@@ -354,8 +520,8 @@ function DokumenPanel({
   const [memuat, setMemuat] = useState(true);
   const [galatMuat, setGalatMuat] = useState<string | null>(null);
   const [sibukJenis, setSibukJenis] = useState<string | null>(null);
+  const [kirim, setKirim] = useState<{ nama: string; persen: number } | null>(null);
   const [pesan, setPesan] = useState<Record<string, { tipe: "ok" | "err"; teks: string }>>({});
-  const [konfirmasiHapus, setKonfirmasiHapus] = useState<string | null>(null);
   const [sibukHapus, setSibukHapus] = useState<string | null>(null);
   const [sesiPilih, setSesiPilih] = useState("");
   const urlDasar = `/api/kegiatan/${kegiatanId}/dokumen`;
@@ -413,20 +579,23 @@ function DokumenPanel({
       if (sesiAktif) form.append("sesi_id", sesiAktif);
       form.append("file", siap, siap.name);
       try {
-        const res = await fetch(urlDasar, { method: "POST", body: form });
+        const res = await uploadXhr(urlDasar, form, (persen) => setKirim({ nama: siap.name, persen }));
         const json = (await res.json().catch(() => null)) as { error?: string } | null;
         if (res.ok) sukses.push(asli.name);
         else if (res.status === 413) gagal.push(`${asli.name}: File terlalu besar untuk diunggah.`);
         else gagal.push(`${asli.name}: ${json?.error ?? "Gagal mengunggah."}`);
       } catch {
-        gagal.push(`${asli.name}: Gagal terhubung ke server.`);
+        gagal.push(`${asli.name}: Koneksi terputus. Cek daftar dulu sebelum mengunggah lagi.`);
       }
     }
 
     await muat();
     onUbah?.();
     setSibukJenis(null);
+    setKirim(null);
+    if (sukses.length) toast(`${sukses.length} file berhasil diunggah`, { daftar: sukses });
     if (gagal.length) {
+      toast(`${gagal.length} file gagal diunggah.`, { gagal: true });
       setPesan((p) => ({
         ...p,
         [jenis.jenis_id]: {
@@ -442,30 +611,24 @@ function DokumenPanel({
     }
   }
 
-  async function hapus(jenisId: string, docId: string) {
+  async function hapus(jenisId: string, docId: string, nama: string) {
+    if (sibukHapus) return;
+    const ya = await konfirmasi({ judul: "Hapus file?", pesan: `"${nama}" akan dihapus permanen.`, bahaya: true });
+    if (!ya) return;
     setSibukHapus(docId);
     try {
       const res = await fetch(`${urlDasar}?doc_id=${encodeURIComponent(docId)}`, { method: "DELETE" });
       const json = (await res.json().catch(() => null)) as { error?: string; driveDihapus?: boolean } | null;
       if (!res.ok) {
-        setPesan((p) => ({ ...p, [jenisId]: { tipe: "err", teks: json?.error ?? "Gagal menghapus dokumen." } }));
+        toast(json?.error ?? "Gagal menghapus dokumen.", { gagal: true });
       } else {
-        setPesan((p) => ({
-          ...p,
-          [jenisId]: {
-            tipe: json?.driveDihapus === false ? "err" : "ok",
-            teks:
-              json?.driveDihapus === false
-                ? "Dokumen dihapus dari daftar, tetapi file di Google Drive belum terhapus (hapus manual bila perlu)."
-                : "Dokumen dihapus.",
-          },
-        }));
+        if (json?.driveDihapus === false) toast("Dokumen dihapus dari daftar, tetapi file di Google Drive belum terhapus (hapus manual bila perlu).", { gagal: true });
+        else toast(`"${nama}" dihapus`);
       }
     } catch {
-      setPesan((p) => ({ ...p, [jenisId]: { tipe: "err", teks: "Gagal terhubung ke server." } }));
+      toast("Gagal terhubung ke server.", { gagal: true });
     } finally {
       setSibukHapus(null);
-      setKonfirmasiHapus(null);
       await muat();
       onUbah?.();
     }
@@ -498,12 +661,16 @@ function DokumenPanel({
   const wajib = jenisTampil.filter((j) => j.berlaku && j.is_wajib);
   const ringkasan =
     tahap === 1 ? { wajibTotal: wajib.length, wajibTerpenuhi: wajib.filter((j) => j.dokumen.length > 0).length } : data.ringkasan;
+  // Wajib yang belum ada tampil paling atas.
+  const belumWajib = (j: JenisItem) => (j.berlaku && j.is_wajib && j.dokumen.length === 0 ? 0 : 1);
+  const urut = [...jenisTampil].sort((a, b) => belumWajib(a) - belumWajib(b));
   const maksMb = DOKUMEN_MAX_BYTES / (1024 * 1024);
 
   return (
     <div className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-gray-900">Dokumen {NAMA_TAHAP[tahap]}</h2>
+        {kirim && <ProgressUpload nama={kirim.nama} persen={kirim.persen} />}
         {ringkasan.wajibTotal > 0 && (
           <span
             className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${
@@ -519,6 +686,7 @@ function DokumenPanel({
       <p className="mt-1 text-xs leading-relaxed text-gray-500">
         Maksimal {maksMb} MB per file. Gambar JPG/PNG yang besar dikompres otomatis sebelum diunggah.
         {!boleh && " Mode hanya-lihat aktif."}
+        {tahap === 4 && " Laporan perjalanan dinas diisi petugas lewat aplikasi (menu Laporan)."}
       </p>
 
       {pilihanSesi.length > 0 && (
@@ -530,7 +698,6 @@ function DokumenPanel({
             onChange={(e) => {
               setSesiPilih(e.target.value);
               setPesan({});
-              setKonfirmasiHapus(null);
             }}
             className={`${INPUT} mt-1 w-full`}
           >
@@ -546,20 +713,20 @@ function DokumenPanel({
           Admin belum menetapkan daftar dokumen untuk tahap ini (menu Template &amp; Upload → Jenis Upload).
         </div>
       ) : (
-        <ul className="mt-3 space-y-3">
-          {jenisTampil.map((j) => {
+        <ul className="mt-3 divide-y divide-gray-200">
+          {urut.map((j) => {
             const sibuk = sibukJenis === j.jenis_id;
             const info = pesan[j.jenis_id];
             const izin = j.format_izin.split(",").filter(Boolean);
             return (
-              <li key={j.jenis_id} className="rounded-lg border border-gray-200 bg-gray-50/40 p-3.5 sm:p-4">
+              <li key={j.jenis_id} className="py-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-semibold text-gray-900">{j.nama_dokumen}</h3>
                       <span
                         className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
-                          j.is_wajib ? "bg-red-50 text-red-700" : "bg-gray-100 text-gray-600"
+                          belumWajib(j) === 0 ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-600"
                         }`}
                       >
                         {j.is_wajib ? "Wajib" : "Opsional"}
@@ -597,7 +764,9 @@ function DokumenPanel({
                 )}
 
                 {j.dokumen.length > 0 && (
-                  <ul className="mt-3 divide-y divide-gray-200/70 rounded-lg border border-gray-200 bg-white">
+                  <details>
+                  <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-700 sm:min-h-8">Lihat file ({j.dokumen.length})</summary>
+                  <ul className="divide-y divide-gray-200">
                     {j.dokumen.map((d) => (
                       <li key={d.doc_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
                         <div className="min-w-0">
@@ -617,39 +786,15 @@ function DokumenPanel({
                             {[d.uploaded_by_nama, formatWaktu(d.uploaded_at)].filter(Boolean).join(" · ")}
                           </p>
                         </div>
-                        {boleh &&
-                          (konfirmasiHapus === d.doc_id ? (
-                            <span className="flex items-center gap-2 text-xs">
-                              <span className="text-gray-700">Hapus file ini?</span>
-                              <button
-                                type="button"
-                                disabled={sibukHapus === d.doc_id}
-                                onClick={() => void hapus(j.jenis_id, d.doc_id)}
-                                className="rounded-md bg-red-600 px-2.5 py-1 font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                              >
-                                {sibukHapus === d.doc_id ? "Menghapus…" : "Ya, hapus"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={sibukHapus === d.doc_id}
-                                onClick={() => setKonfirmasiHapus(null)}
-                                className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-gray-700 hover:bg-gray-50"
-                              >
-                                Batal
-                              </button>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setKonfirmasiHapus(d.doc_id)}
-                              className="text-xs font-medium text-red-600 hover:underline"
-                            >
-                              Hapus
-                            </button>
-                          ))}
+                        {boleh && (
+                          <button type="button" disabled={sibukHapus !== null} onClick={() => void hapus(j.jenis_id, d.doc_id, d.judul_file)} className="min-h-11 min-w-11 text-sm font-medium text-red-700 hover:underline disabled:opacity-50 sm:min-h-8">
+                            {sibukHapus === d.doc_id ? <Sibuk>Menghapus…</Sibuk> : "Hapus"}
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>
+                  </details>
                 )}
               </li>
             );
@@ -681,9 +826,9 @@ function UnggahTombol(props: {
         type="button"
         disabled={props.disabled}
         onClick={() => ref.current?.click()}
-        className="shrink-0 rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className="min-h-11 shrink-0 rounded-lg bg-blue-600 sm:min-h-9 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {props.sibuk ? "Mengunggah…" : "Unggah file"}
+        {props.sibuk ? <Sibuk>Mengunggah…</Sibuk> : "Unggah file"}
       </button>
     </>
   );

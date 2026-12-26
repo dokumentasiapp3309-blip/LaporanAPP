@@ -26,8 +26,15 @@ export function usePulsa() {
         })
         .catch(() => setGalat(true));
     void muat();
+    const terlihat = () => {
+      if (!document.hidden) void muat();
+    };
     window.addEventListener(PERISTIWA_PULSA, muat);
-    return () => window.removeEventListener(PERISTIWA_PULSA, muat);
+    document.addEventListener("visibilitychange", terlihat);
+    return () => {
+      window.removeEventListener(PERISTIWA_PULSA, muat);
+      document.removeEventListener("visibilitychange", terlihat);
+    };
   }, [pathname]);
 
   return { items: data?.items ?? [], perlu: data?.perlu ?? 0, siap: !!data, galat };

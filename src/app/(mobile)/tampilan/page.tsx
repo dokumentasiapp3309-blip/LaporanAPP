@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Skeleton, Spinner } from "@/components/umpan-balik";
 
 /**
  * P5.3c (Aturan 19c) — Pemilih tampilan setelah login untuk pegawai berperan ganda.
@@ -12,7 +13,7 @@ type Tampilan = "petugas" | "pengawas" | "lengkap";
 
 const KARTU: Record<Tampilan, { judul: string; teks: string; href: string }> = {
   petugas: { judul: "Pencacah", teks: "Perbarui hasil pendataan sampel sebagai petugas lapangan.", href: "/petugas" },
-  pengawas: { judul: "Pengawasan", teks: "Pantau progres petugas binaan atau seluruh petugas (Supervisi).", href: "/pengawas" },
+  pengawas: { judul: "Pengawasan", teks: "Pantau progres pencacah Anda atau seluruh petugas (Supervisi).", href: "/pengawas" },
   lengkap: { judul: "Dashboard lengkap", teks: "Kelola kegiatan, penugasan, surat tugas, dan monitoring.", href: "/dashboard" },
 };
 const URUTAN: Tampilan[] = ["petugas", "pengawas", "lengkap"];
@@ -72,11 +73,11 @@ export default function PemilihTampilan() {
     <div className="space-y-3">
       <div>
         <h1 className="text-lg font-bold text-slate-900">Masuk sebagai apa?</h1>
-        <p className="text-xs text-slate-500">Anda punya lebih dari satu peran. Pilihan ini bisa diganti kapan saja lewat menu Akun.</p>
+        <p className="text-xs text-slate-500">Anda punya lebih dari satu peran. Pilihan ini bisa diganti kapan saja lewat Ganti Tampilan (menu samping atau menu Akun).</p>
       </div>
 
       {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
-      {!pilihan && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
+      {!pilihan && !galat && <Skeleton baris={3} />}
 
       {pilihan && pilihan.length > 1 &&
         URUTAN.filter((t) => pilihan.includes(t)).map((t) => (
@@ -85,10 +86,16 @@ export default function PemilihTampilan() {
             type="button"
             disabled={proses !== null}
             onClick={() => void pilih(t)}
-            className="block min-h-20 w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm active:bg-slate-50 disabled:opacity-50"
+            className="flex min-h-20 w-full items-center gap-3 rounded-2xl border border-slate-300 bg-white p-4 text-left shadow-sm active:bg-slate-50 disabled:opacity-50"
           >
-            <span className="block text-base font-semibold text-slate-900">{proses === t ? "Membuka…" : KARTU[t].judul}</span>
-            <span className="mt-0.5 block text-xs text-slate-500">{KARTU[t].teks}</span>
+            <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-800">
+              {KARTU[t].judul.charAt(0)}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-semibold text-slate-900">{proses === t ? "Membuka…" : KARTU[t].judul}</span>
+              <span className="mt-0.5 block text-xs text-slate-600">{KARTU[t].teks}</span>
+            </span>
+            <span aria-hidden="true" className="text-xl text-blue-700">{proses === t ? <Spinner /> : "›"}</span>
           </button>
         ))}
     </div>

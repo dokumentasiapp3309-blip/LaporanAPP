@@ -21,14 +21,14 @@ export default function KegiatanMonitoringPage({ params }: { params: Promise<{ i
 function Kerangka() {
   return (
     <main className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
-      <div className="h-4 w-56 animate-pulse rounded bg-gray-200" />
-      <div className="h-24 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
+      <div className="h-4 w-56 animate-pulse rounded bg-slate-200" />
+      <div className="h-24 animate-pulse rounded-lg bg-slate-200" />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         {[0, 1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-20 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
+          <div key={i} className="h-20 animate-pulse rounded-lg bg-slate-200" />
         ))}
       </div>
-      <div className="h-64 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
+      <div className="h-64 animate-pulse rounded-lg bg-slate-200" />
     </main>
   );
 }

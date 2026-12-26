@@ -4,11 +4,15 @@
 // Aturan 20: tanpa nominal untuk petugas; nomor SPD/kwitansi diisi pengelola (P6.1d).
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { IkonCetak, IkonSpdBelakang, IkonUbah } from "@/components/ikon";
 import LaporanWizard, { type ItemLaporan, type OpsiForm } from "./[id]/LaporanWizard";
 import DokumenLainModal, { type SuratTugas } from "./DokumenLainModal";
 import PreviewCetakModal from "./PreviewCetakModal";
 import { useDesktop } from "../../useDesktop";
+import { PERISTIWA_RINGKASAN } from "../../usePerluAlih";
+import MenuAksi, { klikBaris, type Aksi } from "@/components/MenuAksi";
+import { Sibuk, Skeleton, konfirmasi, toast } from "@/components/umpan-balik";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { NAMA_STATUS_LAPORAN, type StatusLaporan } from "@/lib/perjadin";
 import { NAMA_SPJ, bolehCetak } from "@/lib/spj";
@@ -129,17 +133,44 @@ export default function LaporanKegiatan({
   }, [muat]);
 
   async function hapus(it: ItemLaporan) {
-    if (!window.confirm(`Hapus draf laporan ke-${it.perjadin_ke}?`)) return;
-    const r = await fetch(`/api/kegiatan/${id}/perjadin?perjadin_id=${it.perjadin_id}`, { method: "DELETE" });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) setGalat(j?.error ?? "Gagal menghapus.");
-    await muat();
+    if (!(await konfirmasi({ judul: `Hapus draf laporan ke-${it.perjadin_ke}?`, pesan: "Isi dan fotonya ikut terhapus.", labelYa: "Hapus", bahaya: true }))) return;
+    setMenghapus(it.perjadin_id);
+    try {
+      const r = await fetch(`/api/kegiatan/${id}/perjadin?perjadin_id=${it.perjadin_id}`, { method: "DELETE" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) toast(j?.error ?? "Gagal menghapus.", { gagal: true });
+      else {
+        toast(`Draf laporan ke-${it.perjadin_ke} dihapus`);
+        window.dispatchEvent(new Event(PERISTIWA_RINGKASAN));
+      }
+      await muat();
+    } catch {
+      toast("Gagal menghapus. Periksa koneksi.", { gagal: true });
+    }
+    setMenghapus(null);
   }
 
+  /** Alasan dokumen belum bisa dicetak; undefined = bisa (file sudah ada atau bisa dibuat). */
+  function terkunciCetak(info: InfoSpj, kode: string) {
+    return info.dokumen.find((d) => d.kode_template === kode)?.pdf_url ? undefined : info.terkunci[kode];
+  }
+
+  /** Aksi jarang/berisiko; dipakai kartu HP dan baris tabel. */
+  function aksiLain(it: ItemLaporan, info: InfoSpj | undefined, boleh: boolean): Aksi[] {
+    const aksi: Aksi[] = [{ teks: buka === it.perjadin_id ? "Tutup detail" : "Lihat detail", jalan: () => setBuka(buka === it.perjadin_id ? null : it.perjadin_id) }];
+    if (boleh && info) {
+      aksi.push({ teks: "Dokumen lain", jalan: () => setModal(it.perjadin_id) });
+    }
+    if (it.bisa_ubah && it.status_laporan === "DRAFT") aksi.push({ teks: "Hapus draf", nada: "bahaya", jalan: () => void hapus(it) });
+    return aksi;
+  }
+
+  const [menghapus, setMenghapus] = useState<string | null>(null);
+  const [tampilSelesai, setTampilSelesai] = useState(false);
   // 13.2: tandai sisa jatah tidak terealisasi.
   const [menutup, setMenutup] = useState(false);
   async function tutupSisa(jumlah: number) {
-    if (!window.confirm(`Tandai ${jumlah} sisa perjalanan TIDAK terealisasi?\n\nSetelah itu Anda tidak bisa membuat laporan baru untuk kegiatan ini. Hanya pengelola yang dapat membatalkannya.`)) return;
+    if (!(await konfirmasi({ judul: `Tandai ${jumlah} sisa perjalanan TIDAK terealisasi?`, pesan: "Setelah itu Anda tidak bisa membuat laporan baru untuk kegiatan ini. Hanya pengelola yang dapat membatalkannya.", labelYa: "Tandai", bahaya: true }))) return;
     setMenutup(true);
     let pesan = "";
     try {
@@ -150,6 +181,10 @@ export default function LaporanKegiatan({
     }
     await muat();
     if (pesan) setGalat(pesan);
+    else {
+      toast("Sisa perjalanan ditandai tidak terealisasi");
+      window.dispatchEvent(new Event(PERISTIWA_RINGKASAN));
+    }
     setMenutup(false);
   }
 
@@ -183,19 +218,30 @@ export default function LaporanKegiatan({
     }
   }
 
-  function tombolCetak(it: ItemLaporan, info: InfoSpj) {
-    const lap = info.dokumen.find((d) => d.kode_template === "LAP_PERJADIN");
-    const alasan = lap?.pdf_url ? undefined : info.terkunci.LAP_PERJADIN;
+  /** Tombol ikon: Revisi/Lanjutkan, Cetak Laporan, SPD Halaman Belakang. Sisanya di menu ⋮. */
+  function tombolUtama(it: ItemLaporan, info: InfoSpj | undefined, boleh: boolean) {
+    const kelas = "inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border sm:min-h-8 sm:min-w-8";
+    const ubah = it.status_laporan === "REVISI" ? "Revisi" : "Lanjutkan";
+    const cetakIkon = (kode: string, teks: string, ikon: ReactNode) => {
+      if (!boleh || !info) return null;
+      const alasan = terkunciCetak(info, kode);
+      return (
+        <button type="button" aria-label={teks} title={alasan ?? teks} aria-disabled={!!alasan} disabled={!!mencetak}
+          onClick={() => (alasan ? toast(alasan, { gagal: true }) : setAntre({ id: it.perjadin_id, kode: [kode] }))}
+          className={`${kelas} border-green-600 text-green-700 ${alasan ? "opacity-40" : ""}`}>
+          {ikon}
+        </button>
+      );
+    };
     return (
       <>
-        <button type="button" disabled={!!mencetak || !!alasan} title={alasan} onClick={() => setAntre({ id: it.perjadin_id, kode: ["LAP_PERJADIN"] })}
-          className="flex-1 rounded-lg border border-green-600 px-3 py-2 text-sm font-medium text-green-700 disabled:opacity-50">
-          Cetak Laporan
-        </button>
-        <button type="button" onClick={() => setModal(it.perjadin_id)} className="rounded-lg border border-green-600 px-3 py-2 text-sm text-green-700">
-          Dokumen lain
-        </button>
-        {lap?.usang && <p className="w-full text-xs text-amber-800">Laporan diubah setelah file dibuat.</p>}
+        {it.bisa_ubah && data?.opsi && (
+          <button type="button" aria-label={ubah} title={ubah} onClick={() => bukaForm({ awal: it })} className={`${kelas} border-blue-600 bg-blue-600 text-white`}>
+            <IkonUbah />
+          </button>
+        )}
+        {cetakIkon("LAP_PERJADIN", "Cetak Laporan", <IkonCetak />)}
+        {cetakIkon("SPD_BELAKANG", "Cetak SPD Halaman Belakang", <IkonSpdBelakang />)}
       </>
     );
   }
@@ -234,13 +280,14 @@ export default function LaporanKegiatan({
 
   function selesaiWizard(idDipakai: string) {
     bukaForm(null);
+    window.dispatchEvent(new Event(PERISTIWA_RINGKASAN));
     if (idDipakai === id) void muat();
     else if (onPindah) onPindah();
     else router.push(`/petugas/laporan/${idDipakai}`);
   }
 
   if (galat && !data) return <div className="p-4"><p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p></div>;
-  if (!data) return <div className="p-4 text-sm text-gray-500">Memuat…</div>;
+  if (!data) return <Skeleton baris={4} />;
 
   const k = data.kuota;
   const kegiatanLain = data.opsi?.kegiatan.find((x) => x.sisa > 0 && x.kegiatan_id !== id) ?? null;
@@ -253,7 +300,7 @@ export default function LaporanKegiatan({
     </p>
   ) : k?.bisa_tutup && data.bisa_tulis ? (
     <button type="button" disabled={menutup} onClick={() => void tutupSisa(sisaBelum)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50 lg:w-auto">
-      {menutup ? "Menyimpan…" : `Sisa ${sisaBelum} perjalanan tidak terealisasi`}
+      {menutup ? <Sibuk>Menyimpan…</Sibuk> : `Sisa ${sisaBelum} perjalanan tidak terealisasi`}
     </button>
   ) : data.bisa_tulis && sisaBelum > 0 && k?.alasan_tutup ? (
     <p className="text-xs text-slate-500">Ada sisa yang tidak akan dijalankan? {k.alasan_tutup}</p>
@@ -263,13 +310,14 @@ export default function LaporanKegiatan({
     const idAwal = form.awal || (k?.sisa ?? 0) > 0 ? id : (kegiatanLain?.kegiatan_id ?? id);
     return (
       <div className="p-4 lg:p-0">
-        {gabungan && <p className="mb-3 text-sm font-semibold text-slate-900">{data.kegiatan.nama_kegiatan}</p>}
+        {gabungan && <p className="mb-3 hidden text-sm font-semibold text-slate-900 lg:block">{data.kegiatan.nama_kegiatan}</p>}
         <LaporanWizard
+          namaKegiatan={data.kegiatan.nama_kegiatan}
           kegiatanId={idAwal}
           opsi={data.opsi}
           awal={form.awal}
           nomorKe={idAwal === id ? (k?.perjadin_ke_berikut ?? null) : null}
-          onBatal={() => { bukaForm(null); void muat(); }}
+          onBatal={() => { bukaForm(null); window.dispatchEvent(new Event(PERISTIWA_RINGKASAN)); void muat(); }}
           onSelesai={selesaiWizard}
         />
       </div>
@@ -277,11 +325,23 @@ export default function LaporanKegiatan({
   }
 
   // ---------------- tampilan desktop: tabel
-  const baris = data.items.filter((it) => !saring || it.status_laporan === saring);
+  const saringan = data.items.filter((it) => !saring || it.status_laporan === saring);
+  // Pengawas: yang perlu direvisi di atas, yang sudah disetujui dilipat.
+  const jumlahSelesai = hanyaMilik ? saringan.filter((it) => it.status_laporan === "DISETUJUI").length : 0;
+  const baris = hanyaMilik
+    ? saringan
+        .filter((it) => tampilSelesai || it.status_laporan !== "DISETUJUI")
+        .sort((a, b) => Number(b.status_laporan === "REVISI") - Number(a.status_laporan === "REVISI"))
+    : saringan;
+  const tombolSelesai = jumlahSelesai > 0 && (
+    <button type="button" aria-expanded={tampilSelesai} onClick={() => setTampilSelesai(!tampilSelesai)} className="flex min-h-11 items-center px-1 text-sm font-semibold text-blue-700">
+      {tampilSelesai ? "Sembunyikan yang disetujui" : `Sudah disetujui (${jumlahSelesai})`}
+    </button>
+  );
   if (desktop) {
-    if (saring && baris.length === 0) return null;
+    if (saring && saringan.length === 0) return null;
     return (
-      <section className={`${tersembunyi ? "hidden" : ""} overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm`}>
+      <section className={`${tersembunyi ? "hidden" : ""} rounded-2xl border border-slate-200 bg-white shadow-sm`}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">{data.kegiatan.nama_kegiatan}</h2>
@@ -300,9 +360,10 @@ export default function LaporanKegiatan({
         {dialog}
         {galat && <p role="alert" className="bg-red-50 px-4 py-2 text-sm text-red-700">{galat}</p>}
         {baris.length === 0 ? (
-          <p className="px-4 py-4 text-sm text-slate-500">Belum ada laporan.</p>
+          <p className="px-4 py-4 text-sm text-slate-500">{jumlahSelesai ? "Semua laporan sudah disetujui." : "Belum ada laporan."}</p>
         ) : (
-          <table className="w-full text-left text-sm">
+          <div className="overflow-x-auto lg:overflow-visible">
+          <table className="ui-kartu w-full text-left text-sm sm:min-w-[36rem]">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="w-14 px-4 py-2">Ke</th>
@@ -332,7 +393,7 @@ export default function LaporanKegiatan({
                         {it.petugas_nama && <span className="block text-xs text-slate-500">{it.petugas_nama}</span>}
                       </td>
                       <td className="px-3 py-3">
-                        <span className={`rounded-full px-2 py-0.5 text-xs ${WARNA[it.status_laporan] ?? WARNA.DRAFT}`}>
+                        <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${WARNA[it.status_laporan] ?? WARNA.DRAFT}`}>
                           {NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}
                         </span>
                       </td>
@@ -349,19 +410,9 @@ export default function LaporanKegiatan({
                           : "-"}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex flex-wrap justify-end gap-2">
-              {it.bisa_ubah && data.opsi && (
-                <button type="button" onClick={() => bukaForm({ awal: it })} className="flex-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white">
-                  {it.status_laporan === "REVISI" ? "Revisi" : "Lanjutkan"}
-                </button>
-              )}
-              {it.bisa_ubah && it.status_laporan === "DRAFT" && (
-                <button type="button" onClick={() => hapus(it)} className="rounded-lg border border-red-300 px-3 py-2 text-sm text-red-700">Hapus</button>
-              )}
-              {boleh && info && tombolCetak(it, info)}
-              <button type="button" onClick={() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id)} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700">
-                {buka === it.perjadin_id ? "Tutup" : "Detail"}
-              </button>
+                        <div className="flex items-center justify-end gap-2">
+              {tombolUtama(it, info, !!boleh)}
+              <MenuAksi label={`Aksi lain laporan ke-${it.perjadin_ke}`} aksi={aksiLain(it, info, !!boleh)} sibuk={menghapus === it.perjadin_id} />
                         </div>
                       </td>
                     </tr>
@@ -418,13 +469,15 @@ export default function LaporanKegiatan({
               })}
             </tbody>
           </table>
+          </div>
         )}
+        {tombolSelesai && <div className="border-t border-slate-100 px-4">{tombolSelesai}</div>}
       </section>
     );
   }
 
   return (
-    <div className="space-y-3 p-4 lg:mx-auto lg:max-w-3xl lg:p-0">
+    <div className={`space-y-3 lg:mx-auto lg:max-w-3xl lg:p-0 ${hanyaMilik ? "" : "p-4"}`}>
       {!hanyaMilik && <Link href="/petugas/laporan" className="text-sm text-blue-700">← Pilih kegiatan</Link>}
       <h1 className="text-lg font-semibold text-gray-900">{data.kegiatan.nama_kegiatan}</h1>
       {dialog}
@@ -448,16 +501,17 @@ export default function LaporanKegiatan({
         </p>
       )}
       {data.items.length === 0 && <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-600">Belum ada laporan.</p>}
+      {data.items.length > 0 && baris.length === 0 && <p className="rounded-lg bg-green-50 p-3 text-sm text-green-800">Semua laporan sudah disetujui.</p>}
 
-      {data.items.map((it) => {
+      {baris.map((it) => {
         const info = spj[it.perjadin_id];
         const boleh = it.milik_saya && !data.arsip && (info ? info.bisa_cetak : bolehCetak(it.status_laporan));
         const h = hasil[it.perjadin_id];
         return (
-          <div key={it.perjadin_id} className="space-y-2 rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
+          <div key={it.perjadin_id} {...klikBaris(() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id))} className="cursor-pointer space-y-2 rounded-lg border border-gray-200 bg-white p-3 shadow-sm hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
             <div className="flex items-center justify-between gap-2">
               <div className="font-medium text-gray-900">Laporan ke-{it.perjadin_ke}{it.petugas_nama ? ` · ${it.petugas_nama}` : ""}</div>
-              <span className={`rounded-full px-2 py-0.5 text-xs ${WARNA[it.status_laporan] ?? WARNA.DRAFT}`}>
+              <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${WARNA[it.status_laporan] ?? WARNA.DRAFT}`}>
                 {NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}
               </span>
             </div>
@@ -472,19 +526,9 @@ export default function LaporanKegiatan({
               </div>
             )}
 
-            <div className="flex flex-wrap gap-2">
-              {it.bisa_ubah && data.opsi && (
-                <button type="button" onClick={() => bukaForm({ awal: it })} className="flex-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white">
-                  {it.status_laporan === "REVISI" ? "Revisi" : "Lanjutkan"}
-                </button>
-              )}
-              {it.bisa_ubah && it.status_laporan === "DRAFT" && (
-                <button type="button" onClick={() => hapus(it)} className="rounded-lg border border-red-300 px-3 py-2 text-sm text-red-700">Hapus</button>
-              )}
-              {boleh && info && tombolCetak(it, info)}
-              <button type="button" onClick={() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id)} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700">
-                {buka === it.perjadin_id ? "Tutup" : "Detail"}
-              </button>
+            <div className="flex items-center justify-end gap-2">
+              {tombolUtama(it, info, !!boleh)}
+              <MenuAksi label={`Aksi lain laporan ke-${it.perjadin_ke}`} aksi={aksiLain(it, info, !!boleh)} sibuk={menghapus === it.perjadin_id} />
             </div>
 
             {h?.galat && <p role="alert" className="rounded bg-red-50 p-2 text-xs text-red-700">{h.galat}</p>}
@@ -539,6 +583,7 @@ export default function LaporanKegiatan({
           </div>
         );
       })}
+      {tombolSelesai}
     </div>
   );
 }

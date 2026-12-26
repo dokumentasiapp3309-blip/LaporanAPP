@@ -19,7 +19,7 @@ export function tampilanValid(v: unknown): Tampilan | null {
 
 /**
  * P5.3c (Aturan 19c): daftar tampilan yang boleh dipilih pengguna. Viewer hanya "lengkap" (Aturan 18).
- * Pendataan = punya penugasan petugas; Pengawasan = Pengawas/Supervisi; Dashboard lengkap = pengelola. RL.2: "lengkap" hanya bila berhak desktop; tanpa peran apa pun -> "petugas".
+ * Pendataan = punya penugasan PENDATAAN; Pengawasan = Pengawas/Supervisi; Dashboard lengkap = pengelola. RL.2: "lengkap" hanya bila berhak desktop; tanpa peran apa pun -> "petugas".
  */
 export function daftarPilihanTampilan(p: { pengelola: boolean; petugas: boolean; pengawas?: boolean; viewer?: boolean }): Tampilan[] {
   if (p.viewer) return ["lengkap"];
@@ -45,7 +45,7 @@ export interface PeranTampilan {
   viewer?: boolean;
 }
 
-/** Penugasan petugas = baris penugasan_petugas milik user dengan status_tugas selain SUPERVISI (Aturan 17). */
+/** Tampilan Pencacah hanya untuk penugasan berstatus PENDATAAN; status lain punya tampilannya sendiri. */
 export async function punyaTugasPetugas(userId: string): Promise<boolean> {
   if (!RE_UUID.test(userId)) return false;
   try {
@@ -53,7 +53,7 @@ export async function punyaTugasPetugas(userId: string): Promise<boolean> {
       .from("penugasan_petugas")
       .select("tugas_id")
       .eq("user_id", userId)
-      .neq("status_tugas", "SUPERVISI")
+      .eq("status_tugas", "PENDATAAN")
       .limit(1);
     if (error) throw new Error(error.message);
     return (data?.length ?? 0) > 0;
@@ -63,14 +63,14 @@ export async function punyaTugasPetugas(userId: string): Promise<boolean> {
   }
 }
 
-/** P5.3c: Pengawas = ada penugasan dengan pengawas_id = user; Supervisi = penugasan user berstatus SUPERVISI. */
+/** Pengawas = penugasan dengan pengawas_id = user atau miliknya berstatus PENGAWASAN; Supervisi = miliknya berstatus SUPERVISI. */
 export async function punyaTugasPengawas(userId: string): Promise<boolean> {
   if (!RE_UUID.test(userId)) return false;
   try {
     const db = getSupabaseAdmin();
     const [a, b] = await Promise.all([
       db.from("penugasan_petugas").select("tugas_id").eq("pengawas_id", userId).limit(1),
-      db.from("penugasan_petugas").select("tugas_id").eq("user_id", userId).eq("status_tugas", "SUPERVISI").limit(1),
+      db.from("penugasan_petugas").select("tugas_id").eq("user_id", userId).in("status_tugas", ["SUPERVISI", "PENGAWASAN"]).limit(1),
     ]);
     if (a.error) throw new Error(a.error.message);
     if (b.error) throw new Error(b.error.message);

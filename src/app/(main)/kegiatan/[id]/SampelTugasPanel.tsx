@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import MenuAksi, { type Aksi } from "@/components/MenuAksi";
+import { konfirmasi, toast, TombolProses, Skeleton, MemuatPanel } from "@/components/umpan-balik";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, type HitungSampel } from "@/lib/sampel-status";
 import SampelFotoPanel from "./SampelFotoPanel";
@@ -136,8 +138,8 @@ function Hitungan({ h }: { h: HitungSampel }) {
 /** Satu baris pohon yang bisa dilipat; isi baru dirender saat terbuka. */
 function Lipatan({ judul, hitung, terbuka, onKlik, kelas, children }: { judul: ReactNode; hitung: HitungSampel; terbuka: boolean; onKlik: () => void; kelas: string; children: () => ReactNode }) {
   return (
-    <div className={`overflow-hidden rounded-lg border ${kelas}`}>
-      <button type="button" onClick={onKlik} aria-expanded={terbuka} className="flex w-full items-start gap-2 px-3 py-2.5 text-left hover:bg-black/[0.02]">
+    <div className={kelas}>
+      <button type="button" onClick={onKlik} aria-expanded={terbuka} className="flex min-h-11 w-full items-start gap-2 px-2 py-2.5 text-left hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
         <span className={`mt-0.5 text-gray-400 transition-transform ${terbuka ? "rotate-90" : ""}`} aria-hidden="true">
           ›
         </span>
@@ -146,7 +148,7 @@ function Lipatan({ judul, hitung, terbuka, onKlik, kelas, children }: { judul: R
           <Hitungan h={hitung} />
         </span>
       </button>
-      {terbuka && <div className="space-y-2 border-t border-gray-100 p-2 sm:pl-5">{children()}</div>}
+      {terbuka && <div className="ml-3 border-l-2 border-gray-200 pl-1 sm:pl-3">{children()}</div>}
     </div>
   );
 }
@@ -185,7 +187,7 @@ function DaftarSampelSls({ url, versi, render }: { url: string; versi: number; r
   return (
     <>
       {galat && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
-      {!hasil && !galat && <p className="px-1 text-xs text-gray-500">Memuat sampel…</p>}
+      {!hasil && !galat && <MemuatPanel nama="sampel" />}
       {hasil && <ul className="space-y-2">{hasil.items.map(render)}</ul>}
       {halaman > 1 && (
         <div className="flex items-center justify-between gap-2 text-xs text-gray-600">
@@ -212,7 +214,6 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
   const [sembunyi, setSembunyi] = useState(false);
   const [muat, setMuat] = useState(true);
   const [pesanGalat, setPesanGalat] = useState<string | null>(null);
-  const [pesanOk, setPesanOk] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [jenis, setJenis] = useState("");
   const [qInput, setQInput] = useState("");
@@ -257,6 +258,12 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
     void muatData();
   }, [muatData]);
 
+  // Pencarian jalan sendiri setelah berhenti mengetik.
+  useEffect(() => {
+    const t = setTimeout(() => setQ(qInput.trim()), 400);
+    return () => clearTimeout(t);
+  }, [qInput]);
+
   // Saringan berubah: kembalikan buka/tutup ke bawaan.
   useEffect(() => {
     setDibalik(new Set());
@@ -276,16 +283,15 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
   async function selesai(pesan: string) {
     setForm(null);
     setPesanGalat(null);
-    setPesanOk(pesan);
+    toast(pesan);
     setVersi((v) => v + 1);
     await muatData();
     onUbah?.();
   }
 
   async function batalGanti(i: Item) {
-    if (!window.confirm(`Batalkan penggantian "${i.nama_responden}"? Sampel cadangan dikembalikan ke daftar cadangan.`)) return;
+    if (!(await konfirmasi({ judul: `Batalkan penggantian "${i.nama_responden}"?`, pesan: "Sampel cadangan dikembalikan ke daftar cadangan.", labelYa: "Batalkan ganti" }))) return;
     setKirim(true);
-    setPesanOk(null);
     const err = await patch({ aksi: "BATAL_GANTI", utama_id: i.sampel_id });
     setKirim(false);
     if (err) setPesanGalat(err);
@@ -293,7 +299,6 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
   }
 
   function bukaForm(i: Item, jenisForm: JenisForm) {
-    setPesanOk(null);
     setPesanGalat(null);
     setForm({
       id: i.sampel_id,
@@ -373,7 +378,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
     const aktif = form?.id === i.sampel_id ? form : null;
     const nFoto = i.jumlah_foto ?? 0;
     return (
-            <li key={i.sampel_id} className="rounded-lg border border-gray-200 bg-white p-3">
+            <li key={i.sampel_id} className="border-b border-gray-100 px-2 py-3">
               <div className="flex flex-wrap items-start justify-between gap-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -403,7 +408,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   {hapusPenandaHabis(i.catatan_petugas) && <p className="mt-0.5 text-xs text-gray-600">Catatan: {hapusPenandaHabis(i.catatan_petugas)}</p>}
                   {i.keterangan && <p className="mt-0.5 text-xs text-gray-400">{i.keterangan}</p>}
                   {!aktif && nFoto > 0 && (
-                    <button type="button" onClick={() => bukaForm(i, "FOTO")} className="mt-1.5 text-xs font-medium text-blue-700 hover:underline">
+                    <button type="button" onClick={() => bukaForm(i, "FOTO")} className="ui-btn ui-btn-sekunder mt-1.5">
                       Lihat foto ({nFoto})
                     </button>
                   )}
@@ -412,29 +417,15 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   )}
                 </div>
 
-                {i.bisa_ubah && !hanyaLihat && !aktif && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {bisaDiganti(i) && (
-                      <button
-                        type="button"
-                        disabled={kirim}
-                        onClick={() => bukaForm(i, "GANTI")}
-                        className="rounded-lg border border-purple-300 bg-white px-2.5 py-1.5 text-xs font-medium text-purple-700 hover:bg-purple-50 disabled:opacity-50"
-                      >
-                        Ganti cadangan
-                      </button>
-                    )}
-                    {bisaBatalGanti(i) && (
-                      <button
-                        type="button"
-                        disabled={kirim}
-                        onClick={() => void batalGanti(i)}
-                        className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                      >
-                        Batalkan ganti
-                      </button>
-                    )}
-                  </div>
+                {i.bisa_ubah && !hanyaLihat && !aktif && (bisaDiganti(i) || bisaBatalGanti(i)) && (
+                  <MenuAksi
+                    label={`Aksi sampel ${i.nama_responden}`}
+                    sibuk={kirim}
+                    aksi={[
+                      ...(bisaDiganti(i) ? [{ teks: "Ganti cadangan", jalan: () => bukaForm(i, "GANTI") } as Aksi] : []),
+                      ...(bisaBatalGanti(i) ? [{ teks: "Batalkan ganti", jalan: () => void batalGanti(i) } as Aksi] : []),
+                    ]}
+                  />
                 )}
               </div>
 
@@ -443,7 +434,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   {aktif.jenis === "GANTI" && (
                     <div>
                       <p className="mb-1.5 text-xs font-medium text-gray-700">Pilih sampel cadangan pengganti</p>
-                      {aktif.muatCad && <p className="text-xs text-gray-500">Memuat cadangan…</p>}
+                      {aktif.muatCad && <MemuatPanel nama="cadangan" />}
                       {aktif.cadangan && aktif.cadangan.length === 0 && <p className="text-xs text-gray-500">Tidak ada sampel cadangan yang tersedia.</p>}
                       <div className="max-h-48 space-y-1.5 overflow-y-auto">
                         {aktif.cadangan?.map((c) => (
@@ -491,14 +482,9 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   {aktif.galat && <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{aktif.galat}</p>}
                   <div className="flex flex-wrap gap-2 pt-0.5">
                     {aktif.jenis !== "FOTO" && (
-                      <button
-                        type="button"
-                        disabled={kirim}
-                        onClick={() => void simpanForm()}
-                        className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {kirim ? "Menyimpan…" : "Ganti sampel"}
-                      </button>
+                      <TombolProses type="button" sibuk={kirim} teksSibuk="Menyimpan…" onClick={() => void simpanForm()}>
+                        Ganti sampel
+                      </TombolProses>
                     )}
                     <button
                       type="button"
@@ -533,7 +519,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
       <p className="mt-1 text-xs leading-relaxed text-gray-500">
         {hanyaLihat
           ? data?.peran.pengawas
-            ? "Daftar sampel petugas binaan Anda (hanya-lihat)."
+            ? "Daftar sampel pencacah Anda (hanya-lihat)."
             : "Daftar sampel kegiatan (hanya-lihat)."
           : "Pantau hasil pendataan. Status dan foto diisi petugas di HP. Bila sampel utama tidak dapat didata, ganti dengan sampel cadangan."}
       </p>
@@ -557,7 +543,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
         <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="font-medium text-gray-700">
-              Sampel utama ditangani {r.ditangani} / {r.utama}
+              Sampel utama selesai {r.ditangani} / {r.utama} (termasuk non-respon)
             </span>
             <span className={`font-semibold ${r.persen_ditangani === 100 ? "text-emerald-700" : "text-gray-900"}`}>{r.persen_ditangani}%</span>
           </div>
@@ -569,9 +555,15 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
           </div>
           <div className="mt-2.5 flex flex-wrap gap-1.5 text-xs">
             {Object.entries(r.per_status).map(([s, n]) => (
-              <span key={s} className={`rounded-full px-2 py-0.5 font-medium ${WARNA_STATUS[s] ?? "bg-slate-100 text-slate-700"}`}>
+              <button
+                key={s}
+                type="button"
+                aria-pressed={status === s}
+                onClick={() => setStatus(status === s ? "" : s)}
+                className={`min-h-11 rounded-full px-3 font-medium sm:min-h-8 ${WARNA_STATUS[s] ?? "bg-slate-100 text-slate-700"} ${status === s ? "ring-2 ring-blue-600" : "hover:ring-1 hover:ring-blue-400"}`}
+              >
                 {NAMA_STATUS_SAMPEL[s] ?? s}: {n}
-              </span>
+              </button>
             ))}
           </div>
         </div>
@@ -589,7 +581,6 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
               disabled={kirim}
               onClick={() => {
                 setGalatKonf(null);
-                setPesanOk(null);
                 setKonfFoto(!data.kegiatan.wajib_foto_sampel);
               }}
               className="rounded-lg border border-blue-300 bg-white px-3 py-1.5 font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
@@ -616,39 +607,24 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
             </option>
           ))}
         </select>
-        <select
-          value={jenis}
-          onChange={(e) => {
-            setJenis(e.target.value);
-          }}
-          className={INPUT}
-          aria-label="Filter jenis"
-        >
-          <option value="">Utama &amp; cadangan</option>
-          <option value="UTAMA">Utama</option>
-          <option value="CADANGAN">Cadangan</option>
-        </select>
         <input
           value={qInput}
           onChange={(e) => setQInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") setQ(qInput.trim());
-          }}
           placeholder="Cari nama / alamat / NKS"
           className={`${INPUT} min-w-[10rem] flex-1`}
         />
-        <button
-          type="button"
-          onClick={() => setQ(qInput.trim())}
-          className="rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-        >
-          Cari
-        </button>
+        <details key={jenis ? "aktif" : "kosong"} open={!!jenis} className="text-sm">
+          <summary className="ui-btn ui-btn-sekunder cursor-pointer">Filter{jenis ? " (1)" : ""}</summary>
+          <select value={jenis} onChange={(e) => setJenis(e.target.value)} className={`${INPUT} mt-2`} aria-label="Filter jenis">
+            <option value="">Utama &amp; cadangan</option>
+            <option value="UTAMA">Utama</option>
+            <option value="CADANGAN">Cadangan</option>
+          </select>
+        </details>
       </div>
 
-      {muat && !pohon && <div className="mt-3 h-24 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />}
+      {muat && !pohon && <Skeleton />}
       {pesanGalat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{pesanGalat}</p>}
-      {pesanOk && <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{pesanOk}</p>}
 
       {pohon && pohon.items.length === 0 && !muat && (
         <p className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center text-sm text-gray-500">Tidak ada sampel yang cocok.</p>
@@ -665,7 +641,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
           return (
             <Lipatan
               key={kPg}
-              kelas="border-gray-300 bg-gray-50"
+              kelas="border-b border-gray-200"
               hitung={pg.hitung}
               terbuka={terbuka(kPg)}
               onKlik={() => balik(kPg)}
@@ -682,7 +658,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   return (
                     <Lipatan
                       key={kPt}
-                      kelas="border-gray-200 bg-white"
+                      kelas=""
                       hitung={pt.hitung}
                       terbuka={terbuka(kPt)}
                       onKlik={() => balik(kPt)}
@@ -703,7 +679,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                           return (
                             <Lipatan
                               key={kSl}
-                              kelas="border-gray-200 bg-gray-50/60"
+                              kelas=""
                               hitung={sl.hitung}
                               terbuka={terbuka(kSl)}
                               onKlik={() => balik(kSl)}

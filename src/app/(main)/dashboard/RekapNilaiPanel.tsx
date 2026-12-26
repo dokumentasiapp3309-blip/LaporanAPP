@@ -41,14 +41,19 @@ function TabelOrang({ judul, baris }: { judul: string; baris: OrangRekap[] }) {
 export default function RekapNilaiPanel({ data, galat }: { data: RekapNilai | null; galat: string }) {
   if (!data && !galat) return null;
   return (
-    <section className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:p-5">
-      <h2 className="text-sm font-semibold text-gray-900">Rekap nilai</h2>
+    <details className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:p-5" open={!!galat || undefined}>
+      <summary className="cursor-pointer text-sm font-semibold text-gray-900">
+        Rekap nilai
+        {data && (
+          <span className="ml-2 text-xs font-normal text-gray-500">
+            Petugas <Bintang nilai={data.rata_petugas} /> · Pengawas <Bintang nilai={data.rata_pengawas} />
+          </span>
+        )}
+      </summary>
       {galat && <p className="mt-2 text-sm text-red-700">{galat}</p>}
       {data && (
         <>
-          <p className="mb-3 text-xs text-gray-500">
-            Skala 1–10. Petugas <Bintang nilai={data.rata_petugas} /> · Pengawas <Bintang nilai={data.rata_pengawas} />
-          </p>
+          <p className="my-3 text-xs text-gray-500">Skala 1–10.</p>
           <div className="grid gap-4 md:grid-cols-2">
             <TabelOrang judul="Penilaian petugas" baris={data.petugas} />
             <TabelOrang judul="Supervisi pengawas" baris={data.pengawas} />
@@ -72,6 +77,6 @@ export default function RekapNilaiPanel({ data, galat }: { data: RekapNilai | nu
           )}
         </>
       )}
-    </section>
+    </details>
   );
 }

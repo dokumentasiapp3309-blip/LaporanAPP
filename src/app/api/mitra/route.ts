@@ -13,7 +13,7 @@ type Profil = Pick<
  * GET /api/mitra — "Cari Mitra" (ADMIN, VIEWER, KETUA_TIM). Hanya mitra aktif.
  * SOBAT ID (id_pegawai) hanya dikirim dan dicari untuk Admin.
  * ?q= &dalam=ya|tidak &kec= &desa= &pendidikan=S1,SMA &jk=L|P &umur_min= &umur_max= &posisi=
- * &bebas=1 (tidak sedang bertugas) &urut=nama|nilai &page= &pageSize= &semua=1 (tanpa paging; khusus Admin, untuk unduh)
+ * &nilai=5|7|8|9 (rata-rata minimal) |belum &bebas=1 (tidak sedang bertugas) &urut=nama|nilai &page= &pageSize= &semua=1 (tanpa paging; khusus Admin, untuk unduh)
  */
 export async function GET(req: NextRequest) {
   const akun = await akunMitraApi();
@@ -83,6 +83,7 @@ export async function GET(req: NextRequest) {
     const min = Number(sp.get("umur_min")) || null;
     const maks = Number(sp.get("umur_max")) || null;
     const bebas = sp.get("bebas") === "1";
+    const nilai = sp.get("nilai");
 
     const hasil = users.flatMap((u) => {
       const p = petaProfil.get(u.user_id);
@@ -99,6 +100,9 @@ export async function GET(req: NextRequest) {
       if (min !== null && (umur === null || umur < min)) return [];
       if (maks !== null && (umur === null || umur > maks)) return [];
       if (bebas && bertugas > 0) return [];
+      const nilaiMitra = hitungNilaiMitra(petaSkor.get(u.user_id) ?? []);
+      if (nilai === "belum" && nilaiMitra.gabungan) return [];
+      if (Number(nilai) > 0 && !(nilaiMitra.gabungan && nilaiMitra.gabungan.rata >= Number(nilai))) return [];
       return [{
         user_id: u.user_id,
         ...(admin ? { id_pegawai: u.id_pegawai } : {}),
@@ -111,12 +115,12 @@ export async function GET(req: NextRequest) {
         desa_nama: p?.desa_nama ?? null,
         posisi: p?.posisi ?? null,
         sedang_bertugas: bertugas,
-        nilai: hitungNilaiMitra(petaSkor.get(u.user_id) ?? []),
+        nilai: nilaiMitra,
       }];
     });
 
     if (sp.get("urut") === "nilai") {
-      hasil.sort((a, b) => (b.nilai.gabungan?.rata ?? -1) - (a.nilai.gabungan?.rata ?? -1) || a.nama.localeCompare(b.nama, "id"));
+      hasil.sort((a, b) => (b.nilai.gabungan?.rata ?? -1) - (a.nilai.gabungan?.rata ?? -1) || (b.nilai.gabungan?.jumlah_kegiatan ?? 0) - (a.nilai.gabungan?.jumlah_kegiatan ?? 0) || a.nama.localeCompare(b.nama, "id"));
     }
 
     const page = Math.max(1, Number(sp.get("page")) || 1);

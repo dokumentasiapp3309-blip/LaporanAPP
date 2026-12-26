@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { konfirmasi, Sibuk, toast, MemuatPanel } from "@/components/umpan-balik";
 import type { RekapNilai } from "@/lib/rekap-nilai";
 import RekapNilaiPanel from "./RekapNilaiPanel";
-import PulsaPengaturan, { ambilNilaiPulsa, type NilaiPulsa } from "./PulsaPengaturan";
+import PulsaPengaturan, { TanyaWajib, ambilNilaiPulsa, ringkasPenerima, type NilaiPulsa } from "./PulsaPengaturan";
 
 /* P3.1 — Daftar kegiatan (Tahun Aktif / Arsip) + form tambah/ubah + arsipkan + hapus (Admin). */
 /* P3.4: tombol + modal "Duplikasi" (salin ke periode berikutnya, Aturan 14); sukses -> /kegiatan/<id baru>. */
@@ -79,7 +80,8 @@ interface FormState {
   lokasi_pelatihan: string;
   ketua_tim_id: string;
   anggaran_id: string;
-  wajib_foto_sampel: boolean;
+  /** null = belum dijawab (kegiatan baru). */
+  wajib_foto_sampel: boolean | null;
   status_kegiatan: string;
   operator_ids: string[];
   dasar_surat_pengirim: string;
@@ -116,7 +118,7 @@ const FORM_KOSONG: FormState = {
   lokasi_pelatihan: "",
   ketua_tim_id: "",
   anggaran_id: "",
-  wajib_foto_sampel: false,
+  wajib_foto_sampel: null,
   status_kegiatan: "AKTIF",
   operator_ids: [],
   dasar_surat_pengirim: "",
@@ -134,7 +136,7 @@ const FORM_KOSONG: FormState = {
 /** 10.2 — opsi tahap (hanya Lapangan). `tanya` = konfirmasi saat dimatikan pada kegiatan yang sudah ada. */
 const OPSI_TAHAP = [
   { kunci: "ada_pelatihan", nama: "Pelatihan", ket: "Apakah ada pelatihan?", tanya: "Pelatihan akan dinonaktifkan, termasuk pulsa pelatihan. Lanjutkan?" },
-  { kunci: "ada_translok", nama: "Translok", ket: "Apakah ada translok?", tanya: "Tab Perjadin & SPJ dan menu laporan akan disembunyikan. Lanjutkan?" },
+  { kunci: "ada_translok", nama: "Translok", ket: "Apakah ada translok?", tanya: "Bagian perjalanan dinas dan menu laporan akan disembunyikan. Lanjutkan?" },
   { kunci: "ada_updating", nama: "Updating", ket: "Apakah ada updating SLS?", tanya: "" },
 ] as const;
 
@@ -186,7 +188,9 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
   const [kegiatanAktif, setKegiatanAktif] = useState<number | null>(null);
   const [memuat, setMemuat] = useState(true);
   const [galat, setGalat] = useState("");
-  const [pesan, setPesan] = useState("");
+  const setPesan = (teks: string | null) => {
+    if (teks) toast(teks);
+  };
 
   const [opsi, setOpsi] = useState<Opsi | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
@@ -197,7 +201,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
   const [errForm, setErrForm] = useState("");
   const [menyimpan, setMenyimpan] = useState(false);
   const [cariOperator, setCariOperator] = useState("");
-  const [konfirmasi, setKonfirmasi] = useState<{ jenis: "arsip" | "hapus"; item: Item } | null>(null);
+  const [konfAksi, setKonfAksi] = useState<{ jenis: "arsip" | "hapus"; item: Item } | null>(null);
   const [errKonf, setErrKonf] = useState("");
   const [prosesKonf, setProsesKonf] = useState(false);
   const router = useRouter();
@@ -260,13 +264,13 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
   }, [form, konfTutupForm, menyimpan, tutupForm]);
 
   useEffect(() => {
-    if (!konfirmasi) return;
+    if (!konfAksi) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !prosesKonf) setKonfirmasi(null);
+      if (e.key === "Escape" && !prosesKonf) setKonfAksi(null);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [konfirmasi, prosesKonf]);
+  }, [konfAksi, prosesKonf]);
 
   useEffect(() => {
     if (!dup) return;
@@ -413,6 +417,13 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
           { no: 2, judul: "Tim & Anggaran" },
         ];
 
+  /** Pertanyaan pulsa dan foto yang belum dijawab. */
+  function aturanBelumDijawab(f: FormState): boolean {
+    const lapangan = f.tipe_kegiatan === "LAPANGAN";
+    const perluPelatihan = !lapangan || f.ada_pelatihan !== false;
+    return (perluPelatihan && f.pulsa.pulsa_pelatihan === null) || (lapangan && (f.pulsa.pulsa_lapangan === null || f.wajib_foto_sampel === null));
+  }
+
   function lanjutStep() {
     if (!form) return;
     setErrForm("");
@@ -442,6 +453,10 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       setErrForm("Lokasi pelatihan wajib diisi.");
       return;
     }
+    if (bagian === 4 && aturanBelumDijawab(form)) {
+      setErrForm("Jawab pertanyaan pulsa dan foto sampel.");
+      return;
+    }
     setStep(Math.min(totalStep, stepAktif + 1));
   }
 
@@ -452,6 +467,10 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
 
   async function simpan() {
     if (!form) return;
+    if (aturanBelumDijawab(form)) {
+      setErrForm(form.tipe_kegiatan === "LAPANGAN" ? "Jawab pertanyaan pulsa dan foto sampel di langkah Tahap Kegiatan." : "Jawab pertanyaan pulsa pelatihan.");
+      return;
+    }
     setMenyimpan(true);
     setErrForm("");
     const edit = !!form.kegiatan_id;
@@ -464,7 +483,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       lokasi_pelatihan: form.lokasi_pelatihan,
       ketua_tim_id: form.ketua_tim_id,
       anggaran_id: form.anggaran_id,
-      wajib_foto_sampel: form.tipe_kegiatan === "LAPANGAN" && form.wajib_foto_sampel,
+      wajib_foto_sampel: form.tipe_kegiatan === "LAPANGAN" && form.wajib_foto_sampel === true,
       status_kegiatan: form.status_kegiatan,
       operator_ids: form.operator_ids,
       dasar_surat_pengirim: form.dasar_surat_pengirim,
@@ -474,6 +493,8 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       sebutan_tugas: form.sebutan_tugas,
       mode_cadangan: form.tipe_kegiatan === "LAPANGAN" ? form.mode_cadangan : "PER_PETUGAS",
       ...form.pulsa,
+      pulsa_pelatihan: form.pulsa.pulsa_pelatihan === true,
+      pulsa_lapangan: form.pulsa.pulsa_lapangan === true,
       ada_pelatihan: form.ada_pelatihan ?? undefined,
       ada_translok: form.ada_translok ?? undefined,
       ada_updating: form.ada_updating ?? undefined,
@@ -491,7 +512,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       return;
     }
     tutupFormPaksa();
-    setPesan(edit ? "Kegiatan diperbarui." : `Kegiatan dibuat${r.j?.item?.kode_kegiatan ? ` (kode ${r.j.item.kode_kegiatan})` : ""}.`);
+    setPesan(edit ? `Kegiatan "${form.nama_kegiatan}" diperbarui.` : `Kegiatan "${form.nama_kegiatan}" dibuat${r.j?.item?.kode_kegiatan ? ` (kode ${r.j.item.kode_kegiatan})` : ""}.`);
     if (tab !== "aktif") setTab("aktif");
     else await muat();
   }
@@ -539,10 +560,10 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
   }
 
   async function jalankanKonfirmasi() {
-    if (!konfirmasi) return;
+    if (!konfAksi) return;
     setProsesKonf(true);
     setErrKonf("");
-    const { jenis, item } = konfirmasi;
+    const { jenis, item } = konfAksi;
     const r =
       jenis === "arsip"
         ? await panggil(`/api/kegiatan/${item.kegiatan_id}`, {
@@ -556,8 +577,8 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       setErrKonf(r.j?.error ?? "Gagal memproses.");
       return;
     }
-    setKonfirmasi(null);
-    setPesan(jenis === "arsip" ? "Kegiatan dipindahkan ke tab Arsip." : "Kegiatan dihapus permanen.");
+    setKonfAksi(null);
+    setPesan(jenis === "arsip" ? `Kegiatan "${item.nama_kegiatan}" dipindahkan ke tab Arsip.` : `Kegiatan "${item.nama_kegiatan}" dihapus permanen.`);
     setVersiNilai((v) => v + 1);
     await muat();
   }
@@ -614,64 +635,19 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
     return daftarUser.find((u) => u.user_id === form.ketua_tim_id)?.nama ?? itemEdit?.ketua_tim_nama ?? "-";
   }, [form, ketuaBisaDipilih, edit, itemEdit, daftarUser]);
 
-  const STAT = [
-    { label: "Kegiatan Aktif", nilai: kegiatanAktif, ket: tahunAktif ? `Status Aktif, tahun ${tahunAktif}` : "Tahun berjalan" },
-    { label: "Sampel Selesai", nilai: null, ket: "Terisi setelah modul Lapangan" },
-    { label: "Perjadin Menunggu", nilai: null, ket: "Terisi setelah modul Perjadin" },
-    {
-      label: "Rata-rata Nilai",
-      nilai: nilai?.rata_petugas?.toLocaleString("id-ID") ?? null,
-      ket: nilaiDitolak
-        ? "Khusus pengelola kegiatan"
-        : nilai?.petugas.length
-          ? `Petugas dinilai: ${nilai.petugas.length} (skala 1–10)`
-          : "Belum ada nilai petugas",
-      siap: true,
-    },
-  ];
-
   return (
     <>
-      {/* Mobile: 1 compact strip untuk Kegiatan Aktif; 3 placeholder disembunyikan agar daftar langsung terlihat */}
-      <section className="sm:hidden">
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3.5 py-2.5 shadow-sm">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-gray-700">Kegiatan Aktif</p>
-            <p className="truncate text-[11px] text-gray-400">{tahunAktif ? `Status Aktif, tahun ${tahunAktif}` : "Tahun berjalan"}</p>
-          </div>
-          <p className="shrink-0 text-xl font-semibold tabular-nums text-gray-900">{kegiatanAktif ?? "—"}</p>
-        </div>
-      </section>
-
-      {/* Tablet & Desktop: 4 kartu statistik dengan pembedaan aktif vs placeholder */}
-      <section className="hidden gap-3 sm:grid sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
-        {STAT.map((x) => {
-          const isPlaceholder = x.nilai === null && !("siap" in x);
-          return (
-            <div
-              key={x.label}
-              className={`flex h-full flex-col justify-between rounded-lg border p-4 lg:p-5 ${
-                isPlaceholder
-                  ? "border-dashed border-gray-200 bg-gray-50/70"
-                  : "border-gray-200 bg-white shadow-sm"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-gray-500">{x.label}</p>
-                {isPlaceholder && (
-                  <span className="shrink-0 rounded-full bg-gray-200/80 px-2 py-0.5 text-[10px] font-medium text-gray-500">
-                    Segera
-                  </span>
-                )}
-              </div>
-              <p className={`mt-2 text-2xl font-semibold tabular-nums lg:text-[28px] lg:leading-tight ${isPlaceholder ? "text-gray-300" : "text-gray-900"}`}>
-                {x.nilai ?? "—"}
-              </p>
-              <p className="mt-1.5 text-xs text-gray-400">{x.ket}</p>
-            </div>
-          );
-        })}
-      </section>
+      <p className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm text-gray-600">
+        <span>
+          Kegiatan aktif <strong className="tabular-nums text-gray-900">{kegiatanAktif ?? "—"}</strong>
+        </span>
+        <span>
+          Rata-rata nilai petugas <strong className="tabular-nums text-gray-900">{nilai?.rata_petugas?.toLocaleString("id-ID") ?? "—"}</strong>
+          <span className="ml-1 text-xs text-gray-500">
+            {nilaiDitolak ? "(khusus pengelola kegiatan)" : nilai?.petugas.length ? `(${nilai.petugas.length} petugas, skala 1–10)` : "(belum ada nilai)"}
+          </span>
+        </span>
+      </p>
 
       <section className="rounded-lg border border-gray-200 bg-white shadow-sm">
         <div className="flex items-center justify-between gap-2 border-b border-gray-200 px-3 py-2.5 sm:px-4 sm:py-3 lg:px-5">
@@ -762,14 +738,6 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
           </div>
         </div>
 
-        {pesan && (
-          <div className="mx-3 mt-3 flex items-start justify-between gap-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800 sm:mx-4">
-            <span>{pesan}</span>
-            <button type="button" onClick={() => setPesan("")} aria-label="Tutup" className="text-green-700 hover:text-green-900">
-              ×
-            </button>
-          </div>
-        )}
         {galat && <div className="mx-3 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 sm:mx-4">{galat}</div>}
 
         <div className="divide-y divide-gray-100">
@@ -787,19 +755,18 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
           {!memuat &&
             items.map((it) => {
               const adaAksi = it.hak.bisaDuplikasi || it.hak.bisaUbah || it.hak.bisaArsip || it.hak.bisaHapus;
-              const infoMeta = [it.kode_kegiatan, rentang(it.tgl_mulai, it.tgl_selesai), it.lokasi_pelatihan].filter(Boolean).join(" · ");
-              const menuTerbuka = menuAksiId === it.kegiatan_id;
+                            const menuTerbuka = menuAksiId === it.kegiatan_id;
               return (
                 <article
                   key={it.kegiatan_id}
-                  className="flex flex-col gap-2 px-3 py-3 transition-colors hover:bg-gray-50/60 sm:flex-row sm:items-start sm:justify-between sm:gap-4 sm:px-4 sm:py-3.5 lg:items-center lg:gap-6 lg:px-5 lg:py-4"
+                  className="relative flex cursor-pointer flex-col gap-2 px-3 py-3 transition-colors hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)] active:bg-blue-100 sm:flex-row sm:items-start sm:justify-between sm:gap-4 sm:px-4 sm:py-3.5 lg:items-center lg:gap-6 lg:px-5 lg:py-4"
                 >
                   <div className="min-w-0 flex-1">
                     {/* Baris 1: Judul + badge status/tipe + tombol menu Aksi mobile */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
                         <h3 className="min-w-0 text-sm font-semibold leading-snug text-gray-900">
-                          <Link href={`/kegiatan/${it.kegiatan_id}`} className="hover:text-blue-700 hover:underline">
+                          <Link href={`/kegiatan/${it.kegiatan_id}`} className="after:absolute after:inset-0 hover:text-blue-700">
                             {it.nama_kegiatan}
                           </Link>
                         </h3>
@@ -811,9 +778,38 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                         </span>
                       </div>
 
-                      {/* Menu Aksi ringkas khusus mobile (< sm) */}
+                    </div>
+
+                    <p className="mt-1 text-xs text-gray-500">
+                      {rentang(it.tgl_mulai, it.tgl_selesai)} · Ketua Tim: {it.ketua_tim_nama ?? "-"}
+                      {it.peran_saya.length > 0 && (
+                        <span className="ml-2 rounded bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700">Peran: {it.peran_saya.join(", ")}</span>
+                      )}
+                    </p>
+                    <details className="relative z-10 w-fit max-w-full cursor-auto text-xs text-gray-500">
+                      <summary className="flex min-h-11 cursor-pointer items-center font-medium text-blue-700 sm:min-h-8">Detail</summary>
+                      <ul className="space-y-0.5 pb-1">
+                        <li>Kode: {it.kode_kegiatan}</li>
+                        {it.lokasi_pelatihan && <li>Lokasi: {it.lokasi_pelatihan}</li>}
+                        {it.operators.length > 0 && <li>Operator: {it.operators.map((o) => o.nama).join(", ")}</li>}
+                        {it.anggaran_label && <li>Anggaran: {it.anggaran_label}</li>}
+                      </ul>
+                    </details>
+                  </div>
+
+                  <div className="flex shrink-0 items-center justify-end gap-2 empty:hidden">
+                    {it.hak.bisaUbah && (
+                      <button
+                        type="button"
+                        onClick={() => bukaUbah(it)}
+                        className="relative z-10 hidden min-h-8 rounded-md border border-gray-300 bg-white px-3 text-xs font-medium text-gray-700 hover:bg-gray-50 sm:block"
+                      >
+                        Ubah
+                      </button>
+                    )}
+                      {/* Ubah (layar lebar) + menu Lainnya */}
                       {(adaAksi || (it.status_kegiatan === "ARSIP" && !it.hak.bisaHapus)) && (
-                        <div className="relative shrink-0 sm:hidden" data-aksi-menu>
+                        <div className={`relative shrink-0 cursor-auto ${menuTerbuka ? "z-30" : "z-10"} ${it.hak.bisaUbah && !it.hak.bisaDuplikasi && !it.hak.bisaArsip && !it.hak.bisaHapus ? "sm:hidden" : ""}`} data-aksi-menu>
                           {adaAksi ? (
                             <>
                               <button
@@ -821,9 +817,9 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                 aria-expanded={menuTerbuka}
                                 aria-haspopup="menu"
                                 onClick={() => setMenuAksiId(menuTerbuka ? null : it.kegiatan_id)}
-                                className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-1 text-[11px] font-medium text-gray-700 transition-colors hover:bg-gray-50 active:bg-gray-100"
+                                className="inline-flex min-h-11 items-center gap-1 rounded-md border border-gray-200 bg-white px-3 text-xs sm:min-h-8 font-medium text-gray-700 transition-colors hover:bg-gray-50 active:bg-gray-100"
                               >
-                                Aksi
+                                Lainnya
                                 <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5 text-gray-400" aria-hidden="true">
                                   <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
                                 </svg>
@@ -841,7 +837,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                         setMenuAksiId(null);
                                         bukaDuplikasi(it);
                                       }}
-                                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-blue-700 hover:bg-blue-50"
+                                      className="flex w-full items-center min-h-11 px-3 text-left text-xs font-medium text-blue-700 hover:bg-blue-50"
                                     >
                                       Duplikasi
                                     </button>
@@ -854,7 +850,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                         setMenuAksiId(null);
                                         bukaUbah(it);
                                       }}
-                                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-gray-700 hover:bg-gray-50"
+                                      className="flex min-h-11 w-full items-center px-3 text-left text-xs font-medium text-gray-700 hover:bg-gray-50 sm:hidden"
                                     >
                                       Ubah
                                     </button>
@@ -866,9 +862,9 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                       onClick={() => {
                                         setMenuAksiId(null);
                                         setErrKonf("");
-                                        setKonfirmasi({ jenis: "arsip", item: it });
+                                        setKonfAksi({ jenis: "arsip", item: it });
                                       }}
-                                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-amber-700 hover:bg-amber-50"
+                                      className="flex w-full items-center min-h-11 px-3 text-left text-xs font-medium text-amber-700 hover:bg-amber-50"
                                     >
                                       Arsipkan
                                     </button>
@@ -880,9 +876,9 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                       onClick={() => {
                                         setMenuAksiId(null);
                                         setErrKonf("");
-                                        setKonfirmasi({ jenis: "hapus", item: it });
+                                        setKonfAksi({ jenis: "hapus", item: it });
                                       }}
-                                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-red-700 hover:bg-red-50"
+                                      className="flex w-full items-center min-h-11 px-3 text-left text-xs font-medium text-red-700 hover:bg-red-50"
                                     >
                                       Hapus
                                     </button>
@@ -895,77 +891,6 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                           )}
                         </div>
                       )}
-                    </div>
-
-                    {/* Baris 2: kode · rentang tanggal · lokasi */}
-                    <p className="mt-1 truncate text-xs text-gray-500" title={infoMeta}>
-                      {infoMeta}
-                    </p>
-
-                    {/* Baris 3: Ketua Tim + Operator / Anggaran / Peran compact */}
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-gray-500 sm:text-xs">
-                      <span>Ketua Tim: {it.ketua_tim_nama ?? "-"}</span>
-                      {it.operators.length > 0 && (
-                        <span className="truncate">· Operator: {it.operators.map((o) => o.nama).join(", ")}</span>
-                      )}
-                      {it.anggaran_label && (
-                        <span className="truncate">· Anggaran: {it.anggaran_label}</span>
-                      )}
-                      {it.peran_saya.length > 0 && (
-                        <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 sm:text-[11px]">
-                          Peran: {it.peran_saya.join(", ")}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Aksi desktop / sm+ */}
-                  <div className="hidden shrink-0 flex-wrap items-center justify-end gap-1.5 sm:flex lg:gap-2">
-                    {it.hak.bisaDuplikasi && (
-                      <button
-                        type="button"
-                        onClick={() => bukaDuplikasi(it)}
-                        className="whitespace-nowrap rounded-lg border border-blue-300 px-2.5 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-50 lg:px-3 lg:py-1.5"
-                      >
-                        Duplikasi
-                      </button>
-                    )}
-                    {it.hak.bisaUbah && (
-                      <button
-                        type="button"
-                        onClick={() => bukaUbah(it)}
-                        className="whitespace-nowrap rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 lg:px-3 lg:py-1.5"
-                      >
-                        Ubah
-                      </button>
-                    )}
-                    {it.hak.bisaArsip && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setErrKonf("");
-                          setKonfirmasi({ jenis: "arsip", item: it });
-                        }}
-                        className="whitespace-nowrap rounded-lg border border-amber-300 px-2.5 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-50 lg:px-3 lg:py-1.5"
-                      >
-                        Arsipkan
-                      </button>
-                    )}
-                    {it.hak.bisaHapus && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setErrKonf("");
-                          setKonfirmasi({ jenis: "hapus", item: it });
-                        }}
-                        className="whitespace-nowrap rounded-lg border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 lg:px-3 lg:py-1.5"
-                      >
-                        Hapus
-                      </button>
-                    )}
-                    {it.status_kegiatan === "ARSIP" && !it.hak.bisaHapus && (
-                      <span className="self-center whitespace-nowrap text-xs text-gray-400">Hanya-lihat</span>
-                    )}
                   </div>
                 </article>
               );
@@ -1171,9 +1096,9 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                               type="radio"
                               name={o.kunci}
                               checked={form[o.kunci] === nilai}
-                              onChange={() => {
-                                if (!nilai && edit && form[o.kunci] && o.tanya && !window.confirm(o.tanya)) return;
-                                setForm({ ...form, [o.kunci]: nilai });
+                              onChange={async () => {
+                                if (!nilai && edit && form[o.kunci] && o.tanya && !(await konfirmasi({ judul: "Matikan tahap ini?", pesan: o.tanya }))) return;
+                                setForm((f) => (f ? { ...f, [o.kunci]: nilai } : f));
                               }}
                             />
                             {nilai ? "Ada" : "Tidak"}
@@ -1256,7 +1181,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                         <>
                           <input value={cariOperator} onChange={(e) => setCariOperator(e.target.value)} placeholder="Cari nama petugas…" className={`${input} mb-2`} />
                           <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200">
-                            {!opsi && <p className="px-3 py-2 text-xs text-gray-500">Memuat…</p>}
+                            {!opsi && <MemuatPanel nama="daftar petugas" />}
                             {operatorTersaring.map((u) => {
                               const on = form.operator_ids.includes(u.user_id);
                               return (
@@ -1285,26 +1210,34 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                 </section>
               )}
 
-              {/* Langkah 3: Pengaturan Lapangan */}
-              {bagian === 2 && form.tipe_kegiatan === "LAPANGAN" && form.ada_pelatihan === false && (
-                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  Pelatihan nonaktif, jadi pengaturan pulsa pelatihan tidak dipakai.
-                </p>
+              {bagian === (form.tipe_kegiatan === "LAPANGAN" ? 4 : 2) && (
+                <section className="space-y-3">
+                  <PulsaPengaturan
+                    nilai={form.pulsa}
+                    lapangan={form.tipe_kegiatan === "LAPANGAN"}
+                    adaPelatihan={form.ada_pelatihan !== false}
+                    salah={!!errForm}
+                    ubah={(p) => setForm((f) => (f ? { ...f, pulsa: { ...f.pulsa, ...p } } : f))}
+                  />
+                  {form.tipe_kegiatan === "LAPANGAN" && (
+                    <TanyaWajib
+                      nama="wajib_foto_sampel"
+                      tanya="Foto sampel wajib diunggah petugas?"
+                      ya="Wajib"
+                      nilai={form.wajib_foto_sampel}
+                      salah={!!errForm}
+                      ubah={(v) => setForm((f) => (f ? { ...f, wajib_foto_sampel: v } : f))}
+                    />
+                  )}
+                </section>
               )}
 
-              {bagian === 2 && (
-                <PulsaPengaturan
-                  nilai={form.pulsa}
-                  lapangan={form.tipe_kegiatan === "LAPANGAN"}
-                  adaPelatihan={form.ada_pelatihan !== false}
-                  ubah={(p) => setForm({ ...form, pulsa: { ...form.pulsa, ...p } })}
-                />
-              )}
+              {/* Langkah 3: Pengaturan Lapangan */}
 
               {bagian === 3 && form.tipe_kegiatan === "LAPANGAN" && (
                 <section className="space-y-3">
-                  <fieldset className="grid gap-3 rounded-lg border border-gray-200 p-3 sm:grid-cols-2">
-                    <legend className="px-1 text-xs font-semibold text-gray-700">Dasar Surat Tugas (kalimat “Menimbang”)</legend>
+                  <details className="rounded-lg border border-gray-200 p-3" open={[formAwal?.dasar_surat_pengirim, formAwal?.dasar_surat_nomor, formAwal?.dasar_surat_tanggal, formAwal?.dasar_surat_perihal].some(Boolean) || !!errForm || undefined}>
+                    <summary className="cursor-pointer text-sm font-medium text-gray-800">Dasar Surat Tugas (kalimat “Menimbang”)</summary>
                     <p className="text-xs text-gray-500 sm:col-span-2">
                       Isi semua atau kosongkan semua. Dipakai di Surat Tugas: “Berdasarkan Surat dari … Nomor … tanggal … perihal …, maka perlu menugaskan … sebagai …”.
                     </p>
@@ -1328,7 +1261,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                       <label className={label}>Sebutan tugas (opsional; kosong = “Petugas”)</label>
                       <input value={form.sebutan_tugas} onChange={(e) => setForm({ ...form, sebutan_tugas: e.target.value })} placeholder="mis. Petugas Pendata Lapangan" className={input} />
                     </div>
-                  </fieldset>
+                  </details>
 
                   <div>
                     <label className={label}>Cara cadangan sampel</label>
@@ -1343,10 +1276,6 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                     </p>
                   </div>
 
-                  <label className="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2.5 text-sm text-gray-700">
-                    <input type="checkbox" checked={form.wajib_foto_sampel} onChange={(e) => setForm({ ...form, wajib_foto_sampel: e.target.checked })} />
-                    Foto sampel wajib diunggah petugas
-                  </label>
                 </section>
               )}
 
@@ -1381,6 +1310,25 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                       <dt className="text-gray-500">Jumlah Operator</dt>
                       <dd className="font-medium text-gray-900">{form.operator_ids.length} orang</dd>
                     </div>
+                    {[
+                      { t: "pulsa_pelatihan" as const, judul: "Pulsa pelatihan", tampil: form.tipe_kegiatan !== "LAPANGAN" || form.ada_pelatihan !== false },
+                      { t: "pulsa_lapangan" as const, judul: "Pulsa lapangan", tampil: form.tipe_kegiatan === "LAPANGAN" },
+                    ]
+                      .filter((x) => x.tampil)
+                      .map((x) => (
+                        <div key={x.t}>
+                          <dt className="text-gray-500">{x.judul}</dt>
+                          <dd className="font-medium text-gray-900">
+                            {form.pulsa[x.t] === null ? "Belum dijawab" : form.pulsa[x.t] ? `Ada (${ringkasPenerima(form.pulsa, x.t)})` : "Tidak"}
+                          </dd>
+                        </div>
+                      ))}
+                    {form.tipe_kegiatan === "LAPANGAN" && (
+                      <div>
+                        <dt className="text-gray-500">Foto sampel</dt>
+                        <dd className="font-medium text-gray-900">{form.wajib_foto_sampel === null ? "Belum dijawab" : form.wajib_foto_sampel ? "Wajib" : "Tidak wajib"}</dd>
+                      </div>
+                    )}
                     {form.tipe_kegiatan === "LAPANGAN" && (
                       <div className="sm:col-span-2">
                         <dt className="text-gray-500">Tahap opsional aktif</dt>
@@ -1434,7 +1382,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                     disabled={menyimpan || (!edit && !opsi)}
                     className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
                   >
-                    {menyimpan ? "Menyimpan…" : "Simpan"}
+                    {menyimpan ? <Sibuk>Menyimpan…</Sibuk> : "Simpan"}
                   </button>
                 )}
               </div>
@@ -1473,14 +1421,14 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       )}
 
       {/* Konfirmasi arsip / hapus */}
-      {konfirmasi && (
+      {konfAksi && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40" onClick={() => !prosesKonf && setKonfirmasi(null)} aria-hidden="true" />
+          <div className="absolute inset-0 bg-black/40" onClick={() => !prosesKonf && setKonfAksi(null)} aria-hidden="true" />
           <div role="alertdialog" aria-modal="true" className="relative w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
-            <h2 className="text-base font-semibold">{konfirmasi.jenis === "arsip" ? "Arsipkan kegiatan?" : "Hapus permanen?"}</h2>
+            <h2 className="text-base font-semibold">{konfAksi.jenis === "arsip" ? "Arsipkan kegiatan?" : "Hapus permanen?"}</h2>
             <p className="mt-2 text-sm text-gray-600">
-              <span className="font-medium text-gray-900">{konfirmasi.item.nama_kegiatan}</span>
-              {konfirmasi.jenis === "arsip"
+              <span className="font-medium text-gray-900">{konfAksi.item.nama_kegiatan}</span>
+              {konfAksi.jenis === "arsip"
                 ? " akan dipindahkan ke tab Arsip dan menjadi hanya-lihat. Setelah diarsipkan, hanya Admin yang dapat menghapusnya."
                 : " akan dihapus selamanya dan tidak bisa dikembalikan. Kegiatan yang sudah punya dokumen, penugasan, sampel, atau SPJ akan ditolak (arsipkan saja)."}
             </p>
@@ -1488,7 +1436,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setKonfirmasi(null)}
+                onClick={() => setKonfAksi(null)}
                 disabled={prosesKonf}
                 className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
               >
@@ -1498,9 +1446,9 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                 type="button"
                 onClick={jalankanKonfirmasi}
                 disabled={prosesKonf}
-                className={`rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors disabled:opacity-50 ${konfirmasi.jenis === "arsip" ? "bg-amber-600 hover:bg-amber-700" : "bg-red-600 hover:bg-red-700"}`}
+                className={`rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors disabled:opacity-50 ${konfAksi.jenis === "arsip" ? "bg-amber-600 hover:bg-amber-700" : "bg-red-600 hover:bg-red-700"}`}
               >
-                {prosesKonf ? "Memproses…" : konfirmasi.jenis === "arsip" ? "Ya, arsipkan" : "Ya, hapus"}
+                {prosesKonf ? <Sibuk>Memproses…</Sibuk> : konfAksi.jenis === "arsip" ? "Ya, arsipkan" : "Ya, hapus"}
               </button>
             </div>
           </div>
@@ -1579,7 +1527,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                 Batal
               </button>
               <button type="button" onClick={kirimDuplikasi} disabled={prosesDup} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50">
-                {prosesDup ? "Menyalin…" : "Duplikasi"}
+                {prosesDup ? <Sibuk>Menyalin…</Sibuk> : "Duplikasi"}
               </button>
             </div>
             </>)}

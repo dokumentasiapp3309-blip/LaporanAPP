@@ -161,7 +161,7 @@ function DaftarKegiatan() {
           </span>
         ) : (
           <Link href="/dashboard" className="text-xs font-medium text-blue-700 hover:underline">
-            Tambah / ubah / arsipkan kegiatan → Dashboard
+            Kelola di Dashboard
           </Link>
         )}
       </div>
@@ -185,9 +185,9 @@ function DaftarKegiatan() {
             </button>
           )}
         </div>
-        <label className="flex items-center gap-2 text-sm text-gray-700">
+        <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={belumLengkap} onChange={(e) => setBelumLengkap(e.target.checked)} />
-          Hanya yang belum lengkap
+          Hanya yang belum lengkap (halaman ini)
         </label>
       </div>
 
@@ -220,12 +220,12 @@ function DaftarKegiatan() {
             const buka = terbuka[it.kegiatan_id] ?? null;
             const tahapBuka = pr?.tahap.find((t) => t.tahap === buka) ?? null;
             return (
-              <article key={it.kegiatan_id} className="px-4 py-4">
+              <article key={it.kegiatan_id} className="relative px-4 py-4 hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-semibold text-gray-900">
-                        <Link href={`/kegiatan/${it.kegiatan_id}`} className="hover:text-blue-700 hover:underline">
+                        <Link href={`/kegiatan/${it.kegiatan_id}`} className="after:absolute after:inset-0 hover:text-blue-700">
                           {it.nama_kegiatan}
                         </Link>
                       </h3>
@@ -256,7 +256,7 @@ function DaftarKegiatan() {
                   </div>
                 </div>
 
-                <div className={`mt-3 grid gap-2 ${it.tipe_kegiatan === "LAPANGAN" ? "grid-cols-2 sm:grid-cols-5" : "grid-cols-1 sm:max-w-xs"}`}>
+                <div className={`relative z-10 mt-3 grid gap-2 ${it.tipe_kegiatan === "LAPANGAN" ? "grid-cols-1 sm:grid-cols-5" : "grid-cols-1 sm:max-w-xs"}`}>
                   {pr
                     ? pr.tahap.map((t) => (
                         <BarTahap
@@ -271,8 +271,27 @@ function DaftarKegiatan() {
                       ))}
                 </div>
 
+                {pr && pr.perlu_perhatian > 0 && (
+                  <ul className="mt-2 space-y-1 text-xs text-gray-700">
+                    {pr.tahap
+                      .filter((t) => t.status === "BELUM" || t.status === "SEBAGIAN")
+                      .map((t) => {
+                        const kurang = t.items.filter((i) => i.tersedia && i.selesai < i.total);
+                        return (
+                          <li key={t.tahap}>
+                            <span className="font-semibold text-amber-800">
+                              Tahap {t.tahap} {t.nama}:
+                            </span>{" "}
+                            {kurang.length > 0 ? kurang.slice(0, 3).map((i) => `${i.label} (${i.selesai}/${i.total})`).join(", ") : "belum lengkap"}
+                            {kurang.length > 3 ? `, +${kurang.length - 3} lagi` : ""}
+                          </li>
+                        );
+                      })}
+                  </ul>
+                )}
+
                 {tahapBuka && (
-                  <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  <div className="relative z-10 mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <h4 className="text-xs font-semibold text-gray-800">
                         Tahap {tahapBuka.tahap}. {tahapBuka.nama}

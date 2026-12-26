@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { KEPANJANGAN, NAMA_APLIKASI } from "@/components/Logo";
 
 export const metadata: Metadata = {
-  title: "Aplikasi Perkantoran & Kegiatan Lapangan",
-  description: "Manajemen kegiatan lapangan dan SPJ",
+  title: NAMA_APLIKASI,
+  description: `${NAMA_APLIKASI}: ${KEPANJANGAN}`,
+  applicationName: NAMA_APLIKASI,
+  appleWebApp: { title: NAMA_APLIKASI },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

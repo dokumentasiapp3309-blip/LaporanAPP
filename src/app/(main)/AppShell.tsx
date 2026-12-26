@@ -1,8 +1,10 @@
 "use client";
 
+import Logo, { NAMA_APLIKASI } from "@/components/Logo";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { UmpanBalikHost } from "@/components/umpan-balik";
 
 interface NavItem {
   label: string;
@@ -72,8 +74,8 @@ const NAV: NavGroup[] = [
       { label: "Petugas", href: "/admin/users", icon: ICON.users },
       { label: "Sub SLS", href: "/admin/sub-sls", icon: ICON.map },
       { label: "Tarif & Anggaran", href: "/admin/anggaran", icon: ICON.wallet },
-      { label: "Template & Upload", href: "/admin/template", icon: ICON.file },
-      { label: "Indikator Nilai", href: "/admin/indikator", icon: ICON.star },
+      { label: "Template", href: "/admin/template", icon: ICON.file },
+      { label: "Indikator", href: "/admin/indikator", icon: ICON.star },
       { label: "Jenis Pertemuan", href: "/admin/jenis-pertemuan", icon: ICON.calendar },
     ],
   },
@@ -105,7 +107,7 @@ function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: b
           <ul className="space-y-0.5">
             {g.items.filter((it) => !it.cariMitra || cariMitra).map((it) => {
               const aktif = pathname === it.href || pathname.startsWith(it.href + "/");
-              const base = "flex items-center gap-3 rounded-lg px-3 py-2 text-sm";
+              const base = "flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm lg:min-h-9";
               if (it.soon) {
                 return (
                   <li key={it.href}>
@@ -122,7 +124,7 @@ function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: b
                   <Link
                     href={it.href}
                     aria-current={aktif ? "page" : undefined}
-                    className={`${base} relative transition-colors ${aktif ? "bg-blue-50 font-medium text-blue-700" : "text-gray-700 hover:bg-gray-100"}`}
+                    className={`${base} relative transition-colors ${aktif ? "bg-blue-100 font-semibold text-blue-800" : "text-gray-700 hover:bg-gray-100"}`}
                   >
                     {aktif && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-blue-600" aria-hidden="true" />}
                     <Icon d={it.icon} />
@@ -135,6 +137,46 @@ function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: b
         </div>
       ))}
     </nav>
+  );
+}
+
+function GantiTampilan({ tujuan, pindah }: { tujuan: ("petugas" | "pengawas")[]; pindah: (t: "petugas" | "pengawas") => void }) {
+  const [buka, setBuka] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!buka) return;
+    const luar = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setBuka(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setBuka(false);
+    };
+    document.addEventListener("pointerdown", luar);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", luar);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [buka]);
+
+  if (tujuan.length === 0) return null;
+  return (
+    <div ref={ref} className="relative px-3">
+      <button type="button" aria-expanded={buka} onClick={() => setBuka(!buka)} className="ui-btn ui-btn-sekunder w-full">
+        <Icon d={ICON.phone} />
+        Ganti Tampilan
+      </button>
+      {buka && (
+        <div className="absolute inset-x-3 top-full z-10 mt-1 space-y-1 rounded-xl border border-gray-200 bg-white p-2 shadow-lg">
+          {tujuan.map((t) => (
+            <button key={t} type="button" onClick={() => pindah(t)} className="ui-btn ui-btn-link w-full">
+              {t === "petugas" ? "Tampilan Petugas" : "Tampilan Pengawasan"}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -181,6 +223,16 @@ export default function AppShell({
     setOpen(false);
   }, [pathname]);
 
+  // Drawer: tutup dengan tombol Escape.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
   async function logout() {
     setKeluar(true);
     try {
@@ -202,7 +254,10 @@ export default function AppShell({
 
   const tampilPetugas = adaTugasPetugas || pilihan.includes("petugas");
   const tampilPengawas = pilihan.includes("pengawas");
-  const adaModeTampilan = tampilPetugas || tampilPengawas;
+  const tujuan: ("petugas" | "pengawas")[] = [];
+  if (tampilPetugas) tujuan.push("petugas");
+  if (tampilPengawas) tujuan.push("pengawas");
+  const ganti = <GantiTampilan tujuan={tujuan} pindah={(t) => void keTampilan(t)} />;
   const judulHalaman = getJudulHalaman(pathname);
 
   const inisial = (nama || "?").trim().charAt(0).toUpperCase();
@@ -220,42 +275,15 @@ export default function AppShell({
           </p>
         </div>
       </div>
-      {adaModeTampilan && (
-        <div className="mt-2 border-t border-gray-100 pt-2">
-          <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Mode Tampilan</p>
-          <div className="space-y-0.5">
-            {tampilPetugas && (
-              <button
-                type="button"
-                onClick={() => void keTampilan("petugas")}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100"
-              >
-                <Icon d={ICON.phone} />
-                Tampilan Petugas
-              </button>
-            )}
-            {tampilPengawas && (
-              <button
-                type="button"
-                onClick={() => void keTampilan("pengawas")}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100"
-              >
-                <Icon d={ICON.chart} />
-                Tampilan Pengawasan
-              </button>
-            )}
-          </div>
-        </div>
-      )}
       <div className="mt-2 border-t border-gray-100 pt-2">
         <button
           type="button"
           onClick={logout}
           disabled={keluar}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-50"
+          className="flex min-h-11 w-full items-center gap-3 rounded-lg lg:min-h-9 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-50"
         >
           <Icon d={ICON.logout} />
-          {keluar ? "Keluar..." : "Logout"}
+          {keluar ? "Keluar..." : "Keluar"}
         </button>
       </div>
     </div>
@@ -263,28 +291,33 @@ export default function AppShell({
 
   const brand = (
     <Link href="/dashboard" className="flex items-center gap-2 px-5 py-4">
-      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">K</span>
-      <span className="text-sm font-semibold text-gray-900">Kegiatan Lapangan</span>
+      <Logo />
+      <span className="text-base font-bold tracking-wide text-gray-900">{NAMA_APLIKASI}</span>
     </Link>
   );
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900">
+    <div className="ui-main min-h-screen bg-gray-50 text-gray-900">
+      <a href="#isi" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-blue-800 focus:shadow-lg">
+        Lewati ke isi
+      </a>
+
       {/* Sidebar desktop */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-gray-200 bg-white lg:flex">
         {brand}
+        {ganti}
         <Menu isAdmin={isAdmin} cariMitra={cariMitra} pathname={pathname} />
         {profil}
       </aside>
 
       {/* Top bar mobile */}
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-gray-200 bg-white/95 px-3 py-2.5 backdrop-blur-sm lg:hidden">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-gray-200 bg-white px-3 py-1.5 lg:hidden">
         <button
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Buka menu"
           aria-expanded={open}
-          className="shrink-0 rounded-lg p-1.5 text-gray-700 transition-colors hover:bg-gray-100"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100"
         >
           <Icon d={ICON.menu} className="h-5 w-5" />
         </button>
@@ -294,27 +327,30 @@ export default function AppShell({
 
       {/* Drawer mobile */}
       {open && (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} aria-hidden="true" />
           <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85%] flex-col bg-white shadow-xl">
             <div className="flex items-center justify-between pr-3">
               {brand}
               <button
                 type="button"
+                autoFocus
                 onClick={() => setOpen(false)}
                 aria-label="Tutup menu"
-                className="rounded-lg p-1.5 text-gray-600 transition-colors hover:bg-gray-100"
+                className="flex h-11 w-11 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100"
               >
                 <Icon d={ICON.close} />
               </button>
             </div>
+            {ganti}
             <Menu isAdmin={isAdmin} cariMitra={cariMitra} pathname={pathname} />
             {profil}
           </aside>
         </div>
       )}
 
-      <div className="lg:pl-64">{children}</div>
+      <div id="isi" tabIndex={-1} className="min-w-0 lg:pl-64">{children}</div>
+      <UmpanBalikHost />
     </div>
   );
 }

@@ -4,16 +4,19 @@ import { useCallback, useEffect, useState } from "react";
 import FotoThumb from "@/app/(main)/kegiatan/[id]/FotoThumb";
 import { siapkanFotoSampel } from "@/lib/foto-client";
 import { PERISTIWA_PULSA } from "./usePulsa";
+import { MemuatPanel, ProgressUpload, Sibuk, toast } from "@/components/umpan-balik";
+import { uploadXhr } from "@/lib/uploadXhr";
 
 interface Foto { bukti_id: string; urutan: number; drive_url: string; thumb_url: string }
 interface Data { saya: Record<string, { wajib: boolean; foto: Foto[] }>; maks?: number; arsip?: boolean }
 
 const NAMA: Record<string, string> = { PELATIHAN: "Pulsa pelatihan", LAPANGAN: "Pulsa lapangan" };
 
-export default function PulsaKartu({ kegiatanId, judul, hanyaTermin }: { kegiatanId: string; judul?: string; hanyaTermin?: string[] }) {
+export default function PulsaKartu({ kegiatanId, judul, nama, hanyaTermin }: { kegiatanId: string; judul?: string; nama?: string; hanyaTermin?: string[] }) {
   const [data, setData] = useState<Data | null>(null);
   const [sibuk, setSibuk] = useState("");
   const [galat, setGalat] = useState("");
+  const [unggah, setUnggah] = useState<{ nama: string; persen: number } | null>(null);
   const [antre, setAntre] = useState<Record<string, { file: File; pratinjau: string }[]>>({});
   const adaAntre = Object.values(antre).some((a) => a.length);
   const url = `/api/kegiatan/${kegiatanId}/pulsa`;
@@ -56,25 +59,36 @@ export default function PulsaKartu({ kegiatanId, judul, hanyaTermin }: { kegiata
     setSibuk(termin);
     setGalat("");
     let gagal = "";
-    for (const item of antre[termin] ?? []) {
+    let terkirim = 0;
+    const daftar = antre[termin] ?? [];
+    for (const [i, item] of daftar.entries()) {
       try {
         const form = new FormData();
         form.set("termin", termin);
         form.set("file", await siapkanFotoSampel(item.file));
-        const r = await fetch(url, { method: "POST", body: form });
-        const j = await r.json().catch(() => null);
+        const label = `foto ${i + 1} dari ${daftar.length}`;
+        setUnggah({ nama: label, persen: 0 });
+        const r = await uploadXhr(url, form, (persen) => setUnggah({ nama: label, persen }));
+        const j = (await r.json().catch(() => null)) as { error?: string } | null;
         if (!r.ok) throw new Error(j?.error ?? "Gagal mengirim. Coba foto yang lebih kecil.");
         buang(termin, item.pratinjau);
+        terkirim++;
       } catch (e) {
         gagal = e instanceof TypeError ? "Gagal mengirim. Periksa koneksi Anda." : (e as Error).message;
       }
     }
     await muat();
     // Daftar di halaman Pulsa baru disegarkan bila semua terkirim, agar pratinjau yang gagal tidak hilang.
+    setUnggah(null);
+    const sasaran = `${(NAMA[termin] ?? termin).toLowerCase()}${nama ?? judul ? ` · ${nama ?? judul}` : ""}`;
+    if (terkirim) toast(`Bukti ${sasaran} terkirim (${terkirim} foto).`);
+    if (gagal) toast(`Bukti ${sasaran}: ${gagal}`, { gagal: true });
     if (gagal) setGalat(gagal);
     else window.dispatchEvent(new Event(PERISTIWA_PULSA));
     setSibuk("");
   }
+
+  if (!data && !galat) return <MemuatPanel nama="bukti pulsa" baris={2} />;
 
   const termin = Object.entries(data?.saya ?? {}).filter(([t, v]) => (v.wajib || v.foto.length) && (!hanyaTermin || hanyaTermin.includes(t)));
   if (!termin.length) return galat ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p> : null;
@@ -106,7 +120,7 @@ export default function PulsaKartu({ kegiatanId, judul, hanyaTermin }: { kegiata
                   <div key={x.pratinjau} className="space-y-1">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={x.pratinjau} alt={`Pratinjau ${i + 1}`} className="aspect-square w-full rounded-lg border border-slate-200 bg-white object-contain" />
-                    <button type="button" disabled={!!sibuk} onClick={() => buang(t, x.pratinjau)} className="w-full rounded-lg border border-red-200 bg-white py-1 text-xs font-medium text-red-700 disabled:opacity-50">
+                    <button type="button" disabled={!!sibuk} onClick={() => buang(t, x.pratinjau)} className="min-h-11 w-full rounded-lg border border-red-200 bg-white text-xs font-medium text-red-700 disabled:opacity-50">
                       Hapus
                     </button>
                   </div>
@@ -114,7 +128,7 @@ export default function PulsaKartu({ kegiatanId, judul, hanyaTermin }: { kegiata
               </div>
               <p className="text-xs text-amber-900">Setelah dikirim, foto tidak bisa dihapus sendiri.</p>
               <button type="button" disabled={!!sibuk} onClick={() => void kirim(t)} className="w-full rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
-                {sibuk === t ? "Mengirim…" : `Kirim (${antre[t].length})`}
+                {sibuk === t ? <Sibuk>Mengirim…</Sibuk> : `Kirim (${antre[t].length})`}
               </button>
             </div>
           )}
@@ -138,6 +152,7 @@ export default function PulsaKartu({ kegiatanId, judul, hanyaTermin }: { kegiata
         </div>
       ))}
       {galat && <p role="alert" className="text-sm text-red-700">{galat}</p>}
+      {unggah && <ProgressUpload nama={unggah.nama} persen={unggah.persen} />}
     </section>
   );
 }

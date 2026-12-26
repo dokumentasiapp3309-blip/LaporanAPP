@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { HasilPeriksa } from "@/lib/periksa-template";
+import { MemuatPanel } from "@/components/umpan-balik";
 
 export default function PeriksaTemplate({ templateId, onTersimpan }: { templateId: string; onTersimpan: () => void }) {
   const [hasil, setHasil] = useState<(HasilPeriksa & { tersimpan?: boolean }) | null>(null);
@@ -28,7 +29,7 @@ export default function PeriksaTemplate({ templateId, onTersimpan }: { templateI
   }, [templateId, onTersimpan]);
 
   if (galat) return <p className="text-sm text-red-700">{galat}</p>;
-  if (!hasil) return <p className="text-sm text-gray-500">Membaca dokumen...</p>;
+  if (!hasil) return <MemuatPanel nama="hasil periksa" />;
 
   return (
     <div className="space-y-3 text-sm">
@@ -38,14 +39,28 @@ export default function PeriksaTemplate({ templateId, onTersimpan }: { templateI
       {hasil.temuan.length === 0 ? (
         <p className="rounded-lg border border-green-200 bg-green-50 p-3 text-green-800">Tidak ada masalah.</p>
       ) : (
-        <ul className="space-y-2">
-          {hasil.temuan.map((t) => (
-            <li key={`${t.teks}|${t.pesan}`} className={`rounded-lg border p-3 ${t.tingkat === "galat" ? "border-red-200 bg-red-50 text-red-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
-              <code className="break-all text-xs font-semibold">{t.teks}</code>
-              <span className="mt-1 block">{t.pesan}</span>
-            </li>
-          ))}
-        </ul>
+        <>
+          {(["galat", "lain"] as const).map((grup) => {
+            const daftar = hasil.temuan.filter((t) => (t.tingkat === "galat") === (grup === "galat"));
+            if (daftar.length === 0) return null;
+            const merah = grup === "galat";
+            return (
+              <details key={grup} open={merah}>
+                <summary className={`flex min-h-11 cursor-pointer items-center font-medium ${merah ? "text-red-700" : "text-amber-800"}`}>
+                  {daftar.length} {merah ? "galat" : "peringatan"}
+                </summary>
+                <ul className="space-y-2">
+                  {daftar.map((t) => (
+                    <li key={`${t.teks}|${t.pesan}`} className={`rounded-lg border p-3 ${merah ? "border-red-200 bg-red-50 text-red-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+                      <code className="break-all text-xs font-semibold">{t.teks}</code>
+                      <span className="mt-1 block">{t.pesan}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            );
+          })}
+        </>
       )}
     </div>
   );

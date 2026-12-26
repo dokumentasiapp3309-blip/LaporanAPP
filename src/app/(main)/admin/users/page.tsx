@@ -1,3 +1,4 @@
+import { Skeleton } from "@/components/umpan-balik";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { requireAdmin, type SessionUser } from "@/lib/auth";
@@ -35,7 +36,7 @@ export default function AdminUsersPage() {
     <Suspense
       fallback={
         <main className="mx-auto max-w-6xl p-6 text-sm text-slate-500">
-          Memuat data petugas...
+          <Skeleton baris={6} />
         </main>
       }
     >

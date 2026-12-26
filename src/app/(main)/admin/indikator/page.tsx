@@ -1,3 +1,4 @@
+import { Skeleton } from "@/components/umpan-balik";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { verifySession } from "@/lib/auth";
@@ -25,7 +26,7 @@ export default function AdminIndikatorPage() {
     <Suspense
       fallback={
         <main className="mx-auto max-w-6xl p-4 sm:p-6">
-          <p className="text-sm text-gray-500">Memuat...</p>
+          <Skeleton />
         </main>
       }
     >

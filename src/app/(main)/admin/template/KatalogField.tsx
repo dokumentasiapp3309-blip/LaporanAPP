@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { KATALOG_FIELD, KODE_DOKUMEN, NAMA_GRUP, type GrupKatalog, type KodeDokumen } from "@/lib/field-katalog";
 
-const INPUT = "rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const INPUT = "min-h-11 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
 
 export default function KatalogField() {
   const [cari, setCari] = useState("");
@@ -30,10 +30,13 @@ export default function KatalogField() {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+      <details className="text-sm text-gray-600">
+        <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Cara pakai</summary>
+        <p>
         Salin field lalu tempel di Google Docs. Tulis dengan huruf kapital (mis. <code className="rounded bg-white px-1">{"{{NAMA}}"}</code>) agar isinya
         kapital semua. Field yang datanya belum ada akan dikosongkan.
-      </div>
+        </p>
+      </details>
 
       <div className="flex flex-col gap-2 sm:flex-row">
         <input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari field..." aria-label="Cari field" className={`${INPUT} flex-1`} />
@@ -43,31 +46,33 @@ export default function KatalogField() {
             <option key={k} value={k}>{k}</option>
           ))}
         </select>
-        <select value={grup} onChange={(e) => setGrup(e.target.value as GrupKatalog | "")} aria-label="Kelompok" className={INPUT}>
+        <details className="text-sm">
+          <summary className="flex min-h-11 cursor-pointer items-center px-2 text-blue-700">{grup ? "Filter (1)" : "Filter"}</summary>
+        <select value={grup} onChange={(e) => setGrup(e.target.value as GrupKatalog | "")} aria-label="Kelompok" className={`${INPUT} w-full`}>
           <option value="">Semua kelompok</option>
           {Object.entries(NAMA_GRUP).map(([k, v]) => (
             <option key={k} value={k}>{v}</option>
           ))}
         </select>
+        </details>
       </div>
 
       {galat && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{galat}</div>}
       <p className="text-xs text-gray-500">{items.length} field</p>
 
-      <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
-        <table className="min-w-full text-sm">
+      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table className="ui-daftar w-full text-sm">
           <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600">
             <tr>
               <th className="px-4 py-3">Field</th>
               <th className="px-4 py-3">Keterangan</th>
-              <th className="px-4 py-3">Contoh isi</th>
-              <th className="px-4 py-3">Berlaku di</th>
+              <th className="px-4 py-3">Rincian</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {items.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-6 text-center text-gray-500">Tidak ada field yang cocok.</td>
+                <td colSpan={3} className="px-4 py-6 text-center text-gray-500">Tidak ada field yang cocok.</td>
               </tr>
             )}
             {items.map((f) => {
@@ -76,9 +81,9 @@ export default function KatalogField() {
               const semua = daftar.length === KODE_DOKUMEN.length && daftar.every((k) => f.berlaku[k] === "bebas");
               return (
                 <tr key={f.kunci} className="align-top">
-                  <td className="whitespace-nowrap px-4 py-3">
-                    <code className="text-xs">{teks}</code>
-                    <button onClick={() => salin(teks)} className="ml-2 rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-50">
+                  <td className="px-4 py-3">
+                    <code className="break-all text-xs">{teks}</code>
+                    <button onClick={() => salin(teks)} className="ml-2 min-h-11 min-w-16 rounded border border-gray-300 px-2 sm:min-h-8 text-xs text-gray-700 hover:bg-gray-50">
                       {tersalin === teks ? "Tersalin" : "Salin"}
                     </button>
                   </td>
@@ -86,8 +91,12 @@ export default function KatalogField() {
                     {f.label}
                     <span className="block text-xs text-gray-400">{NAMA_GRUP[f.grup]}</span>
                   </td>
-                  <td className="px-4 py-3 text-gray-500">{f.contoh}</td>
                   <td className="px-4 py-3 text-xs text-gray-600">
+                    <details>
+                      <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Contoh dan pemakaian</summary>
+                      <p>Contoh: {f.contoh}</p>
+                      <p>
+                    Berlaku di:{" "}
                     {kode ? (
                       f.berlaku[kode] === "tabel" ? "Hanya di baris tabel" : "Di mana saja"
                     ) : semua ? (
@@ -95,6 +104,8 @@ export default function KatalogField() {
                     ) : (
                       daftar.map((k) => (f.berlaku[k] === "tabel" ? `${k} (tabel)` : k)).join(", ")
                     )}
+                      </p>
+                    </details>
                   </td>
                 </tr>
               );

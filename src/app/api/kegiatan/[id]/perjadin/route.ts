@@ -174,13 +174,13 @@ function nominal(k: KonteksPerjadin, tarif: number, total: number) {
   return k.pengelola ? { tarif_rp: tarif, total_biaya: total } : {};
 }
 
-type DesaOpsi = { desa_id: string; kec_id: string; nama_desa: string };
+type DesaOpsi = { desa_id: string; kec_id: string; kode_desa: string; nama_desa: string };
 
 /** Desa aktif untuk dropdown; bila kolom is_aktif tidak ada / hasil kosong, ulangi tanpa filter. */
 async function daftarDesa(sb: Sb): Promise<DesaOpsi[]> {
   const ambil = (aktif: boolean) =>
     ambilSemua<DesaOpsi>((dari, sampai) => {
-      const q = sb.from("master_desa").select("desa_id, kec_id, nama_desa");
+      const q = sb.from("master_desa").select("desa_id, kec_id, kode_desa, nama_desa");
       return (aktif ? q.eq("is_aktif", true) : q).order("nama_desa").order("desa_id").range(dari, sampai);
     });
   let hasil: DesaOpsi[] = [];
@@ -324,7 +324,7 @@ export async function GET(req: Request, { params }: Params) {
     if (bisaTulis) {
       const hariIni = hariIniWibIso();
       const { data: ins } = await sb.from("pengaturan_instansi").select("default_kec_asal_id").eq("id", 1).maybeSingle();
-      const { data: kec } = await sb.from("master_kecamatan").select("kec_id, nama_kec").eq("is_aktif", true).order("nama_kec");
+      const { data: kec } = await sb.from("master_kecamatan").select("kec_id, kode_kec, nama_kec").eq("is_aktif", true).order("kode_kec");
       const tarif = await ambilSemua<TarifBaris>((dari, sampai) =>
         sb.from("master_tarif_transport").select("kec_asal_id, kec_tujuan_id, tarif_rp, berlaku_mulai").eq("is_aktif", true).order("kec_asal_id").order("kec_tujuan_id").order("berlaku_mulai").range(dari, sampai),
       );

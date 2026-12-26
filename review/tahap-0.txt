@@ -1,0 +1,1001 @@
+
+===== FILE: src/app/globals.css =====
+@import "tailwindcss";
+
+/* Tema terang: Data-Dense + Accessible (desktop), Flat Touch-First (mobile).
+   Ubah warna/radius/bayangan di sini. Hijau, amber, dan merah (warna status) sengaja tidak disentuh. */
+@theme {
+  /* gray dan slate disatukan menjadi satu netral; 400/500 dipergelap agar teks terbaca di lapangan */
+  --color-gray-50: #f7f9fc;
+  --color-gray-100: #eef2f7;
+  --color-gray-200: #dfe6ef;
+  --color-gray-300: #c6d0de;
+  --color-gray-400: #64748b;
+  --color-gray-500: #56657a;
+  --color-gray-600: #46546a;
+  --color-gray-700: #334155;
+  --color-gray-800: #1e293b;
+  --color-gray-900: #0f172a;
+  --color-gray-950: #020617;
+  --color-slate-50: #f7f9fc;
+  --color-slate-100: #eef2f7;
+  --color-slate-200: #dfe6ef;
+  --color-slate-300: #c6d0de;
+  --color-slate-400: #64748b;
+  --color-slate-500: #56657a;
+  --color-slate-600: #46546a;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+  --color-slate-950: #020617;
+
+  /* primer: biru enterprise */
+  --color-blue-50: #eef4ff;
+  --color-blue-100: #dbe7ff;
+  --color-blue-200: #bcd2fd;
+  --color-blue-300: #8fb3fa;
+  --color-blue-400: #5a8cf0;
+  --color-blue-500: #2f6fe4;
+  --color-blue-600: #1d58c7;
+  --color-blue-700: #1a489f;
+  --color-blue-800: #193d80;
+  --color-blue-900: #172f5e;
+  --color-blue-950: #0f1f42;
+
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.875rem;
+
+  --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.06);
+  --shadow-md: 0 2px 6px -1px rgb(15 23 42 / 0.1);
+  --shadow-lg: 0 6px 16px -4px rgb(15 23 42 / 0.14);
+  --shadow-xl: 0 12px 28px -8px rgb(15 23 42 / 0.2);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Roboto Mono", Consolas, monospace;
+}
+
+:root {
+  /* Aplikasi hanya punya tema terang: cegah teks isian jadi abu-abu saat HP memakai mode gelap. */
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: var(--color-slate-900);
+  --focus-ring: var(--color-blue-600);
+  --touch-target: 2.75rem; /* 44px */
+  --table-head-bg: var(--color-slate-100);
+  --text-min-desktop: 0.6875rem; /* 11px */
+  --text-min-mobile: 0.75rem; /* 12px */
+}
+
+@layer base {
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+  }
+  table { font-variant-numeric: tabular-nums; }
+  input:where([type="checkbox"], [type="radio"]) { accent-color: var(--color-blue-600); }
+  button, a, summary { touch-action: manipulation; }
+  /* kepala tabel desktop; utilitas bg-* pada komponen tetap menang */
+  .ui-main :where(thead) { background-color: var(--table-head-bg); }
+  /* :where = prioritas rendah, warna baris berstatus dari utilitas tetap menang */
+  .ui-main :where(tbody tr):hover { background-color: var(--color-slate-50); }
+}
+
+/* Di luar @layer supaya tidak tertimpa utilitas focus:outline-none */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+:where(#isi):focus-visible { outline: none; }
+
+/* Batas bawah ukuran teks. Di luar @layer agar menang atas utilitas text-[..px]. */
+.ui-main .text-\[10px\] { font-size: var(--text-min-desktop); }
+.ui-mobile :is(.text-\[10px\], .text-\[11px\]) { font-size: var(--text-min-mobile); }
+
+/* Layar sentuh tampilan lapangan */
+@media (max-width: 1023px), (pointer: coarse) {
+  .ui-mobile :where(button, select, textarea, input:not([type="checkbox"], [type="radio"], [type="hidden"])) {
+    min-height: var(--touch-target);
+  }
+  .ui-mobile :where(summary) { min-height: var(--touch-target); align-content: center; }
+  .ui-mobile :where(button[aria-label]) { min-width: var(--touch-target); }
+  .ui-mobile :where(input, select, textarea) { font-size: 1rem; } /* cegah zoom otomatis iOS */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Tahap 3: kontrol, badge, dan tabel seragam. @layer base + :where = utilitas komponen tetap menang. */
+@layer base {
+  :where(.ui-main, .ui-mobile) :where(button, input, select, textarea):disabled { cursor: not-allowed; }
+  :where(.ui-main) :where(select, input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"])) { min-height: 2.25rem; }
+  :where(.ui-main, .ui-mobile) :where(input, select, textarea) { border-color: var(--color-slate-300); background-color: #fff; }
+}
+
+/* Badge status: warna asli dipertahankan, hanya diberi bobot dan garis tepi */
+:where(.ui-main, .ui-mobile) span.rounded-full:is(.text-xs, .text-\[11px\], .text-\[10px\]) {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
+}
+
+:where(.ui-main, .ui-mobile) thead th { font-weight: 600; border-bottom: 1px solid var(--color-slate-300); }
+
+/* Tahap 4: tombol berbingkai/berlatar seragam; target sentuh juga untuk halaman desktop yang dibuka di HP. */
+@layer base {
+  .ui-main :where(button:is([class*="border"], [class*="bg-"])) { min-height: 2.25rem; }
+  @media (pointer: coarse) {
+    .ui-main :where(button, select, input:not([type="checkbox"], [type="radio"], [type="hidden"])) { min-height: var(--touch-target); }
+  }
+}
+
+/* Tabel menjadi kartu di layar HP (kelas ui-kartu; label mengikuti urutan kolom Laporan) */
+@media (max-width: 639px) {
+  .ui-kartu, .ui-kartu tbody, .ui-kartu td { display: block; }
+  .ui-kartu thead { display: none; }
+  .ui-kartu tr { display: block; padding-block: 0.5rem; }
+  .ui-kartu td { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); column-gap: 0.75rem; padding: 0.25rem 1rem; overflow-wrap: anywhere; }
+  .ui-kartu td::before { content: ""; grid-column: 1; grid-row: 1 / span 20; font-size: 0.75rem; font-weight: 600; color: var(--color-slate-500); }
+  .ui-kartu td > * { grid-column: 2; justify-self: start; }
+  .ui-kartu td:nth-child(1)::before { content: "Ke"; }
+  .ui-kartu td:nth-child(2)::before { content: "Tanggal"; }
+  .ui-kartu td:nth-child(3)::before { content: "Tujuan"; }
+  .ui-kartu td:nth-child(4)::before { content: "Status"; }
+  .ui-kartu td:nth-child(5)::before { content: "Dokumen"; }
+  .ui-kartu td:nth-child(6)::before { content: "Aksi"; }
+  .ui-kartu td:empty { display: none; }
+  .ui-kartu td[colspan] { display: block; }
+  .ui-kartu td[colspan]::before { content: none; }
+}
+
+/* Di luar @layer agar menang atas utilitas border-* pada isian */
+:where(.ui-main, .ui-mobile) [aria-invalid="true"] { border-color: var(--color-red-600); }
+.ui-kartu td:nth-child(6) > * { justify-self: stretch; }
+@media (max-width: 639px) { .ui-kartu td:nth-child(6) > div { justify-content: flex-start; } }
+
+
+===== FILE: src/app/layout.tsx =====
+import type { Metadata } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "Aplikasi Perkantoran & Kegiatan Lapangan",
+  description: "Manajemen kegiatan lapangan dan SPJ",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="id">
+      <body>{children}</body>
+    </html>
+  );
+}
+
+===== FILE: src/app/(main)/layout.tsx =====
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import { verifySession } from "@/lib/auth";
+import { ambilPeranTampilan } from "@/lib/tampilan";
+import { bolehMenuCariMitra } from "@/lib/mitra-data";
+import AppShell from "./AppShell";
+
+async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
+  const s = await verifySession();
+  if (!s) redirect("/login");
+  if (s.mustChange) redirect("/ganti-password");
+  // RL.2: tanpa hak desktop -> langsung ke mobile. peran null (akun nonaktif) tidak dialihkan agar tidak berputar.
+  const peran = await ambilPeranTampilan(s.userId);
+  if (peran && !peran.pengelola && !peran.viewer) {
+    redirect(!peran.petugas && peran.pengawas ? "/pengawas" : "/petugas");
+  }
+  const adaTugasPetugas = peran?.petugas ?? false;
+
+  const cariMitra = await bolehMenuCariMitra(s.userId);
+
+  return (
+    <AppShell nama={s.nama} idPegawai={s.idPegawai} isAdmin={s.role === "ADMIN"} cariMitra={cariMitra} adaTugasPetugas={adaTugasPetugas}>
+      {children}
+    </AppShell>
+  );
+}
+
+export default function MainLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-slate-50" />}>
+      <AuthenticatedShell>{children}</AuthenticatedShell>
+    </Suspense>
+  );
+}
+
+===== FILE: src/app/(main)/AppShell.tsx =====
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+
+interface NavItem {
+  label: string;
+  href: string;
+  icon: string; // path SVG 24x24 (stroke)
+  soon?: boolean; // belum tersedia (menu kerangka)
+  cariMitra?: boolean; // hanya Admin, Viewer, Ketua Tim
+}
+
+interface NavGroup {
+  title: string;
+  adminOnly?: boolean;
+  items: NavItem[];
+}
+
+const ICON = {
+  home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
+  calendar: "M4 7h16M8 3v4M16 3v4M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z",
+  building: "M4 21V5a1 1 0 011-1h9a1 1 0 011 1v16M15 9h4a1 1 0 011 1v11M3 21h18M8 8h3M8 12h3M8 16h3",
+  users: "M16 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 20v-1a4 4 0 00-3-3.9M16 4.1a3.5 3.5 0 010 6.8",
+  map: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14",
+  wallet: "M3 7a2 2 0 012-2h13v4M3 7v11a2 2 0 002 2h15a1 1 0 001-1v-9a1 1 0 00-1-1H5a2 2 0 01-2-2zM16 14h2",
+  file: "M7 3h7l5 5v12a1 1 0 01-1 1H7a1 1 0 01-1-1V4a1 1 0 011-1zM14 3v5h5M9 13h6M9 17h6",
+  star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z",
+  logout: "M15 17l5-5-5-5M20 12H9M12 21H5a1 1 0 01-1-1V4a1 1 0 011-1h7",
+  search: "M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-5-5",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  close: "M6 6l12 12M18 6L6 18",
+  phone: "M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1zM11 18h2",
+  chart: "M4 20V10M10 20V4M16 20v-8M22 20H2",
+};
+
+const JUDUL_HALAMAN: { prefix: string; title: string }[] = [
+  { prefix: "/dashboard", title: "Dashboard" },
+  { prefix: "/kegiatan", title: "Kegiatan" },
+  { prefix: "/monitoring", title: "Monitoring" },
+  { prefix: "/mitra", title: "Cari Mitra" },
+  { prefix: "/admin/instansi", title: "Instansi" },
+  { prefix: "/admin/users", title: "Petugas" },
+  { prefix: "/admin/sub-sls", title: "Sub SLS" },
+  { prefix: "/admin/anggaran", title: "Tarif & Anggaran" },
+  { prefix: "/admin/template", title: "Template" },
+  { prefix: "/admin/indikator", title: "Indikator" },
+  { prefix: "/admin/jenis-pertemuan", title: "Jenis Pertemuan" },
+];
+
+function getJudulHalaman(pathname: string): string {
+  const found = JUDUL_HALAMAN.find((x) => pathname === x.prefix || pathname.startsWith(x.prefix + "/"));
+  return found ? found.title : "Kegiatan Lapangan";
+}
+
+const NAV: NavGroup[] = [
+  {
+    title: "Utama",
+    items: [
+      { label: "Dashboard", href: "/dashboard", icon: ICON.home },
+      { label: "Kegiatan", href: "/kegiatan", icon: ICON.calendar },
+      { label: "Monitoring", href: "/monitoring", icon: ICON.chart },
+      { label: "Cari Mitra", href: "/mitra", icon: ICON.search, cariMitra: true },
+    ],
+  },
+  {
+    title: "Master Data",
+    adminOnly: true,
+    items: [
+      { label: "Instansi", href: "/admin/instansi", icon: ICON.building },
+      { label: "Petugas", href: "/admin/users", icon: ICON.users },
+      { label: "Sub SLS", href: "/admin/sub-sls", icon: ICON.map },
+      { label: "Tarif & Anggaran", href: "/admin/anggaran", icon: ICON.wallet },
+      { label: "Template & Upload", href: "/admin/template", icon: ICON.file },
+      { label: "Indikator Nilai", href: "/admin/indikator", icon: ICON.star },
+      { label: "Jenis Pertemuan", href: "/admin/jenis-pertemuan", icon: ICON.calendar },
+    ],
+  },
+];
+
+function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+
+function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: boolean; pathname: string }) {
+  return (
+    <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
+      {NAV.filter((g) => !g.adminOnly || isAdmin).map((g) => (
+        <div key={g.title}>
+          <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">{g.title}</p>
+          <ul className="space-y-0.5">
+            {g.items.filter((it) => !it.cariMitra || cariMitra).map((it) => {
+              const aktif = pathname === it.href || pathname.startsWith(it.href + "/");
+              const base = "flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm lg:min-h-9";
+              if (it.soon) {
+                return (
+                  <li key={it.href}>
+                    <span className={`${base} cursor-not-allowed text-gray-400`} title="Segera hadir">
+                      <Icon d={it.icon} />
+                      <span className="flex-1">{it.label}</span>
+                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">Segera</span>
+                    </span>
+                  </li>
+                );
+              }
+              return (
+                <li key={it.href}>
+                  <Link
+                    href={it.href}
+                    aria-current={aktif ? "page" : undefined}
+                    className={`${base} relative transition-colors ${aktif ? "bg-blue-100 font-semibold text-blue-800" : "text-gray-700 hover:bg-gray-100"}`}
+                  >
+                    {aktif && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-blue-600" aria-hidden="true" />}
+                    <Icon d={it.icon} />
+                    {it.label}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+export default function AppShell({
+  nama,
+  idPegawai,
+  isAdmin,
+  adaTugasPetugas = false,
+  cariMitra = false,
+  children,
+}: {
+  nama: string;
+  idPegawai: string;
+  isAdmin: boolean;
+  cariMitra?: boolean;
+  /** P5.1b: tampilkan tombol pindah ke tampilan mobile Petugas (peran ganda). P5.3c: tombol Petugas/Pengawasan juga muncul dari `GET /api/petugas/tampilan`. */
+  adaTugasPetugas?: boolean;
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [keluar, setKeluar] = useState(false);
+  // P5.3c: pilihan tampilan pengguna (petugas / pengawas / lengkap) dari server; menentukan tombol pindah tampilan.
+  const [pilihan, setPilihan] = useState<string[]>([]);
+
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/petugas/tampilan", { cache: "no-store" });
+        const j = await res.json().catch(() => null);
+        if (!batal && res.ok && Array.isArray(j?.pilihan)) setPilihan(j.pilihan as string[]);
+      } catch {
+        /* tombol tambahan tidak tampil */
+      }
+    })();
+    return () => {
+      batal = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  // Drawer: tutup dengan tombol Escape.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
+  async function logout() {
+    setKeluar(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.replace("/login");
+      router.refresh();
+    }
+  }
+
+  async function keTampilan(t: "petugas" | "pengawas") {
+    try {
+      await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tampilan: t }) });
+    } catch {
+      /* tetap pindah */
+    }
+    window.location.assign(t === "pengawas" ? "/pengawas" : "/petugas");
+  }
+
+  const tampilPetugas = adaTugasPetugas || pilihan.includes("petugas");
+  const tampilPengawas = pilihan.includes("pengawas");
+  const adaModeTampilan = tampilPetugas || tampilPengawas;
+  const judulHalaman = getJudulHalaman(pathname);
+
+  const inisial = (nama || "?").trim().charAt(0).toUpperCase();
+
+  const profil = (
+    <div className="border-t border-gray-200 p-3">
+      <div className="flex items-center gap-3 px-2 py-1.5">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
+          {inisial}
+        </div>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-gray-900">{nama}</p>
+          <p className="truncate text-xs text-gray-500">
+            {idPegawai} · {isAdmin ? "Admin" : "Pengguna"}
+          </p>
+        </div>
+      </div>
+      {adaModeTampilan && (
+        <div className="mt-2 border-t border-gray-100 pt-2">
+          <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Mode Tampilan</p>
+          <div className="space-y-0.5">
+            {tampilPetugas && (
+              <button
+                type="button"
+                onClick={() => void keTampilan("petugas")}
+                className="flex min-h-11 w-full items-center gap-3 rounded-lg lg:min-h-9 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100"
+              >
+                <Icon d={ICON.phone} />
+                Tampilan Petugas
+              </button>
+            )}
+            {tampilPengawas && (
+              <button
+                type="button"
+                onClick={() => void keTampilan("pengawas")}
+                className="flex min-h-11 w-full items-center gap-3 rounded-lg lg:min-h-9 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100"
+              >
+                <Icon d={ICON.chart} />
+                Tampilan Pengawasan
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="mt-2 border-t border-gray-100 pt-2">
+        <button
+          type="button"
+          onClick={logout}
+          disabled={keluar}
+          className="flex min-h-11 w-full items-center gap-3 rounded-lg lg:min-h-9 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-50"
+        >
+          <Icon d={ICON.logout} />
+          {keluar ? "Keluar..." : "Logout"}
+        </button>
+      </div>
+    </div>
+  );
+
+  const brand = (
+    <Link href="/dashboard" className="flex items-center gap-2 px-5 py-4">
+      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">K</span>
+      <span className="text-sm font-semibold text-gray-900">Kegiatan Lapangan</span>
+    </Link>
+  );
+
+  return (
+    <div className="ui-main min-h-screen bg-gray-50 text-gray-900">
+      <a href="#isi" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-blue-800 focus:shadow-lg">
+        Lewati ke isi
+      </a>
+
+      {/* Sidebar desktop */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-gray-200 bg-white lg:flex">
+        {brand}
+        <Menu isAdmin={isAdmin} cariMitra={cariMitra} pathname={pathname} />
+        {profil}
+      </aside>
+
+      {/* Top bar mobile */}
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-gray-200 bg-white px-3 py-1.5 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Buka menu"
+          aria-expanded={open}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100"
+        >
+          <Icon d={ICON.menu} className="h-5 w-5" />
+        </button>
+        <span className="min-w-0 flex-1 truncate text-center text-sm font-semibold text-gray-900">{judulHalaman}</span>
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">{inisial}</div>
+      </header>
+
+      {/* Drawer mobile */}
+      {open && (
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} aria-hidden="true" />
+          <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85%] flex-col bg-white shadow-xl">
+            <div className="flex items-center justify-between pr-3">
+              {brand}
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setOpen(false)}
+                aria-label="Tutup menu"
+                className="flex h-11 w-11 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100"
+              >
+                <Icon d={ICON.close} />
+              </button>
+            </div>
+            <Menu isAdmin={isAdmin} cariMitra={cariMitra} pathname={pathname} />
+            {profil}
+          </aside>
+        </div>
+      )}
+
+      <div id="isi" tabIndex={-1} className="min-w-0 lg:pl-64">{children}</div>
+    </div>
+  );
+}
+
+
+===== FILE: src/app/(mobile)/layout.tsx =====
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import { verifySession } from "@/lib/auth";
+import { ambilPeranTampilan, daftarPilihanTampilan } from "@/lib/tampilan";
+import { adalahMitra } from "@/lib/mitra-data";
+import MobileShell from "./MobileShell";
+
+/** P5.1b — Layout tampilan mobile (Aturan 16): TANPA AppShell. Pola Suspense sama dengan (main)/layout.tsx (cacheComponents). */
+async function Terautentikasi({ children }: { children: React.ReactNode }) {
+  const s = await verifySession();
+  if (!s) redirect("/login");
+  if (s.mustChange) redirect("/ganti-password");
+  const peran = await ambilPeranTampilan(s.userId);
+  if (!peran) redirect("/login");
+  const mitra = await adalahMitra(s.userId);
+
+  return (
+    <MobileShell nama={s.nama} idPegawai={s.idPegawai} pilihan={daftarPilihanTampilan(peran)} mitra={mitra}>
+      {children}
+    </MobileShell>
+  );
+}
+
+export default function MobileLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-slate-50" />}>
+      <Terautentikasi>{children}</Terautentikasi>
+    </Suspense>
+  );
+}
+
+
+===== FILE: src/app/(mobile)/MobileShell.tsx =====
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { usePulsa } from "./usePulsa";
+
+/**
+ * P5.1b/P5.3c — Kerangka tampilan mobile.
+ * UI.7: di layar besar (lg) menu bawah menjadi navigasi samping, isi melebar, dan lembar Akun jadi panel; HP tidak berubah.
+ * Mode ditentukan dari alamat: /pengawas -> menu Monitoring · Laporan · Penilaian (Laporan = /pengawas/laporan, P6.5b; Penilaian = /pengawas/penilaian, P7.1) · Akun;
+ * /petugas -> Kegiatan · Laporan (/petugas/laporan, P6.1) · Akun. /tampilan (pemilih) tanpa menu bawah.
+ * Akun = lembar bawah: identitas, pindah tampilan (hanya bila `pilihan` > 1, Aturan 19c) dan Logout.
+ */
+export type TampilanMobile = "petugas" | "pengawas" | "lengkap";
+
+const ICON = {
+  list: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
+  file: "M7 3h7l5 5v12a1 1 0 01-1 1H7a1 1 0 01-1-1V4a1 1 0 011-1zM14 3v5h5M9 13h6M9 17h6",
+  user: "M20 21v-1a5 5 0 00-5-5H9a5 5 0 00-5 5v1M12 11a4 4 0 100-8 4 4 0 000 8z",
+  logout: "M15 17l5-5-5-5M20 12H9M12 21H5a1 1 0 01-1-1V4a1 1 0 011-1h7",
+  desktop: "M4 5h16a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM8 21h8M12 17v4",
+  chart: "M4 20V10M10 20V4M16 20v-8M22 20H2",
+  star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z",
+  swap: "M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4",
+  close: "M6 6l12 12M18 6L6 18",
+  idCard: "M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM8.5 12a2 2 0 100-4 2 2 0 000 4zM5.5 16c.4-1.5 1.6-2.3 3-2.3s2.6.8 3 2.3M14 10h4M14 14h4",
+  pulsa: "M8 2h8a1 1 0 011 1v18a1 1 0 01-1 1H8a1 1 0 01-1-1V3a1 1 0 011-1zM11 18h2",
+};
+
+const NAMA_TAMPILAN: Record<TampilanMobile, string> = {
+  petugas: "Pencacah",
+  pengawas: "Pengawasan",
+  lengkap: "Dashboard lengkap",
+};
+const ALAMAT_TAMPILAN: Record<TampilanMobile, string> = {
+  petugas: "/petugas",
+  pengawas: "/pengawas",
+  lengkap: "/dashboard",
+};
+
+function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+function Spinner({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={`animate-spin ${className}`} aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" className="opacity-25" />
+      <path d="M21 12a9 9 0 00-9-9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" className="opacity-90" />
+    </svg>
+  );
+}
+
+export default function MobileShell({
+  nama,
+  idPegawai,
+  pilihan,
+  mitra,
+  children,
+}: {
+  nama: string;
+  idPegawai: string;
+  pilihan: TampilanMobile[];
+  mitra: boolean;
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [akun, setAkun] = useState(false);
+  const pulsa = usePulsa();
+  const adaPulsa = pulsa.items.length > 0;
+  const aktifPulsa = pathname === "/petugas/pulsa";
+  const [proses, setProses] = useState<null | "keluar" | TampilanMobile>(null);
+  const inisial = (nama || "?").trim().charAt(0).toUpperCase();
+
+  const modePengawas = pathname === "/pengawas" || pathname.startsWith("/pengawas/");
+  const modePemilih = pathname === "/tampilan";
+  const modeProfil = pathname === "/profil";
+  const saatIni: TampilanMobile = modePengawas ? "pengawas" : "petugas";
+  const aktifUtama = modePengawas ? modePengawas : pathname === "/petugas" || pathname.startsWith("/petugas/");
+  const aktifLaporan = !modePengawas && pathname.startsWith("/petugas/laporan");
+  const aktifKegiatan = aktifUtama && !aktifLaporan && !aktifPulsa;
+  const aktifVerifikasi = pathname.startsWith("/pengawas/laporan");
+  const aktifPenilaian = pathname.startsWith("/pengawas/penilaian");
+  const aktifMonitoring = modePengawas && !aktifVerifikasi && !aktifPenilaian;
+  // Di /profil semua tampilan ditawarkan, supaya pengguna bisa kembali ke mana pun.
+  const lainnya = modeProfil ? pilihan : pilihan.filter((p) => p !== saatIni);
+  const bolehGanti = modeProfil ? lainnya.length > 0 : pilihan.length > 1;
+
+  // Lembar Akun tidak boleh tersisa terbuka/terkunci: saat halaman disembunyikan (cacheComponents menyimpan state)
+  // atau dipulihkan lewat tombol Kembali (bfcache), lapisan itu menutupi layar dan memblokir klik.
+  useEffect(() => {
+    const reset = () => {
+      setAkun(false);
+      setProses(null);
+    };
+    window.addEventListener("pageshow", reset);
+    return () => {
+      window.removeEventListener("pageshow", reset);
+      reset();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!akun) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && proses === null) setAkun(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [akun, proses]);
+
+  async function logout() {
+    setProses("keluar");
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.replace("/login");
+      router.refresh();
+    }
+  }
+
+  async function pindah(t: TampilanMobile) {
+    setProses(t);
+    try {
+      await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tampilan: t }) });
+    } catch {
+      /* tetap pindah; middleware memakai cookie bila terpasang */
+    }
+    window.location.assign(ALAMAT_TAMPILAN[t]);
+  }
+
+  const tab =
+    "group flex flex-1 flex-col items-center justify-center min-h-14 gap-0.5 py-1.5 text-xs font-medium transition-colors active:opacity-80 lg:min-h-11 lg:flex-none lg:flex-row lg:justify-start lg:gap-2 lg:rounded-xl lg:px-2 lg:text-sm lg:hover:bg-slate-100";
+  const pillAktif = "flex items-center justify-center rounded-full bg-blue-100 px-4 py-1 transition-colors";
+  const pillBiasa = "flex items-center justify-center rounded-full px-4 py-1 transition-colors group-hover:bg-slate-100";
+
+  return (
+    <div className="ui-mobile min-h-screen bg-slate-50 text-slate-900">
+      <header className={`sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 ${modePemilih ? "" : "lg:pl-64"}`}>
+        <span className="min-w-0 truncate text-sm font-semibold text-slate-900">
+          {modePemilih ? "Pilih Tampilan" : modeProfil ? "Profil Saya" : modePengawas ? "Pengawasan Lapangan" : "Kegiatan Lapangan"}
+        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
+            {inisial}
+          </span>
+        </div>
+      </header>
+
+      <div className={modePemilih ? "" : "lg:pl-56"}>
+        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:mx-0 lg:max-w-[1600px] lg:px-8 lg:pb-10 lg:pt-5"}`}>{children}</main>
+      </div>
+
+      {!modePemilih && (
+        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:right-auto lg:top-[49px] lg:w-56 lg:border-r lg:border-t-0" aria-label="Menu utama">
+          <div className="mx-auto flex max-w-xl lg:flex-col lg:gap-1 lg:p-3">
+            {modePengawas ? (
+              <>
+                <Link href="/pengawas" aria-current={aktifMonitoring ? "page" : undefined} className={`${tab} ${aktifMonitoring ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifMonitoring ? pillAktif : pillBiasa}>
+                    <Icon d={ICON.chart} className="h-5 w-5" />
+                  </span>
+                  <span>Monitoring</span>
+                </Link>
+                <Link href="/pengawas/laporan" aria-current={aktifVerifikasi ? "page" : undefined} className={`${tab} ${aktifVerifikasi ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifVerifikasi ? pillAktif : pillBiasa}>
+                    <Icon d={ICON.file} className="h-5 w-5" />
+                  </span>
+                  <span>Laporan</span>
+                </Link>
+                <Link href="/pengawas/penilaian" aria-current={aktifPenilaian ? "page" : undefined} className={`${tab} ${aktifPenilaian ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifPenilaian ? pillAktif : pillBiasa}>
+                    <Icon d={ICON.star} className="h-5 w-5" />
+                  </span>
+                  <span>Penilaian</span>
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link href="/petugas" aria-current={aktifKegiatan ? "page" : undefined} className={`${tab} ${aktifKegiatan ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifKegiatan ? pillAktif : pillBiasa}>
+                    <Icon d={ICON.list} className="h-5 w-5" />
+                  </span>
+                  <span>Kegiatan</span>
+                </Link>
+                <Link href="/petugas/laporan" aria-current={aktifLaporan ? "page" : undefined} className={`${tab} ${aktifLaporan ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                  <span className={aktifLaporan ? pillAktif : pillBiasa}>
+                    <Icon d={ICON.file} className="h-5 w-5" />
+                  </span>
+                  <span>Laporan</span>
+                </Link>
+              </>
+            )}
+            {adaPulsa && (
+              <Link href="/petugas/pulsa" aria-current={aktifPulsa ? "page" : undefined} className={`${tab} ${aktifPulsa ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                <span className={`relative ${aktifPulsa ? pillAktif : pillBiasa}`}>
+                  <Icon d={ICON.pulsa} />
+                  {pulsa.perlu > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white lg:hidden">{pulsa.perlu}</span>}
+                </span>
+                <span>Pulsa</span>
+                {pulsa.perlu > 0 && <span className="ml-auto hidden rounded-full bg-red-600 lg:inline px-2 py-0.5 text-xs font-bold text-white">{pulsa.perlu}</span>}
+              </Link>
+            )}
+            <button type="button" onClick={() => setAkun(true)} className={`${tab} ${akun ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+              <span className={akun ? pillAktif : pillBiasa}>
+                <Icon d={ICON.user} className="h-5 w-5" />
+              </span>
+              <span>Akun</span>
+            </button>
+          </div>
+        </nav>
+      )}
+
+      {akun && (
+        <div className="fixed inset-0 z-40">
+          <div
+            className="absolute inset-0 bg-black/40 transition-opacity"
+            onClick={() => proses === null && setAkun(false)}
+            aria-hidden="true"
+          />
+          <div
+            className="absolute inset-x-0 bottom-0 mx-auto max-w-xl rounded-t-2xl bg-white px-4 pt-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-xl lg:bottom-4 lg:left-4 lg:right-auto lg:mx-0 lg:w-80 lg:rounded-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Akun"
+          >
+            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-200 lg:invisible" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-3 pb-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
+                  {inisial}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-slate-900">{nama}</p>
+                  <p className="truncate text-xs text-slate-500">{idPegawai}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={proses !== null}
+                onClick={() => setAkun(false)}
+                aria-label="Tutup"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
+              >
+                <Icon d={ICON.close} className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-1.5 border-t border-slate-100 pt-2.5">
+              {bolehGanti && (
+                <div className="space-y-1.5 pb-1">
+                  <p className="flex items-center gap-1.5 px-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                    <Icon d={ICON.swap} className="h-3.5 w-3.5" />
+                    Ganti tampilan
+                  </p>
+                  {lainnya.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      disabled={proses !== null}
+                      aria-busy={proses === t}
+                      onClick={() => void pindah(t)}
+                      className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-slate-200 px-3.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 active:bg-slate-100 disabled:opacity-60"
+                    >
+                      {proses === t ? (
+                        <Spinner className="h-5 w-5 text-blue-600" />
+                      ) : (
+                        <Icon d={t === "lengkap" ? ICON.desktop : t === "pengawas" ? ICON.chart : ICON.list} className="h-5 w-5 text-slate-600" />
+                      )}
+                      <span>{proses === t ? "Membuka…" : NAMA_TAMPILAN[t]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {mitra && (
+                <Link
+                  href="/profil"
+                  onClick={() => setAkun(false)}
+                  aria-current={modeProfil ? "page" : undefined}
+                  className={`flex min-h-11 w-full items-center gap-3 rounded-xl border border-slate-200 px-3.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 active:bg-slate-100 ${proses !== null ? "pointer-events-none opacity-60" : ""}`}
+                >
+                  <Icon d={ICON.idCard} className="h-5 w-5 text-slate-600" />
+                  <span>Lihat Profil</span>
+                </Link>
+              )}
+              <button
+                type="button"
+                disabled={proses !== null}
+                aria-busy={proses === "keluar"}
+                onClick={() => void logout()}
+                className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-red-200 px-3.5 text-sm font-medium text-red-700 transition-colors hover:bg-red-50 active:bg-red-100 disabled:opacity-60"
+              >
+                {proses === "keluar" ? (
+                  <Spinner className="h-5 w-5 text-red-600" />
+                ) : (
+                  <Icon d={ICON.logout} className="h-5 w-5" />
+                )}
+                <span>{proses === "keluar" ? "Keluar…" : "Logout"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+===== FILE: src/middleware.ts =====
+import { NextResponse, type NextRequest } from "next/server";
+import { jwtVerify } from "jose";
+
+/**
+ * Middleware (Edge): cek cookie sesi, redirect ke /login atau /ganti-password.
+ * Tidak import src/lib/auth.ts (server-only + bcryptjs tidak jalan di Edge).
+ * Nama cookie HARUS sama dengan SESSION_COOKIE_NAME di lib/auth.ts.
+ */
+const SESSION_COOKIE_NAME = "app_session";
+/** P5.1b: harus sama dengan TAMPILAN_COOKIE di lib/tampilan.ts ("petugas" | "pengawas" | "lengkap"). */
+const TAMPILAN_COOKIE = "app_tampilan";
+
+const PUBLIC_API = ["/api/auth/login", "/api/auth/logout"];
+/** P5.3b: satu-satunya API tulis yang boleh dipakai Viewer (ganti password sendiri). */
+const API_TULIS_VIEWER = ["/api/auth/change-password"];
+const METODE_AMAN = ["GET", "HEAD", "OPTIONS"];
+
+async function readSession(token: string | undefined) {
+  if (!token) return null;
+  const secret = process.env.SESSION_SECRET;
+  if (!secret) return null;
+  try {
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), {
+      algorithms: ["HS256"],
+    });
+    return { mustChange: payload.mustChange === true, role: String(payload.role ?? "USER") };
+  } catch {
+    return null;
+  }
+}
+
+export async function middleware(req: NextRequest) {
+  const { pathname } = req.nextUrl;
+  const isApi = pathname.startsWith("/api/");
+
+  if (PUBLIC_API.includes(pathname)) return NextResponse.next();
+
+  const session = await readSession(req.cookies.get(SESSION_COOKIE_NAME)?.value);
+  const isLogin = pathname === "/login";
+  const isGanti = pathname === "/ganti-password";
+
+  // Belum login
+  if (!session) {
+    if (isLogin) return NextResponse.next();
+    if (isApi) return NextResponse.json({ error: "Belum login." }, { status: 401 });
+    const url = req.nextUrl.clone();
+    url.pathname = "/login";
+    url.search = "";
+    const res = NextResponse.redirect(url);
+    // Bersihkan cookie rusak/kedaluwarsa
+    if (req.cookies.get(SESSION_COOKIE_NAME)) res.cookies.delete(SESSION_COOKIE_NAME);
+    return res;
+  }
+
+  // Sudah login tapi wajib ganti password
+  if (session.mustChange) {
+    if (isGanti || pathname === "/api/auth/change-password") return NextResponse.next();
+    if (isApi) {
+      return NextResponse.json({ error: "Wajib ganti password terlebih dahulu." }, { status: 403 });
+    }
+    const url = req.nextUrl.clone();
+    url.pathname = "/ganti-password";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
+  // P5.3b: Viewer hanya-lihat (Aturan 18) -> API tulis ditolak di sini (cepat); penjaga akurat per-DB ada di requireSession.
+  const viewer = session.role === "VIEWER";
+  const tulis = isApi && !METODE_AMAN.includes(req.method) && !API_TULIS_VIEWER.includes(pathname);
+  if (viewer && tulis) {
+    return NextResponse.json({ error: "Akses ditolak. Viewer hanya dapat melihat." }, { status: 403 });
+  }
+
+  // Sudah login normal: jangan boleh ke /login atau /ganti-password.
+  // P5.1b: pengguna bertampilan "petugas" (cookie app_tampilan) diarahkan ke /petugas sebagai halaman awal.
+  // P5.3c: cookie "pengawas" -> /pengawas. Viewer tidak pernah ke tampilan mobile.
+  const cTampilan = req.cookies.get(TAMPILAN_COOKIE)?.value;
+  const rumahMobile = viewer ? null : cTampilan === "petugas" ? "/petugas" : cTampilan === "pengawas" ? "/pengawas" : null;
+  if (isLogin || isGanti || pathname === "/" || (rumahMobile && pathname === "/dashboard")) {
+    const url = req.nextUrl.clone();
+    url.pathname = rumahMobile ?? "/dashboard";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
+  // Tandai permintaan tulis untuk requireSession (header selalu ditimpa, tidak bisa dipalsukan).
+  const h = new Headers(req.headers);
+  h.delete("x-app-tulis");
+  if (tulis) h.set("x-app-tulis", "1");
+  return NextResponse.next({ request: { headers: h } });
+}
+
+export const config = {
+  matcher: ["/((?!_next/|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
+};

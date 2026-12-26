@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, potong } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
-import { hitungNilaiMitra, hitungUmur, KOLOM_PRIBADI, susunRiwayatTahun, validasiProfil, type SkorMitra } from "@/lib/mitra";
+import { hariIni, hitungNilaiMitra, hitungUmur, KOLOM_PRIBADI, susunRiwayatTahun, validasiProfil, type SkorMitra } from "@/lib/mitra";
 import { akunMitraApi, ambilProfil, bolehCariMitra, galat, simpanProfil } from "@/lib/mitra-data";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -47,18 +47,20 @@ export async function GET(_req: Request, { params }: Ctx) {
       db.from("penilaian_header").select("kegiatan_id, kategori, skor_rata_rata").eq("dinilai_id", id).order("nilai_id").range(a, b),
     );
 
-    const kegiatan: { kegiatan_id: string; nama_kegiatan: string; tahun_anggaran: number; tgl_mulai: string | null; tgl_selesai: string | null }[] = [];
+    const kegiatan: { kegiatan_id: string; nama_kegiatan: string; tahun_anggaran: number; tgl_mulai: string | null; tgl_selesai: string | null; tipe_kegiatan: string; status_kegiatan: string }[] = [];
     for (const ids of potong([...new Set(tugas.map((t) => t.kegiatan_id))], 50)) {
       const { data, error } = await db
         .from("kegiatan")
-        .select("kegiatan_id, nama_kegiatan, tahun_anggaran, tgl_mulai, tgl_selesai")
+        .select("kegiatan_id, nama_kegiatan, tahun_anggaran, tgl_mulai, tgl_selesai, tipe_kegiatan, status_kegiatan")
         .in("kegiatan_id", ids);
       if (error) throw new Error(error.message);
       kegiatan.push(...(data ?? []));
     }
+    const hari = hariIni();
     const riwayat = kegiatan
       .map((k) => ({
         ...k,
+        berjalan: k.tipe_kegiatan === "LAPANGAN" && k.status_kegiatan !== "ARSIP" && !!k.tgl_mulai && !!k.tgl_selesai && k.tgl_mulai <= hari && k.tgl_selesai >= hari,
         status_tugas: [...new Set(tugas.filter((t) => t.kegiatan_id === k.kegiatan_id).map((t) => t.status_tugas))],
         nilai: hitungNilaiMitra(skor.filter((s) => s.kegiatan_id === k.kegiatan_id)),
       }))

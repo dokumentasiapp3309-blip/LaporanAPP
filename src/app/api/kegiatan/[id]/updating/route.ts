@@ -1,6 +1,6 @@
 // 12.1 — Updating SLS.
 //  GET    -> { arsip, pengelola, items[], petugas[] }  (petugas[] hanya untuk pengelola)
-//  GET    ?master=kec | ?master=desa&kec_id= | ?master=sls&desa_id= -> { pilihan[{id,nama}] }  pengelola (12.2)
+//  GET    ?master=kec | ?master=desa&kec_id= | ?master=sls&desa_id= -> { pilihan[{id,nama,kode?}] } (kode: kecamatan & desa)  pengelola (12.2)
 //  POST   { tugas_id, id_sub_sls[] } -> { ok, dibagi }              pengelola; status yang sudah ada dipertahankan
 //  DELETE { id_sub_sls[] }           -> { ok, dihapus, dipertahankan } pengelola; hanya yang masih BELUM
 //  PATCH  { id_sub_sls, status }     -> { ok, status }              pengelola atau petugas pemilik SLS
@@ -31,18 +31,18 @@ async function pilihanMaster(tingkat: string, sp: URLSearchParams): Promise<Next
   const sb = getSupabaseAdmin();
   const urut = (a: { nama: string }, b: { nama: string }) => a.nama.localeCompare(b.nama, "id", { numeric: true });
   if (tingkat === "kec") {
-    const rows = await ambilSemua<{ kec_id: string; nama_kec: string; is_aktif: boolean }>((a, b) =>
-      sb.from("master_kecamatan").select("kec_id, nama_kec, is_aktif").order("kec_id").range(a, b),
+    const rows = await ambilSemua<{ kec_id: string; kode_kec: string; nama_kec: string; is_aktif: boolean }>((a, b) =>
+      sb.from("master_kecamatan").select("kec_id, kode_kec, nama_kec, is_aktif").order("kec_id").range(a, b),
     );
-    return NextResponse.json({ pilihan: rows.filter((x) => x.is_aktif !== false).map((x) => ({ id: x.kec_id, nama: x.nama_kec })).sort(urut) });
+    return NextResponse.json({ pilihan: rows.filter((x) => x.is_aktif !== false).map((x) => ({ id: x.kec_id, kode: x.kode_kec, nama: x.nama_kec })).sort(urut) });
   }
   if (tingkat === "desa") {
     const kecId = sp.get("kec_id") ?? "";
     if (!kecId || kecId.length > 50) return galat(400, "Kecamatan tidak valid.");
-    const rows = await ambilSemua<{ desa_id: string; nama_desa: string }>((a, b) =>
-      sb.from("master_desa").select("desa_id, nama_desa").eq("kec_id", kecId).order("desa_id").range(a, b),
+    const rows = await ambilSemua<{ desa_id: string; kode_desa: string; nama_desa: string }>((a, b) =>
+      sb.from("master_desa").select("desa_id, kode_desa, nama_desa").eq("kec_id", kecId).order("desa_id").range(a, b),
     );
-    return NextResponse.json({ pilihan: rows.map((x) => ({ id: x.desa_id, nama: x.nama_desa })).sort(urut) });
+    return NextResponse.json({ pilihan: rows.map((x) => ({ id: x.desa_id, kode: x.kode_desa, nama: x.nama_desa })).sort(urut) });
   }
   if (tingkat === "sls") {
     const desaId = sp.get("desa_id") ?? "";

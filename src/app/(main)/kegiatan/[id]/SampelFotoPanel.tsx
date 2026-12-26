@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { siapkanFotoSampel } from "@/lib/foto-client";
 import FotoThumb from "./FotoThumb";
+import { konfirmasi, toast, MemuatPanel, Sibuk, ProgressUpload } from "@/components/umpan-balik";
+import { uploadXhr } from "@/lib/uploadXhr";
 import { FOTO_MAKS_BYTE, FOTO_MAKS_PER_SAMPEL, periksaFileFoto } from "@/lib/sampel-foto";
 
 /**
@@ -37,6 +39,7 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
   const [muat, setMuat] = useState(true);
   const [proses, setProses] = useState<string | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
+  const [naik, setNaik] = useState<{ nama: string; persen: number } | null>(null);
   const kameraRef = useRef<HTMLInputElement>(null);
   const galeriRef = useRef<HTMLInputElement>(null);
   const onJumlahRef = useRef(onJumlah);
@@ -90,8 +93,9 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
         const fd = new FormData();
         fd.append("sampel_id", sampelId);
         fd.append("file", siap);
-        const res = await fetch(base, { method: "POST", body: fd });
-        const j = await res.json().catch(() => null);
+        const res = await uploadXhr(base, fd, (persen) => setNaik({ nama: `foto${label}`, persen }));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const j: any = await res.json().catch(() => null);
         if (!res.ok || !j?.ok) {
           gagal = j?.error ?? (res.status === 413 ? `Foto terlalu besar (maks ${Math.round(FOTO_MAKS_BYTE / 1048576)} MB).` : "Foto gagal diunggah.");
           break;
@@ -102,20 +106,23 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
       }
     }
     setProses(null);
+    setNaik(null);
     await muatFoto();
     if (gagal) setGalat(gagal);
+    else toast(`${files.length} foto diunggah`);
     if (kameraRef.current) kameraRef.current.value = "";
     if (galeriRef.current) galeriRef.current.value = "";
   }
 
   async function hapus(f: Foto) {
-    if (!window.confirm("Hapus foto ini?")) return;
+    if (!(await konfirmasi({ judul: "Hapus foto ini?", labelYa: "Hapus", bahaya: true }))) return;
     setProses("Menghapus foto…");
     setGalat(null);
     try {
       const res = await fetch(`${base}?foto_id=${f.foto_id}`, { method: "DELETE" });
       const j = await res.json().catch(() => null);
       if (!res.ok || !j?.ok) setGalat(j?.error ?? "Foto gagal dihapus.");
+      else toast("Foto dihapus");
     } catch {
       setGalat("Foto gagal dihapus. Periksa koneksi lalu coba lagi.");
     }
@@ -131,7 +138,8 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
       <p className={`${besar ? "text-sm" : "text-xs"} font-medium text-slate-700`}>
         Foto sampel ({items.length} / {maks})
       </p>
-      {muat && <p className="text-xs text-slate-500">Memuat foto…</p>}
+      {muat && <MemuatPanel nama="foto" baris={2} />}
+      {naik && <ProgressUpload nama={naik.nama} persen={naik.persen} />}
       {!muat && items.length === 0 && <p className="text-xs text-slate-500">Belum ada foto.</p>}
 
       {items.length > 0 && (
@@ -145,7 +153,7 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
                   disabled={!!proses}
                   onClick={() => void hapus(f)}
                   aria-label={`Hapus foto ${n + 1}`}
-                  className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-sm text-white disabled:opacity-50"
+                  className="absolute right-1 top-1 flex h-11 w-11 items-center sm:h-8 sm:w-8 justify-center rounded-full bg-black/60 text-sm text-white disabled:opacity-50"
                 >
                   ×
                 </button>
@@ -167,7 +175,11 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
           </button>
         </div>
       )}
-      {proses && <p className="text-xs text-blue-700">{proses}</p>}
+      {proses && (
+        <p className="text-xs text-blue-700">
+          <Sibuk>{proses}</Sibuk>
+        </p>
+      )}
       {galat && (
         <p role="alert" className="rounded-lg bg-red-50 p-2 text-xs text-red-700">
           {galat}

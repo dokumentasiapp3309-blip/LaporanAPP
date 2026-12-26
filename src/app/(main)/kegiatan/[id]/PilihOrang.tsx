@@ -18,7 +18,9 @@ export const urutPegawai = <T extends { status_pegawai: string }>(l: T[]) =>
 
 export const namaKelompok = (s: string) => (s === "ASN" ? "ASN" : "Mitra");
 
-export default function PilihOrang({ daftar, kembar, nilai = "", onPilih, placeholder }: {
+export default function PilihOrang({ daftar, kembar, nilai = "", onPilih, placeholder, keAtas }: {
+  /** Daftar membuka ke atas (dipakai di bilah bawah). */
+  keAtas?: boolean;
   daftar: OrangPilihan[];
   kembar: Set<string>;
   nilai?: string;
@@ -64,7 +66,7 @@ export default function PilihOrang({ daftar, kembar, nilai = "", onPilih, placeh
       </div>
       {buka && (
         // preventDefault menjaga fokus di kotak cari saat daftar diklik atau digulir.
-        <div onMouseDown={(e) => e.preventDefault()} className="absolute left-0 right-0 z-20 mt-1 max-h-72 overflow-y-auto rounded-lg border border-gray-300 bg-white shadow-lg">
+        <div onMouseDown={(e) => e.preventDefault()} className={`absolute left-0 right-0 z-20 ${keAtas ? "bottom-full mb-1" : "mt-1"} max-h-72 overflow-y-auto rounded-lg border border-gray-300 bg-white shadow-lg`}>
           {kelompok.map((g) => g.isi.length > 0 && (
             <div key={g.judul}>
               <p className="sticky top-0 bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">{g.judul} ({g.isi.length})</p>

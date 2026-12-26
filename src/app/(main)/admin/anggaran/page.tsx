@@ -1,3 +1,4 @@
+import { Skeleton } from "@/components/umpan-balik";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { requireAdmin, verifySession } from "@/lib/auth";
@@ -40,7 +41,7 @@ async function Isi() {
 
 export default function AdminAnggaranPage() {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 sm:p-6 text-sm text-gray-500">Memuat...</main>}>
+    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 sm:p-6 text-sm text-gray-500"><Skeleton /></main>}>
       <Isi />
     </Suspense>
   );
