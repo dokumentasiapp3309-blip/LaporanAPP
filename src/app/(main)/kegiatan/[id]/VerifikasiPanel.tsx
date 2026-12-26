@@ -1,6 +1,7 @@
 "use client";
 
 /** P6.5b — Verifikasi laporan perjadin satu kegiatan (tab Tahap 4 & /pengawas/laporan). Tombol mengikuti `aksi_verifikasi[]` dari server. */
+import FotoThumb from "@/app/(main)/kegiatan/[id]/FotoThumb";
 import { useCallback, useEffect, useState } from "react";
 import type { ItemLaporan } from "@/app/(mobile)/petugas/laporan/[id]/LaporanWizard";
 import { klikBaris } from "@/components/MenuAksi";
@@ -222,10 +223,9 @@ export default function VerifikasiPanel({
                   </ol>
                   <div className={`grid gap-2 ${lebar ? "grid-cols-6" : "max-w-md grid-cols-3"}`}>
                     {it.foto.map((f) => (
-                      <a key={f.foto_id} href={f.drive_url} target="_blank" rel="noreferrer">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={f.thumb_url} alt={`Foto ${f.urutan}`} className="aspect-square w-full rounded object-cover" />
-                      </a>
+                      <div key={f.foto_id} className="overflow-hidden rounded">
+                        <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto ${f.urutan}`} label={`Foto ${f.urutan}`} />
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -305,7 +305,7 @@ export default function VerifikasiPanel({
               <thead className="border-b border-gray-200 text-xs text-gray-500">
                 <tr>
                   <th className="py-2 pr-2 text-left font-medium">Petugas</th>
-                  <th className="px-2 py-2 text-right font-medium">Jatah</th>
+                  <th className="px-2 py-2 text-right font-medium">Kuota</th>
                   <th className="px-2 py-2 text-right font-medium">Sudah kirim</th>
                   <th className="px-2 py-2 text-right font-medium">Tidak diambil</th>
                   <th className="px-2 py-2 text-right font-medium">Belum lapor</th>

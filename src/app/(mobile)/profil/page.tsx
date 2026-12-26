@@ -8,7 +8,7 @@ import ProfilForm from "./ProfilForm";
 /** MT.2a — "Profil Saya": hanya Mitra, selalu milik sesi sendiri. */
 async function Isi() {
   const s = await verifySession();
-  if (!s) redirect("/login");
+  if (!s) redirect("/api/auth/sesi-habis");
   if (s.mustChange) redirect("/ganti-password");
   if (!(await adalahMitra(s.userId))) notFound();
   return <ProfilForm awal={await ambilProfil(s.userId)} />;

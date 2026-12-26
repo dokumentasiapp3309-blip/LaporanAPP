@@ -5,6 +5,7 @@ import { renderDocFromTemplate } from "@/lib/docgen";
 import { pengambilField } from "@/lib/data-field-dokumen";
 import { rakitDokumen } from "@/lib/field-dokumen";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
@@ -420,8 +421,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       mode,
       jumlah_baris: rows.length,
       nama_berkas: namaBerkas,
-      pdf_url: hasil.pdfUrl,
-      docx_url: hasil.docxUrl,
+      pdf_url: tautanBerkas(s.userId, hasil.pdfId),
+      docx_url: tautanBerkas(s.userId, hasil.docxId),
       peringatan,
     });
   } catch (e) {

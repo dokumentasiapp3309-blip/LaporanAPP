@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanDariUrlDrive } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
 
@@ -132,7 +133,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     return NextResponse.json({
       items: cocok.slice((page - 1) * UKURAN_HALAMAN, page * UKURAN_HALAMAN).map((x) => ({
         foto_id: x.f.foto_id,
-        drive_url: x.f.drive_url,
+        drive_url: tautanDariUrlDrive(userId!, x.f.drive_url),
         thumb_url: `${urlFoto(id, x.f)}&ukuran=kecil`,
         uploaded_at: x.f.uploaded_at,
         responden: x.s.nama_responden,

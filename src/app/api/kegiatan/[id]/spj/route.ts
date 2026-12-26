@@ -7,6 +7,7 @@ import { renderDocFromTemplate } from "@/lib/docgen";
 import { pengambilField } from "@/lib/data-field-dokumen";
 import { rakitDokumen } from "@/lib/field-dokumen";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
 import {
@@ -92,7 +93,6 @@ interface SpjRow {
   generated_at: string | null;
 }
 
-const urlDrive = (id: string | null) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
 const tgl10 = (x: string | null | undefined) => String(x ?? "").slice(0, 10);
 
 async function sesiAtauGalat(): Promise<{ userId: string } | NextResponse> {
@@ -229,7 +229,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       const { data, error } = await sb.from("surat_tugas").select("st_id, drive_pdf_id, drive_docx_id").in("st_id", bagian);
       if (error) throw new Error(error.message);
       for (const r of (data ?? []) as { st_id: string; drive_pdf_id: string | null; drive_docx_id: string | null }[])
-        surat.set(r.st_id, { pdf_url: urlDrive(r.drive_pdf_id), docx_url: urlDrive(r.drive_docx_id) });
+        surat.set(r.st_id, { pdf_url: tautanBerkas(s.userId, r.drive_pdf_id), docx_url: tautanBerkas(s.userId, r.drive_docx_id) });
     }
     const alasanTerkunci = (l: LapRow) => {
       const hasil: Partial<Record<KodeSpj, string>> = {};
@@ -264,8 +264,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
           .filter((d) => bisaUbah || milik || !(KODE_BERNOMINAL as readonly string[]).includes(d.kode_template)) // nominal: hanya pengelola & pemilik laporan
           .map((d) => ({
           kode_template: d.kode_template,
-          pdf_url: urlDrive(d.drive_pdf_id),
-          docx_url: urlDrive(d.drive_docx_id),
+          pdf_url: tautanBerkas(s.userId, d.drive_pdf_id),
+          docx_url: tautanBerkas(s.userId, d.drive_docx_id),
           generated_at: d.generated_at,
           usang: !!l.updated_at && !!d.generated_at && Date.parse(l.updated_at) > Date.parse(d.generated_at),
         })),
@@ -570,7 +570,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         if (rendered.tabelTidakDitemukan?.length) peringatan.add(`Template ${kode}: baris tabel dengan {{${rendered.tabelTidakDitemukan.join("}}, {{")}}} tidak ditemukan.`);
         if (rendered.fotoTidakDitemukan?.length) peringatan.add(`Template ${kode}: placeholder foto tidak ditemukan (${rendered.fotoTidakDitemukan.join(", ")}).`);
         if (rendered.fotoGagal?.length) peringatan.add(`Template ${kode}: foto gagal disisipkan (${rendered.fotoGagal.join(", ")}). Pastikan file foto di Drive dapat dilihat dengan tautan.`);
-        berhasil.push({ kode, nama: namaDok, pdf_url: rendered.pdfUrl, docx_url: rendered.docxUrl });
+        berhasil.push({ kode, nama: namaDok, pdf_url: tautanBerkas(s.userId, rendered.pdfId), docx_url: tautanBerkas(s.userId, rendered.docxId) });
       } catch (e) {
         console.error("[spj] item", kode, perjadinId, e);
         if (rendered) {

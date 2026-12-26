@@ -79,7 +79,7 @@ function Isi() {
       {!(galat && !items) && (ada.length > 0 || !tanpa.length) && <DaftarProgres baris={baris} onBuka={pilih.buka} kosong="Belum ada kegiatan yang memerlukan laporan Anda." />}
       {tanpa.length > 0 && (
         <details>
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-blue-700">Tanpa jatah laporan ({tanpa.length})</summary>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-blue-700">Tanpa kuota laporan ({tanpa.length})</summary>
           <ul className="space-y-2">
             {tanpa.map((x) => (
               <li key={x.kegiatan_id}>

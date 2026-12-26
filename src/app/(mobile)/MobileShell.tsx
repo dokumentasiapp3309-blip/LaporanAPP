@@ -2,6 +2,7 @@
 
 import Logo, { NAMA_APLIKASI } from "@/components/Logo";
 import Link from "next/link";
+import { hapusSemuaDraf } from "@/lib/draf";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { usePulsa } from "./usePulsa";
@@ -131,6 +132,7 @@ export default function MobileShell({
   async function logout() {
     setProses("keluar");
     bersihkanRingkasan();
+    hapusSemuaDraf();
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {

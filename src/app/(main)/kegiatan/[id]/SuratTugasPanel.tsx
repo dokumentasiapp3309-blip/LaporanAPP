@@ -5,6 +5,7 @@ import { NAMA_STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
 import MenuAksi, { klikBaris } from "@/components/MenuAksi";
 import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
 import PilihCari from "@/components/PilihCari";
+import { unduhDrive } from "@/lib/unduh-drive";
 
 /**
  * P4.2 — Surat Tugas mode PER_ORANG (template ST_INDIVIDU): nomor beda per orang.
@@ -228,23 +229,16 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
     <MenuAksi label={`Aksi surat ${label}`} sibuk={proses} aksi={[{ teks: "Hapus surat tugas", nada: "bahaya", jalan: () => void hapus(st, label) }]} />
   );
 
-  // Berkas diunduh langsung dari Drive. Pilihan yang sudah bersurat didahulukan; bila tidak ada, semua yang tampil.
+  // Berkas diunduh lewat aplikasi. Pilihan yang sudah bersurat didahulukan; bila tidak ada, semua yang tampil.
   const bersurat = (lampiran ? aktifLamp.map((k) => ({ st: k.st, pilih: terpilihLamp.has(k.kunci) })) : tampil.map((i) => ({ st: i.st, pilih: terpilih.has(i.tugas_id) })));
   const dipilihAda = bersurat.some((x) => x.st && x.pilih);
   const unik = [...new Map(bersurat.filter((x) => x.st && (!dipilihAda || x.pilih)).map((x) => [x.st!.st_id, x.st!])).values()];
 
   async function unduh(jenis: "pdf_url" | "docx_url") {
-    const ids = unik.map((st) => st[jenis]?.match(/\/d\/([^/]+)/)?.[1]).filter((id): id is string => !!id);
+    const tautan = unik.map((st) => st[jenis]).filter(Boolean);
     setProses(true);
-    toast(`Memulai unduhan ${ids.length} berkas. Izinkan bila browser meminta.`);
-    for (const id of ids) {
-      const bingkai = document.createElement("iframe");
-      bingkai.hidden = true;
-      bingkai.src = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
-      document.body.appendChild(bingkai);
-      setTimeout(() => bingkai.remove(), 60_000);
-      await new Promise((r) => setTimeout(r, 800));
-    }
+    toast(`Memulai unduhan ${tautan.length} berkas. Izinkan bila browser meminta.`);
+    await unduhDrive(tautan);
     setProses(false);
   }
 

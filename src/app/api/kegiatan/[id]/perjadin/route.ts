@@ -1,6 +1,6 @@
 // P6.1/P6.1b — Laporan perjalanan dinas (laporan_perjadin + perjadin_kegiatan + perjadin_hari). Aturan 20 (Bagian 2).
 // GET (daftar sesuai hak + kuota + opsi form: desa, tanggal_terpakai, kegiatan) / POST (buat DRAFT) / PUT (ubah)
-// / PATCH {aksi:"AJUKAN"} (memesan perjadin_hari; 409 bila tanggal bentrok) / DELETE (draf saja).
+// / PATCH {aksi:"AJUKAN"} (memesan perjadin_hari; 409 bila tanggal bentrok) / DELETE (draf: pemilik; status lain: Admin/Ketua Tim kegiatan).
 // tarif_rp/total_biaya hanya dikirim ke pengelola. no_spd/tgl_spd/tgl_kwitansi bukan isian petugas.
 // P6.1d: PATCH {aksi:"NOMOR_SPD", items:[{perjadin_id, no_spd, tgl_spd, tgl_kwitansi}]} (1..20 item) khusus pengelola (Ketua Tim/Operator/Admin).
 //  UI.3: `seragam: true` = satu nomor & tanggal SPD untuk semua laporan (nomor boleh sama).
@@ -12,6 +12,7 @@
 // Tanpa `export const dynamic` (lihat Bagian 10, cacheComponents).
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua, potong } from "@/lib/supabase-util";
 import { trashDriveFile } from "@/lib/drive";
 import { RE_UUID } from "@/lib/validators";
@@ -242,7 +243,7 @@ export async function GET(req: Request, { params }: Params) {
         .order("urutan");
       for (const f of ft ?? []) {
         const arr = fotoPer.get(f.perjadin_id) ?? [];
-        arr.push({ foto_id: f.foto_id, urutan: f.urutan, drive_url: f.drive_url, thumb_url: `/api/kegiatan/${k.kegiatanId}/perjadin/foto?perjadin_id=${f.perjadin_id}&lihat=${f.foto_id}` });
+        arr.push({ foto_id: f.foto_id, urutan: f.urutan, drive_url: tautanBerkas(k.uid, f.drive_file_id), thumb_url: `/api/kegiatan/${k.kegiatanId}/perjadin/foto?perjadin_id=${f.perjadin_id}&lihat=${f.foto_id}&ukuran=kecil` });
         fotoPer.set(f.perjadin_id, arr);
       }
     }),
@@ -353,6 +354,7 @@ export async function GET(req: Request, { params }: Params) {
         tanggal_terpakai: Array.from(new Set(hariPakai.map((h) => tgl10(h.tanggal)))), // milik user, lintas kegiatan; klien mengurangi tanggal laporan REVISI yang sedang diubah
         kegiatan: kegiatanSaya, // dropdown di wizard bila lebih dari satu
         hari_ini: hariIni,
+        uid: k.uid, // C1: pemisah draf & riwayat di perangkat
       };
     }
   }
@@ -400,7 +402,7 @@ export async function GET(req: Request, { params }: Params) {
       status_kegiatan: k.kegiatan.status_kegiatan,
     },
     arsip: k.arsip,
-    peran: { petugas: Boolean(k.tugasSaya), pengawas: lihatBinaan, lihat_semua: k.lihatSemua, pengelola: k.pengelola },
+    peran: { petugas: Boolean(k.tugasSaya), pengawas: lihatBinaan, lihat_semua: k.lihatSemua, bisa_hapus: k.bisaHapusLaporan, pengelola: k.pengelola },
     bisa_tulis: bisaTulis,
     kuota,
     opsi,
@@ -816,20 +818,49 @@ export async function DELETE(req: Request, { params }: Params) {
   if ("res" in a) return a.res;
   const k = a.k;
   if (k.arsip) return galat(409, "Kegiatan diarsipkan.");
+  const perjadinId = new URL(req.url).searchParams.get("perjadin_id");
+  if (!perjadinId || !RE_UUID.test(perjadinId)) return galat(422, "perjadin_id tidak valid.");
   const sb = getSupabaseAdmin();
-  const l = await ambilLaporanSaya(sb, k, new URL(req.url).searchParams.get("perjadin_id"));
-  if ("res" in l) return l.res;
-  if (l.row.status_laporan !== "DRAFT") return galat(409, "Hanya laporan berstatus Draf yang bisa dihapus.");
+  const { data: l } = await sb
+    .from("laporan_perjadin")
+    .select("user_id, status_laporan")
+    .eq("perjadin_id", perjadinId)
+    .eq("kegiatan_id", k.kegiatanId)
+    .maybeSingle();
+  if (!l) return galat(404, "Laporan tidak ditemukan.");
 
-  const { data: foto } = await sb.from("perjadin_foto").select("foto_id, drive_file_id").eq("perjadin_id", l.row.perjadin_id);
-  await sb.from("perjadin_foto").delete().eq("perjadin_id", l.row.perjadin_id);
-  await sb.from("perjadin_kegiatan").delete().eq("perjadin_id", l.row.perjadin_id);
-  const { error } = await sb.from("laporan_perjadin").delete().eq("perjadin_id", l.row.perjadin_id).eq("status_laporan", "DRAFT");
-  if (error) return galat(500, "Gagal menghapus laporan (mungkin sudah dipakai dokumen SPJ).");
+  // D1: DRAFT hanya oleh pemiliknya; status lain hanya oleh Admin / Ketua Tim kegiatan ini.
+  if (l.status_laporan === "DRAFT") {
+    if (l.user_id !== k.uid) return galat(403, "Laporan Draf hanya bisa dihapus pemiliknya.");
+  } else if (!k.bisaHapusLaporan) {
+    return galat(403, "Laporan yang sudah diajukan hanya bisa dihapus Admin atau Ketua Tim kegiatan ini.");
+  }
+
+  // Kumpulkan file Drive dulu; barisnya ikut hilang (ON DELETE CASCADE) bersama laporan.
+  const [foto, spj] = await Promise.all([
+    sb.from("perjadin_foto").select("drive_file_id").eq("perjadin_id", perjadinId),
+    sb.from("dokumen_spj").select("drive_pdf_id, drive_docx_id").eq("perjadin_id", perjadinId),
+  ]);
+  if (foto.error || spj.error) return galat(500, "Gagal membaca berkas laporan. Belum ada yang dihapus.");
+
+  // Satu perintah: foto, butir, pesanan tanggal, dan dokumen SPJ ikut terhapus atau tidak sama sekali.
+  const { data: terhapus, error } = await sb
+    .from("laporan_perjadin")
+    .delete()
+    .eq("perjadin_id", perjadinId)
+    .eq("status_laporan", l.status_laporan)
+    .select("perjadin_id");
+  if (error) return galat(500, "Gagal menghapus laporan.");
+  if (!terhapus || terhapus.length === 0) return galat(409, "Status laporan baru saja berubah. Muat ulang lalu coba lagi.");
+
+  const berkas = [
+    ...(foto.data ?? []).map((f) => f.drive_file_id),
+    ...(spj.data ?? []).flatMap((d) => [d.drive_pdf_id, d.drive_docx_id]),
+  ].filter(Boolean) as string[];
   let driveDihapus = true;
-  for (const f of foto ?? []) {
+  for (const fileId of berkas) {
     try {
-      await trashDriveFile(f.drive_file_id);
+      await trashDriveFile(fileId);
     } catch {
       driveDihapus = false;
     }

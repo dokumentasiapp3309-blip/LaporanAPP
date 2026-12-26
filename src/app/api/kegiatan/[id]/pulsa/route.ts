@@ -2,12 +2,13 @@
 // GET -> {aktif, saya, monitoring?}   GET ?lihat=bukti_id -> isi gambar (lewat API agar tidak kena 429 Google)
 // POST multipart {file, termin} (milik sendiri, maks 3)
 // PUT {termin, user_id, ikut: true|false|null} (pengelola)   PATCH {termin, dikirim: boolean} (pengelola)   DELETE ?bukti_id= (pengelola)
-import { Readable } from "node:stream";
+import { kirimFoto } from "@/lib/foto-respons";
 import { NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua } from "@/lib/supabase-util";
-import { ensureDriveFolderTree, ensureSubfolder, getDriveClient, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { periksaFileFoto } from "@/lib/sampel-foto";
 import { RE_UUID } from "@/lib/validators";
 import { MAKS_FOTO_PULSA, TERMIN_PULSA, dikirimPada, hitungWajib, kolomDikirim, pengaturanTermin, type TerminPulsa } from "@/lib/pulsa";
@@ -66,38 +67,29 @@ async function dataWajib(id: string, hanyaUid?: string) {
   return { penugasan, users, manual: manual ?? [], wajib };
 }
 
-const foto = (f: Bukti, kegiatanId: string) => ({
+const foto = (f: Bukti, kegiatanId: string, userId: string) => ({
   bukti_id: f.bukti_id,
   urutan: f.urutan,
-  drive_url: f.drive_url,
-  thumb_url: `/api/kegiatan/${kegiatanId}/pulsa?lihat=${f.bukti_id}`,
+  drive_url: tautanBerkas(userId, f.drive_file_id),
+  thumb_url: `/api/kegiatan/${kegiatanId}/pulsa?lihat=${f.bukti_id}&ukuran=kecil`,
 });
 
 /** Isi satu foto bukti: pemantau semua, selain itu hanya milik sendiri (tidak berhak -> 404). */
-async function kirimGambar(a: Awaited<ReturnType<typeof siap>>, buktiId: string) {
+async function kirimGambar(a: Awaited<ReturnType<typeof siap>>, buktiId: string, kecil: boolean) {
   if (!RE_UUID.test(buktiId)) return galat(422, "bukti_id tidak valid.");
   let q = a.db.from("pulsa_bukti").select("drive_file_id").eq("bukti_id", buktiId).eq("kegiatan_id", a.id);
   if (!a.pantau) q = q.eq("user_id", a.uid);
   const { data, error } = await q.maybeSingle();
   if (error) throw error;
   if (!data?.drive_file_id) return galat(404, "Foto tidak ditemukan.");
-  try {
-    const res = await getDriveClient().files.get({ fileId: String(data.drive_file_id), alt: "media", supportsAllDrives: true }, { responseType: "stream" });
-    return new Response(Readable.toWeb(res.data as Readable) as ReadableStream, {
-      // Foto tidak pernah ditimpa (ganti foto = bukti_id baru). PNG/JPEG dikenali browser dari isinya.
-      headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" },
-    });
-  } catch (e) {
-    console.error("[pulsa lihat]", e);
-    return galat(502, "Gagal memuat foto.");
-  }
+  return kirimFoto(String(data.drive_file_id), kecil);
 }
 
 export async function GET(req: Request, ctx: Ctx) {
   try {
     const a = await siap(ctx);
     const lihat = new URL(req.url).searchParams.get("lihat");
-    if (lihat) return await kirimGambar(a, lihat);
+    if (lihat) return await kirimGambar(a, lihat, new URL(req.url).searchParams.get("ukuran") === "kecil");
     if (new URL(req.url).searchParams.has("saya")) a.pantau = false; // tampilan HP: data sendiri saja
     const k = a.h.kegiatan;
     const aktif = TERMIN_PULSA.filter((t) => pengaturanTermin(k, t).aktif);
@@ -108,7 +100,7 @@ export async function GET(req: Request, ctx: Ctx) {
       if (!a.pantau) q = q.eq("user_id", a.uid);
       return q.order("bukti_id").range(x, y);
     });
-    const milik = (t: string, u: string) => bukti.filter((f) => f.termin === t && f.user_id === u).sort((p, q) => p.urutan - q.urutan).map((f) => foto(f, a.id));
+    const milik = (t: string, u: string) => bukti.filter((f) => f.termin === t && f.user_id === u).sort((p, q) => p.urutan - q.urutan).map((f) => foto(f, a.id, a.uid));
     const saya = Object.fromEntries(aktif.map((t) => [t, { wajib: !!dikirimPada(k, t) && d.wajib(k, t).has(a.uid), foto: milik(t, a.uid) }]));
     const monitoring = a.pantau
       ? Object.fromEntries(
@@ -182,7 +174,7 @@ export async function POST(req: Request, ctx: Ctx) {
       if (error.code === "23505") return galat(409, "Foto bentrok dengan unggahan lain, coba lagi.");
       throw error;
     }
-    return NextResponse.json({ item: foto(data as Bukti, a.id) }, { status: 201 });
+    return NextResponse.json({ item: foto(data as Bukti, a.id, a.uid) }, { status: 201 });
   } catch (e) {
     return tangani(e);
   }

@@ -1,6 +1,6 @@
 import "server-only";
 import { google, type docs_v1 } from "googleapis";
-import { getDriveClient, getGoogleAuth, uploadFileToDrive } from "@/lib/drive";
+import { getDriveClient, getGoogleAuth, bukaPublik, tutupPublik, uploadFileToDrive } from "@/lib/drive";
 
 /**
  * Generator dokumen dari Template Google Docs ({{placeholder}}) -> PDF & DOCX.
@@ -170,7 +170,7 @@ export interface DocTableSpec {
 export interface DocPhoto {
   /** Kunci tanpa kurung, mis. "foto_1" mengganti {{foto_1}}. */
   key: string;
-  /** ID file Drive (harus "anyone with link can view", spt hasil uploadFileToDrive). */
+  /** ID file Drive (boleh privat; dibuka sementara saat disisipkan). */
   fileId?: string;
   /** Alternatif fileId: URL gambar publik (JPEG/PNG/GIF). */
   url?: string;
@@ -690,7 +690,7 @@ function safeFileBase(name: string): string {
 /**
  * Salin template Google Docs -> isi tabel dinamis -> ganti {{placeholder}} ->
  * sisip foto -> export PDF & DOCX ->
- * upload keduanya ke Drive (anyone with link can view) -> hapus salinan Docs
+ * upload keduanya ke Drive (privat) -> hapus salinan Docs
  * sementara. Template asli tidak pernah diubah.
  */
 export interface ParagrafTemplate {
@@ -776,10 +776,17 @@ export async function renderDocFromTemplate(
     );
 
     // 3) Foto inline.
-    const foto =
-      input.photos && input.photos.length > 0
-        ? await insertPhotos(tempId, input.photos)
-        : { tidakDitemukan: [] as string[], gagal: [] as string[] };
+    let foto = { tidakDitemukan: [] as string[], gagal: [] as string[] };
+    if (input.photos && input.photos.length > 0) {
+      // Foto privat dibuka hanya selama disisipkan. allSettled: tidak ada izin yang terlewat dicabut.
+      const idFoto = [...new Set(input.photos.flatMap((p) => (p.fileId ? [p.fileId] : [])))];
+      try {
+        await Promise.allSettled(idFoto.map(bukaPublik));
+        foto = await insertPhotos(tempId, input.photos);
+      } finally {
+        await Promise.all(idFoto.map(tutupPublik));
+      }
+    }
 
     const [pdfBuf, docxBuf] = await Promise.all([
       exportDoc(tempId, MIME_PDF),

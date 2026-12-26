@@ -30,7 +30,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "File .xlsx wajib dilampirkan." }, { status: 400 });
     }
     if (file.size > EXCEL_MAX_FILE_BYTES) {
-      return NextResponse.json({ ok: false, error: "Ukuran file melebihi 5 MB." }, { status: 413 });
+      return NextResponse.json({ ok: false, error: "Ukuran file melebihi 4 MB." }, { status: 413 });
     }
     const perbarui = String(form.get("perbarui") ?? "") === "true";
 

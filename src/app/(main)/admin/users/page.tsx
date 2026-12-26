@@ -13,7 +13,7 @@ async function AdminUsersContent() {
     kode = e instanceof Error ? e.message : "ERROR";
   }
 
-  if (kode === "UNAUTHORIZED") redirect("/login");
+  if (kode === "UNAUTHORIZED") redirect("/api/auth/sesi-habis");
   if (kode === "MUST_CHANGE_PASSWORD") redirect("/ganti-password");
 
   if (!admin) {

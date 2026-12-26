@@ -8,10 +8,10 @@ import MobileShell from "./MobileShell";
 /** P5.1b — Layout tampilan mobile (Aturan 16): TANPA AppShell. Pola Suspense sama dengan (main)/layout.tsx (cacheComponents). */
 async function Terautentikasi({ children }: { children: React.ReactNode }) {
   const s = await verifySession();
-  if (!s) redirect("/login");
+  if (!s) redirect("/api/auth/sesi-habis");
   if (s.mustChange) redirect("/ganti-password");
   const peran = await ambilPeranTampilan(s.userId);
-  if (!peran) redirect("/login");
+  if (!peran) redirect("/api/auth/sesi-habis");
   const mitra = await adalahMitra(s.userId);
 
   return (

@@ -2,6 +2,7 @@
 // P6.1c — daftar laporan perjalanan dinas satu kegiatan + formulir bertahap + tombol Cetak.
 // UI.7: di desktop tampil sebagai tabel; dipakai juga oleh /petugas/laporan (semua kegiatan sekaligus).
 // Aturan 20: tanpa nominal untuk petugas; nomor SPD/kwitansi diisi pengelola (P6.1d).
+import FotoThumb from "@/app/(main)/kegiatan/[id]/FotoThumb";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
@@ -291,7 +292,17 @@ export default function LaporanKegiatan({
 
   const k = data.kuota;
   const kegiatanLain = data.opsi?.kegiatan.find((x) => x.sisa > 0 && x.kegiatan_id !== id) ?? null;
-  const bisaBuat = data.bisa_tulis && !data.arsip && !!data.opsi && ((k?.sisa ?? 0) > 0 || !!kegiatanLain);
+  // Tombol buat hanya untuk kuota kegiatan INI; kuota di kegiatan lain diarahkan lewat tautan.
+  const bisaBuat = data.bisa_tulis && !data.arsip && !!data.opsi && (k?.sisa ?? 0) > 0;
+  const infoKegiatanLain = !gabungan && !hanyaMilik && data.bisa_tulis && !bisaBuat && kegiatanLain ? (
+    <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      Tidak ada sisa kuota di kegiatan ini. Anda masih punya kuota di{" "}
+      <Link href={`/petugas/laporan/${kegiatanLain.kegiatan_id}`} className="font-semibold text-blue-700 underline">
+        {kegiatanLain.nama_kegiatan}
+      </Link>
+      .
+    </p>
+  ) : null;
 
   const sisaBelum = k ? Math.max(0, k.maks - k.terpakai) : 0;
   const infoSisa = k?.ditutup_at ? (
@@ -307,16 +318,15 @@ export default function LaporanKegiatan({
   ) : null;
 
   if (form && data.opsi) {
-    const idAwal = form.awal || (k?.sisa ?? 0) > 0 ? id : (kegiatanLain?.kegiatan_id ?? id);
     return (
       <div className="p-4 lg:p-0">
         {gabungan && <p className="mb-3 hidden text-sm font-semibold text-slate-900 lg:block">{data.kegiatan.nama_kegiatan}</p>}
         <LaporanWizard
           namaKegiatan={data.kegiatan.nama_kegiatan}
-          kegiatanId={idAwal}
+          kegiatanId={id}
           opsi={data.opsi}
           awal={form.awal}
-          nomorKe={idAwal === id ? (k?.perjadin_ke_berikut ?? null) : null}
+          nomorKe={k?.perjadin_ke_berikut ?? null}
           onBatal={() => { bukaForm(null); window.dispatchEvent(new Event(PERISTIWA_RINGKASAN)); void muat(); }}
           onSelesai={selesaiWizard}
         />
@@ -357,6 +367,7 @@ export default function LaporanKegiatan({
           )}
         </div>
         {infoSisa && <div className="border-b border-slate-100 px-4 py-2">{infoSisa}</div>}
+        {infoKegiatanLain && <div className="border-b border-slate-100 px-4 py-2">{infoKegiatanLain}</div>}
         {dialog}
         {galat && <p role="alert" className="bg-red-50 px-4 py-2 text-sm text-red-700">{galat}</p>}
         {baris.length === 0 ? (
@@ -455,8 +466,9 @@ export default function LaporanKegiatan({
                 </ol>
                 <div className="grid grid-cols-3 gap-2 lg:grid-cols-8">
                   {it.foto.map((f) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img key={f.foto_id} src={f.thumb_url} alt={`Foto ${f.urutan}`} className="aspect-square w-full rounded object-cover" />
+                    <div key={f.foto_id} className="overflow-hidden rounded">
+                      <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto ${f.urutan}`} label={`Foto ${f.urutan}`} />
+                    </div>
                   ))}
                 </div>
                             </>
@@ -490,6 +502,7 @@ export default function LaporanKegiatan({
         </div>
       )}
       {infoSisa}
+      {infoKegiatanLain}
       {bisaBuat && (
         <button type="button" onClick={() => bukaForm({ awal: null })} className="w-full rounded-lg bg-blue-600 px-3 py-3 text-sm font-medium text-white">
           + Buat laporan baru
@@ -574,8 +587,9 @@ export default function LaporanKegiatan({
                 </ol>
                 <div className="grid grid-cols-3 gap-2">
                   {it.foto.map((f) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img key={f.foto_id} src={f.thumb_url} alt={`Foto ${f.urutan}`} className="aspect-square w-full rounded object-cover" />
+                    <div key={f.foto_id} className="overflow-hidden rounded">
+                      <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto ${f.urutan}`} label={`Foto ${f.urutan}`} />
+                    </div>
                   ))}
                 </div>
               </div>

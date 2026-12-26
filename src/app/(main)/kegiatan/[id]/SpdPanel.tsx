@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { bolehCetak, tglIndo } from "@/lib/spj";
-import { toast, MemuatPanel, TombolProses } from "@/components/umpan-balik";
+import { konfirmasi, toast, MemuatPanel, TombolProses } from "@/components/umpan-balik";
 import { unduhDrive } from "@/lib/unduh-drive";
+import { PERISTIWA_RINGKASAN } from "@/app/(mobile)/usePerluAlih";
 
 /**
  * P6.1d — Nomor SPD oleh Ketua Tim/Operator (Aturan 20c), di tab Tahap 4 (pola SuratTugasPanel).
@@ -29,7 +30,7 @@ interface Laporan {
 }
 interface DataPerjadin {
   arsip: boolean;
-  peran: { pengelola: boolean; lihat_semua: boolean };
+  peran: { pengelola: boolean; lihat_semua: boolean; bisa_hapus?: boolean };
   items: Laporan[];
 }
 interface Dok {
@@ -84,7 +85,7 @@ function rentang(l: Laporan): string {
   return a && b && a !== b ? `${a} – ${b}` : a || "-";
 }
 
-export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }: { kegiatanId: string; bisaUbah?: boolean }) {
+export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, onHapus }: { kegiatanId: string; bisaUbah?: boolean; onHapus?: () => void }) {
   const urlPerjadin = `/api/kegiatan/${kegiatanId}/perjadin`;
   const urlSpj = `/api/kegiatan/${kegiatanId}/spj`;
   const [data, setData] = useState<DataPerjadin | null>(null);
@@ -103,6 +104,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
   const [galat, setGalat] = useState<string | null>(null);
   const [mengunduh, setMengunduh] = useState(false);
   const [cetakId, setCetakId] = useState<string | null>(null);
+  const [hapusId, setHapusId] = useState<string | null>(null);
   const [langkah, setLangkah] = useState(0);
   const [hasil, setHasil] = useState<Record<string, HasilCetak | string>>({});
 
@@ -275,6 +277,37 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
       setInfo(null);
     }
     setProses(false);
+  }
+
+  // D1: Admin / Ketua Tim kegiatan menghapus laporan yang perjalanannya batal.
+  async function hapus(l: Laporan) {
+    if (berubah.length > 0) return toast("Simpan dulu perubahan nomor SPD.", { gagal: true });
+    const nomor = l.no_spd ? ` Nomor SPD ${l.no_spd} ikut dilepas.` : "";
+    const ya = await konfirmasi({
+      judul: `Hapus laporan ${l.petugas_nama ?? ""} (perjalanan ke-${l.perjadin_ke})?`,
+      pesan: `Tanggal ${rentang(l)}. Isi laporan, foto, dan dokumen SPJ-nya ikut terhapus dan tidak bisa dikembalikan dari aplikasi.${nomor} Bila sudah masuk rekap translok, buat ulang rekapnya.`,
+      labelYa: "Hapus laporan",
+      bahaya: true,
+    });
+    if (!ya) return;
+    setHapusId(l.perjadin_id);
+    setGalat(null);
+    try {
+      const res = await fetch(`${urlPerjadin}?perjadin_id=${l.perjadin_id}`, { method: "DELETE" });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; driveDihapus?: boolean } | null;
+      if (!res.ok || !json?.ok) {
+        toast(json?.error ?? "Gagal menghapus laporan.", { gagal: true });
+        await muat();
+      } else {
+        toast(json.driveDihapus === false ? "Laporan dihapus, tetapi sebagian file Drive gagal dibuang." : "Laporan dihapus");
+        window.dispatchEvent(new Event(PERISTIWA_RINGKASAN));
+        if (onHapus) onHapus();
+        else await muat();
+      }
+    } catch {
+      toast("Gagal menghapus. Periksa koneksi.", { gagal: true });
+    }
+    setHapusId(null);
   }
 
   // P6.5b: satu POST per pasangan `templates` agar tidak terpotong batas 60 detik.
@@ -458,6 +491,16 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true }:
                         {NAMA_STATUS[l.status_laporan] ?? l.status_laporan}
                       </span>
                     </div>
+                    {bisaUbah && data.peran.bisa_hapus && (
+                      <button
+                        type="button"
+                        onClick={() => void hapus(l)}
+                        disabled={proses || cetakId !== null || hapusId !== null}
+                        className="mt-1.5 min-h-8 text-xs font-medium text-red-700 hover:underline disabled:opacity-50"
+                      >
+                        {hapusId === l.perjadin_id ? "Menghapus…" : "Hapus laporan"}
+                      </button>
+                    )}
                   </td>
                   <td data-label="Perjalanan" className="px-3 py-2.5 text-xs text-gray-700">
                     <div>{rentang(l)} ({l.lama_hari} hari)</div>

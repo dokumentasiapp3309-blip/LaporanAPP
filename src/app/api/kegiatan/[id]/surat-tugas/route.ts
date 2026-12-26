@@ -5,6 +5,7 @@ import { renderDocFromTemplate } from "@/lib/docgen";
 import { pengambilField } from "@/lib/data-field-dokumen";
 import { rakitDokumen } from "@/lib/field-dokumen";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import {
@@ -111,7 +112,6 @@ function hitungJenisSt(rows: { st_id: string | null; status_pegawai: string | nu
   return hasil;
 }
 
-const urlDrive = (id: string | null) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
 
 function tglIndo(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
@@ -256,8 +256,8 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
                 no_surat: st.no_surat,
                 tgl_surat: st.tgl_surat,
                 mode_cetak: st.mode_cetak,
-                pdf_url: urlDrive(st.drive_pdf_id),
-                docx_url: urlDrive(st.drive_docx_id),
+                pdf_url: tautanBerkas(s.userId, st.drive_pdf_id),
+                docx_url: tautanBerkas(s.userId, st.drive_docx_id),
               }
             : null,
         };
@@ -307,8 +307,8 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
                     no_surat: st.no_surat,
                     tgl_surat: st.tgl_surat,
                     mode_cetak: st.mode_cetak,
-                    pdf_url: urlDrive(st.drive_pdf_id),
-                    docx_url: urlDrive(st.drive_docx_id),
+                    pdf_url: tautanBerkas(s.userId, st.drive_pdf_id),
+                    docx_url: tautanBerkas(s.userId, st.drive_docx_id),
                   }
                 : null,
             },
@@ -527,7 +527,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         }
         const pd = peringatanDasar(rendered, KODE_TEMPLATE);
         if (pd) peringatan.add(pd);
-        berhasil.push({ tugas_id: t.tugas_id, nama: u.nama_lengkap, no_surat: it.no_surat, pdf_url: rendered.pdfUrl, docx_url: rendered.docxUrl });
+        berhasil.push({ tugas_id: t.tugas_id, nama: u.nama_lengkap, no_surat: it.no_surat, pdf_url: tautanBerkas(s.userId, rendered.pdfId), docx_url: tautanBerkas(s.userId, rendered.docxId) });
       } catch (e) {
         console.error("[surat-tugas] item", t.tugas_id, e);
         // File baru yatim (render sukses tapi DB gagal): bersihkan.
@@ -773,7 +773,7 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
         }
         const pdl = peringatanDasar(rendered, KODE_TEMPLATE_LAMPIRAN);
         if (pdl) peringatan.add(pdl);
-        berhasil.push({ kunci: k.kunci, nama: k.nama, jumlah: barisList.length, no_surat: k.no_surat, pdf_url: rendered.pdfUrl, docx_url: rendered.docxUrl });
+        berhasil.push({ kunci: k.kunci, nama: k.nama, jumlah: barisList.length, no_surat: k.no_surat, pdf_url: tautanBerkas(userId, rendered.pdfId), docx_url: tautanBerkas(userId, rendered.docxId) });
       } catch (e) {
         console.error("[surat-tugas lampiran] kelompok", k.kunci, e);
         if (rendered) {

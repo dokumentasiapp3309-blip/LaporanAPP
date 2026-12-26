@@ -13,7 +13,7 @@ export const FOTO_FORMAT_IZIN = "jpg,jpeg,png";
 /** Batas body Route Handler Vercel (sama dengan dokumen P3.2). */
 export const FOTO_MAKS_BYTE = DOKUMEN_MAX_BYTES;
 /** Opsi `browser-image-compression`: foto kamera 3-8 MB menjadi ±0,3-1 MB. */
-export const FOTO_KOMPRES = { maxSizeMB: 1, maxWidthOrHeight: 1600, initialQuality: 0.8 } as const;
+export const FOTO_KOMPRES = { maxSizeMB: 0.6, maxWidthOrHeight: 1600, initialQuality: 0.8 } as const;
 
 /** null = lolos. Ukuran + ekstensi (jpg/jpeg/png). */
 export function periksaFileFoto(namaFile: string, ukuranByte: number): string | null {

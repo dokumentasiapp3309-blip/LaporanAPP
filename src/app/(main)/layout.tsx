@@ -7,7 +7,7 @@ import AppShell from "./AppShell";
 
 async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const s = await verifySession();
-  if (!s) redirect("/login");
+  if (!s) redirect("/api/auth/sesi-habis");
   if (s.mustChange) redirect("/ganti-password");
   // RL.2: tanpa hak desktop -> langsung ke mobile. peran null (akun nonaktif) tidak dialihkan agar tidak berputar.
   const peran = await ambilPeranTampilan(s.userId);

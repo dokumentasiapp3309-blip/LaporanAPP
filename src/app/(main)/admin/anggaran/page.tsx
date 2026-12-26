@@ -11,7 +11,7 @@ import AnggaranClient from "./AnggaranClient";
 
 async function Isi() {
   const s = await verifySession();
-  if (!s) redirect("/login");
+  if (!s) redirect("/api/auth/sesi-habis");
   if (s.mustChange) redirect("/ganti-password");
 
   try {

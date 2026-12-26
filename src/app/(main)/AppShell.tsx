@@ -2,6 +2,7 @@
 
 import Logo, { NAMA_APLIKASI } from "@/components/Logo";
 import Link from "next/link";
+import { hapusSemuaDraf } from "@/lib/draf";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { UmpanBalikHost } from "@/components/umpan-balik";
@@ -235,6 +236,7 @@ export default function AppShell({
 
   async function logout() {
     setKeluar(true);
+    hapusSemuaDraf();
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {

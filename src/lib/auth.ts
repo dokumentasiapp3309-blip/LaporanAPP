@@ -34,6 +34,8 @@ export interface SessionPayload {
   nama: string;
   role: RoleGlobal;
   mustChange: boolean;
+  /** B3: versi sesi; token lama tanpa isian dianggap 0. */
+  sv?: number;
 }
 
 export interface SessionUser extends SessionPayload {}
@@ -90,6 +92,7 @@ export async function verifySessionToken(token: string | undefined | null): Prom
       nama: String(payload.nama ?? ""),
       role: normalisasiRole(payload.role),
       mustChange: payload.mustChange === true,
+      sv: Number(payload.sv ?? 0),
     };
   } catch {
     return null;
@@ -101,7 +104,16 @@ export async function verifySession(): Promise<SessionUser | null> {
   try {
     const store = await cookies();
     const token = store.get(SESSION_COOKIE_NAME)?.value;
-    return await verifySessionToken(token);
+    const s = await verifySessionToken(token);
+    if (!s) return null;
+    // B3: sesi dicabut bila password diganti/direset atau akun dinonaktifkan.
+    const { data, error } = await bacaAkun(s.userId);
+    if (error) {
+      console.error("[verifySession] gagal memeriksa versi sesi:", error);
+      return s;
+    }
+    if (!data || !data.is_aktif || Number(data.sesi_versi) !== s.sv) return null;
+    return s;
   } catch {
     return null;
   }
@@ -118,17 +130,32 @@ export async function clearSessionCookie(): Promise<void> {
   store.set(SESSION_COOKIE_NAME, "", { ...cookieOptions(0), maxAge: 0 });
 }
 
+export class LoginTerkunci extends Error {
+  constructor(menit: number) {
+    super(`Terlalu banyak percobaan. Coba lagi dalam ${menit} menit.`);
+  }
+}
+
 /**
  * Login: id_pegawai + password -> { cookie, mustChange }.
  * Pesan error sengaja generik agar tidak membocorkan keberadaan akun.
  */
-export async function loginById(idPegawai: string, password: string): Promise<LoginResult> {
+export async function loginById(idPegawai: string, password: string, ip = "-"): Promise<LoginResult> {
   const id = (idPegawai ?? "").trim();
   if (!id || !password) throw new Error("ID dan password wajib diisi.");
 
+  // B3: jatah dipakai SEBELUM password diperiksa (atomik, tidak bisa dibalap permintaan paralel).
+  const kunci = `${id.slice(0, 64).toLowerCase()}|${ip.slice(0, 64)}`;
+  const { data: tunggu, error: eBatas } = await getSupabaseAdmin().rpc("login_coba", { p_kunci: kunci });
+  if (eBatas) {
+    console.error("[loginById] login_coba:", eBatas);
+    throw new Error("Gagal memeriksa akun. Coba lagi.");
+  }
+  if (Number(tunggu) > 0) throw new LoginTerkunci(Math.ceil(Number(tunggu) / 60));
+
   const { data: user, error } = await getSupabaseAdmin()
     .from("users")
-    .select("user_id, id_pegawai, nama_lengkap, password_hash, must_change_password, role_global, is_aktif")
+    .select("user_id, id_pegawai, nama_lengkap, password_hash, must_change_password, role_global, is_aktif, sesi_versi")
     .eq("id_pegawai", id)
     .maybeSingle();
 
@@ -146,6 +173,8 @@ export async function loginById(idPegawai: string, password: string): Promise<Lo
   const ok = await bcrypt.compare(password, user.password_hash);
   if (!ok) throw invalid;
 
+  await getSupabaseAdmin().from("login_percobaan").delete().eq("kunci", kunci);
+
   const mustChange = user.must_change_password === true;
   const token = await createSession({
     userId: user.user_id,
@@ -153,6 +182,7 @@ export async function loginById(idPegawai: string, password: string): Promise<Lo
     nama: user.nama_lengkap,
     role: normalisasiRole(user.role_global),
     mustChange,
+    sv: Number(user.sesi_versi),
   });
 
   return {
@@ -182,10 +212,13 @@ export async function changePassword(
   if (!ok) throw new Error("Password lama salah.");
 
   const hash = await bcrypt.hash(passwordBaru, 10);
-  const { error: updErr } = await db
+  // sesi_versi dinaikkan trigger database (p8-11); dipakai untuk token perangkat ini.
+  const { data: baru, error: updErr } = await db
     .from("users")
     .update({ password_hash: hash, must_change_password: false, updated_at: new Date().toISOString() })
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .select("sesi_versi")
+    .single();
   if (updErr) throw new Error("Gagal menyimpan password baru.");
 
   const token = await createSession({
@@ -194,6 +227,7 @@ export async function changePassword(
     nama: user.nama_lengkap,
     role: normalisasiRole(user.role_global),
     mustChange: false,
+    sv: Number(baru.sesi_versi),
   });
   return { token };
 }
@@ -325,7 +359,7 @@ export async function requireAdmin(): Promise<SessionUser> {
  * satu render (React cache); di Route Handler tetap membaca DB setiap kali dipanggil.
  */
 const bacaAkun = cache(async (userId: string) =>
-  getSupabaseAdmin().from("users").select("role_global, is_aktif").eq("user_id", userId).maybeSingle()
+  getSupabaseAdmin().from("users").select("role_global, is_aktif, sesi_versi").eq("user_id", userId).maybeSingle()
 );
 
 /** Role menurut DB untuk akun aktif; null bila tidak ada / nonaktif. Melempar bila query gagal. */

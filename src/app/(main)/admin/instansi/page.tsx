@@ -4,7 +4,7 @@ import InstansiForm from "./InstansiForm";
 
 export default async function AdminInstansiPage() {
   const session = await verifySession();
-  if (!session) redirect("/login");
+  if (!session) redirect("/api/auth/sesi-habis");
   if (session.mustChange) redirect("/ganti-password");
 
   if (session.role !== "ADMIN") {

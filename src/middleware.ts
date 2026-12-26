@@ -10,7 +10,7 @@ const SESSION_COOKIE_NAME = "app_session";
 /** P5.1b: harus sama dengan TAMPILAN_COOKIE di lib/tampilan.ts ("petugas" | "pengawas" | "lengkap"). */
 const TAMPILAN_COOKIE = "app_tampilan";
 
-const PUBLIC_API = ["/api/auth/login", "/api/auth/logout"];
+const PUBLIC_API = ["/api/auth/login", "/api/auth/logout", "/api/auth/sesi-habis"];
 /** P5.3b: satu-satunya API tulis yang boleh dipakai Viewer (ganti password sendiri). */
 const API_TULIS_VIEWER = ["/api/auth/change-password"];
 const METODE_AMAN = ["GET", "HEAD", "OPTIONS"];

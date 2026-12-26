@@ -7,6 +7,7 @@ import { pengambilField } from "@/lib/data-field-dokumen";
 import { rakitDokumen } from "@/lib/field-dokumen";
 import { exportRekapTranslokExcel } from "@/lib/excel";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
 import {
@@ -45,7 +46,6 @@ import {
 export const maxDuration = 60;
 
 const MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-const urlDrive = (id: string | null) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
 
 const KOLOM_LAP =
   "perjadin_id, perjadin_ke, user_id, tugas_id, tgl_berangkat, tgl_kembali, lama_hari, kec_asal_id, kec_tujuan_id, total_biaya, status_laporan";
@@ -299,8 +299,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       pembuat: { default: d.pembuatId, opsi: d.kandidat },
       dokumen: dok
         ? {
-            pdf_url: urlDrive(dok.drive_pdf_id),
-            docx_url: urlDrive(dok.drive_docx_id),
+            pdf_url: tautanBerkas(k.userId, dok.drive_pdf_id),
+            docx_url: tautanBerkas(k.userId, dok.drive_docx_id),
             generated_at: dok.generated_at,
             pembuat_daftar_id: dok.pembuat_daftar_id,
           }
@@ -418,8 +418,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json({
       ok: true,
       nama_berkas: namaBerkas,
-      pdf_url: rendered.pdfUrl,
-      docx_url: rendered.docxUrl,
+      pdf_url: tautanBerkas(k.userId, rendered.pdfId),
+      docx_url: tautanBerkas(k.userId, rendered.docxId),
       jumlah_baris: d.hasil.baris.length,
       total_biaya: d.hasil.total,
       peringatan: Array.from(peringatan),

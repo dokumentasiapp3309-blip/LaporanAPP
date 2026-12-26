@@ -19,6 +19,7 @@ import {
   pesanBentrok,
   tanggalBentrok,
 } from "@/lib/perjadin";
+import { bacaDraf, bacaRiwayat, cariSaran, catatRiwayat, hapusDraf, hapusRiwayat, kunciDraf, simpanDraf } from "@/lib/draf";
 
 export interface ItemLaporan {
   perjadin_id: string;
@@ -51,6 +52,7 @@ export interface OpsiForm {
   tanggal_terpakai: string[];
   kegiatan: { kegiatan_id: string; kode_kegiatan: string; nama_kegiatan: string; maks: number; terpakai: number; sisa: number }[];
   hari_ini: string;
+  uid: string;
 }
 
 interface Form {
@@ -61,6 +63,17 @@ interface Form {
   nama_dikunjungi: string;
   kegiatan: { jam_mulai: string; jam_selesai: string; uraian: string }[];
 }
+
+interface Draf {
+  dasar: string;
+  kegiatanId: string;
+  f: Form;
+  asalPilih: string;
+  banyakHari: boolean;
+}
+
+/** Sidik isian versi server; server memangkas spasi, jadi disamakan dulu. */
+const sidik = (f: Form) => JSON.stringify(f, (_, v) => (typeof v === "string" ? v.replace(/\r/g, "").trim() : v));
 
 const NAMA_LANGKAH = ["Perjalanan", "Kegiatan", "Foto", "Tinjau"];
 const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
@@ -164,6 +177,41 @@ function BarisTanggal({ teks, onUbah }: { teks: string; onUbah: () => void }) {
   );
 }
 
+/** Uraian kegiatan dengan saran dari laporan yang pernah diajukan di perangkat ini. */
+function UraianSaran({ uid, label, nilai, onUbah }: { uid: string; label: string; nilai: string; onUbah: (v: string) => void }) {
+  const [fokus, setFokus] = useState(false);
+  const [riwayat, setRiwayat] = useState(() => bacaRiwayat(uid));
+  const saran = fokus ? cariSaran(riwayat, nilai) : [];
+  return (
+    <div onFocus={() => setFokus(true)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFokus(false)}>
+      <textarea rows={3} maxLength={300} placeholder="Uraian kegiatan" aria-label={label} className={kelasInput} value={nilai} onChange={(e) => onUbah(e.target.value)} />
+      {saran.length > 0 && (
+        <ul className="mt-1 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white text-sm">
+          {saran.map((t) => (
+            <li key={t} className="flex items-stretch">
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => onUbah(t.slice(0, 300))} className="min-h-11 flex-1 px-3 py-2 text-left text-gray-900 hover:bg-blue-50">
+                {t}
+              </button>
+              <button
+                type="button"
+                aria-label={`Hapus saran: ${t}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  hapusRiwayat(uid, t);
+                  setRiwayat(bacaRiwayat(uid));
+                }}
+                className="min-w-11 px-3 text-gray-400 hover:text-red-700"
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function awalForm(awal: ItemLaporan | null, opsi: OpsiForm, terpakai: Set<string>): Form {
   if (awal) {
     return {
@@ -237,6 +285,31 @@ export default function LaporanWizard({
     } else void keluar();
   });
 
+  // C1: draf di perangkat. Selama draf lama belum dipilih (lanjutkan/buang), tidak ditimpa.
+  const kunci = kunciDraf(opsi.uid, kegiatanAwal, perjadinId);
+  const [dasarAwal] = useState(() => (awal ? sidik(f) : ""));
+  const [tawaran, setTawaran] = useState<Draf | null>(() => {
+    const d = bacaDraf<Draf>(kunci);
+    // Laporan di server sudah berubah sejak draf dibuat: draf diabaikan agar tidak menimpa.
+    return d && (!awal || d.dasar === dasarAwal) ? d : null;
+  });
+
+  useEffect(() => {
+    if (tawaran) return;
+    if (!kotor) return hapusDraf(kunci);
+    // Sesudah disimpan ke server dalam sesi ini, dasarnya adalah isian yang terakhir tersimpan.
+    const [fServer] = JSON.parse(tersimpan) as [Form, string];
+    simpanDraf(kunci, { dasar: perjadinId ? sidik(fServer) : "", kegiatanId, f, asalPilih, banyakHari } satisfies Draf);
+  }, [tawaran, kotor, kunci, tersimpan, perjadinId, kegiatanId, f, asalPilih, banyakHari]);
+
+  function lanjutkanDraf(d: Draf) {
+    setF(d.f);
+    setAsalPilih(d.asalPilih);
+    setBanyakHari(d.banyakHari);
+    if (!awal && opsi.kegiatan.some((k) => k.kegiatan_id === d.kegiatanId && k.sisa > 0)) setKegiatanId(d.kegiatanId);
+    setTawaran(null);
+  }
+
   useEffect(() => {
     if (!kotor) return;
     const cegah = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -247,6 +320,7 @@ export default function LaporanWizard({
   async function keluar() {
     if (sibuk) return;
     if (kotor && !(await konfirmasi({ judul: "Buang isian yang belum disimpan?", labelYa: "Buang", bahaya: true }))) return;
+    if (!tawaran) hapusDraf(kunci);
     tutup(() => (perjadinId ? onSelesai(kegiatanId) : onBatal()));
   }
 
@@ -307,6 +381,7 @@ export default function LaporanWizard({
       }
       if (!perjadinId && j?.item?.perjadin_id) setPerjadinId(j.item.perjadin_id);
       setTersimpan(JSON.stringify([f, asalPilih]));
+      hapusDraf(kunci);
       return true;
     } catch {
       setGalat("Gagal menyimpan laporan. Periksa koneksi.");
@@ -354,6 +429,7 @@ export default function LaporanWizard({
         setGalat(j?.error ?? "Gagal mengajukan laporan.");
         return;
       }
+      catatRiwayat(opsi.uid, f.kegiatan.map((b) => b.uraian));
       toast("Laporan diajukan");
       tutup(() => onSelesai(kegiatanId));
     } catch {
@@ -363,6 +439,8 @@ export default function LaporanWizard({
     }
   }
 
+  // Judul mengikuti kegiatan tujuan yang sebenarnya (bisa diganti lewat dropdown).
+  const judul = opsi.kegiatan.find((k) => k.kegiatan_id === kegiatanId)?.nama_kegiatan ?? namaKegiatan;
   const nomor = awal?.perjadin_ke ?? (kegiatanId === kegiatanAwal ? nomorKe : null);
 
   const ringkasan = [
@@ -410,7 +488,7 @@ export default function LaporanWizard({
       <div className="shrink-0 border-b border-slate-200 bg-white px-4 pb-3 pt-2 lg:border-0 lg:p-0">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            {namaKegiatan && <p className="truncate text-sm font-semibold text-gray-900">{namaKegiatan}</p>}
+            {judul && <p className="truncate text-sm font-semibold text-gray-900">{judul}</p>}
             <p className="text-xs text-gray-600">{nomor ? `Laporan ke-${nomor}` : "Laporan baru"} · Langkah {langkah + 1}/4</p>
           </div>
           <button type="button" onClick={() => void keluar()} className="min-h-11 shrink-0 px-2 text-sm font-semibold text-blue-700">
@@ -430,7 +508,21 @@ export default function LaporanWizard({
         <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Catatan revisi: {awal.catatan_verifikasi}</p>
       )}
 
-      {langkah === 0 && (
+      {tawaran && (
+        <div className="space-y-3 rounded-lg border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900">
+          <p>Ada isian yang belum tersimpan di perangkat ini.</p>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => lanjutkanDraf(tawaran)} className="min-h-11 flex-1 rounded-lg bg-blue-600 px-3 font-semibold text-white">
+              Lanjutkan isian
+            </button>
+            <button type="button" onClick={() => { hapusDraf(kunci); setTawaran(null); }} className="min-h-11 flex-1 rounded-lg border border-gray-300 bg-white px-3 font-medium text-gray-700">
+              Buang
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!tawaran && langkah === 0 && (
         <div className="space-y-4 lg:grid lg:grid-cols-[320px_minmax(0,1fr)] lg:items-start lg:gap-6 lg:space-y-0">
           {tampilDropdown && (
             <div className="lg:col-span-2">
@@ -586,7 +678,7 @@ export default function LaporanWizard({
                     <PilihJam label={`Jam mulai butir ${i + 1}`} nilai={b.jam_mulai} onUbah={(v) => setButir(i, "jam_mulai", v)} />
                     <PilihJam label={`Jam selesai butir ${i + 1}`} nilai={b.jam_selesai} onUbah={(v) => setButir(i, "jam_selesai", v)} />
                   </div>
-                  <textarea rows={3} maxLength={300} placeholder="Uraian kegiatan" aria-label={`Uraian butir ${i + 1}`} className={kelasInput} value={b.uraian} onChange={(e) => setButir(i, "uraian", e.target.value)} />
+                  <UraianSaran uid={opsi.uid} label={`Uraian butir ${i + 1}`} nilai={b.uraian} onUbah={(v) => setButir(i, "uraian", v)} />
                 </div>
               ),
             )}
@@ -636,7 +728,7 @@ export default function LaporanWizard({
               Kembali
             </button>
           )}
-          {langkah < 3 && (
+          {!tawaran && langkah < 3 && (
             <TombolProses sibuk={sibuk} teksSibuk="Menyimpan…" onClick={() => void lanjut()} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
               Lanjut
             </TombolProses>

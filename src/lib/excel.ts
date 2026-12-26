@@ -24,7 +24,7 @@ export const EXCEL_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 /** Batas pengaman untuk file upload (xlsx@0.18.x rentan pada file berbahaya; batasi ukuran & jumlah baris). */
-export const EXCEL_MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const EXCEL_MAX_FILE_BYTES = 4 * 1024 * 1024;
 export const EXCEL_MAX_ROWS = 20000;
 
 const SHEET_DATA = "Data";

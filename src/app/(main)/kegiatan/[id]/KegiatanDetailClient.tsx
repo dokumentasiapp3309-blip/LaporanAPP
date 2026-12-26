@@ -460,7 +460,11 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   }}
                 />,
               )}
-              {isi("spd", <SpdPanel key={`spd-${versiVerifikasi}`} kegiatanId={kegiatanId} bisaUbah={bisaUbah} />)}
+              {isi("spd", <SpdPanel key={`spd-${versiVerifikasi}`} kegiatanId={kegiatanId} bisaUbah={bisaUbah} onHapus={() => {
+                setVersiVerifikasi((v) => v + 1);
+                setAdaBaru((v) => v + 1);
+                void muatProgres();
+              }} />)}
               {isi("rekap", <RekapTranslokPanel key={`rekap-${versiVerifikasi}`} kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
               {bisaUbah && isi("cetak", <CetakPanel kegiatanId={kegiatanId} />)}
             </>

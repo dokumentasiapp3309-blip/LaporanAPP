@@ -7,10 +7,10 @@
 import { NextResponse } from "next/server";
 import { getAkunAktif, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 
 const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
-const urlDrive = (id: string | null) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
 
 interface BarisSt {
   st_id: string;
@@ -70,8 +70,8 @@ export async function GET() {
         no_surat: s.no_surat,
         tgl_surat: String(s.tgl_surat ?? "").slice(0, 10),
         lampiran: s.mode_cetak === "LAMPIRAN",
-        pdf_url: urlDrive(s.drive_pdf_id),
-        docx_url: urlDrive(s.drive_docx_id),
+        pdf_url: tautanBerkas(userId, s.drive_pdf_id),
+        docx_url: tautanBerkas(userId, s.drive_docx_id),
       }));
     return NextResponse.json({ items });
   } catch (e) {

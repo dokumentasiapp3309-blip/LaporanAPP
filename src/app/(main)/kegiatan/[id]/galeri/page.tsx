@@ -20,7 +20,7 @@ export default function GaleriPage({ params }: { params: Promise<{ id: string }>
 async function Isi({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const sesi = await verifySession();
-  if (!sesi) redirect("/login");
+  if (!sesi) redirect("/api/auth/sesi-habis");
   if (sesi.mustChange) redirect("/ganti-password");
   if (!RE_UUID.test(id)) notFound();
   const hasil = await getKegiatanHak(sesi.userId, id);

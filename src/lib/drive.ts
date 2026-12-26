@@ -217,8 +217,8 @@ export async function ensureDriveFolderTree(
 }
 
 /**
- * Upload file ke folder Drive lalu set izin "anyone with link can view".
- * Mengembalikan { fileId, url } (url = link lihat publik-dengan-link).
+ * Upload file ke folder Drive (privat; dibuka lewat `api/berkas`, lihat lib/berkas.ts).
+ * Mengembalikan { fileId, url } (url = link Drive untuk disimpan di database, bukan untuk pengguna).
  */
 export async function uploadFileToDrive(
   input: UploadFileToDriveInput
@@ -246,19 +246,28 @@ export async function uploadFileToDrive(
   const fileId = created.data.id;
   if (!fileId) throw new Error("Upload ke Drive gagal: fileId kosong.");
 
-  await withRetry(() =>
-    drive.permissions.create({
-      fileId,
-      requestBody: { type: "anyone", role: "reader" },
-    })
-  );
-
   return {
     fileId,
     url:
       created.data.webViewLink ??
       `https://drive.google.com/file/d/${fileId}/view`,
   };
+}
+
+/** B1: izin publik SEMENTARA, hanya agar Google Docs bisa mengambil foto. Wajib diikuti `tutupPublik`. */
+export async function bukaPublik(fileId: string): Promise<void> {
+  await withRetry(() =>
+    getDriveClient().permissions.create({ fileId, requestBody: { type: "anyone", role: "reader" } })
+  );
+}
+
+export async function tutupPublik(fileId: string): Promise<void> {
+  try {
+    await withRetry(() => getDriveClient().permissions.delete({ fileId, permissionId: "anyoneWithLink" }));
+  } catch (err) {
+    if (Number((err as { code?: number | string }).code) === 404) return;
+    console.error("[drive] GAGAL mencabut izin publik:", fileId, err);
+  }
 }
 
 /**

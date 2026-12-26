@@ -7,7 +7,7 @@ import MitraClient from "./MitraClient";
 
 async function Isi() {
   const s = await verifySession();
-  if (!s) redirect("/login");
+  if (!s) redirect("/api/auth/sesi-habis");
   if (s.mustChange) redirect("/ganti-password");
   // Peran diambil dari DB, bukan cookie, agar pencabutan hak langsung berlaku.
   const { data, error } = await getSupabaseAdmin()

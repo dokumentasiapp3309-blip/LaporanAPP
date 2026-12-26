@@ -1,8 +1,9 @@
-import { Readable } from "node:stream";
+import { kirimFoto } from "@/lib/foto-respons";
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
-import { ensureDriveFolderTree, getDriveClient, getGoogleAuth, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { ensureDriveFolderTree, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
 import { idPengguna } from "@/lib/supabase-util";
 import {
   FOTO_MAKS_PER_SAMPEL,
@@ -113,32 +114,12 @@ interface FotoRow {
   uploaded_at: string | null;
 }
 const urlLihat = (kegiatanId: string, sampelId: string, fotoId: string) => `/api/kegiatan/${kegiatanId}/sampel/foto?sampel_id=${sampelId}&lihat=${fotoId}`;
-const bentukFoto = (f: FotoRow, kegiatanId: string, sampelId: string) => ({
+const bentukFoto = (f: FotoRow, kegiatanId: string, sampelId: string, userId: string) => ({
   foto_id: f.foto_id,
-  drive_url: f.drive_url,
-  thumb_url: f.drive_file_id ? urlLihat(kegiatanId, sampelId, f.foto_id) : null,
+  drive_url: tautanBerkas(userId, f.drive_file_id),
+  thumb_url: f.drive_file_id ? `${urlLihat(kegiatanId, sampelId, f.foto_id)}&ukuran=kecil` : null,
   uploaded_at: f.uploaded_at,
 });
-
-/** 16.5: thumbnail Drive diambil di server (browser tidak menyentuh Google). null = pakai foto penuh. */
-async function thumbKecil(fileId: string): Promise<Response | null> {
-  try {
-    const meta = await getDriveClient().files.get({ fileId, fields: "thumbnailLink", supportsAllDrives: true });
-    const tautan = meta.data.thumbnailLink;
-    if (!tautan) return null;
-    const { token } = await getGoogleAuth().getAccessToken();
-    const res = await fetch(tautan.replace(/=s\d+$/, "=s400"), {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      signal: AbortSignal.timeout(8000),
-    });
-    const tipe = res.headers.get("content-type") ?? "";
-    if (!res.ok || !tipe.startsWith("image/")) return null;
-    return new Response(await res.arrayBuffer(), { headers: { "Content-Type": tipe, "Cache-Control": "private, max-age=86400" } });
-  } catch (e) {
-    console.error("[sampel foto thumb]", e);
-    return null;
-  }
-}
 
 export async function GET(req: NextRequest, ctx: Ctx) {
   const sesi = await ambilSesi();
@@ -153,21 +134,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       const { data: f, error: fErr } = await c.sb.from("sampel_foto").select("drive_file_id").eq("foto_id", lihat).eq("sampel_id", c.sampel.sampel_id).maybeSingle();
       if (fErr) throw new Error(fErr.message);
       if (!f?.drive_file_id) return galat("Foto tidak ditemukan.", 404);
-      if (req.nextUrl.searchParams.get("ukuran") === "kecil") {
-        const kecil = await thumbKecil(String(f.drive_file_id));
-        if (kecil) return kecil;
-      }
-      try {
-        const res = await getDriveClient().files.get({ fileId: String(f.drive_file_id), alt: "media", supportsAllDrives: true }, { responseType: "stream" });
-        return new Response(Readable.toWeb(res.data as Readable) as ReadableStream, {
-          // Foto tidak pernah ditimpa (ganti foto = foto_id baru), jadi aman disimpan di browser.
-          // PNG/JPEG dikenali browser dari isinya.
-          headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" },
-        });
-      } catch (e) {
-        console.error("[sampel foto GET lihat]", e);
-        return galat("Gagal memuat foto.", 502);
-      }
+      return await kirimFoto(String(f.drive_file_id), req.nextUrl.searchParams.get("ukuran") === "kecil");
     }
     const { data, error } = await c.sb
       .from("sampel_foto")
@@ -176,7 +143,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       .order("uploaded_at", { ascending: true });
     if (error) throw new Error(error.message);
     return NextResponse.json({
-      items: ((data ?? []) as FotoRow[]).map((f) => bentukFoto(f, id, c.sampel.sampel_id)),
+      items: ((data ?? []) as FotoRow[]).map((f) => bentukFoto(f, id, c.sampel.sampel_id, sesi.userId)),
       maks: FOTO_MAKS_PER_SAMPEL,
       bisa_ubah: c.bisaUbah,
       wajib_foto: c.wajibFoto,
@@ -264,7 +231,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       }
       return galat("Foto terunggah tetapi gagal dicatat. Silakan coba lagi.", 500);
     }
-    return NextResponse.json({ ok: true, item: bentukFoto(baris as FotoRow, id, c.sampel.sampel_id), jumlah: (count ?? 0) + 1 }, { status: 201 });
+    return NextResponse.json({ ok: true, item: bentukFoto(baris as FotoRow, id, c.sampel.sampel_id, sesi.userId), jumlah: (count ?? 0) + 1 }, { status: 201 });
   } catch (e) {
     console.error("[sampel foto POST]", e);
     return galat("Terjadi kesalahan saat mengunggah foto.", 500);

@@ -3,6 +3,7 @@ import { getKegiatanHak, requireSession, type SessionUser } from "@/lib/auth";
 import { ensureDriveFolderTree, subfolderKeyByTahap, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { labelSesi } from "@/lib/progres";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas, tautanDariUrlDrive } from "@/lib/berkas";
 import {
   DOKUMEN_MAX_BYTES,
   DOKUMEN_MAX_PER_JENIS,
@@ -194,7 +195,7 @@ export async function GET(request: Request, ctx: Ctx) {
         doc_id: d.doc_id,
         sesi_id: d.sesi_id ?? sesiBawaan,
         judul_file: d.judul_file,
-        drive_url: d.drive_url,
+        drive_url: tautanDariUrlDrive(k.sesi.userId, d.drive_url),
         mime_type: d.mime_type,
         uploaded_at: d.uploaded_at,
         uploaded_by_nama: d.uploaded_by ? namaUser.get(d.uploaded_by) ?? "" : "",
@@ -375,7 +376,7 @@ export async function POST(request: Request, ctx: Ctx) {
   }
 
   return NextResponse.json(
-    { ok: true, item: { ...baris, uploaded_by_nama: sesi.nama } },
+    { ok: true, item: { ...baris, drive_url: tautanBerkas(sesi.userId, fileId), uploaded_by_nama: sesi.nama } },
     { status: 201 }
   );
 }

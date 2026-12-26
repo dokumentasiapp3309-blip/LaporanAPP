@@ -39,6 +39,8 @@ export interface KonteksPerjadin {
   lihatSemua: boolean;
   /** Pengelola (hak ubah kegiatan, bukan Viewer): satu-satunya yang boleh menerima tarif_rp/total_biaya (Aturan 20f). */
   pengelola: boolean;
+  /** D1: boleh menghapus laporan yang sudah diajukan: Admin atau Ketua Tim kegiatan ini. */
+  bisaHapusLaporan: boolean;
   /** Penugasan milik pemanggil di kegiatan ini (null bila tidak ditugaskan). */
   tugasSaya: { tugas_id: string; max_perjadin: number } | null;
   /** tugas_id petugas yang pengawasnya = pemanggil (binaan). */
@@ -90,6 +92,7 @@ export async function ambilKonteksPerjadin(
       arsip: keg.status_kegiatan === "ARSIP",
       lihatSemua,
       pengelola,
+      bisaHapusLaporan: pengelola && (Boolean(hakData.isAdmin) || hakData.kegiatan.ketua_tim_id === uid),
       tugasSaya: saya && saya[0] ? { tugas_id: saya[0].tugas_id, max_perjadin: Number(saya[0].max_perjadin ?? 0) } : null,
       tugasBinaan: (binaan ?? []).map((b: { tugas_id: string }) => b.tugas_id),
     },
