@@ -4,6 +4,7 @@ import { DEFAULT_PASSWORD, requireAdmin } from "@/lib/auth";
 import { galat } from "@/lib/mitra-data";
 import { IMPOR_MAKS_BYTES, uraiImporMitra } from "@/lib/mitra-impor";
 import { PerluKonfirmasi, terapkanImpor, type PilihanImpor } from "@/lib/mitra-impor-data";
+import { catatAudit } from "@/lib/audit";
 
 export const maxDuration = 60;
 
@@ -29,7 +30,7 @@ function bacaPilihan(v: FormDataEntryValue | null | undefined): PilihanImpor | n
 /** POST multipart: file (.xlsx), tahun, pilihan (JSON, opsional). Admin. */
 export async function POST(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const form = await req.formData().catch(() => null);
     const file = form?.get("file");
     const tahun = Number(form?.get("tahun"));
@@ -46,6 +47,7 @@ export async function POST(req: Request) {
     if (!hasil.baris.length) return galat(422, "Tidak ada baris yang bisa diimpor.");
 
     const ringkasan = await terapkanImpor(hasil, tahun, pilihan, () => bcrypt.hash(DEFAULT_PASSWORD, 10));
+    catatAudit(req, { userId: admin.userId, aksi: "MITRA_IMPOR", entitas: "users", entitasId: null, ringkasan: `Terapkan impor mitra tahun ${tahun}`, metadata: ringkasan });
     return NextResponse.json({ ok: true, ringkasan });
   } catch (e) {
     if (e instanceof PerluKonfirmasi) return galat(409, e.message);

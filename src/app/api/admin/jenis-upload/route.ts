@@ -9,6 +9,7 @@ import {
   validateJenisUploadInput,
   type JenisUploadInput,
 } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P2.5 — CRUD master_jenis_upload (khusus ADMIN).
@@ -80,7 +81,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await bacaJson(req);
     if (!body) return NextResponse.json({ error: "Body permintaan tidak valid." }, { status: 400 });
 
@@ -107,6 +108,7 @@ export async function POST(req: Request) {
       .select(KOLOM)
       .single();
     if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_UPLOAD_TAMBAH", entitas: "master_jenis_upload", entitasId: null, ringkasan: "Tambah jenis upload", metadata: data });
     return NextResponse.json({ item: rapikan(data as Record<string, unknown>) }, { status: 201 });
   } catch (e) {
     return galat(e);
@@ -115,7 +117,7 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await bacaJson(req);
     const id = typeof body?.jenis_id === "string" ? body.jenis_id : "";
     if (!body || !RE_UUID.test(id)) return NextResponse.json({ error: "jenis_id tidak valid." }, { status: 400 });
@@ -152,6 +154,7 @@ export async function PUT(req: Request) {
       .select(KOLOM)
       .single();
     if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_UPLOAD_UBAH", entitas: "master_jenis_upload", entitasId: null, ringkasan: "Ubah jenis upload", metadata: data });
     return NextResponse.json({ item: rapikan(data as Record<string, unknown>) });
   } catch (e) {
     return galat(e);
@@ -160,7 +163,7 @@ export async function PUT(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const id = new URL(req.url).searchParams.get("jenis_id") ?? "";
     if (!RE_UUID.test(id)) return NextResponse.json({ error: "jenis_id tidak valid." }, { status: 400 });
 
@@ -180,6 +183,7 @@ export async function DELETE(req: Request) {
     const { data, error } = await db.from("master_jenis_upload").delete().eq("jenis_id", id).select("jenis_id");
     if (error) throw error;
     if (!data || data.length === 0) return NextResponse.json({ error: "Jenis upload tidak ditemukan." }, { status: 404 });
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_UPLOAD_HAPUS", entitas: "master_jenis_upload", entitasId: id, ringkasan: "Hapus jenis upload", metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return galat(e);

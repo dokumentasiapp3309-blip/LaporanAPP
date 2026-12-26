@@ -15,6 +15,8 @@ import {
   mimeDariEkstensi,
   periksaFileUpload,
 } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+import { verifySession } from "@/lib/auth";
 
 /**
  * P3.2 — Dokumen kegiatan (tabel dokumen_kegiatan) sesuai daftar default Admin
@@ -375,6 +377,7 @@ export async function POST(request: Request, ctx: Ctx) {
     return galat(500, "File terunggah tetapi gagal dicatat. Silakan coba lagi.");
   }
 
+  catatAudit(request, { userId: sesi.userId, aksi: "DOKUMEN_UNGGAH", entitas: "dokumen_kegiatan", entitasId: null, kegiatanId: id, ringkasan: "Unggah dokumen", metadata: null });
   return NextResponse.json(
     { ok: true, item: { ...baris, drive_url: tautanBerkas(sesi.userId, fileId), uploaded_by_nama: sesi.nama } },
     { status: 201 }
@@ -422,5 +425,6 @@ export async function DELETE(request: Request, ctx: Ctx) {
       console.error("[dokumen DELETE] Drive:", e);
     }
   }
+  catatAudit(request, { userId: (await verifySession())?.userId, aksi: "DOKUMEN_HAPUS", entitas: "dokumen_kegiatan", entitasId: docId, kegiatanId: id, ringkasan: "Hapus dokumen", metadata: null });
   return NextResponse.json({ ok: true, driveDihapus });
 }

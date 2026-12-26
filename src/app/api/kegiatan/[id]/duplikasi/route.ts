@@ -6,6 +6,7 @@ import { RE_UUID, validateKegiatanInput } from "@/lib/validators";
 import { ambilTahunAktif, buatKodeOtomatis } from "@/lib/kegiatan-baru";
 import { bolehDuplikasi, geserTanggal, selisihHari } from "@/lib/kegiatan-duplikasi";
 import { KOLOM_SALIN_SAMPEL, salinSampel, type SampelBaru } from "@/lib/sampel-import";
+import { catatAudit } from "@/lib/audit";
 
 export const maxDuration = 60;
 
@@ -351,6 +352,7 @@ export async function POST(req: Request, ctx: Ctx) {
       peringatan.push("Kegiatan sumber belum punya sampel.");
     }
 
+    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_DUPLIKASI", entitas: "kegiatan", entitasId: null, kegiatanId: (baru as { kegiatan_id?: string } | null)?.kegiatan_id, ringkasan: "Duplikasi kegiatan", metadata: { sumber: id, penugasan: jumlahPenugasan, sampel: jumlahSampel } });
     return NextResponse.json(
       { ok: true, item: baru, disalin: { penugasan: jumlahPenugasan, sampel: jumlahSampel }, peringatan },
       { status: 201 },

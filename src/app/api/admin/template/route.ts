@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, validateTemplateDocInput } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P2.5 — CRUD master_template_doc (khusus ADMIN).
@@ -66,7 +67,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await bacaJson(req);
     if (!body) return NextResponse.json({ error: "Body permintaan tidak valid." }, { status: 400 });
 
@@ -95,6 +96,7 @@ export async function POST(req: Request) {
       .select(KOLOM)
       .single();
     if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "TEMPLATE_TAMBAH", entitas: "master_template_doc", entitasId: null, ringkasan: "Tambah template", metadata: data });
     return NextResponse.json({ item: rapikan(data as Record<string, unknown>) }, { status: 201 });
   } catch (e) {
     return galat(e);
@@ -103,7 +105,7 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await bacaJson(req);
     const id = typeof body?.template_id === "string" ? body.template_id : "";
     if (!body || !RE_UUID.test(id)) return NextResponse.json({ error: "template_id tidak valid." }, { status: 400 });
@@ -138,6 +140,7 @@ export async function PUT(req: Request) {
       .select(KOLOM)
       .single();
     if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "TEMPLATE_UBAH", entitas: "master_template_doc", entitasId: null, ringkasan: "Ubah template", metadata: data });
     return NextResponse.json({ item: rapikan(data as Record<string, unknown>) });
   } catch (e) {
     return galat(e);

@@ -11,6 +11,7 @@ import {
   validateDaftarId,
   validatePenugasanInput,
 } from "@/lib/validators";
+import { catatAudit, ipDari } from "@/lib/audit";
 
 /**
  * P4.1 — Penugasan petugas (tabel penugasan_petugas), hanya kegiatan LAPANGAN.
@@ -197,7 +198,7 @@ async function bacaPasangan(userId: string, sumberId: string): Promise<NextRespo
  * AL.1 — simpan alokasi. PPL tanpa penugasan dibuatkan (Pencacah); Pencacah tanpa PML hanya diisi pengawasnya;
  * penugasan lain tidak disentuh (ditolak). PML tanpa penugasan dibuatkan penugasan Pengawas.
  */
-async function simpanAlokasi(userId: string, id: string, body: Record<string, unknown>): Promise<NextResponse> {
+async function simpanAlokasi(userId: string, id: string, body: Record<string, unknown>, ipAudit: string): Promise<NextResponse> {
   const v = validatePenugasanInput({ ...body, status_tugas: "PENDATAAN", pengawas_id: null });
   if (!v.ok) return galat(v.errors.join(" "), 422);
   const d = v.data;
@@ -264,6 +265,7 @@ async function simpanAlokasi(userId: string, id: string, body: Record<string, un
       if (error) throw new Error(error.message);
     }
   }
+  catatAudit(ipAudit, { userId: userId, aksi: "PENUGASAN_TAMBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: `Alokasi ${pplBaru.length} PPL`, metadata: { ppl: pplBaru.length, pml: pmlBaru.length, dipasangkan: lama.length } });
   return NextResponse.json(
     {
       ok: true,
@@ -384,7 +386,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!body) return galat("Body harus berupa JSON.", 422);
   if (body.mode === "alokasi") {
     try {
-      return await simpanAlokasi(s.userId, id, body);
+      return await simpanAlokasi(s.userId, id, body, ipDari(req));
     } catch (e) {
       console.error("[penugasan alokasi]", e);
       return galat("Gagal menyimpan alokasi.", 500);
@@ -449,6 +451,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const baris = daftar.data.map((u) => ({ kegiatan_id: id, user_id: u, ...d }));
     const { error } = await sb.from("penugasan_petugas").insert([...pmlBaru, ...baris]);
     if (error) throw new Error(error.message);
+    catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_TAMBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: `Tambah ${baris.length} penugasan`, metadata: null });
     return NextResponse.json({ ok: true, dibuat: baris.length, pml_dibuat: pmlBaru.length }, { status: 201 });
   } catch (e) {
     console.error("[penugasan POST]", e);
@@ -565,6 +568,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
       if (eSerentak) throw new Error(eSerentak.message);
     }
     const adaSt = !!lama.st_id || lain.some((o) => o.st_id);
+    catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_UBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: "Ubah penugasan", metadata: null });
     return NextResponse.json({
       ok: true,
       diterapkan: lain.length,
@@ -623,6 +627,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       const { error } = await sb.from("penugasan_petugas").update({ pengawas_id: pengawasId }).eq("kegiatan_id", id).in("tugas_id", bagian);
       if (error) throw new Error(error.message);
     }
+    catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_UBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: `Ubah ${rows.length} penugasan`, metadata: null });
     return NextResponse.json({ ok: true, diubah: rows.length });
   } catch (e) {
     console.error("[penugasan PATCH]", e);
@@ -670,6 +675,7 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
 
     const { error } = await sb.from("penugasan_petugas").delete().eq("tugas_id", tugasId).eq("kegiatan_id", id);
     if (error) throw new Error(error.message);
+    catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_HAPUS", entitas: "penugasan_petugas", entitasId: tugasId, kegiatanId: id, ringkasan: "Hapus penugasan", metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("[penugasan DELETE]", e);

@@ -50,6 +50,7 @@ import {
   riwayatPergantian,
   sebaranPersen,
 } from "@/lib/monitoring";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P4.4 — Ringkasan sampel lapangan untuk panel Tahap 2 (P5.1/P5.3 akan memperluas route ini).
@@ -923,6 +924,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       if (tolak) return galat(tolak, !pemilikUtama && (pelaksana === "PENGELOLA" || pelaksana === "PENGAWAS") ? 409 : 403);
       const h = await alihkanSlot(sb, { kegiatanId: id, utama, cadangan });
       if (!h.ok) return galat(h.pesan, h.status);
+      catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_ALIHKAN", entitas: "sampel_lapangan", entitasId: utama.sampel_id, kegiatanId: id, ringkasan: "Alihkan sampel", metadata: null });
       return NextResponse.json({ ok: true, aksi, utama_id: utama.sampel_id, cadangan_id: cadangan.sampel_id });
     }
 
@@ -934,6 +936,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       if (c.tugasSaya.size === 0) return galat("Hanya Petugas yang dapat menandai cadangan habis.", 403);
       const h = await tandaiHabisCadangan(sb, c, k);
       if (!h.ok) return galat(h.pesan, h.status);
+      catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_HABIS_CADANGAN", entitas: "sampel_lapangan", entitasId: null, kegiatanId: id, ringkasan: "Tandai cadangan habis", metadata: null });
       return NextResponse.json({ ok: true, aksi, ditandai: h.ditandai });
     }
 
@@ -996,6 +999,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       }
       const h = await replaceUtamaWithCadangan(sb, { kegiatanId: id, utama, cadangan, alasan: v.data.alasan });
       if (!h.ok) return galat(h.pesan, h.status);
+      catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_GANTI", entitas: "sampel_lapangan", entitasId: utama.sampel_id, kegiatanId: id, ringkasan: "Ganti sampel dengan cadangan", metadata: null });
       return NextResponse.json({ ok: true, aksi, utama_id: utama.sampel_id, cadangan_id: cadangan.sampel_id });
     }
 
@@ -1009,6 +1013,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     if (!bisaBatalGanti(utama)) return galat("Sampel ini tidak sedang berstatus diganti.", 409);
     const h = await batalGanti(sb, id, utama, { hanyaAlih: !boleh(utama) });
     if (!h.ok) return galat(h.pesan, h.status);
+    catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_BATAL_GANTI", entitas: "sampel_lapangan", entitasId: utama.sampel_id, kegiatanId: id, ringkasan: "Batalkan ganti/alih sampel", metadata: null });
     return NextResponse.json({ ok: true, aksi, utama_id: utama.sampel_id });
   } catch (e) {
     console.error("[sampel PATCH]", e);

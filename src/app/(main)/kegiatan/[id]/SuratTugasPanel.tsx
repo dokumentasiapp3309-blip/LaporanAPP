@@ -6,6 +6,7 @@ import MenuAksi, { klikBaris } from "@/components/MenuAksi";
 import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
 import PilihCari from "@/components/PilihCari";
 import { unduhDrive } from "@/lib/unduh-drive";
+import { hariIniWIB } from "@/lib/tanggal";
 
 /**
  * P4.2 — Surat Tugas mode PER_ORANG (template ST_INDIVIDU): nomor beda per orang.
@@ -98,7 +99,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   const [nomorLamp, setNomorLamp] = useState<Record<string, string>>({});
   const [gabung, setGabung] = useState(false);
   const gabungRef = useRef(false);
-  const [tgl, setTgl] = useState(() => new Date().toISOString().slice(0, 10));
+  const [tgl, setTgl] = useState(() => hariIniWIB());
   const [pejabat, setPejabat] = useState("");
   const [pola, setPola] = useState("");
   const [mulai, setMulai] = useState("1");

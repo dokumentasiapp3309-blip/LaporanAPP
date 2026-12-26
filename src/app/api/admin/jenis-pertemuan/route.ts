@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * 11.1 — CRUD jenis_pertemuan, khusus ADMIN. Tidak ada hapus (nonaktifkan lewat is_aktif).
@@ -65,12 +66,13 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const d = periksa(await bacaJson(req));
     if (typeof d === "string") return galat(400, d);
     if (!d.nama || !d.kategori) return galat(400, "Nama dan kategori wajib diisi.");
     const { data, error } = await getSupabaseAdmin().from("jenis_pertemuan").insert(d).select(KOLOM).single();
     if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_PERTEMUAN_TAMBAH", entitas: "jenis_pertemuan", entitasId: null, ringkasan: "Tambah jenis pertemuan", metadata: data });
     return NextResponse.json({ item: data }, { status: 201 });
   } catch (e) {
     return tangani(e);
@@ -79,7 +81,7 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await bacaJson(req);
     const id = typeof body.jenis_pertemuan_id === "string" ? body.jenis_pertemuan_id : "";
     if (!RE_UUID.test(id)) return galat(400, "jenis_pertemuan_id tidak valid.");
@@ -89,6 +91,7 @@ export async function PUT(req: Request) {
     const { data, error } = await getSupabaseAdmin().from("jenis_pertemuan").update(d).eq("jenis_pertemuan_id", id).select(KOLOM).maybeSingle();
     if (error) throw error;
     if (!data) return galat(404, "Jenis pertemuan tidak ditemukan.");
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_PERTEMUAN_UBAH", entitas: "jenis_pertemuan", entitasId: null, ringkasan: "Ubah jenis pertemuan", metadata: data });
     return NextResponse.json({ item: data });
   } catch (e) {
     return tangani(e);

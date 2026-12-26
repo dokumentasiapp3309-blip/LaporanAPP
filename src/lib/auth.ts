@@ -4,6 +4,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies, headers } from "next/headers";
 import { cache } from "react";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * AUTH & SESI PERSISTEN (P1.2)
@@ -151,7 +152,11 @@ export async function loginById(idPegawai: string, password: string, ip = "-"): 
     console.error("[loginById] login_coba:", eBatas);
     throw new Error("Gagal memeriksa akun. Coba lagi.");
   }
-  if (Number(tunggu) > 0) throw new LoginTerkunci(Math.ceil(Number(tunggu) / 60));
+  if (Number(tunggu) > 0) {
+    const { data: akun } = await getSupabaseAdmin().from("users").select("user_id").eq("id_pegawai", id).maybeSingle();
+    if (akun) catatAudit(ip, { userId: akun.user_id, aksi: "LOGIN_TERKUNCI", entitas: "users", entitasId: akun.user_id, ringkasan: "Login ditolak: terlalu banyak percobaan", sekaliDalamMenit: 15 });
+    throw new LoginTerkunci(Math.ceil(Number(tunggu) / 60));
+  }
 
   const { data: user, error } = await getSupabaseAdmin()
     .from("users")
@@ -165,13 +170,20 @@ export async function loginById(idPegawai: string, password: string, ip = "-"): 
   }
 
   const invalid = new Error("ID atau password salah.");
+  const catatGagal = (uid: string, ringkasan: string) =>
+    catatAudit(ip, { userId: uid, aksi: "LOGIN_GAGAL", entitas: "users", entitasId: uid, ringkasan });
   if (!user || !user.is_aktif) {
+    if (user) catatGagal(user.user_id, "Login gagal: akun nonaktif");
     await bcrypt.compare(password, "$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali");
     throw invalid;
   }
 
   const ok = await bcrypt.compare(password, user.password_hash);
-  if (!ok) throw invalid;
+  if (!ok) {
+    catatGagal(user.user_id, "Login gagal: password salah");
+    throw invalid;
+  }
+  catatAudit(ip, { userId: user.user_id, aksi: "LOGIN_BERHASIL", entitas: "users", entitasId: user.user_id, ringkasan: "Login berhasil" });
 
   await getSupabaseAdmin().from("login_percobaan").delete().eq("kunci", kunci);
 

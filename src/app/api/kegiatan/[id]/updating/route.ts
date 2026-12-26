@@ -13,6 +13,7 @@ import { teksDomisili, type ProfilDomisili } from "@/lib/domisili";
 import { ambilTugas, periksaUpdating as periksa, petaBaris, tolakKelola, type CtxUpdating as Ctx } from "@/lib/updating-akses";
 import { RE_UUID } from "@/lib/validators";
 import { bacaDaftarSls, MAKS_SLS_SEKALI, statusUpdatingSah } from "@/lib/updating";
+import { catatAudit } from "@/lib/audit";
 
 interface BarisUpdating {
   id_sub_sls: string;
@@ -170,6 +171,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         { onConflict: "kegiatan_id,id_sub_sls" },
       );
     if (error) throw new Error(error.message);
+    catatAudit(req, { userId: c.uid, aksi: "UPDATING_BAGI", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Bagi ${ids.length} SLS`, metadata: null });
     return NextResponse.json({ ok: true, dibagi: ids.length });
   } catch (e) {
     console.error("[updating POST]", e);
@@ -201,6 +203,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
       if (error) throw new Error(error.message);
       dihapus += data?.length ?? 0;
     }
+    catatAudit(req, { userId: c.uid, aksi: "UPDATING_HAPUS", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Hapus ${dihapus} SLS dari pembagian`, metadata: null });
     return NextResponse.json({ ok: true, dihapus, dipertahankan: ids.length - dihapus });
   } catch (e) {
     console.error("[updating DELETE]", e);

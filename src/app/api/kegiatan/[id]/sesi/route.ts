@@ -3,6 +3,8 @@ import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+import { verifySession } from "@/lib/auth";
 
 /**
  * 11.2a — Sesi pertemuan (kelas pelatihan, rapat evaluasi), kegiatan LAPANGAN.
@@ -102,6 +104,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       const { error } = await sb.from("sesi_peserta").delete().eq("sesi_id", sesiId).in("user_id", bagian);
       if (error) throw error;
     }
+    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SESI_PESERTA", entitas: "sesi", entitasId: sesiId, kegiatanId: a.id, ringkasan: "Ubah peserta sesi", metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("sesi peserta", e);
@@ -181,6 +184,7 @@ async function simpan(req: NextRequest, ctx: Ctx, ubah: boolean) {
         })));
     if (error?.code === "23505") return galat("Gelombang + lokasi + kelas itu sudah ada.", 409);
     if (error) throw error;
+    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SESI_SIMPAN", entitas: "sesi", entitasId: null, kegiatanId: a.id, ringkasan: ubah ? "Ubah sesi" : "Tambah sesi", metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("sesi simpan", e);
@@ -213,6 +217,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     const { error } = await sb.from("sesi").delete().eq("sesi_id", sesiId).eq("kegiatan_id", a.id);
     if (error?.code === "23503") return galat("Sesi sudah punya dokumen, tidak bisa dihapus.", 409);
     if (error) throw error;
+    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SESI_HAPUS", entitas: "sesi", entitasId: null, kegiatanId: a.id, ringkasan: "Hapus sesi", metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("sesi DELETE", e);

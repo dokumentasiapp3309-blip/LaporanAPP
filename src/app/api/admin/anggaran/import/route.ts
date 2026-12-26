@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { EXCEL_MAX_FILE_BYTES, parseExcelFile } from "@/lib/excel";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P2.4 — Import Excel master_anggaran (khusus ADMIN).
@@ -112,6 +113,7 @@ export async function POST(req: Request) {
       }
     }
 
+    catatAudit(req, { userId: admin.userId, aksi: "ANGGARAN_IMPOR", entitas: "master_anggaran", entitasId: null, ringkasan: `Impor anggaran: ${baru.length} baru, ${ubah.length} diperbarui`, metadata: { totalBaris: hasil.totalBaris, dibuat: baru.length, diperbarui: ubah.length } });
     return NextResponse.json({
       ok: true,
       totalBaris: hasil.totalBaris,

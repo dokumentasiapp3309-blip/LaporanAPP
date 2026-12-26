@@ -5,6 +5,7 @@ import { kunciSampel, normNama, petakanBarisSampel, type KonteksSampel, type Sam
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P4.4 — Import Excel sampel lapangan.
@@ -227,6 +228,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       peringatan.push("Sebagian sampel belum dikaitkan ke petugas (kolom id_pegawai_petugas kosong).");
     }
 
+    catatAudit(req, { userId: userId, aksi: "SAMPEL_IMPOR", entitas: "sampel_lapangan", entitasId: null, kegiatanId: id, ringkasan: `Impor sampel: ${masuk.length} ditambah`, metadata: { mode, ditambah: masuk.length } });
     return NextResponse.json({
       ok: true,
       mode,

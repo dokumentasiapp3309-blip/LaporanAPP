@@ -12,6 +12,7 @@ import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDri
 import { periksaFileFoto } from "@/lib/sampel-foto";
 import { RE_UUID } from "@/lib/validators";
 import { MAKS_FOTO_PULSA, TERMIN_PULSA, dikirimPada, hitungWajib, kolomDikirim, pengaturanTermin, type TerminPulsa } from "@/lib/pulsa";
+import { catatAudit } from "@/lib/audit";
 
 type Ctx = { params: Promise<{ id: string }> };
 type Bukti = { bukti_id: string; user_id: string; termin: string; urutan: number; drive_file_id: string; drive_url: string };
@@ -196,6 +197,7 @@ export async function PUT(req: Request, ctx: Ctx) {
         ? await a.db.from("pulsa_peserta").delete().eq("kegiatan_id", a.id).eq("termin", termin).eq("user_id", uid)
         : await a.db.from("pulsa_peserta").upsert({ kegiatan_id: a.id, termin, user_id: uid, ikut });
     if (error) throw error;
+    catatAudit(req, { userId: a.uid, aksi: "PULSA_PESERTA", entitas: "pulsa_peserta", entitasId: uid, kegiatanId: a.id, ringkasan: "Ubah peserta pulsa", metadata: { termin, ikut } });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return tangani(e);
@@ -220,6 +222,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
       .update({ [kolomDikirim(termin)]: b.dikirim ? new Date().toISOString() : null })
       .eq("kegiatan_id", a.id);
     if (error) throw error;
+    catatAudit(req, { userId: a.uid, aksi: "PULSA_DIKIRIM", entitas: "kegiatan", entitasId: null, kegiatanId: a.id, ringkasan: `${b.dikirim ? "Tandai" : "Batalkan tanda"} pulsa dikirim (${termin})`, metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return tangani(e);
@@ -236,6 +239,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
     if (error) throw error;
     if (!data?.length) return galat(404, "Foto tidak ditemukan.");
     const driveDihapus = await trashDriveFile(String(data[0].drive_file_id)).then(() => true, () => false);
+    catatAudit(req, { userId: a.uid, aksi: "PULSA_BUKTI_HAPUS", entitas: "pulsa_bukti", entitasId: buktiId, kegiatanId: a.id, ringkasan: "Hapus bukti pulsa", metadata: null });
     return NextResponse.json({ ok: true, driveDihapus });
   } catch (e) {
     return tangani(e);

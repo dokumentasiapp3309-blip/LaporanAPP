@@ -28,6 +28,7 @@ import {
   type HasilDokumen,
   type KodeSpj,
 } from "@/lib/spj";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P6.2 — Paket SPJ: generator LAP_PERJADIN & PERNYATAAN_KENDARAAN; P6.3 menambah SPD_DEPAN & SPD_BELAKANG (P6.4 Kwitansi/DP Riil menambah kode di lib/spj.ts).
@@ -580,6 +581,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       }
     }
 
+    catatAudit(req, { userId: s.userId, aksi: "SPJ_CETAK", entitas: "dokumen_spj", entitasId: perjadinId, kegiatanId: id, ringkasan: `Cetak SPJ: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length } });
     return NextResponse.json({ ok: berhasil.length > 0 || gagal.length === 0, berhasil, gagal, peringatan: Array.from(peringatan) });
   } catch (e) {
     console.error("[spj POST]", e);

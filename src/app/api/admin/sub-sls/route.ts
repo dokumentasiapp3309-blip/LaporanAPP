@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { cleanSearchTerm } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+import { verifySession } from "@/lib/auth";
 
 const RE_16 = /^\d{16}$/;
 
@@ -93,5 +95,6 @@ export async function PUT(req: Request) {
     .select("id_sub_sls");
   if (error) return NextResponse.json({ error: "Gagal menyimpan." }, { status: 500 });
   if (!data || data.length === 0) return NextResponse.json({ error: "Sub SLS tidak ditemukan." }, { status: 404 });
+  catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SUB_SLS_UBAH", entitas: "master_sub_sls", entitasId: body.id_sub_sls, ringkasan: `${body.is_aktif ? "Aktifkan" : "Nonaktifkan"} Sub SLS ${body.id_sub_sls}`, metadata: null });
   return NextResponse.json({ ok: true });
 }

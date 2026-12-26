@@ -43,6 +43,8 @@ import {
   type PerjadinInput,
   type TarifBaris,
 } from "@/lib/perjadin";
+import { hariIniWIB } from "@/lib/tanggal";
+import { catatAudit, ipDari } from "@/lib/audit";
 
 type Params = { params: Promise<{ id: string }> };
 type Sb = ReturnType<typeof getSupabaseAdmin>;
@@ -52,7 +54,7 @@ const KOLOM_LAPORAN =
 
 const PESAN_MIGRASI = "Skema database belum diperbarui. Jalankan migrations/p6-1b-revisi-perjadin.sql di Supabase SQL Editor.";
 
-const PESAN_MIGRASI_SISA = "Skema database belum diperbarui. Jalankan migrasi p8-6 (sisa perjadin) di Supabase SQL Editor.";
+const PESAN_MIGRASI_SISA = "Skema database belum diperbarui. Jalankan migrations/p8-6-sisa-perjadin.sql di Supabase SQL Editor.";
 
 /** 13.1: waktu sisa jatah ditutup. galat = kolom belum ada / gagal baca. */
 async function bacaDitutup(sb: Sb, tugasId: string): Promise<{ at: string | null; galat: boolean }> {
@@ -61,7 +63,7 @@ async function bacaDitutup(sb: Sb, tugasId: string): Promise<{ at: string | null
 }
 
 function hariIniWibIso(): string {
-  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  return hariIniWIB();
 }
 
 const tgl10 = (x: unknown) => String(x ?? "").slice(0, 10);
@@ -586,7 +588,7 @@ function tglOpsional(x: unknown): string | null | undefined {
  * laporan harus non-DRAFT dan milik kegiatan ini; no_spd yang DIUBAH harus unik dalam kegiatan (tanpa membedakan huruf besar/kecil & spasi ganda),
  * kecuali `seragam: true` (semua nomor & tgl_spd dalam permintaan harus sama).
  */
-async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
+async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>, ip: string) {
   if (!k.pengelola) return galat(403, "Hanya Ketua Tim/Operator yang boleh mengisi nomor SPD.");
   const mentah = body.items;
   if (!Array.isArray(mentah) || mentah.length === 0) return galat(422, "items harus berupa daftar laporan (tidak boleh kosong).");
@@ -678,6 +680,7 @@ async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
     if (!upd || upd.length === 0) return galat(409, `Status laporan berubah (kembali Draf atau dihapus), muat ulang halaman.${sisa}`);
     tersimpan++;
   }
+  catatAudit(ip, { userId: k.uid, aksi: "SPD_NOMOR", entitas: "laporan_perjadin", entitasId: null, kegiatanId: k.kegiatanId, ringkasan: `Isi nomor SPD ${tersimpan} laporan`, metadata: null });
   return NextResponse.json({ ok: true, diubah: tersimpan, items: item });
 }
 
@@ -686,7 +689,7 @@ async function nomorSpd(k: KonteksPerjadin, body: Record<string, unknown>) {
  * Hak: pengelola saja (PN.1); laporan milik sendiri boleh (periksaHakVerifikasi). Catatan disimpan di
  * `catatan_verifikasi` (SETUJUI tanpa catatan mengosongkannya). Pembaruan bersyarat status lama (409 bila berubah di tengah jalan).
  */
-async function verifikasi(k: KonteksPerjadin, body: Record<string, unknown>) {
+async function verifikasi(k: KonteksPerjadin, body: Record<string, unknown>, ip: string) {
   const aksi = body.aksi as AksiVerifikasi;
   const perjadinId = body.perjadin_id;
   if (typeof perjadinId !== "string" || !RE_UUID.test(perjadinId)) return galat(422, "perjadin_id tidak valid.");
@@ -717,12 +720,13 @@ async function verifikasi(k: KonteksPerjadin, body: Record<string, unknown>) {
     .select("perjadin_id");
   if (errUpd) return galat(500, "Gagal menyimpan hasil verifikasi.");
   if (!upd || upd.length === 0) return galat(409, "Status laporan berubah, muat ulang halaman.");
+  catatAudit(ip, { userId: k.uid, aksi: "PERJADIN_VERIFIKASI", entitas: "laporan_perjadin", entitasId: perjadinId, kegiatanId: k.kegiatanId, ringkasan: `Verifikasi laporan: ${baru}`, metadata: { status: baru, catatan } });
   return NextResponse.json({ ok: true, status_laporan: baru, catatan_verifikasi: catatan || null });
 }
 
 // ---------------------------------------------------------------- PATCH
 /** 13.1: petugas menandai sisa jatahnya tidak terealisasi (tanpa alasan, tidak dialihkan). */
-async function tutupSisa(k: KonteksPerjadin) {
+async function tutupSisa(k: KonteksPerjadin, ip: string) {
   if (!k.tugasSaya) return galat(403, "Anda tidak memiliki penugasan pada kegiatan ini.");
   const sb = getSupabaseAdmin();
   const tugasId = k.tugasSaya.tugas_id;
@@ -734,11 +738,12 @@ async function tutupSisa(k: KonteksPerjadin) {
   if (pesan) return galat(409, pesan);
   const { error: e2 } = await sb.from("penugasan_petugas").update({ sisa_ditutup_at: new Date().toISOString() }).eq("tugas_id", tugasId).is("sisa_ditutup_at", null);
   if (e2) return galat(500, "Gagal menyimpan.");
+  catatAudit(ip, { userId: k.uid, aksi: "PERJADIN_TUTUP_SISA", entitas: "penugasan_petugas", entitasId: tugasId, kegiatanId: k.kegiatanId, ringkasan: "Tutup sisa perjalanan", metadata: null });
   return NextResponse.json({ ok: true });
 }
 
 /** 13.1: pengelola membatalkan penutupan sisa. */
-async function batalTutup(k: KonteksPerjadin, body: Record<string, unknown>) {
+async function batalTutup(k: KonteksPerjadin, body: Record<string, unknown>, ip: string) {
   if (!k.pengelola) return galat(403, "Hanya pengelola yang dapat membatalkan.");
   const tugasId = body.tugas_id;
   if (typeof tugasId !== "string" || !RE_UUID.test(tugasId)) return galat(422, "tugas_id tidak valid.");
@@ -752,6 +757,7 @@ async function batalTutup(k: KonteksPerjadin, body: Record<string, unknown>) {
     .select("tugas_id");
   if (error) return galat(500, PESAN_MIGRASI_SISA);
   if (!data || data.length === 0) return galat(404, "Tidak ada sisa yang ditutup untuk penugasan ini.");
+  catatAudit(ip, { userId: k.uid, aksi: "PERJADIN_BATAL_TUTUP", entitas: "penugasan_petugas", entitasId: tugasId, kegiatanId: k.kegiatanId, ringkasan: "Batalkan tutup sisa", metadata: null });
   return NextResponse.json({ ok: true });
 }
 
@@ -766,10 +772,10 @@ export async function PATCH(req: Request, { params }: Params) {
   } catch {
     return galat(400, "Body JSON tidak valid.");
   }
-  if (body?.aksi === "NOMOR_SPD") return nomorSpd(k, body);
-  if (aksiVerifikasiValid(body?.aksi)) return verifikasi(k, body);
-  if (body?.aksi === "TUTUP_SISA") return tutupSisa(k);
-  if (body?.aksi === "BATAL_TUTUP") return batalTutup(k, body);
+  if (body?.aksi === "NOMOR_SPD") return nomorSpd(k, body, ipDari(req));
+  if (aksiVerifikasiValid(body?.aksi)) return verifikasi(k, body, ipDari(req));
+  if (body?.aksi === "TUTUP_SISA") return tutupSisa(k, ipDari(req));
+  if (body?.aksi === "BATAL_TUTUP") return batalTutup(k, body, ipDari(req));
   if (body?.aksi !== "AJUKAN") return galat(422, "Aksi tidak dikenal.");
   const sb = getSupabaseAdmin();
   const l = await ambilLaporanSaya(sb, k, body.perjadin_id);
@@ -809,6 +815,7 @@ export async function PATCH(req: Request, { params }: Params) {
     return galat(500, "Gagal mengajukan laporan.");
   }
   if (!upd || upd.length === 0) return galat(409, "Status laporan berubah, muat ulang halaman.");
+  catatAudit(req, { userId: k.uid, aksi: "PERJADIN_AJUKAN", entitas: "laporan_perjadin", entitasId: l.row.perjadin_id, kegiatanId: k.kegiatanId, ringkasan: "Ajukan laporan perjadin", metadata: null });
   return NextResponse.json({ ok: true, status_laporan: "DIAJUKAN" });
 }
 
@@ -865,5 +872,6 @@ export async function DELETE(req: Request, { params }: Params) {
       driveDihapus = false;
     }
   }
+  catatAudit(req, { userId: k.uid, aksi: "PERJADIN_HAPUS", entitas: "laporan_perjadin", entitasId: perjadinId, kegiatanId: k.kegiatanId, ringkasan: `Hapus laporan perjadin (${l.status_laporan})`, metadata: { pemilik: l.user_id } });
   return NextResponse.json({ ok: true, driveDihapus });
 }

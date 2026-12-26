@@ -20,6 +20,7 @@ import {
   type StatusTugas,
 } from "@/lib/validators";
 import { kolomPetugas } from "@/lib/kolom-petugas";
+import { catatAudit, ipDari } from "@/lib/audit";
 
 /**
  * P4.2 — Surat Tugas mode PER_ORANG (template Google Docs kode ST_INDIVIDU). Nomor ST beda per orang.
@@ -351,7 +352,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json({ ok: false, error: "Body harus berupa JSON." }, { status: 422 });
   }
   if (raw && typeof raw === "object" && String((raw as Record<string, unknown>).mode ?? "").toUpperCase() === "LAMPIRAN") {
-    return postLampiran(s.userId, id, raw);
+    return postLampiran(s.userId, id, raw, ipDari(req));
   }
   const v = validateSuratTugasPerOrang(raw);
   if (!v.ok) return NextResponse.json({ ok: false, error: v.errors[0], errors: v.errors }, { status: 422 });
@@ -538,6 +539,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       }
     }
 
+    catatAudit(req, { userId: s.userId, aksi: "ST_TERBIT", entitas: "surat_tugas", entitasId: null, kegiatanId: id, ringkasan: `Terbitkan surat tugas: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length } });
     return NextResponse.json({ ok: berhasil.length > 0 || gagal.length === 0, berhasil, gagal, peringatan: Array.from(peringatan) });
   } catch (e) {
     console.error("[surat-tugas POST]", e);
@@ -549,7 +551,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 /* P4.3 — POST mode LAMPIRAN                                           */
 /* ------------------------------------------------------------------ */
 
-async function postLampiran(userId: string, id: string, raw: unknown): Promise<NextResponse> {
+async function postLampiran(userId: string, id: string, raw: unknown, ip: string): Promise<NextResponse> {
   const v = validateSuratTugasLampiran(raw);
   if (!v.ok) return NextResponse.json({ ok: false, error: v.errors[0], errors: v.errors }, { status: 422 });
   const input = v.data;
@@ -783,6 +785,7 @@ async function postLampiran(userId: string, id: string, raw: unknown): Promise<N
       }
     }
 
+    catatAudit(ip, { userId, aksi: "ST_TERBIT", entitas: "surat_tugas", entitasId: null, kegiatanId: id, ringkasan: `Terbitkan surat tugas: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length } });
     return NextResponse.json({ ok: berhasil.length > 0 || gagal.length === 0, berhasil, gagal, peringatan: Array.from(peringatan) });
   } catch (e) {
     console.error("[surat-tugas POST lampiran]", e);
@@ -830,6 +833,7 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     for (const fid of [st.drive_pdf_id, st.drive_docx_id]) {
       if (fid) await trashDriveFile(fid).catch((e) => console.error("[surat-tugas] trash hapus", e));
     }
+    catatAudit(req, { userId: s.userId, aksi: "ST_HAPUS", entitas: "surat_tugas", entitasId: stId, kegiatanId: id, ringkasan: "Hapus surat tugas", metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("[surat-tugas DELETE]", e);

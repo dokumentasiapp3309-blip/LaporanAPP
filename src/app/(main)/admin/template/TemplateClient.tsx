@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import KatalogField from "./KatalogField";
+import KategoriDokumentasi from "./KategoriDokumentasi";
 import PeriksaTemplate from "./PeriksaTemplate";
 import MenuAksi, { klikBaris } from "@/components/MenuAksi";
 import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
@@ -661,7 +662,7 @@ export default function TemplateClient() {
         {tombol("jenis", "Jenis Upload")}
         {tombol("field", "Katalog Field")}
       </div>
-      <div className="mt-4">{tab === "template" ? <PanelTemplate /> : tab === "jenis" ? <PanelJenis /> : <KatalogField />}</div>
+      <div className="mt-4">{tab === "template" ? <PanelTemplate /> : tab === "jenis" ? <><PanelJenis /><KategoriDokumentasi /></> : <KatalogField />}</div>
     </main>
   );
 }

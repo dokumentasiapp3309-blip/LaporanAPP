@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { cleanSearchTerm } from "@/lib/validators";
+import { cleanSearchTerm, RE_UUID } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P2.4 — CRUD master_anggaran (khusus ADMIN). Soft delete lewat is_aktif.
@@ -124,6 +125,7 @@ export async function POST(req: Request) {
       console.error("[anggaran POST]", error);
       return NextResponse.json({ ok: false, error: "Gagal menyimpan anggaran." }, { status: 500 });
     }
+    catatAudit(req, { userId: admin.userId, aksi: "ANGGARAN_TAMBAH", entitas: "master_anggaran", entitasId: item.anggaran_id, ringkasan: `Tambah anggaran ${item.label_ringkas}`, metadata: item });
     return NextResponse.json({ item }, { status: 201 });
   } catch (e) {
     return errAuth(e) ?? NextResponse.json({ ok: false, error: "Terjadi kesalahan server." }, { status: 500 });
@@ -132,10 +134,10 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const id = typeof body?.anggaran_id === "string" ? body.anggaran_id : "";
-    if (!body || !id) return NextResponse.json({ ok: false, error: "anggaran_id wajib." }, { status: 400 });
+    if (!body || !RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "anggaran_id wajib dan harus valid." }, { status: 400 });
 
     const db = getSupabaseAdmin();
     const { data: lama } = await db.from("master_anggaran").select(SELECT_COLS).eq("anggaran_id", id).maybeSingle();
@@ -167,6 +169,7 @@ export async function PUT(req: Request) {
       console.error("[anggaran PUT]", error);
       return NextResponse.json({ ok: false, error: "Gagal mengubah anggaran." }, { status: 500 });
     }
+    catatAudit(req, { userId: admin.userId, aksi: "ANGGARAN_UBAH", entitas: "master_anggaran", entitasId: id, ringkasan: `Ubah anggaran ${item.label_ringkas}`, metadata: update });
     return NextResponse.json({ item });
   } catch (e) {
     return errAuth(e) ?? NextResponse.json({ ok: false, error: "Terjadi kesalahan server." }, { status: 500 });

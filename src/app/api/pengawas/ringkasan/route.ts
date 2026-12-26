@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { antreanPengalihan, type SampelAlih } from "@/lib/sampel-alih";
 import { hitungLaporan, sasaranWajib, type RingkasanKegiatan, type TugasRingkas } from "@/lib/ringkasan-pengawas";
+import { hariIniWIB } from "@/lib/tanggal";
 
 /**
  * Ringkasan hanya-baca untuk Pengawas/Supervisor: daftar bertingkat Laporan & Penilaian serta angka merah menu.
@@ -106,7 +107,7 @@ export async function GET() {
     const status = new Map<string, string[]>();
     for (const l of laporan) status.set(l.tugas_id, [...(status.get(l.tugas_id) ?? []), l.status_laporan]);
     const sudah = new Set(nilai.map((n) => `${n.kegiatan_id}:${n.kategori}:${n.dinilai_id}`));
-    const hariIni = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+    const hariIni = hariIniWIB();
 
     const items: RingkasanKegiatan[] = [];
     for (const k of kegiatan) {

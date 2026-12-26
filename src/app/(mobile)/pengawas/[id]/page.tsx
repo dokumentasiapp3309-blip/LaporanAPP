@@ -1,5 +1,6 @@
 "use client";
 
+import DokumentasiUmumPanel from "@/components/DokumentasiUmumPanel";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -271,6 +272,8 @@ export default function MonitoringPengawas() {
       {!data && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
 
       {bisaAlih && <AntreanPengalihanPanel sembunyiKosong kegiatanId={id} versi={versi} onUbah={() => void setelahAlih()} />}
+
+      <DokumentasiUmumPanel kegiatanId={id} />
 
       {data && (
         <section className="space-y-2">

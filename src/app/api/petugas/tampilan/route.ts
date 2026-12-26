@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
   try {
     const store = await cookies();
     const opsi = {
-      httpOnly: false,
+      httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax" as const,
       path: "/",

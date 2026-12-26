@@ -27,47 +27,57 @@ export async function GET(req: NextRequest) {
 
   try {
     const db = getSupabaseAdmin();
-    const users = await ambilSemua<{ user_id: string; id_pegawai: string; nama_lengkap: string }>((a, b) =>
-      db
-        .from("users")
-        .select("user_id, id_pegawai, nama_lengkap")
-        .eq("status_pegawai", "MITRA")
-        .eq("is_aktif", true)
-        .order("nama_lengkap")
-        .order("user_id")
-        .range(a, b),
-    );
-    const profil = await ambilSemua<Profil>((a, b) =>
-      db
-        .from("mitra_profil")
-        .select("user_id, domisili_dalam, kec_nama, desa_nama, kab_nama, tgl_lahir, jenis_kelamin, pendidikan, posisi")
-        .order("user_id")
-        .range(a, b),
-    );
-    const skor = await ambilSemua<SkorMitra & { dinilai_id: string }>((a, b) =>
-      db.from("penilaian_header").select("kegiatan_id, dinilai_id, kategori, skor_rata_rata").order("nilai_id").range(a, b),
-    );
-
     // Beban: kegiatan lapangan yang sedang berjalan hari ini.
     const hari = hariIni();
-    const berjalan = await ambilSemua<{ kegiatan_id: string }>((a, b) =>
-      db
-        .from("kegiatan")
-        .select("kegiatan_id")
-        .eq("tipe_kegiatan", "LAPANGAN")
-        .neq("status_kegiatan", "ARSIP")
-        .lte("tgl_mulai", hari)
-        .gte("tgl_selesai", hari)
-        .order("kegiatan_id")
-        .range(a, b),
-    );
-    const tugas = new Map<string, Set<string>>();
-    for (const ids of potong(berjalan.map((k) => k.kegiatan_id), 50)) {
-      const baris = await ambilSemua<{ user_id: string; kegiatan_id: string }>((a, b) =>
-        db.from("penugasan_petugas").select("user_id, kegiatan_id").in("kegiatan_id", ids).order("tugas_id").range(a, b),
+    const muatTugas = async () => {
+      const berjalan = await ambilSemua<{ kegiatan_id: string }>((a, b) =>
+        db
+          .from("kegiatan")
+          .select("kegiatan_id")
+          .eq("tipe_kegiatan", "LAPANGAN")
+          .neq("status_kegiatan", "ARSIP")
+          .lte("tgl_mulai", hari)
+          .gte("tgl_selesai", hari)
+          .order("kegiatan_id")
+          .range(a, b),
       );
-      for (const t of baris) tugas.set(t.user_id, (tugas.get(t.user_id) ?? new Set()).add(t.kegiatan_id));
-    }
+      const tugas = new Map<string, Set<string>>();
+      for (const ids of potong(berjalan.map((k) => k.kegiatan_id), 50)) {
+        const baris = await ambilSemua<{ user_id: string; kegiatan_id: string }>((a, b) =>
+          db.from("penugasan_petugas").select("user_id, kegiatan_id").in("kegiatan_id", ids).order("tugas_id").range(a, b),
+        );
+        for (const t of baris) tugas.set(t.user_id, (tugas.get(t.user_id) ?? new Set()).add(t.kegiatan_id));
+      }
+      return tugas;
+    };
+
+    // Keempatnya tidak saling bergantung: jalankan bersamaan.
+    const [users, profil, skor, tugas] = await Promise.all([
+      ambilSemua<{ user_id: string; id_pegawai: string; nama_lengkap: string }>((a, b) =>
+        db
+          .from("users")
+          .select("user_id, id_pegawai, nama_lengkap")
+          .eq("status_pegawai", "MITRA")
+          .eq("is_aktif", true)
+          .order("nama_lengkap")
+          .order("user_id")
+          .range(a, b),
+      ),
+      // Hanya profil mitra aktif.
+      ambilSemua<Profil>((a, b) =>
+        db
+          .from("mitra_profil")
+          .select("user_id, domisili_dalam, kec_nama, desa_nama, kab_nama, tgl_lahir, jenis_kelamin, pendidikan, posisi, users!inner(user_id)")
+          .eq("users.status_pegawai", "MITRA")
+          .eq("users.is_aktif", true)
+          .order("user_id")
+          .range(a, b),
+      ),
+      ambilSemua<SkorMitra & { dinilai_id: string }>((a, b) =>
+        db.from("penilaian_header").select("kegiatan_id, dinilai_id, kategori, skor_rata_rata").order("nilai_id").range(a, b),
+      ),
+      muatTugas(),
+    ]);
 
     const petaProfil = new Map(profil.map((p) => [p.user_id, p]));
     const petaSkor = new Map<string, SkorMitra[]>();

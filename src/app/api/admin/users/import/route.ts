@@ -5,6 +5,7 @@ import { requireAdmin, DEFAULT_PASSWORD } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { parseExcelFile, EXCEL_MAX_FILE_BYTES, type ExcelRowError } from "@/lib/excel";
 import { RE_ID_PEGAWAI } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
 
 
 export const maxDuration = 60;
@@ -32,7 +33,7 @@ function errorResponse(e: unknown): NextResponse {
  */
 export async function POST(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
 
     let form: FormData;
     try {
@@ -58,7 +59,7 @@ export async function POST(req: Request) {
       const id = r.id_pegawai ?? "";
       if (!RE_ID_PEGAWAI.test(id)) {
         errors.push({
-          baris: 0,
+          baris: Number(r.baris) || 0,
           kolom: "id_pegawai",
           pesan: `ID "${id}" tidak valid: harus 3-30 karakter tanpa spasi.`,
         });
@@ -111,7 +112,7 @@ export async function POST(req: Request) {
       : lama
           .filter((r) => r.role_global && ["ADMIN", "VIEWER"].includes(sudahAda.get(r.id_pegawai as string) ?? ""))
           .map((r) => ({
-            baris: 0,
+            baris: Number(r.baris) || 0,
             kolom: "role_global",
             pesan: `ID "${r.id_pegawai}" berperan ${sudahAda.get(r.id_pegawai as string)}: kosongkan kolom role_global, ubah lewat tombol Ubah.`,
           }));
@@ -178,6 +179,7 @@ export async function POST(req: Request) {
       }
     }
 
+    catatAudit(req, { userId: admin.userId, aksi: "USER_IMPOR", entitas: "users", entitasId: null, ringkasan: `Impor pengguna: ${dibuat} baru, ${diperbarui} diperbarui`, metadata: { totalBaris: hasil.totalBaris, dibuat, diperbarui } });
     return NextResponse.json({
       ok: true,
       totalBaris: hasil.totalBaris,

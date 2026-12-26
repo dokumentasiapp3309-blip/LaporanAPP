@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/auth";
+import { requireAdmin, verifySession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { EXCEL_MAX_FILE_BYTES, parseExcelFile, type ExcelRowError } from "@/lib/excel";
+import { catatAudit } from "@/lib/audit";
 
 const MAX_ERRORS_DIKIRIM = 200;
 const CHUNK = 500;
@@ -269,6 +270,7 @@ export async function POST(req: Request) {
     if (error) return gagal(500, "Gagal memperbarui Sub SLS. Unggah ulang file yang sama.");
   }
 
+  catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SUB_SLS_IMPOR", entitas: "master_sub_sls", entitasId: null, ringkasan: `Impor Sub SLS: ${tulisBaru.length} baru, ${tulisUbah.length} diperbarui`, metadata: { dibuat: tulisBaru.length, diperbarui: tulisUbah.length } });
   return NextResponse.json({
     ok: true,
     totalBaris: parsed.totalBaris,

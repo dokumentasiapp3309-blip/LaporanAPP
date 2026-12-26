@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID } from "@/lib/validators";
+import { ambilSemua } from "@/lib/supabase-util";
+import { hariIniWIB } from "@/lib/tanggal";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P2.4 — master_tarif_transport (khusus ADMIN). Tarif per pasangan (kec_asal -> kec_tujuan).
@@ -36,7 +39,7 @@ function tarifValid(v: unknown): number | null {
 
 /** Tanggal hari ini (zona Asia/Jakarta, UTC+7) format YYYY-MM-DD. */
 function hariIni(): string {
-  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  return hariIniWIB();
 }
 
 export async function GET(req: Request) {
@@ -118,7 +121,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const asal = typeof body?.kec_asal_id === "string" ? body.kec_asal_id : "";
     if (!body || !asal) return NextResponse.json({ ok: false, error: "kec_asal_id wajib." }, { status: 400 });
@@ -134,16 +137,16 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Kecamatan asal tidak ditemukan atau nonaktif." }, { status: 422 });
     }
 
-    const { data: ada, error: adaErr } = await db
-      .from("master_tarif_transport")
-      .select("kec_tujuan_id")
-      .eq("kec_asal_id", asal)
-      .limit(5000);
-    if (adaErr) {
+    let ada: { kec_tujuan_id: string }[];
+    try {
+      ada = await ambilSemua((dari, sampai) =>
+        db.from("master_tarif_transport").select("kec_tujuan_id").eq("kec_asal_id", asal).order("tarif_id").range(dari, sampai),
+      );
+    } catch (adaErr) {
       console.error("[tarif POST] baca", adaErr);
       return NextResponse.json({ ok: false, error: "Gagal membaca tarif." }, { status: 500 });
     }
-    const sudah = new Set((ada ?? []).map((r) => r.kec_tujuan_id as string));
+    const sudah = new Set(ada.map((r) => r.kec_tujuan_id));
     const baru = aktif
       .filter((t) => !sudah.has(t))
       .map((t) => ({
@@ -160,6 +163,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "Gagal membuat tarif." }, { status: 500 });
       }
     }
+    catatAudit(req, { userId: admin.userId, aksi: "TARIF_BUAT", entitas: "master_tarif_transport", entitasId: asal, ringkasan: `Buat ${baru.length} tarif`, metadata: { tarif, dibuat: baru.length } });
     return NextResponse.json({ ok: true, dibuat: baru.length, dilewati: aktif.length - baru.length });
   } catch (e) {
     return errAuth(e) ?? NextResponse.json({ ok: false, error: "Terjadi kesalahan server." }, { status: 500 });
@@ -168,7 +172,7 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body) return NextResponse.json({ ok: false, error: "Body tidak valid." }, { status: 400 });
     const db = getSupabaseAdmin();
@@ -206,11 +210,13 @@ export async function PUT(req: Request) {
           return NextResponse.json({ ok: false, error: "Baris pengaturan_instansi (id=1) belum ada dan gagal dibuat. Isi data instansi di Pengaturan lebih dulu." }, { status: 409 });
         }
       }
+      catatAudit(req, { userId: admin.userId, aksi: "TARIF_DEFAULT_ASAL", entitas: "pengaturan_instansi", entitasId: asal, ringkasan: "Ubah kecamatan asal default", metadata: null });
       return NextResponse.json({ ok: true, default_kec_asal_id: asal });
     }
 
     // Ubah massal.
     if (typeof body.tarif_id !== "string" && typeof body.kec_asal_id === "string") {
+      if (!RE_UUID.test(body.kec_asal_id)) return NextResponse.json({ ok: false, error: "kec_asal_id tidak valid." }, { status: 422 });
       const tarif = tarifValid(body.tarif_rp);
       if (tarif === null) {
         return NextResponse.json({ ok: false, error: `Tarif harus angka 0–${TARIF_MAKS}.` }, { status: 422 });
@@ -225,12 +231,14 @@ export async function PUT(req: Request) {
         console.error("[tarif PUT massal]", error);
         return NextResponse.json({ ok: false, error: "Gagal mengubah tarif." }, { status: 500 });
       }
+      catatAudit(req, { userId: admin.userId, aksi: "TARIF_UBAH_MASSAL", entitas: "master_tarif_transport", entitasId: body.kec_asal_id, ringkasan: `Ubah massal ${data?.length ?? 0} tarif`, metadata: { tarif } });
       return NextResponse.json({ ok: true, diubah: data?.length ?? 0 });
     }
 
     // Ubah satu baris.
     const id = typeof body.tarif_id === "string" ? body.tarif_id : "";
     if (!id) return NextResponse.json({ ok: false, error: "tarif_id atau kec_asal_id wajib." }, { status: 400 });
+    if (!RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "tarif_id tidak valid." }, { status: 422 });
     const update: Record<string, unknown> = {};
     if (body.tarif_rp !== undefined) {
       const tarif = tarifValid(body.tarif_rp);
@@ -258,6 +266,7 @@ export async function PUT(req: Request) {
       return NextResponse.json({ ok: false, error: "Gagal mengubah tarif." }, { status: 500 });
     }
     if (!data?.length) return NextResponse.json({ ok: false, error: "Tarif tidak ditemukan." }, { status: 404 });
+    catatAudit(req, { userId: admin.userId, aksi: "TARIF_UBAH", entitas: "master_tarif_transport", entitasId: id, ringkasan: "Ubah tarif", metadata: update });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return errAuth(e) ?? NextResponse.json({ ok: false, error: "Terjadi kesalahan server." }, { status: 500 });

@@ -28,6 +28,7 @@ import {
   type PejabatRekap,
   type PelaksanaRekap,
 } from "@/lib/rekap-translok";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P6.5 — Rekap Translok (kumulatif per kegiatan; kontrak placeholder `REKAP_TRANSLOK`, Bagian 5).
@@ -415,6 +416,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return balasGalat(galat(500, `Gagal membuat ${NAMA_REKAP}. Pastikan template ${KODE_REKAP} benar dan dapat diakses akun Drive penyimpan.`));
     }
 
+    catatAudit(req, { userId: k.userId, aksi: "REKAP_TRANSLOK_CETAK", entitas: "dokumen_spj", entitasId: null, kegiatanId: id, ringkasan: "Cetak rekap translok", metadata: { baris: d.hasil.baris.length, total: d.hasil.total } });
     return NextResponse.json({
       ok: true,
       nama_berkas: namaBerkas,

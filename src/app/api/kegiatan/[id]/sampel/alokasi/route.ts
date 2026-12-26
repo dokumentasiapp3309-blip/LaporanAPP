@@ -8,6 +8,8 @@ import { ambilSesi, galat } from "@/lib/perjadin-akses";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, potong } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+import { verifySession } from "@/lib/auth";
 
 const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
 const MAKS_PINDAH = 2000;
@@ -229,6 +231,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
     terkunci += kandidat.length - dipindah;
 
+    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SAMPEL_ALOKASI", entitas: "sampel_lapangan", entitasId: null, kegiatanId: id, ringkasan: `Pindah alokasi ${dipindah} sampel`, metadata: { tujuan } });
     return NextResponse.json({ ok: true, dipindah, sudah_di_tujuan: sudahDiTujuan, terkunci, tidak_ditemukan: ids.length - ditemukan });
   } catch (e) {
     console.error("[sampel alokasi POST]", e);

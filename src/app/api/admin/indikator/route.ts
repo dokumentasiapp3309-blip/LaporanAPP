@@ -9,6 +9,7 @@ import {
   TARGET_PERAN,
   validateIndikatorInput,
 } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P2.5 — CRUD master_indikator_nilai GLOBAL (kegiatan_id IS NULL), khusus ADMIN.
@@ -81,7 +82,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await bacaJson(req);
     if (!body) return NextResponse.json({ error: "Body permintaan tidak valid." }, { status: 400 });
 
@@ -110,6 +111,7 @@ export async function POST(req: Request) {
       .select(KOLOM)
       .single();
     if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "INDIKATOR_TAMBAH", entitas: "master_indikator_nilai", entitasId: null, ringkasan: "Tambah indikator", metadata: data });
     return NextResponse.json({ item: data }, { status: 201 });
   } catch (e) {
     return galat(e);
@@ -118,7 +120,7 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     const body = await bacaJson(req);
     const id = typeof body?.indikator_id === "string" ? body.indikator_id : "";
     if (!body || !RE_UUID.test(id)) return NextResponse.json({ error: "indikator_id tidak valid." }, { status: 400 });
@@ -175,6 +177,7 @@ export async function PUT(req: Request) {
       .select(KOLOM)
       .single();
     if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "INDIKATOR_UBAH", entitas: "master_indikator_nilai", entitasId: null, ringkasan: "Ubah indikator", metadata: data });
     return NextResponse.json({ item: data });
   } catch (e) {
     return galat(e);

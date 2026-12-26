@@ -21,6 +21,7 @@ export async function ambilSemua<T>(buat: (dari: number, sampai: number) => Prom
     const baris = (data ?? []) as T[];
     semua.push(...baris);
     if (baris.length < HALAMAN) break;
+    if (dari + HALAMAN >= MAKS_BARIS) console.warn(`[ambilSemua] batas ${MAKS_BARIS} baris tercapai; data mungkin terpotong.`);
   }
   return semua;
 }

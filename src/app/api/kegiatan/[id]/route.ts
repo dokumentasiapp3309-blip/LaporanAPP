@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getKegiatanHak, periksaRujukanKegiatan, requireAdmin, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, validateKegiatanInput } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P3.1 — Detail, ubah, arsipkan, hapus kegiatan.
@@ -288,6 +289,7 @@ export async function PUT(req: Request, ctx: Ctx) {
         }
       }
     }
+    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_UBAH", entitas: "kegiatan", entitasId: id, kegiatanId: id, ringkasan: `Ubah kegiatan ${d.nama_kegiatan}`, metadata: { wajib_foto: d.wajib_foto_sampel, status: d.status_kegiatan } });
     return NextResponse.json({ item: { kegiatan_id: id } });
   } catch (e) {
     const r = galatAuth(e);
@@ -333,6 +335,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
       return NextResponse.json({ error: "Gagal mengarsipkan kegiatan." }, { status: 500 });
     }
     if (!data || data.length === 0) return NextResponse.json({ error: "Kegiatan sudah diarsipkan." }, { status: 409 });
+    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_ARSIP", entitas: "kegiatan", entitasId: id, kegiatanId: id, ringkasan: "Arsipkan kegiatan", metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     const r = galatAuth(e);
@@ -344,6 +347,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
 
 /** Tabel turunan yang harus kosong sebelum kegiatan boleh dihapus permanen. */
 const TABEL_TURUNAN = [
+  "dokumentasi_umum",
   "dokumen_kegiatan",
   "surat_tugas",
   "penugasan_petugas",
@@ -352,16 +356,17 @@ const TABEL_TURUNAN = [
   "dokumen_spj",
   "penilaian_header",
   "pulsa_bukti",
+  "updating_sls",
 ] as const;
 
 export async function DELETE(_req: Request, ctx: Ctx) {
   try {
     const { id } = await ctx.params;
     if (!RE_UUID.test(id)) return tidakAda();
-    await requireAdmin();
+    const admin = await requireAdmin();
 
     const db = getSupabaseAdmin();
-    const { data: ada } = await db.from("kegiatan").select("kegiatan_id").eq("kegiatan_id", id).maybeSingle();
+    const { data: ada } = await db.from("kegiatan").select("kegiatan_id, nama_kegiatan").eq("kegiatan_id", id).maybeSingle();
     if (!ada) return tidakAda();
 
     for (const t of TABEL_TURUNAN) {
@@ -372,7 +377,7 @@ export async function DELETE(_req: Request, ctx: Ctx) {
       }
       if ((count ?? 0) > 0) {
         return NextResponse.json(
-          { error: "Kegiatan sudah memiliki data turunan (dokumen, penugasan, sampel, SPJ, dll). Arsipkan saja." },
+          { error: "Kegiatan sudah memiliki data turunan (dokumen, penugasan, sampel, SPJ, pembagian SLS, dll). Arsipkan saja." },
           { status: 409 }
         );
       }
@@ -391,6 +396,7 @@ export async function DELETE(_req: Request, ctx: Ctx) {
       console.error("[DELETE /api/kegiatan/[id]]", error);
       return NextResponse.json({ error: "Gagal menghapus kegiatan." }, { status: 500 });
     }
+    catatAudit(_req, { userId: admin.userId, aksi: "KEGIATAN_HAPUS", entitas: "kegiatan", entitasId: id, kegiatanId: id, ringkasan: `Hapus kegiatan ${ada.nama_kegiatan}`, metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     const r = galatAuth(e);

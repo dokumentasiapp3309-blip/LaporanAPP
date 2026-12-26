@@ -4,6 +4,8 @@ import { ambilSemua, potong } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
 import { hariIni, hitungNilaiMitra, hitungUmur, KOLOM_PRIBADI, susunRiwayatTahun, validasiProfil, type SkorMitra } from "@/lib/mitra";
 import { akunMitraApi, ambilProfil, bolehCariMitra, galat, simpanProfil } from "@/lib/mitra-data";
+import { catatAudit } from "@/lib/audit";
+import { verifySession } from "@/lib/auth";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -96,6 +98,7 @@ export async function PUT(req: Request, { params }: Ctx) {
     if (!v.ok) return galat(400, v.errors.join(" "));
     const salah = await simpanProfil(id, v.data, false);
     if (salah) return galat(400, salah);
+    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "MITRA_UBAH", entitas: "users", entitasId: id, kegiatanId: null, ringkasan: "Ubah data mitra", metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("[api/mitra/id PUT]", e);

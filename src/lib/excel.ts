@@ -136,6 +136,7 @@ const RE_16_DIGIT = /^\d{16}$/;
 const SPECS: Record<ExcelTemplateType, TemplateSpec> = {
   USERS: {
     tipe: "USERS",
+    turunan: (row, nomorBaris) => ({ ...row, baris: String(nomorBaris) }),
     namaFile: "template-petugas.xlsx",
     judul: "Template Import Master Petugas (Users)",
     kunciUnik: ["id_pegawai"],

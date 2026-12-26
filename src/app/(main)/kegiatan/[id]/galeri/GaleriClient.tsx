@@ -13,7 +13,9 @@ interface Pilihan {
   nama: string;
 }
 interface Data {
-  items: { foto_id: string; drive_url: string | null; thumb_url: string; uploaded_at: string | null; responden: string; nks: string | null; ruta: string | null; petugas: string }[];
+  /** Foto sampel membawa responden/nks/ruta; dokumentasi umum membawa kategori/keterangan. */
+  items: { foto_id: string; drive_url: string | null; thumb_url: string; uploaded_at: string | null; responden?: string; nks?: string | null; ruta?: string | null; kategori?: string; keterangan?: string; petugas: string }[];
+  kategori: Pilihan[];
   total: number;
   page: number;
   pageSize: number;
@@ -29,6 +31,8 @@ const waktu = (v: string | null) =>
 
 export default function GaleriClient({ kegiatanId, namaKegiatan }: { kegiatanId: string; namaKegiatan: string }) {
   const [data, setData] = useState<Data | null>(null);
+  const [jenis, setJenis] = useState("");
+  const [kategori, setKategori] = useState("");
   const [pengawas, setPengawas] = useState("");
   const [petugas, setPetugas] = useState("");
   const [page, setPage] = useState(1);
@@ -38,6 +42,8 @@ export default function GaleriClient({ kegiatanId, namaKegiatan }: { kegiatanId:
   useEffect(() => {
     let batal = false;
     const p = new URLSearchParams({ page: String(page) });
+    if (jenis) p.set("jenis", jenis);
+    if (kategori) p.set("kategori", kategori);
     if (pengawas) p.set("pengawas", pengawas);
     if (petugas) p.set("petugas", petugas);
     setMuat(true);
@@ -59,7 +65,7 @@ export default function GaleriClient({ kegiatanId, namaKegiatan }: { kegiatanId:
     return () => {
       batal = true;
     };
-  }, [kegiatanId, page, pengawas, petugas]);
+  }, [kegiatanId, page, jenis, kategori, pengawas, petugas]);
 
   const [unduh, setUnduh] = useState<{ selesai: number; total: number } | null>(null);
   const [pesanUnduh, setPesanUnduh] = useState<string | null>(null);
@@ -99,6 +105,40 @@ export default function GaleriClient({ kegiatanId, namaKegiatan }: { kegiatanId:
   return (
     <section className="mt-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Jenis foto"
+          value={jenis}
+          onChange={(e) => {
+            setJenis(e.target.value);
+            setKategori("");
+            setPengawas("");
+            setPetugas("");
+            setPage(1);
+          }}
+          className={`${INPUT} sm:w-40`}
+        >
+          <option value="">Semua foto</option>
+          <option value="sampel">Sampel</option>
+          <option value="umum">Umum</option>
+        </select>
+        {jenis === "umum" && (
+          <select
+            aria-label="Kategori"
+            value={kategori}
+            onChange={(e) => {
+              setKategori(e.target.value);
+              setPengawas("");
+              setPetugas("");
+              setPage(1);
+            }}
+            className={`${INPUT} sm:w-52`}
+          >
+            <option value="">Semua kategori</option>
+            {data?.kategori.map((k) => (
+              <option key={k.id} value={k.id}>{k.nama}</option>
+            ))}
+          </select>
+        )}
         <div className="w-full sm:w-64">
           <PilihCari
               label="Filter pengawas"
@@ -158,9 +198,10 @@ export default function GaleriClient({ kegiatanId, namaKegiatan }: { kegiatanId:
         <ul className={`mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5 ${muat ? "opacity-60" : ""}`}>
           {data.items.map((f) => (
             <li key={f.foto_id} className="overflow-hidden rounded-lg border border-gray-200">
-              <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto ${f.responden}`} label="Foto" />
+              <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto ${f.keterangan ?? f.responden}`} label="Foto" />
               <div className="space-y-0.5 p-2 text-[11px] leading-tight text-gray-500">
-                <p className="truncate text-xs font-medium text-gray-900">{f.responden}</p>
+                <p className="truncate text-xs font-medium text-gray-900">{f.kategori ?? f.responden}</p>
+                {f.keterangan && <p className="break-words text-gray-700">{f.keterangan}</p>}
                 <p className="truncate">{f.petugas}</p>
                 <p className="truncate">{[f.nks ? `NKS ${f.nks}` : "", f.ruta ? `Ruta ${f.ruta}` : ""].filter(Boolean).join(" · ")}</p>
                 <p>{waktu(f.uploaded_at)}</p>

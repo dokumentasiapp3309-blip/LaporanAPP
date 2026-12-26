@@ -1,0 +1,46 @@
+import { Skeleton } from "@/components/umpan-balik";
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import { requireAdmin, type SessionUser } from "@/lib/auth";
+import AuditClient from "./AuditClient";
+
+async function AdminAuditContent() {
+  let admin: SessionUser | null = null;
+  let kode: string | null = null;
+  try {
+    admin = await requireAdmin();
+  } catch (e) {
+    kode = e instanceof Error ? e.message : "ERROR";
+  }
+
+  if (kode === "UNAUTHORIZED") redirect("/api/auth/sesi-habis");
+  if (kode === "MUST_CHANGE_PASSWORD") redirect("/ganti-password");
+
+  if (!admin) {
+    return (
+      <main className="mx-auto max-w-2xl p-6">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          {kode === "FORBIDDEN"
+            ? "Halaman ini khusus Admin."
+            : "Terjadi kesalahan saat memeriksa akses. Coba muat ulang halaman."}
+        </div>
+      </main>
+    );
+  }
+
+  return <AuditClient />;
+}
+
+export default function AdminAuditPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto max-w-6xl p-6 text-sm text-slate-500">
+          <Skeleton baris={6} />
+        </main>
+      }
+    >
+      <AdminAuditContent />
+    </Suspense>
+  );
+}

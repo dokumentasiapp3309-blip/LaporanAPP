@@ -12,6 +12,7 @@ import { ambilSemua, potong } from "@/lib/supabase-util";
 import { ketGalat, MAKS_MASSAL, nilaiBagi, pecahSls, type EntriBagi } from "@/lib/updating";
 import { ambilTugas, periksaUpdating, petaBaris, tolakKelola, type CtxUpdating } from "@/lib/updating-akses";
 import { bacaTemplateUpdating, buatTemplateUpdating } from "@/lib/updating-excel";
+import { catatAudit } from "@/lib/audit";
 
 export const maxDuration = 60;
 
@@ -114,6 +115,7 @@ export async function POST(req: NextRequest, ctx: CtxUpdating) {
         );
         if (error) throw new Error(error.message);
       }
+      catatAudit(req, { userId: c.uid, aksi: "UPDATING_MASSAL", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Pembagian massal ${masuk.length} SLS`, metadata: null });
       return NextResponse.json({ ok: true, disimpan: masuk.length, dilewati: pindahkan ? 0 : nilai.filter((x) => x.ket === "PINDAH").length });
     }
 

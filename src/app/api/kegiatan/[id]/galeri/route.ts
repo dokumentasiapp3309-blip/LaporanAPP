@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { tautanDariUrlDrive } from "@/lib/berkas";
+import { tautanBerkas, tautanDariUrlDrive } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
 
 /**
- * 16.5 — Galeri foto lapangan (pengelola & Viewer).
- * GET ?page=&pengawas=&petugas= -> {items, total, page, pageSize, pengawas[], petugas[]}
+ * 16.5 — Galeri foto lapangan (pengelola & Viewer): foto sampel + dokumentasi umum (21.4).
+ * GET ?page=&jenis=sampel|umum&kategori=&pengawas=&petugas= -> {items, total, page, pageSize, pengawas[], petugas[], kategori[]}
  * pengawas/petugas = user_id atau "tanpa". Terbaru di atas, 10 per halaman.
  * GET ?semua=1 -> {items} seluruh foto (nama folder untuk unduhan ZIP, 16.6); saringan diabaikan.
  */
@@ -37,6 +37,16 @@ interface Foto {
   uploaded_at: string | null;
 }
 
+interface Umum {
+  dok_umum_id: string;
+  user_id: string;
+  kategori_id: string;
+  keterangan: string;
+  drive_file_id: string;
+  created_at: string;
+  kategori_dokumentasi: { nama: string } | null;
+}
+
 const urlFoto = (kegiatanId: string, f: Foto) => `/api/kegiatan/${kegiatanId}/sampel/foto?sampel_id=${f.sampel_id}&lihat=${f.foto_id}`;
 
 export async function GET(req: NextRequest, ctx: Ctx) {
@@ -59,11 +69,20 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return galat("Galeri hanya untuk kegiatan Lapangan.", 409);
 
     const sb = getSupabaseAdmin();
-    const [sampel, tugas] = await Promise.all([
+    const [sampel, tugas, umum] = await Promise.all([
       ambilSemua<Sampel>((a, b) =>
         sb.from("sampel_lapangan").select("sampel_id, tugas_id, nama_responden, nks, no_urut_ruta, id_sub_sls").eq("kegiatan_id", id).order("sampel_id").range(a, b),
       ),
       ambilSemua<Tugas>((a, b) => sb.from("penugasan_petugas").select("tugas_id, user_id, pengawas_id").eq("kegiatan_id", id).order("tugas_id").range(a, b)),
+      ambilSemua<Umum>(
+        (a, b) =>
+          sb
+            .from("dokumentasi_umum")
+            .select("dok_umum_id, user_id, kategori_id, keterangan, drive_file_id, created_at, kategori_dokumentasi(nama)")
+            .eq("kegiatan_id", id)
+            .order("dok_umum_id")
+            .range(a, b) as unknown as PromiseLike<{ data: Umum[] | null; error: { message: string } | null }>,
+      ),
     ]);
     const petaSampel = new Map(sampel.map((s) => [s.sampel_id, s]));
     const petaTugas = new Map(tugas.map((t) => [t.tugas_id, t]));
@@ -82,8 +101,17 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       return { f, s, petugas: t?.user_id ?? "tanpa", pengawas: t?.pengawas_id ?? "tanpa" };
     });
 
+    // Dokumentasi umum: pengawas = dirinya bila ia pengawas di kegiatan ini, selain itu pengawas penugasannya.
+    const paraPengawas = new Set(tugas.map((t) => t.pengawas_id).filter(Boolean));
+    const pengawasDari = new Map(tugas.filter((t) => t.pengawas_id).map((t) => [t.user_id, t.pengawas_id as string]));
+    const lengkapUmum = umum.map((u) => ({
+      u,
+      petugas: u.user_id,
+      pengawas: paraPengawas.has(u.user_id) ? u.user_id : pengawasDari.get(u.user_id) ?? "tanpa",
+    }));
+
     const nama = new Map<string, string>();
-    const userIds = Array.from(new Set(lengkap.flatMap((x) => [x.petugas, x.pengawas]).filter((x) => x !== "tanpa")));
+    const userIds = Array.from(new Set([...lengkap, ...lengkapUmum].flatMap((x) => [x.petugas, x.pengawas]).filter((x) => x !== "tanpa")));
     for (const bagian of potong(userIds, 100)) {
       const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
       if (error) throw new Error(error.message);
@@ -102,8 +130,18 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         if (error) throw new Error(error.message);
         for (const x of (data ?? []) as { id_sub_sls: string; nama_sls: string | null }[]) sls.set(x.id_sub_sls, x.nama_sls ?? "");
       }
-      return NextResponse.json({
-        items: lengkap.map((x) => {
+      const itemUmum = lengkapUmum.map((x) => ({
+        url: `/api/kegiatan/${id}/dokumentasi-umum?lihat=${x.u.dok_umum_id}`,
+        umum: { kategori: x.u.kategori_dokumentasi?.nama ?? "Lainnya", keterangan: x.u.keterangan },
+        sampel_id: "",
+        pengawas: "",
+        petugas: nama.get(x.petugas) ?? "",
+        sls: "",
+        nks: null,
+        ruta: null,
+        uploaded_at: x.u.created_at,
+      }));
+      const itemSampel = lengkap.map((x) => {
           const sid = x.s.id_sub_sls;
           return {
             url: urlFoto(id, x.f),
@@ -116,36 +154,59 @@ export async function GET(req: NextRequest, ctx: Ctx) {
             ruta: x.s.no_urut_ruta,
             uploaded_at: x.f.uploaded_at,
           };
-        }),
       });
+      return NextResponse.json({ items: [...itemSampel, ...itemUmum] });
     }
 
-    const fPengawas = req.nextUrl.searchParams.get("pengawas");
-    const fPetugas = req.nextUrl.searchParams.get("petugas");
-    const dalamPengawas = lengkap.filter((x) => !fPengawas || x.pengawas === fPengawas);
+    const sp = req.nextUrl.searchParams;
+    const jenis = sp.get("jenis");
+    const fKategori = jenis === "umum" ? sp.get("kategori") : null;
+    const fPengawas = sp.get("pengawas");
+    const fPetugas = sp.get("petugas");
+    const gabungan = [
+      ...(jenis === "umum" ? [] : lengkap.map((x) => ({ ...x, u: null, kunci: x.f.foto_id, waktu: String(x.f.uploaded_at ?? "") }))),
+      ...(jenis === "sampel" ? [] : lengkapUmum.map((x) => ({ ...x, f: null, s: null, kunci: x.u.dok_umum_id, waktu: x.u.created_at }))),
+    ].filter((x) => !fKategori || x.u?.kategori_id === fKategori);
+    const dalamPengawas = gabungan.filter((x) => !fPengawas || x.pengawas === fPengawas);
     const cocok = dalamPengawas
       .filter((x) => !fPetugas || x.petugas === fPetugas)
-      .sort((a, b) => String(b.f.uploaded_at ?? "").localeCompare(String(a.f.uploaded_at ?? "")) || a.f.foto_id.localeCompare(b.f.foto_id));
+      .sort((a, b) => b.waktu.localeCompare(a.waktu) || a.kunci.localeCompare(b.kunci));
 
     const totalHalaman = Math.max(1, Math.ceil(cocok.length / UKURAN_HALAMAN));
-    const page = Math.min(totalHalaman, Math.max(1, Math.floor(Number(req.nextUrl.searchParams.get("page")) || 1)));
+    const page = Math.min(totalHalaman, Math.max(1, Math.floor(Number(sp.get("page")) || 1)));
+    const namaPetugas = (x: string) => (x === "tanpa" ? "Tanpa pemilik" : nama.get(x) ?? "");
 
     return NextResponse.json({
-      items: cocok.slice((page - 1) * UKURAN_HALAMAN, page * UKURAN_HALAMAN).map((x) => ({
-        foto_id: x.f.foto_id,
-        drive_url: tautanDariUrlDrive(userId!, x.f.drive_url),
-        thumb_url: `${urlFoto(id, x.f)}&ukuran=kecil`,
-        uploaded_at: x.f.uploaded_at,
-        responden: x.s.nama_responden,
-        nks: x.s.nks,
-        ruta: x.s.no_urut_ruta,
-        petugas: x.petugas === "tanpa" ? "Tanpa pemilik" : nama.get(x.petugas) ?? "",
-      })),
+      items: cocok.slice((page - 1) * UKURAN_HALAMAN, page * UKURAN_HALAMAN).map((x) =>
+        x.u
+          ? {
+              foto_id: x.kunci,
+              drive_url: tautanBerkas(userId!, x.u.drive_file_id),
+              thumb_url: `/api/kegiatan/${id}/dokumentasi-umum?lihat=${x.kunci}&ukuran=kecil`,
+              uploaded_at: x.u.created_at,
+              kategori: x.u.kategori_dokumentasi?.nama ?? "",
+              keterangan: x.u.keterangan,
+              petugas: namaPetugas(x.petugas),
+            }
+          : {
+              foto_id: x.kunci,
+              drive_url: tautanDariUrlDrive(userId!, x.f!.drive_url),
+              thumb_url: `${urlFoto(id, x.f!)}&ukuran=kecil`,
+              uploaded_at: x.f!.uploaded_at,
+              responden: x.s!.nama_responden,
+              nks: x.s!.nks,
+              ruta: x.s!.no_urut_ruta,
+              petugas: namaPetugas(x.petugas),
+            },
+      ),
       total: cocok.length,
       page,
       pageSize: UKURAN_HALAMAN,
-      pengawas: pilihan(lengkap.map((x) => x.pengawas), "Tanpa pengawas"),
+      pengawas: pilihan(gabungan.map((x) => x.pengawas), "Tanpa pengawas"),
       petugas: pilihan(dalamPengawas.map((x) => x.petugas), "Tanpa pemilik"),
+      kategori: Array.from(new Map(umum.map((u) => [u.kategori_id, u.kategori_dokumentasi?.nama ?? ""])))
+        .map(([kid, n]) => ({ id: kid, nama: n }))
+        .sort((a, b) => a.nama.localeCompare(b.nama, "id")),
     });
   } catch (e) {
     console.error("[galeri GET]", e);

@@ -37,7 +37,7 @@ Satu langkah = satu chat. Hasil: satu zip berisi file yang berubah dengan strukt
   - petugas, Operator, dan Viewer tidak melihat tombol (Admin dan Ketua Tim kegiatan melihat); petugas masih bisa menghapus Draf.
 
 ## Perlu dicek pemilik
-- [ ] Pasang `perbaikan_kuota.zip` lalu uji: kuota 1 di kegiatan A dan masih ada di B; sesudah mengajukan di A, tombol hilang dan tautan ke B muncul.
+- [x] Pasang `perbaikan_kuota.zip` lalu uji: kuota 1 di kegiatan A dan masih ada di B; sesudah mengajukan di A, tombol hilang dan tautan ke B muncul.
 - [ ] Cek laporan yang mungkin nyasar ke kegiatan lain akibat bug lama.
 - [ ] Vercel Firewall: rate limit `/api/berkas` sudah di-Publish?
 - [ ] Drive: folder utama dan induknya tidak dibagikan publik.
@@ -117,15 +117,19 @@ uji di proyek baru dulu, dan jadwalkan saat tidak dipakai. Kerjakan bila setelah
   - [ ] Cek manual: folder utama Drive dan induknya tidak dibagikan publik.
   - Pantau kuota Vercel **Fast Origin Transfer** (10 GB; unduhan file kini lewat server).
   - [ ] Vercel Firewall: rate limit `/api/berkas`, 300 per 10 menit per IP (dipilih karena aplikasi internal; kuota harian per pengguna tidak dibuat).
-- [ ] B2 (17.1): `xlsx` 0.20.3 dari `vendor/`; batas unggah Excel 4 MB. **Kode selesai 26 Des** (`b2.zip`).
+- [x] B2 (17.1): `xlsx` 0.20.3 dari `vendor/`; batas unggah Excel 4 MB. **Kode selesai 26 Des** (`b2.zip`).
   - `tsc`, build, dan perbandingan baca/tulis Excel 0.18.5 vs 0.20.3 (file buatan uji) sama persis.
-  - [ ] `npm install` (perbarui `package-lock.json`), deploy, uji impor dan unduh Excel dengan file asli.
+  - [x] Uji sukses (26 Des). `npm install` (perbarui `package-lock.json`), deploy, uji impor dan unduh Excel dengan file asli.
 - [x] B3 (17.2): batas login dan pencabutan sesi. **Kode selesai 26 Des** (`b3.zip`, dipasang sesudah `d1.zip`).
   - 5 percobaan per 15 menit per ID+IP. Sesi mati bila password diganti/direset atau status aktif berubah.
   - `tsc`, build, migrasi (Postgres lokal), dan alur sesi dicabut (database tiruan) lolos. 
   - [x] Migrasi dan deploy, uji lolos (26 Des). Sudah dijalankan: Lalu uji login salah 6 kali, reset password, nonaktifkan akun, ikon mata.
   - Sisa risiko: password awal/reset `123456`.
-- [ ] B4 (17.5, 17.7): validasi input, bug kecil, dan dokumen yang tidak konsisten.
+- [ ] B4 (17.5, 17.7): validasi input, bug kecil, dokumen tidak konsisten. **Kode selesai 26 Des** (`b4.zip`, sesudah `b2.zip`).
+  - Cek UUID; hapus kegiatan ditolak bila ada `updating_sls`; peringatan `ambilSemua`; nomor baris impor pengguna; tanggal WIB (`lib/tanggal.ts`); pesan migrasi; cookie `app_tampilan` httpOnly.
+  - `tsc` dan build lolos (build uji memakai `xlsx` 0.18.5 karena `vendor/` tidak dilampirkan).
+  - `nama_rapi` sudah bersih (dicek di SQL Editor). Tidak dikerjakan: batas unik foto sampel; `BACKLOG_00_INDEX.md` (tidak dilampirkan).
+  - [x] Deploy dan uji berhasil (26 Des).
 
 ## Fase C: kenyamanan dan fitur (rincian di file backlog 18-21, lampirkan bila dikerjakan)
 - [x] C1 (19): draf otomatis form laporan perjadin di perangkat + saran uraian kegiatan.
@@ -133,12 +137,22 @@ uji di proyek baru dulu, dan jadwalkan saat tidak dipakai. Kerjakan bila setelah
   - Draf: per pengguna, 7 hari, dihapus saat disimpan/dibuang/logout. Saran: 3 huruf, maksimal 5, dari laporan yang diajukan (tetap ada sesudah logout).
   - Kontrak API: `GET perjadin` opsi ditambah `uid` (di-ACC). Rincian file backlog 19 belum dicocokkan.
   - [x] Deploy dan uji: berhasil.
-- [ ] C2 (18): audit log. Migrasi `p8-12`.
+- [ ] C2 (18): audit log. Lampirkan file backlog 18.
+  - [x] 18.1 + 18.2 **kode selesai 26 Des** (`c2a.zip`, sesudah `b4.zip`): migrasi `p8-12-audit-log.sql`, `lib/audit.ts`, pencatatan login, password, aksi Admin, impor mitra. `tsc`, build, migrasi (Postgres lokal), uji tiruan `audit.ts` lolos.
+  - Filter/paginasi (bagian 18.1) dikerjakan bersama 18.4. Retensi 180 hari otomatis (sesekali saat menulis). Login gagal hanya untuk akun yang ada.
+  - [x] Migrasi, deploy, dan uji berhasil (26 Des).
+  - [x] 18.3 **kode selesai 26 Des** (`c3.zip`, sesudah `c2a.zip`): aksi kegiatan dan ubah data mitra. `tsc` dan build lolos.
+    - Sengaja tidak dicatat: unggah/hapus foto perjadin dan sampel, unggah bukti pulsa, status sampel/pendataan oleh petugas, simpan draf laporan, profil sendiri, ganti tampilan.
+    - Keterbatasan: simpan nomor SPD yang gagal di tengah tidak tercatat.
+    - [x] Deploy dan uji berhasil (26 Des).
+  - [x] 18.4 **kode selesai 26 Des** (`c4.zip`, sesudah `c3.zip`): `/admin/audit`, filter, ekspor XLSX/CSV (maks 5.000 baris, aman dari rumus), pangkas (min. 90 hari). `tsc` dan build lolos.
+    - Kode aksi baru harus ditambahkan juga di `lib/audit-aksi.ts`.
+    - [ ] Deploy dan uji.
 - [ ] C3 (20): notifikasi dalam aplikasi, tanpa polling cepat. Migrasi `p8-13`.
 - [ ] C4 (21): dokumentasi foto umum tanpa sampel. Migrasi `p8-14`.
 
 ## Urutan
-A0-A3, B1, C1, D1 selesai; A4 dibatalkan; B3 dan A6 selesai; B2 menunggu uji; lalu B4.
+A0-A3, B1, C1, D1 selesai; A4 dibatalkan; B3 dan A6 selesai; B2, B4, C2 18.1-18.3 selesai; 18.4 menunggu uji; lalu C3 (lampirkan file backlog 20). A5 belum dikerjakan.
 A0 > A1 > A2 > A3 > B1 > C1 > A4 > A5 > A6 > B2 > B3 > B4 > C2 > C3 > C4. A7 bila masih perlu.
 
 ## Catatan lain
@@ -156,3 +170,7 @@ A0 > A1 > A2 > A3 > B1 > C1 > A4 > A5 > A6 > B2 > B3 > B4 > C2 > C3 > C4. A7 bil
 | 26 Des 2026 | B3 | `b3.zip`: migrasi p8-11, `lib/auth.ts`, login, `sesi-habis` (baru), `middleware.ts`, halaman pengalihan, `KolomPassword.tsx` (ikon mata). |
 | 26 Des 2026 | A6 | `a6.zip`: `lib/foto-respons.ts` (baru), rute foto sampel/perjadin/pulsa, `VerifikasiPanel.tsx`, `LaporanKegiatan.tsx`, `lib/sampel-foto.ts`. |
 | 26 Des 2026 | B2 | `b2.zip`: `vendor/xlsx-0.20.3.tgz`, `package.json`, `lib/excel.ts`, impor anggaran. |
+| 26 Des 2026 | B4 | `b4.zip`: API admin, reset password, kegiatan, penilaian, perjadin, tampilan; `lib/excel.ts`, `lib/supabase-util.ts`, `lib/tanggal.ts` (baru), `SuratTugasPanel.tsx`. |
+| 26 Des 2026 | C2 (18.1-18.2) | `c2a.zip`: `migrations/p8-12-audit-log.sql`, `lib/audit.ts` (baru), `lib/auth.ts`, API auth, admin, impor mitra. |
+| 26 Des 2026 | C2 (18.3) | `c3.zip`: rute `api/kegiatan/**` dan `api/mitra/[id]`. |
+| 26 Des 2026 | C2 (18.4) | `c4.zip`: `app/(main)/admin/audit/`, `api/admin/audit/`, `lib/audit-aksi.ts`, `lib/audit-akses.ts`, `AppShell.tsx`. |

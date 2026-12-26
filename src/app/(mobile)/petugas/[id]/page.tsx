@@ -1,5 +1,6 @@
 "use client";
 
+import DokumentasiUmumPanel from "@/components/DokumentasiUmumPanel";
 import Link from "next/link";
 import PulsaBeranda from "../../PulsaBeranda";
 import PetugasUpdating from "./PetugasUpdating";
@@ -403,6 +404,8 @@ export default function DetailSampelPetugas() {
           Tampilkan cadangan yang belum dipakai
         </label>
       </div>
+
+      <DokumentasiUmumPanel kegiatanId={String(params.id)} />
 
       {pesanGalat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{pesanGalat}</p>}
       {muat && <Skeleton baris={5} />}

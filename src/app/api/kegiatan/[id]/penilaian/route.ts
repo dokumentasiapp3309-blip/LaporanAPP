@@ -15,6 +15,8 @@ import {
   type KategoriNilai,
   type TargetNilai,
 } from "@/lib/penilaian";
+import { ambilSemua } from "@/lib/supabase-util";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P7.1 — GET: daftar orang yang boleh dilihat/dinilai + indikator aktif + nilai.
@@ -33,19 +35,6 @@ interface Header {
   skor_rata_rata: number | string;
 }
 
-/** Baca seluruh baris (PostgREST membatasi 1000 per permintaan). */
-async function semua<T>(q: (dari: number, sampai: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
-  const hasil: T[] = [];
-  for (let dari = 0; dari < 20000; dari += 1000) {
-    const { data, error } = await q(dari, dari + 999);
-    if (error) throw error;
-    const baris = (data ?? []) as T[];
-    hasil.push(...baris);
-    if (baris.length < 1000) break;
-  }
-  return hasil;
-}
-
 async function konteks(uid: string, kegiatanId: string) {
   if (!uuidValid(kegiatanId)) return { res: galat(404, "Kegiatan tidak ditemukan.") };
   const sb = getSupabaseAdmin();
@@ -54,7 +43,7 @@ async function konteks(uid: string, kegiatanId: string) {
     getAkunAktif(uid),
     sb.from("kegiatan").select("kegiatan_id, tipe_kegiatan, status_kegiatan, ketua_tim_id, created_by").eq("kegiatan_id", kegiatanId).maybeSingle(),
     sb.from("kegiatan_role").select("peran").eq("kegiatan_id", kegiatanId).eq("user_id", uid),
-    semua<{ user_id: string; pengawas_id: string | null; status_tugas: string; kec_id: string | null }>((a, b) =>
+    ambilSemua<{ user_id: string; pengawas_id: string | null; status_tugas: string; kec_id: string | null }>((a, b) =>
       sb.from("penugasan_petugas").select("user_id, pengawas_id, status_tugas, kec_id").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
     ),
   ]);
@@ -132,7 +121,7 @@ export async function GET(req: Request, { params }: Params) {
     if ("res" in k) return k.res;
     const { sb, sasaran, lihatSemua, tugas, idKetua } = k;
 
-    const header = await semua<Header>((a, b) => {
+    const header = await ambilSemua<Header>((a, b) => {
       let q = sb.from("penilaian_header").select("*").eq("kegiatan_id", id);
       if (!lihatSemua) q = q.eq("penilai_id", s.uid);
       return q.order("nilai_id").range(a, b);
@@ -143,7 +132,7 @@ export async function GET(req: Request, { params }: Params) {
     for (let i = 0; i < milik.length; i += 100) {
       const potongan = milik.slice(i, i + 100);
       detail.push(
-        ...(await semua<(typeof detail)[number]>((a, b) =>
+        ...(await ambilSemua<(typeof detail)[number]>((a, b) =>
           sb.from("penilaian_detail").select("nilai_id, indikator_id, skor").in("nilai_id", potongan).order("detail_id").range(a, b),
         )),
       );
@@ -266,6 +255,7 @@ export async function POST(req: Request, { params }: Params) {
     const ubah = await sb.from("penilaian_header").update(header).eq("nilai_id", nilaiId);
     if (ubah.error) throw ubah.error;
 
+    catatAudit(req, { userId: s.uid, aksi: "PENILAIAN_SIMPAN", entitas: "penilaian_header", entitasId: nilaiId, kegiatanId: id, ringkasan: `Simpan ${input.kategori.toLowerCase()}`, metadata: { dinilai_id: input.dinilai_id } });
     return NextResponse.json({ ok: true, penilaian: { nilai_id: nilaiId, skor_rata_rata: header.skor_rata_rata, tgl_nilai: header.tgl_nilai } });
   } catch (e) {
     console.error("POST penilaian:", e);

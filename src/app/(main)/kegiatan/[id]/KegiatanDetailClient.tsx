@@ -1,5 +1,6 @@
 "use client";
 
+import DokumentasiUmumPanel from "@/components/DokumentasiUmumPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DOKUMEN_MAX_BYTES, NAMA_TAHAP, ekstensiFile, periksaFileUpload } from "@/lib/validators";
 import { NAMA_STATUS_TAHAP, type ProgresKegiatan, type TahapProgres } from "@/lib/progres";
@@ -431,7 +432,13 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
           )}
           {tahap === 3 && (
             <>
-              {isi("sampel", <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
+              {isi(
+                "sampel",
+                <>
+                  <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+                  {lapangan && <DokumentasiUmumPanel kegiatanId={kegiatanId} />}
+                </>,
+              )}
               {bisaUbah &&
                 isi(
                   "sesi",

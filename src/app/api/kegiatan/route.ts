@@ -12,6 +12,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, cleanSearchTerm, validateKegiatanInput } from "@/lib/validators";
 import { ambilTahunAktif, buatKodeOtomatis } from "@/lib/kegiatan-baru";
 import { bolehDuplikasi } from "@/lib/kegiatan-duplikasi";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P3.1 — Daftar & tambah kegiatan. (P3.4: pembuat kode & tahun aktif dipindah ke lib/kegiatan-baru.ts; item.hak + bisaDuplikasi)
@@ -267,6 +268,7 @@ export async function POST(req: Request) {
       }
     }
 
+    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_BUAT", entitas: "kegiatan", entitasId: baru!.kegiatan_id, kegiatanId: baru!.kegiatan_id, ringkasan: `Buat kegiatan ${d.nama_kegiatan}`, metadata: null });
     return NextResponse.json({ item: baru }, { status: 201 });
   } catch (e) {
     const r = galatAuth(e);

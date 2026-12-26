@@ -10,6 +10,7 @@ import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
 import { kolomPetugas, type OrangKolom, type TugasKolom } from "@/lib/kolom-petugas";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P3.3 — Daftar Hadir (template Google Docs kode DAFTAR_HADIR).
@@ -416,6 +417,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       peringatan.push(`Placeholder tidak ditemukan di template: ${hilang.join(", ")}.`);
     }
 
+    catatAudit(req, { userId: s.userId, aksi: "DAFTAR_HADIR_BUAT", entitas: "kegiatan", entitasId: null, kegiatanId: id, ringkasan: "Buat daftar hadir", metadata: { mode, baris: rows.length } });
     return NextResponse.json({
       ok: true,
       mode,

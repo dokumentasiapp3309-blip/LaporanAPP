@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P2.1 — Arsipkan kegiatan tahun sebelumnya + ubah Tahun Aktif. Khusus ADMIN.
@@ -47,7 +48,7 @@ async function archiveKegiatanByYear(tahun: number): Promise<{ archivedCount: nu
 
 export async function POST(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
 
     let body: Record<string, unknown>;
     try {
@@ -62,6 +63,7 @@ export async function POST(req: Request) {
 
     try {
       const { archivedCount } = await archiveKegiatanByYear(tahun);
+      catatAudit(req, { userId: admin.userId, aksi: "ARSIP_TAHUN", entitas: "kegiatan", entitasId: null, ringkasan: `Arsip tahun ${tahun}: ${archivedCount} kegiatan`, metadata: { tahun, archivedCount } });
       return NextResponse.json({ archivedCount, tahunAktif: tahun });
     } catch (e) {
       if (e instanceof ValidationError) return NextResponse.json({ error: e.message }, { status: 400 });

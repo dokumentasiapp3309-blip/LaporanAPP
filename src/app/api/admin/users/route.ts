@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { requireAdmin, DEFAULT_PASSWORD } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { validateUserInput, cleanSearchTerm } from "@/lib/validators";
+import { validateUserInput, cleanSearchTerm, RE_UUID } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
 
 const USER_COLUMNS =
   "user_id, id_pegawai, nik, nama_lengkap, status_pegawai, pangkat, golongan, jabatan, role_global, is_aktif, must_change_password, created_at";
@@ -53,7 +54,7 @@ export async function GET(req: Request) {
 /** POST: tambah petugas baru (password awal 123456, wajib ganti saat login pertama). */
 export async function POST(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
     let body: unknown;
     try {
       body = await req.json();
@@ -84,6 +85,7 @@ export async function POST(req: Request) {
       }
       throw error;
     }
+    catatAudit(req, { userId: admin.userId, aksi: "USER_TAMBAH", entitas: "users", entitasId: data.user_id, ringkasan: `Tambah pengguna ${data.nama_lengkap}`, metadata: { role: data.role_global, status: data.status_pegawai } });
     return NextResponse.json({ user: data }, { status: 201 });
   } catch (e) {
     return errorResponse(e);
@@ -104,7 +106,7 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Body bukan JSON yang valid." }, { status: 400 });
     }
     const userId = typeof body?.user_id === "string" ? body.user_id : "";
-    if (!userId) return NextResponse.json({ error: "user_id wajib diisi." }, { status: 400 });
+    if (!RE_UUID.test(userId)) return NextResponse.json({ error: "user_id wajib diisi dan harus valid." }, { status: 400 });
 
     const db = getSupabaseAdmin();
     const { data: lama, error: lamaErr } = await db
@@ -190,6 +192,7 @@ export async function PUT(req: Request) {
       }
       throw error;
     }
+    catatAudit(req, { userId: admin.userId, aksi: "USER_UBAH", entitas: "users", entitasId: userId, ringkasan: `Ubah pengguna ${data.nama_lengkap}`, metadata: { role: [lama.role_global, data.role_global], aktif: [lama.is_aktif, data.is_aktif] } });
     return NextResponse.json({ user: data });
   } catch (e) {
     return errorResponse(e);

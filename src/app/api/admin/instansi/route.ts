@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { catatAudit } from "@/lib/audit";
 
 /**
  * P2.1 — CRUD pengaturan_instansi (baris tunggal id = 1). Khusus ADMIN.
@@ -88,7 +89,7 @@ class ValidationError extends Error {}
 
 export async function PUT(req: Request) {
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
 
     let body: Record<string, unknown>;
     try {
@@ -162,6 +163,7 @@ export async function PUT(req: Request) {
         .single();
       if (error) throw error;
 
+      catatAudit(req, { userId: admin.userId, aksi: "INSTANSI_UBAH", entitas: "pengaturan_instansi", entitasId: "1", ringkasan: "Ubah pengaturan instansi", metadata: data });
       return NextResponse.json({ instansi: data });
     } catch (e) {
       if (e instanceof ValidationError) return NextResponse.json({ error: e.message }, { status: 400 });

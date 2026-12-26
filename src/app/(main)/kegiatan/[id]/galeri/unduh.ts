@@ -3,6 +3,7 @@ import { zipSync, type Zippable } from "fflate";
 /**
  * 16.6 — Susun ZIP foto di browser (bukan di server: tanpa batas 60 detik), dipecah per 200 foto.
  * Folder: Pengawas/Petugas/SubSLS; nama file: NKS_ruta_urutan.
+ * Dokumentasi umum (21.4): Dokumentasi Umum/Kategori; nama file: Petugas - keterangan.
  */
 
 export const FOTO_PER_ZIP = 200;
@@ -18,6 +19,8 @@ export interface FotoUnduh {
   nks: string | null;
   ruta: string | null;
   uploaded_at: string | null;
+  /** Hanya pada foto dokumentasi umum. */
+  umum?: { kategori: string; keterangan: string };
 }
 
 /** Nama folder/file aman untuk Windows. */
@@ -32,9 +35,14 @@ export function susunJalur(daftar: FotoUnduh[]): { foto: FotoUnduh; jalur: strin
   const dipakai = new Set<string>();
   const nomor = new Map<FotoUnduh, string>();
   for (const f of urut) {
-    const n = (perSampel.get(f.sampel_id) ?? 0) + 1;
-    perSampel.set(f.sampel_id, n);
-    const dasar = [f.pengawas, f.petugas, f.sls].map(bersih).join("/") + "/" + bersih(`${f.nks || "tanpaNKS"}_${f.ruta || "tanpaRuta"}_${n}`);
+    let dasar: string;
+    if (f.umum) {
+      dasar = ["Dokumentasi Umum", f.umum.kategori, `${f.petugas} - ${f.umum.keterangan}`].map(bersih).join("/");
+    } else {
+      const n = (perSampel.get(f.sampel_id) ?? 0) + 1;
+      perSampel.set(f.sampel_id, n);
+      dasar = [f.pengawas, f.petugas, f.sls].map(bersih).join("/") + "/" + bersih(`${f.nks || "tanpaNKS"}_${f.ruta || "tanpaRuta"}_${n}`);
+    }
     let jalur = dasar;
     for (let i = 2; dipakai.has(jalur.toLowerCase()); i++) jalur = `${dasar} (${i})`;
     dipakai.add(jalur.toLowerCase());
