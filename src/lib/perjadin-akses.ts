@@ -54,12 +54,8 @@ export async function ambilKonteksPerjadin(
   const hakData = await getKegiatanHak(uid, idRaw);
   if (!hakData) return { res: galat(404, "Kegiatan tidak ditemukan.") };
   const sb = getSupabaseAdmin();
-  const { data: keg } = await sb
-    .from("kegiatan")
-    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id, ada_translok")
-    .eq("kegiatan_id", idRaw)
-    .maybeSingle();
-  if (!keg) return { res: galat(404, "Kegiatan tidak ditemukan.") };
+  // A3: baris kegiatan sudah dibaca getKegiatanHak (select "*"), tidak diambil ulang.
+  const keg = hakData.kegiatan as unknown as KonteksPerjadin["kegiatan"] & { tipe_kegiatan: string; ada_translok?: boolean | null };
   if (keg.tipe_kegiatan !== "LAPANGAN") return { res: galat(409, "Laporan perjalanan dinas hanya untuk kegiatan Lapangan.") };
 
   if (keg.ada_translok === false) return { res: galat(409, "Translok nonaktif untuk kegiatan ini.") };
@@ -74,17 +70,10 @@ export async function ambilKonteksPerjadin(
   const hakX = hakData as unknown as { isViewer?: boolean; hak?: { bisaUbah?: boolean; isViewer?: boolean } };
   const pengelola = Boolean(hakX.hak?.bisaUbah) && !(hakX.isViewer || hakX.hak?.isViewer);
 
-  const { data: saya } = await sb
-    .from("penugasan_petugas")
-    .select("tugas_id, max_perjadin")
-    .eq("kegiatan_id", idRaw)
-    .eq("user_id", uid)
-    .limit(1);
-  const { data: binaan } = await sb
-    .from("penugasan_petugas")
-    .select("tugas_id")
-    .eq("kegiatan_id", idRaw)
-    .eq("pengawas_id", uid);
+  const [{ data: saya }, { data: binaan }] = await Promise.all([
+    sb.from("penugasan_petugas").select("tugas_id, max_perjadin").eq("kegiatan_id", idRaw).eq("user_id", uid).limit(1),
+    sb.from("penugasan_petugas").select("tugas_id").eq("kegiatan_id", idRaw).eq("pengawas_id", uid),
+  ]);
 
   return {
     k: {
@@ -127,11 +116,13 @@ export async function ambilKegiatanLaporanSaya(uid: string): Promise<KegiatanLap
     .filter((t) => Number(t.max_perjadin ?? 0) > 0)
     .slice(0, 200);
   if (aktif.length === 0) return [];
-  const { data: keg } = await sb
-    .from("kegiatan")
-    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tipe_kegiatan, status_kegiatan, ada_translok")
-    .in("kegiatan_id", Array.from(new Set(aktif.map((t) => t.kegiatan_id))));
-  const { data: lap } = await sb.from("laporan_perjadin").select("tugas_id").in("tugas_id", aktif.map((t) => t.tugas_id));
+  const [{ data: keg }, { data: lap }] = await Promise.all([
+    sb
+      .from("kegiatan")
+      .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tipe_kegiatan, status_kegiatan, ada_translok")
+      .in("kegiatan_id", Array.from(new Set(aktif.map((t) => t.kegiatan_id)))),
+    sb.from("laporan_perjadin").select("tugas_id").in("tugas_id", aktif.map((t) => t.tugas_id)),
+  ]);
   const terpakaiPer = new Map<string, number>();
   for (const l of (lap ?? []) as { tugas_id: string }[]) terpakaiPer.set(l.tugas_id, (terpakaiPer.get(l.tugas_id) ?? 0) + 1);
   const hasil: KegiatanLaporanSaya[] = [];

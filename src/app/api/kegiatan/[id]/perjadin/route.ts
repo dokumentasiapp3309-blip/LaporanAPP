@@ -214,49 +214,52 @@ export async function GET(req: Request, { params }: Params) {
 
   const butirPer = new Map<string, { urutan: number; jam_mulai: string; jam_selesai: string; uraian: string }[]>();
   const fotoPer = new Map<string, { foto_id: string; urutan: number; drive_url: string; thumb_url: string }[]>();
-  for (const bagian of potong(ids, 100)) {
-    const { data: bt } = await sb
-      .from("perjadin_kegiatan")
-      .select("perjadin_id, urutan, jam_mulai, jam_selesai, uraian")
-      .in("perjadin_id", bagian)
-      .order("urutan");
-    for (const b of bt ?? []) {
-      const arr = butirPer.get(b.perjadin_id) ?? [];
-      arr.push({ urutan: b.urutan, jam_mulai: normJam(b.jam_mulai) ?? "", jam_selesai: normJam(b.jam_selesai) ?? "", uraian: b.uraian });
-      butirPer.set(b.perjadin_id, arr);
-    }
-    const { data: ft } = await sb
-      .from("perjadin_foto")
-      .select("foto_id, perjadin_id, drive_file_id, drive_url, urutan")
-      .in("perjadin_id", bagian)
-      .order("urutan");
-    for (const f of ft ?? []) {
-      const arr = fotoPer.get(f.perjadin_id) ?? [];
-      arr.push({ foto_id: f.foto_id, urutan: f.urutan, drive_url: f.drive_url, thumb_url: `/api/kegiatan/${k.kegiatanId}/perjadin/foto?perjadin_id=${f.perjadin_id}&lihat=${f.foto_id}` });
-      fotoPer.set(f.perjadin_id, arr);
-    }
-  }
-
   const idKec = Array.from(new Set(laporan.flatMap((r) => [r.kec_asal_id, r.kec_tujuan_id]).filter(Boolean))) as string[];
   const idDesa = Array.from(new Set(laporan.map((r) => r.desa_tujuan_id).filter(Boolean))) as string[];
   const idUser = Array.from(new Set(laporan.map((r) => r.user_id as string)));
   const namaKec = new Map<string, string>();
   const namaDesa = new Map<string, string>();
   const namaUser = new Map<string, string>();
-  if (idKec.length) {
-    const { data } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", idKec.slice(0, 200));
-    for (const r of data ?? []) namaKec.set(r.kec_id, r.nama_kec);
-  }
-  for (const bagian of potong(idDesa, 100)) {
-    const { data } = await sb.from("master_desa").select("desa_id, nama_desa").in("desa_id", bagian);
-    for (const r of data ?? []) namaDesa.set(r.desa_id, r.nama_desa);
-  }
-  if (idUser.length && (k.lihatSemua || lihatBinaan)) {
-    for (const bagian of potong(idUser, 100)) {
+  // A3: butir, foto, dan nama tidak saling bergantung.
+  await Promise.all([
+    ...potong(ids, 100).map(async (bagian) => {
+      const { data: bt } = await sb
+        .from("perjadin_kegiatan")
+        .select("perjadin_id, urutan, jam_mulai, jam_selesai, uraian")
+        .in("perjadin_id", bagian)
+        .order("urutan");
+      for (const b of bt ?? []) {
+        const arr = butirPer.get(b.perjadin_id) ?? [];
+        arr.push({ urutan: b.urutan, jam_mulai: normJam(b.jam_mulai) ?? "", jam_selesai: normJam(b.jam_selesai) ?? "", uraian: b.uraian });
+        butirPer.set(b.perjadin_id, arr);
+      }
+    }),
+    ...potong(ids, 100).map(async (bagian) => {
+      const { data: ft } = await sb
+        .from("perjadin_foto")
+        .select("foto_id, perjadin_id, drive_file_id, drive_url, urutan")
+        .in("perjadin_id", bagian)
+        .order("urutan");
+      for (const f of ft ?? []) {
+        const arr = fotoPer.get(f.perjadin_id) ?? [];
+        arr.push({ foto_id: f.foto_id, urutan: f.urutan, drive_url: f.drive_url, thumb_url: `/api/kegiatan/${k.kegiatanId}/perjadin/foto?perjadin_id=${f.perjadin_id}&lihat=${f.foto_id}` });
+        fotoPer.set(f.perjadin_id, arr);
+      }
+    }),
+    (async () => {
+      if (!idKec.length) return;
+      const { data } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", idKec.slice(0, 200));
+      for (const r of data ?? []) namaKec.set(r.kec_id, r.nama_kec);
+    })(),
+    ...potong(idDesa, 100).map(async (bagian) => {
+      const { data } = await sb.from("master_desa").select("desa_id, nama_desa").in("desa_id", bagian);
+      for (const r of data ?? []) namaDesa.set(r.desa_id, r.nama_desa);
+    }),
+    ...(k.lihatSemua || lihatBinaan ? potong(idUser, 100) : []).map(async (bagian) => {
       const { data } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
       for (const r of data ?? []) namaUser.set(r.user_id, r.nama_lengkap);
-    }
-  }
+    }),
+  ]);
 
   const items = laporan.map((r) => ({
     perjadin_id: r.perjadin_id,
@@ -305,10 +308,12 @@ export async function GET(req: Request, { params }: Params) {
   } | null = null;
   let opsi: unknown = null;
   if (k.tugasSaya) {
-    const { data: milik } = await sb.from("laporan_perjadin").select("perjadin_ke, status_laporan").eq("tugas_id", k.tugasSaya.tugas_id);
+    const [{ data: milik }, tutup] = await Promise.all([
+      sb.from("laporan_perjadin").select("perjadin_ke, status_laporan").eq("tugas_id", k.tugasSaya.tugas_id),
+      bacaDitutup(sb, k.tugasSaya.tugas_id),
+    ]);
     const ada = (milik ?? []).map((m: { perjadin_ke: number }) => m.perjadin_ke);
     const maks = k.tugasSaya.max_perjadin;
-    const tutup = await bacaDitutup(sb, k.tugasSaya.tugas_id);
     const sisa = Math.max(0, maks - ada.length);
     const alasan = periksaTutupSisa({ maks, statusLaporan: (milik ?? []).map((m: { status_laporan: string }) => m.status_laporan), ditutup: Boolean(tutup.at) });
     kuota = {
@@ -323,16 +328,18 @@ export async function GET(req: Request, { params }: Params) {
     };
     if (bisaTulis) {
       const hariIni = hariIniWibIso();
-      const { data: ins } = await sb.from("pengaturan_instansi").select("default_kec_asal_id").eq("id", 1).maybeSingle();
-      const { data: kec } = await sb.from("master_kecamatan").select("kec_id, kode_kec, nama_kec").eq("is_aktif", true).order("kode_kec");
-      const tarif = await ambilSemua<TarifBaris>((dari, sampai) =>
-        sb.from("master_tarif_transport").select("kec_asal_id, kec_tujuan_id, tarif_rp, berlaku_mulai").eq("is_aktif", true).order("kec_asal_id").order("kec_tujuan_id").order("berlaku_mulai").range(dari, sampai),
-      );
-      const desa = await daftarDesa(sb);
-      const hariPakai = await ambilSemua<{ tanggal: string }>((dari, sampai) =>
-        sb.from("perjadin_hari").select("tanggal").eq("user_id", k.uid).order("tanggal").range(dari, sampai),
-      );
-      const kegiatanSaya = await ambilKegiatanLaporanSaya(k.uid);
+      const [{ data: ins }, { data: kec }, tarif, desa, hariPakai, kegiatanSaya] = await Promise.all([
+        sb.from("pengaturan_instansi").select("default_kec_asal_id").eq("id", 1).maybeSingle(),
+        sb.from("master_kecamatan").select("kec_id, kode_kec, nama_kec").eq("is_aktif", true).order("kode_kec"),
+        ambilSemua<TarifBaris>((dari, sampai) =>
+          sb.from("master_tarif_transport").select("kec_asal_id, kec_tujuan_id, tarif_rp, berlaku_mulai").eq("is_aktif", true).order("kec_asal_id").order("kec_tujuan_id").order("berlaku_mulai").range(dari, sampai),
+        ),
+        daftarDesa(sb),
+        ambilSemua<{ tanggal: string }>((dari, sampai) =>
+          sb.from("perjadin_hari").select("tanggal").eq("user_id", k.uid).order("tanggal").range(dari, sampai),
+        ),
+        ambilKegiatanLaporanSaya(k.uid),
+      ]);
       // Pasangan asal-tujuan yang punya tarif berlaku hari ini (nominal tidak ikut): untuk peringatan dini di wizard.
       const pasangan = new Map<string, { kec_asal_id: string; kec_tujuan_id: string }>();
       for (const t of tarif) pasangan.set(`${t.kec_asal_id}|${t.kec_tujuan_id}`, { kec_asal_id: t.kec_asal_id, kec_tujuan_id: t.kec_tujuan_id });

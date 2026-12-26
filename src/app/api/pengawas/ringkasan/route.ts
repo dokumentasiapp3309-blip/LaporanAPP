@@ -43,43 +43,52 @@ export async function GET() {
     ]);
     const idSemua = Array.from(new Set([...binaan, ...milikSaya].map((t) => t.kegiatan_id)));
 
-    const kegiatan: Keg[] = [];
-    for (const bagian of potong(idSemua, 100)) {
-      const { data, error } = await sb
-        .from("kegiatan")
-        .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, ada_translok, mode_cadangan")
-        .in("kegiatan_id", bagian)
-        .eq("tipe_kegiatan", "LAPANGAN")
-        .neq("status_kegiatan", "ARSIP");
-      if (error) throw new Error(error.message);
-      kegiatan.push(...((data ?? []) as Keg[]));
-    }
+    const kegiatan: Keg[] = (
+      await Promise.all(
+        potong(idSemua, 100).map(async (bagian) => {
+          const { data, error } = await sb
+            .from("kegiatan")
+            .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, ada_translok, mode_cadangan")
+            .in("kegiatan_id", bagian)
+            .eq("tipe_kegiatan", "LAPANGAN")
+            .neq("status_kegiatan", "ARSIP");
+          if (error) throw new Error(error.message);
+          return (data ?? []) as Keg[];
+        }),
+      )
+    ).flat();
     if (kegiatan.length === 0) return NextResponse.json({ items: [] });
     const idKeg = kegiatan.map((k) => k.kegiatan_id);
 
-    const tugas: Tugas[] = [];
-    const laporan: { tugas_id: string; status_laporan: string }[] = [];
-    const nilai: { kegiatan_id: string; dinilai_id: string; kategori: string }[] = [];
-    for (const bagian of potong(idKeg, 50)) {
-      tugas.push(
-        ...(await ambilSemua<Tugas>((a, b) =>
-          sb.from("penugasan_petugas").select("tugas_id, kegiatan_id, user_id, pengawas_id, status_tugas, max_perjadin, sisa_ditutup_at").in("kegiatan_id", bagian).order("tugas_id").range(a, b),
-        )),
-      );
-      laporan.push(
-        ...(await ambilSemua<(typeof laporan)[number]>((a, b) =>
-          sb.from("laporan_perjadin").select("tugas_id, status_laporan").in("kegiatan_id", bagian).order("perjadin_id").range(a, b),
-        )),
-      );
-      nilai.push(
-        ...(await ambilSemua<(typeof nilai)[number]>((a, b) =>
-          sb.from("penilaian_header").select("kegiatan_id, dinilai_id, kategori").eq("penilai_id", uid).in("kegiatan_id", bagian).order("nilai_id").range(a, b),
-        )),
-      );
-    }
+    type Laporan = { tugas_id: string; status_laporan: string };
+    type Nilai = { kegiatan_id: string; dinilai_id: string; kategori: string };
+    const bagianKeg = potong(idKeg, 50);
+    // A3: penugasan, laporan, nilai, dan indikator diambil bersamaan.
+    const [tugasBagian, laporanBagian, nilaiBagian, ind] = await Promise.all([
+      Promise.all(
+        bagianKeg.map((bagian) =>
+          ambilSemua<Tugas>((a, b) =>
+            sb.from("penugasan_petugas").select("tugas_id, kegiatan_id, user_id, pengawas_id, status_tugas, max_perjadin, sisa_ditutup_at").in("kegiatan_id", bagian).order("tugas_id").range(a, b),
+          ),
+        ),
+      ),
+      Promise.all(
+        bagianKeg.map((bagian) =>
+          ambilSemua<Laporan>((a, b) => sb.from("laporan_perjadin").select("tugas_id, status_laporan").in("kegiatan_id", bagian).order("perjadin_id").range(a, b)),
+        ),
+      ),
+      Promise.all(
+        bagianKeg.map((bagian) =>
+          ambilSemua<Nilai>((a, b) => sb.from("penilaian_header").select("kegiatan_id, dinilai_id, kategori").eq("penilai_id", uid).in("kegiatan_id", bagian).order("nilai_id").range(a, b)),
+        ),
+      ),
+      sb.from("master_indikator_nilai").select("kategori, target_peran").is("kegiatan_id", null).eq("is_aktif", true),
+    ]);
+    const tugas = tugasBagian.flat();
+    const laporan = laporanBagian.flat();
+    const nilai = nilaiBagian.flat();
 
     // Sama dengan panel Penilaian: tanpa indikator aktif belum bisa dinilai; ASN tidak dinilai.
-    const ind = await sb.from("master_indikator_nilai").select("kategori, target_peran").is("kegiatan_id", null).eq("is_aktif", true);
     if (ind.error) throw new Error(ind.error.message);
     const aktif = new Set(
       (ind.data ?? [])

@@ -26,9 +26,6 @@ export async function GET(req: Request) {
     if (!(await getAkunAktif(uid))) return galat("Akun tidak aktif.", 403);
     const sb = getSupabaseAdmin();
 
-    const tugas = await ambilSemua<{ tugas_id: string }>((a, b) =>
-      sb.from("penugasan_petugas").select("tugas_id").eq("user_id", uid).eq("status_tugas", "PENDATAAN").order("tugas_id").range(a, b),
-    );
     if (new URL(req.url).searchParams.get("rinci") === "1") {
       type Tugas = TugasRingkas & { kegiatan_id: string };
       const milik = await ambilSemua<Tugas>((a, b) =>
@@ -54,6 +51,9 @@ export async function GET(req: Request) {
       return NextResponse.json({ kegiatan });
     }
 
+    const tugas = await ambilSemua<{ tugas_id: string }>((a, b) =>
+      sb.from("penugasan_petugas").select("tugas_id").eq("user_id", uid).eq("status_tugas", "PENDATAAN").order("tugas_id").range(a, b),
+    );
     const laporan: { kegiatan_id: string }[] = [];
     for (const bagian of potong(tugas.map((t) => t.tugas_id), 100)) {
       laporan.push(

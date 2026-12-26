@@ -46,10 +46,7 @@ export async function GET(req: Request) {
     const tahunQ = Number(sp.get("tahun"));
     const page = Math.max(1, parseInt(sp.get("page") ?? "1", 10) || 1);
     const pageSize = Math.min(50, Math.max(1, parseInt(sp.get("pageSize") ?? "20", 10) || 20));
-    const tahunAktif = await ambilTahunAktif();
-
-    const scope = await filterCakupanDesktop(s.userId);
-    const bolehBuat = await bolehBuatKegiatan(s.userId);
+    const [tahunAktif, scope, bolehBuat] = await Promise.all([ambilTahunAktif(), filterCakupanDesktop(s.userId), bolehBuatKegiatan(s.userId)]);
 
     const dasar = (select: string, opts?: { count: "exact"; head?: boolean }) => {
       let qy = db.from("kegiatan").select(select, opts);
@@ -65,10 +62,14 @@ export async function GET(req: Request) {
     let qy = dasar(KOLOM, { count: "exact" });
     if (q) qy = qy.or(`nama_kegiatan.ilike.%${q}%,kode_kegiatan.ilike.%${q}%`);
     const from = (page - 1) * pageSize;
-    const { data: rows, count, error } = await qy
-      .order("tgl_mulai", { ascending: false })
-      .order("created_at", { ascending: false })
-      .range(from, from + pageSize - 1);
+    // A3: kartu "Kegiatan Aktif" dihitung bersamaan dengan daftar.
+    const [{ data: rows, count, error }, hitungAktif] = await Promise.all([
+      qy
+        .order("tgl_mulai", { ascending: false })
+        .order("created_at", { ascending: false })
+        .range(from, from + pageSize - 1),
+      tab === "aktif" ? dasar("kegiatan_id", { count: "exact", head: true }).eq("status_kegiatan", "AKTIF") : null,
+    ]);
     if (error) {
       console.error("[GET /api/kegiatan]", error);
       return NextResponse.json({ error: "Gagal memuat daftar kegiatan." }, { status: 500 });
@@ -78,15 +79,17 @@ export async function GET(req: Request) {
     const kegIds = list.map((r) => String(r.kegiatan_id));
 
     // Data pelengkap halaman ini (tanpa embed relasi).
-    const roles = kegIds.length
-      ? (await db.from("kegiatan_role").select("kegiatan_id, user_id, peran").in("kegiatan_id", kegIds)).data ?? []
-      : [];
-    const tPetugas = kegIds.length
-      ? (await db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("user_id", s.userId)).data ?? []
-      : [];
-    const tPengawas = kegIds.length
-      ? (await db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("pengawas_id", s.userId)).data ?? []
-      : [];
+    const [roles, tPetugas, tPengawas] = await Promise.all([
+      kegIds.length
+        ? db.from("kegiatan_role").select("kegiatan_id, user_id, peran").in("kegiatan_id", kegIds).then((r) => r.data ?? [])
+        : [],
+      kegIds.length
+        ? db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("user_id", s.userId).then((r) => r.data ?? [])
+        : [],
+      kegIds.length
+        ? db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("pengawas_id", s.userId).then((r) => r.data ?? [])
+        : [],
+    ]);
 
     const userIds = Array.from(
       new Set([
@@ -96,15 +99,19 @@ export async function GET(req: Request) {
     );
     const anggIds = Array.from(new Set(list.map((r) => String(r.anggaran_id ?? "")).filter(Boolean)));
     const namaUser = new Map<string, string>();
-    if (userIds.length) {
-      const { data } = await db.from("users").select("user_id, nama_lengkap").in("user_id", userIds);
-      for (const u of data ?? []) namaUser.set(String(u.user_id), String(u.nama_lengkap));
-    }
     const labelAng = new Map<string, string>();
-    if (anggIds.length) {
-      const { data } = await db.from("master_anggaran").select("anggaran_id, label_ringkas").in("anggaran_id", anggIds);
-      for (const a of data ?? []) labelAng.set(String(a.anggaran_id), String(a.label_ringkas));
-    }
+    await Promise.all([
+      (async () => {
+        if (!userIds.length) return;
+        const { data } = await db.from("users").select("user_id, nama_lengkap").in("user_id", userIds);
+        for (const u of data ?? []) namaUser.set(String(u.user_id), String(u.nama_lengkap));
+      })(),
+      (async () => {
+        if (!anggIds.length) return;
+        const { data } = await db.from("master_anggaran").select("anggaran_id, label_ringkas").in("anggaran_id", anggIds);
+        for (const a of data ?? []) labelAng.set(String(a.anggaran_id), String(a.label_ringkas));
+      })(),
+    ]);
     const setPetugas = new Set(tPetugas.map((t) => String(t.kegiatan_id)));
     const setPengawas = new Set(tPengawas.map((t) => String(t.kegiatan_id)));
 
@@ -147,8 +154,7 @@ export async function GET(req: Request) {
     // Kartu statistik "Kegiatan Aktif" (status AKTIF pada Tahun Aktif, sesuai cakupan user).
     let kegiatanAktif: number | null = null;
     if (tab === "aktif") {
-      const { count: c } = await dasar("kegiatan_id", { count: "exact", head: true }).eq("status_kegiatan", "AKTIF");
-      kegiatanAktif = c ?? 0;
+      kegiatanAktif = hitungAktif?.count ?? 0;
     }
 
     return NextResponse.json({

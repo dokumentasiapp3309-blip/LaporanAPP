@@ -2,6 +2,7 @@ import "server-only";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies, headers } from "next/headers";
+import { cache } from "react";
 import { getSupabaseAdmin } from "@/lib/supabase";
 
 /**
@@ -319,13 +320,17 @@ export async function requireAdmin(): Promise<SessionUser> {
  * `session.role` bisa usang setelah role diubah (mis. migrasi p8-1).
  * ====================================================================== */
 
+/**
+ * A2: satu pembacaan role & status akun. Di Server Component hasilnya dipakai ulang selama
+ * satu render (React cache); di Route Handler tetap membaca DB setiap kali dipanggil.
+ */
+const bacaAkun = cache(async (userId: string) =>
+  getSupabaseAdmin().from("users").select("role_global, is_aktif").eq("user_id", userId).maybeSingle()
+);
+
 /** Role menurut DB untuk akun aktif; null bila tidak ada / nonaktif. Melempar bila query gagal. */
 async function getRoleAktif(userId: string): Promise<RoleGlobal | null> {
-  const { data, error } = await getSupabaseAdmin()
-    .from("users")
-    .select("role_global, is_aktif")
-    .eq("user_id", userId)
-    .maybeSingle();
+  const { data, error } = await bacaAkun(userId);
   if (error) throw new Error("Gagal memeriksa hak akses.");
   if (!data || !data.is_aktif) return null;
   return normalisasiRole(data.role_global);
@@ -473,11 +478,7 @@ export function hitungHakKegiatan(i: HitungHakInput): HakKegiatan {
 
 /** Akun aktif menurut DB (bukan cookie): `{isAdmin}` atau null bila tidak ada / nonaktif. */
 export async function getAkunAktif(userId: string): Promise<{ isAdmin: boolean; isViewer: boolean } | null> {
-  const { data: user } = await getSupabaseAdmin()
-    .from("users")
-    .select("role_global, is_aktif")
-    .eq("user_id", userId)
-    .maybeSingle();
+  const { data: user } = await bacaAkun(userId);
   if (!user || !user.is_aktif) return null;
   return { isAdmin: user.role_global === "ADMIN", isViewer: user.role_global === "VIEWER" };
 }
@@ -488,32 +489,20 @@ export async function getAkunAktif(userId: string): Promise<{ isAdmin: boolean; 
  */
 export async function getKegiatanHak(
   userId: string,
-  kegiatanId: string
+  kegiatanId: string,
+  /** A2: isi bila akun sudah/sedang dibaca pemanggil, agar tidak dibaca ulang per kegiatan. */
+  akunDibaca: ReturnType<typeof getAkunAktif> = getAkunAktif(userId)
 ): Promise<{ kegiatan: Record<string, unknown>; hak: HakKegiatan; isAdmin: boolean; isViewer: boolean } | null> {
-  const akun = await getAkunAktif(userId);
-  if (!akun) return null;
-
   const db = getSupabaseAdmin();
-  const { data: kg } = await db.from("kegiatan").select("*").eq("kegiatan_id", kegiatanId).maybeSingle();
-  if (!kg) return null;
-
-  const { data: roles } = await db
-    .from("kegiatan_role")
-    .select("peran")
-    .eq("kegiatan_id", kegiatanId)
-    .eq("user_id", userId);
-  const { data: tugasPetugas } = await db
-    .from("penugasan_petugas")
-    .select("tugas_id")
-    .eq("kegiatan_id", kegiatanId)
-    .eq("user_id", userId)
-    .limit(1);
-  const { data: tugasPengawas } = await db
-    .from("penugasan_petugas")
-    .select("tugas_id")
-    .eq("kegiatan_id", kegiatanId)
-    .eq("pengawas_id", userId)
-    .limit(1);
+  // A2: kelima pembacaan tidak saling bergantung, jadi dijalankan bersamaan.
+  const [akun, { data: kg }, { data: roles }, { data: tugasPetugas }, { data: tugasPengawas }] = await Promise.all([
+    akunDibaca,
+    db.from("kegiatan").select("*").eq("kegiatan_id", kegiatanId).maybeSingle(),
+    db.from("kegiatan_role").select("peran").eq("kegiatan_id", kegiatanId).eq("user_id", userId),
+    db.from("penugasan_petugas").select("tugas_id").eq("kegiatan_id", kegiatanId).eq("user_id", userId).limit(1),
+    db.from("penugasan_petugas").select("tugas_id").eq("kegiatan_id", kegiatanId).eq("pengawas_id", userId).limit(1),
+  ]);
+  if (!akun || !kg) return null;
 
   const hak = hitungHakKegiatan({
     isAdmin: akun.isAdmin,

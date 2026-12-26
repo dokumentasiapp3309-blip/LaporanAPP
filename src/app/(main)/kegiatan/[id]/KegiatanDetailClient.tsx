@@ -126,38 +126,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
   const sudahPilih = useRef(false);
   const areaBagian = useRef<HTMLDivElement>(null);
 
-  // SPJ yang menunggu persetujuan user ini: dicek saat dibuka, setelah verifikasi, dan saat kembali ke tab browser.
+  // SPJ yang menunggu persetujuan user ini: ikut respons progres (A3), tanpa mengambil daftar perjadin.
   const [menunggu, setMenunggu] = useState(0);
   const [adaBaru, setAdaBaru] = useState(0);
   const jumlahLama = useRef<number | null>(null);
-  useEffect(() => {
-    if (tipeKegiatan !== "LAPANGAN" || !adaTranslok) return;
-    let batal = false;
-    async function cek() {
-      try {
-        const res = await fetch(`/api/kegiatan/${kegiatanId}/perjadin`, { cache: "no-store" });
-        const json = (await res.json().catch(() => null)) as { items?: { status_laporan: string; aksi_verifikasi?: string[] }[] } | null;
-        if (batal || !res.ok || !json?.items) return;
-        const n = json.items.filter((i) => i.status_laporan === "DIAJUKAN" && i.aksi_verifikasi?.includes("SETUJUI")).length;
-        // Hanya muat ulang panel Verifikasi bila ada laporan baru.
-        if (jumlahLama.current !== null && n > jumlahLama.current) setAdaBaru((v) => v + 1);
-        jumlahLama.current = n;
-        setMenunggu(n);
-      } catch {
-        /* penanda saja; panel Verifikasi menampilkan galatnya sendiri */
-      }
-    }
-    const lihat = () => {
-      if (document.visibilityState === "visible") void cek();
-    };
-    void cek();
-    document.addEventListener("visibilitychange", lihat);
-    return () => {
-      batal = true;
-      document.removeEventListener("visibilitychange", lihat);
-    };
-  }, [kegiatanId, tipeKegiatan, adaTranslok, versiVerifikasi]);
-
   // ?tahap=N (tautan dari halaman /kegiatan) -> buka tab itu. Dibaca setelah mount agar tidak beda dengan HTML server.
   useEffect(() => {
     const n = Number(new URLSearchParams(window.location.search).get("tahap"));
@@ -171,8 +143,15 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
   const muatProgres = useCallback(async () => {
     try {
-      const res = await fetch(`/api/kegiatan/progres?ids=${kegiatanId}`, { cache: "no-store" });
-      const json = (await res.json().catch(() => null)) as { items?: Record<string, ProgresKegiatan> } | null;
+      const res = await fetch(`/api/kegiatan/progres?ids=${kegiatanId}&menunggu=1`, { cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as { items?: Record<string, ProgresKegiatan>; menunggu?: Record<string, number> } | null;
+      const n = json?.menunggu?.[kegiatanId];
+      if (res.ok && n !== undefined) {
+        // Hanya muat ulang panel Verifikasi bila ada laporan baru.
+        if (jumlahLama.current !== null && n > jumlahLama.current) setAdaBaru((v) => v + 1);
+        jumlahLama.current = n;
+        setMenunggu(n);
+      }
       if (res.ok && json?.items?.[kegiatanId]) {
         const hasil = json.items[kegiatanId];
         setProgres(hasil);
@@ -195,6 +174,16 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
   useEffect(() => {
     void muatProgres();
   }, [muatProgres]);
+
+  // Saat kembali ke tab browser: segarkan progres dan jumlah yang menunggu persetujuan.
+  useEffect(() => {
+    if (tipeKegiatan !== "LAPANGAN" || !adaTranslok) return;
+    const lihat = () => {
+      if (document.visibilityState === "visible") void muatProgres();
+    };
+    document.addEventListener("visibilitychange", lihat);
+    return () => document.removeEventListener("visibilitychange", lihat);
+  }, [tipeKegiatan, adaTranslok, muatProgres]);
 
   const tahapProgres = (t: number): TahapProgres | null => progres?.tahap.find((x) => x.tahap === t) ?? null;
   const aktifProgres = tahapProgres(tahap);
@@ -269,7 +258,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
       {menunggu > 0 && !(tahap === 4 && aktifBagian === "verifikasi") && (
         <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">
-          {menunggu} laporan SPJ menunggu persetujuan Anda
+          {menunggu} laporan perjalanan menunggu persetujuan Anda
           <button
             type="button"
             onClick={() => {

@@ -49,24 +49,20 @@ async function semua<T>(q: (dari: number, sampai: number) => PromiseLike<{ data:
 async function konteks(uid: string, kegiatanId: string) {
   if (!uuidValid(kegiatanId)) return { res: galat(404, "Kegiatan tidak ditemukan.") };
   const sb = getSupabaseAdmin();
-  const akun = await getAkunAktif(uid);
+  // A3: keempat pembacaan tidak saling bergantung; urutan pemeriksaan galat tetap.
+  const [akun, keg, peran, tugas] = await Promise.all([
+    getAkunAktif(uid),
+    sb.from("kegiatan").select("kegiatan_id, tipe_kegiatan, status_kegiatan, ketua_tim_id, created_by").eq("kegiatan_id", kegiatanId).maybeSingle(),
+    sb.from("kegiatan_role").select("peran").eq("kegiatan_id", kegiatanId).eq("user_id", uid),
+    semua<{ user_id: string; pengawas_id: string | null; status_tugas: string; kec_id: string | null }>((a, b) =>
+      sb.from("penugasan_petugas").select("user_id, pengawas_id, status_tugas, kec_id").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
+    ),
+  ]);
   if (!akun) return { res: galat(403, "Akun tidak aktif.") };
-
-  const keg = await sb
-    .from("kegiatan")
-    .select("kegiatan_id, tipe_kegiatan, status_kegiatan, ketua_tim_id, created_by")
-    .eq("kegiatan_id", kegiatanId)
-    .maybeSingle();
   if (keg.error) throw keg.error;
   if (!keg.data) return { res: galat(404, "Kegiatan tidak ditemukan.") };
-
-  const peran = await sb.from("kegiatan_role").select("peran").eq("kegiatan_id", kegiatanId).eq("user_id", uid);
   if (peran.error) throw peran.error;
   const daftarPeran = new Set((peran.data ?? []).map((p) => String(p.peran)));
-
-  const tugas = await semua<{ user_id: string; pengawas_id: string | null; status_tugas: string; kec_id: string | null }>((a, b) =>
-    sb.from("penugasan_petugas").select("user_id, pengawas_id, status_tugas, kec_id").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
-  );
 
   // Admin memantau, tetapi tidak menilai kecuali ia juga Ketua Tim/Pengawas/Supervisor di kegiatan ini.
   const ketua = keg.data.ketua_tim_id === uid || daftarPeran.has("KETUA_TIM");

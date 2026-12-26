@@ -51,9 +51,8 @@ export async function GET(req: NextRequest) {
     const tab = sp.get("tab") === "arsip" ? "arsip" : "aktif";
     const q = cleanSearchTerm(sp.get("q") ?? "");
     const tahunQ = Number(sp.get("tahun"));
-    const tahunAktif = await ambilTahunAktif();
     // RL.2: cakupan sama dengan daftar kegiatan (null = semua).
-    const scope = await filterCakupanDesktop(userId);
+    const [tahunAktif, scope] = await Promise.all([ambilTahunAktif(), filterCakupanDesktop(userId)]);
     if (scope !== null) {
       // 403 hanya bila sama sekali tidak punya peran pengelola di kegiatan Lapangan mana pun (bukan sekadar tab kosong).
       const { count: punya, error: errPunya } = await db
@@ -94,7 +93,9 @@ export async function GET(req: NextRequest) {
 
     if (kegIds.length) {
       const chunks = potong(kegIds, UKURAN_CHUNK);
-      const hasilSampel = await Promise.all(
+      const ketuaIds = Array.from(new Set(dipakai.map((r) => String(r.ketua_tim_id ?? "")).filter(Boolean)));
+      // A3: sampel, penugasan, dan nama Ketua Tim diambil bersamaan.
+      const janjiSampel = Promise.all(
         chunks.map((ids) =>
           ambilSemua<Baris>((dari, sampai) =>
             db
@@ -106,6 +107,25 @@ export async function GET(req: NextRequest) {
           ),
         ),
       );
+      const janjiTugas = Promise.all(
+        chunks.map((ids) =>
+          ambilSemua<Baris>((dari, sampai) =>
+            db
+              .from("penugasan_petugas")
+              .select("tugas_id, kegiatan_id, user_id, status_tugas")
+              .in("kegiatan_id", ids)
+              .order("tugas_id", { ascending: true })
+              .range(dari, sampai),
+          ),
+        ),
+      );
+      const [hasilSampel, hasilTugas, ketua] = await Promise.all([
+        janjiSampel,
+        janjiTugas,
+        ketuaIds.length ? db.from("users").select("user_id, nama_lengkap").in("user_id", ketuaIds) : null,
+      ]);
+      for (const u of ketua?.data ?? []) namaKetua.set(String(u.user_id), String(u.nama_lengkap));
+
       for (const r of hasilSampel.flat()) {
         const kid = String(r.kegiatan_id);
         const arr = sampelPer.get(kid) ?? [];
@@ -121,18 +141,6 @@ export async function GET(req: NextRequest) {
         sampelPer.set(kid, arr);
       }
 
-      const hasilTugas = await Promise.all(
-        chunks.map((ids) =>
-          ambilSemua<Baris>((dari, sampai) =>
-            db
-              .from("penugasan_petugas")
-              .select("tugas_id, kegiatan_id, user_id, status_tugas")
-              .in("kegiatan_id", ids)
-              .order("tugas_id", { ascending: true })
-              .range(dari, sampai),
-          ),
-        ),
-      );
       for (const r of hasilTugas.flat()) {
         if (String(r.status_tugas ?? "").toUpperCase() === STATUS_TUGAS_SUPERVISI) continue; // Supervisi bukan petugas
         const kid = String(r.kegiatan_id);
@@ -140,12 +148,6 @@ export async function GET(req: NextRequest) {
         // Nama petugas tidak ditampilkan di ringkasan lintas kegiatan: user_id dipakai sebagai pengurut saja.
         arr.push({ tugas_id: String(r.tugas_id), user_id: String(r.user_id), nama: String(r.user_id) });
         tugasPer.set(kid, arr);
-      }
-
-      const ketuaIds = Array.from(new Set(dipakai.map((r) => String(r.ketua_tim_id ?? "")).filter(Boolean)));
-      if (ketuaIds.length) {
-        const { data } = await db.from("users").select("user_id, nama_lengkap").in("user_id", ketuaIds);
-        for (const u of data ?? []) namaKetua.set(String(u.user_id), String(u.nama_lengkap));
       }
     }
 

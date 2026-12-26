@@ -82,23 +82,26 @@ export async function GET(_req: Request, ctx: Ctx) {
     if (!h) return tidakAda();
 
     const db = getSupabaseAdmin();
-    const opIds = await operatorIdsLama(id);
-    const dasar = await bacaDasarSurat(id);
+    const [opIds, dasar] = await Promise.all([operatorIdsLama(id), bacaDasarSurat(id)]);
     const userIds = Array.from(new Set([...(h.kegiatan.ketua_tim_id ? [String(h.kegiatan.ketua_tim_id)] : []), ...opIds]));
     const nama = new Map<string, string>();
-    if (userIds.length) {
-      const { data } = await db.from("users").select("user_id, nama_lengkap").in("user_id", userIds);
-      for (const u of data ?? []) nama.set(String(u.user_id), String(u.nama_lengkap));
-    }
     let anggaran: { anggaran_id: string; label_ringkas: string } | null = null;
-    if (h.kegiatan.anggaran_id) {
-      const { data } = await db
-        .from("master_anggaran")
-        .select("anggaran_id, label_ringkas")
-        .eq("anggaran_id", String(h.kegiatan.anggaran_id))
-        .maybeSingle();
-      if (data) anggaran = { anggaran_id: String(data.anggaran_id), label_ringkas: String(data.label_ringkas) };
-    }
+    await Promise.all([
+      (async () => {
+        if (!userIds.length) return;
+        const { data } = await db.from("users").select("user_id, nama_lengkap").in("user_id", userIds);
+        for (const u of data ?? []) nama.set(String(u.user_id), String(u.nama_lengkap));
+      })(),
+      (async () => {
+        if (!h.kegiatan.anggaran_id) return;
+        const { data } = await db
+          .from("master_anggaran")
+          .select("anggaran_id, label_ringkas")
+          .eq("anggaran_id", String(h.kegiatan.anggaran_id))
+          .maybeSingle();
+        if (data) anggaran = { anggaran_id: String(data.anggaran_id), label_ringkas: String(data.label_ringkas) };
+      })(),
+    ]);
     return NextResponse.json({
       item: {
         ...h.kegiatan,
