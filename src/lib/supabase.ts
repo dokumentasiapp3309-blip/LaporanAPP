@@ -4,7 +4,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 /**
  * Client Supabase SERVER-SIDE (service_role).
  * Hanya boleh dipakai di Route Handler / Server Action / Server Component,
- * dan hanya SETELAH lolos checkKegiatanAccess() untuk data kegiatan.
+ * dan hanya SETELAH hak diperiksa (getKegiatanHak() untuk data kegiatan).
  * JANGAN pernah import file ini dari Client Component.
  */
 
@@ -33,6 +33,3 @@ export function getSupabaseAdmin(): SupabaseClient {
 
   return cached;
 }
-
-/** Alias singkat: `const { data } = await supabase().from("users")...` */
-export const supabase = getSupabaseAdmin;

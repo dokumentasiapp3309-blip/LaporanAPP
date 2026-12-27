@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { tautanBerkas } from "@/lib/berkas";
 import { ensureDriveFolderTree, uploadFileToDrive, trashDriveFile } from "@/lib/drive";
-import { RE_UUID } from "@/lib/validators";
+import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID } from "@/lib/validators";
 import { periksaFileFoto } from "@/lib/sampel-foto";
 import { ambilSesi, ambilKonteksPerjadin, galat, type KonteksPerjadin } from "@/lib/perjadin-akses";
 import { MAKS_FOTO_PERJADIN, bolehUbahLaporan } from "@/lib/perjadin";
@@ -79,6 +79,7 @@ export async function POST(req: Request, { params }: Params) {
   if (!(file instanceof File)) return galat(422, "File foto wajib dikirim.");
   const pesanFile = periksaFileFoto(file.name, file.size);
   if (pesanFile) return galat(422, pesanFile);
+  if (!(await isiBerkasCocok(file, file.name))) return galat(422, PESAN_ISI_TIDAK_COCOK);
 
   const { data: ada } = await a.sb.from("perjadin_foto").select("urutan").eq("perjadin_id", a.l.perjadin_id);
   const terpakai = (ada ?? []).map((f: { urutan: number }) => f.urutan);

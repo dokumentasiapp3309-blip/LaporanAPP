@@ -16,6 +16,7 @@ interface Item {
 export default function SuratTugasSaya() {
   const [items, setItems] = useState<Item[]>([]);
   const [galat, setGalat] = useState("");
+  const [ulang, setUlang] = useState(0);
 
   useEffect(() => {
     let batal = false;
@@ -25,7 +26,10 @@ export default function SuratTugasSaya() {
         const j = await r.json().catch(() => null);
         if (batal) return;
         if (!r.ok) setGalat(j?.error ?? "Gagal memuat Surat Tugas.");
-        else setItems((j?.items as Item[]) ?? []);
+        else {
+          setGalat("");
+          setItems((j?.items as Item[]) ?? []);
+        }
       } catch {
         if (!batal) setGalat("Gagal memuat Surat Tugas. Periksa koneksi Anda.");
       }
@@ -33,9 +37,15 @@ export default function SuratTugasSaya() {
     return () => {
       batal = true;
     };
-  }, []);
+  }, [ulang]);
 
-  if (galat) return <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>;
+  if (galat)
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700">
+        <span>{galat}</span>
+        <button type="button" onClick={() => setUlang((n) => n + 1)} className="ui-btn ui-btn-sekunder min-h-11">Coba lagi</button>
+      </div>
+    );
   if (items.length === 0) return null;
 
   return (

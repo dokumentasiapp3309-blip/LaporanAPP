@@ -20,8 +20,6 @@ interface Props {
   kegiatanId: string;
   users: User[];
   items: (TugasIsian & { user_id: string; pengawas_id: string | null; nama_pengawas: string | null })[];
-  kecamatan: { kec_id: string; nama_kec: string }[];
-  desa: { desa_id: string; kec_id: string; nama_desa: string }[];
   tglMulai: string;
   tglSelesai: string;
   maksPerjadin: number;
@@ -44,7 +42,6 @@ export default function AlokasiForm(p: Props) {
   const [pesan, setPesan] = useState("");
   const [ubahPencacah, setUbahPencacah] = useState<Partial<Isian>>({});
   const [ubahPengawas, setUbahPengawas] = useState<Partial<Isian>>({});
-  const [wilayah, setWilayah] = useState({ kec_id: "", desa_id: "" });
 
   useEffect(() => {
     void (async () => {
@@ -71,6 +68,7 @@ export default function AlokasiForm(p: Props) {
     return t.pengawas_id ? `PML: ${t.nama_pengawas ?? "-"}` : null;
   };
   const dipilih = Object.keys(rencana);
+  const pasangSaja = dipilih.filter((id) => tugas.has(id)).length;
   const bolehPml = (id: string) => (tugas.get(id)?.status_tugas ?? "PENGAWASAN") === "PENGAWASAN";
   const binaan = (pml: string) => p.items.filter((i) => i.pengawas_id === pml).map((i) => i.user_id);
   const kata = cari.trim().toLowerCase();
@@ -161,7 +159,6 @@ export default function AlokasiForm(p: Props) {
     p.onSimpan({
       mode: "alokasi",
       ...pencacah,
-      ...wilayah,
       pengawas,
       alokasi: pmls.map((pml) => ({ pengawas_id: pml, user_ids: dipilih.filter((u) => rencana[u] === pml) })),
     });
@@ -183,7 +180,7 @@ export default function AlokasiForm(p: Props) {
             </span>
             {u.domisili && <span className="block truncate text-xs text-gray-500">{u.domisili}</span>}
           </span>
-          <span className="max-w-[40%] truncate text-xs text-gray-500">{alasan ?? (pml && pml !== aktif ? `di ${nama.get(pml)}` : "")}</span>
+          <span className="max-w-[40%] truncate text-xs text-gray-500">{alasan ?? (pml && pml !== aktif ? `di ${nama.get(pml)}` : tugas.has(u.user_id) ? "sudah Pencacah: hanya pasang PML" : "")}</span>
         </label>
       </Fragment>
     );
@@ -224,7 +221,7 @@ export default function AlokasiForm(p: Props) {
                   <div className="flex items-center gap-2 text-sm">
                     <button type="button" aria-pressed={aktif === pml} onClick={() => setAktif(pml)} className="min-h-11 min-w-0 flex-1 text-left sm:min-h-8">
                       <span className="font-semibold text-gray-900">{nama.get(pml)}</span>
-                      <span className="ml-2 text-xs text-gray-600">{lama.length} lama + {anggota.length} baru</span>
+                      <span className="ml-2 text-xs text-gray-600">{lama.length} lama + {anggota.length} ditambah</span>
                       {domisili.get(pml) && <span className="block text-xs text-gray-500">{domisili.get(pml)}</span>}
                     </button>
                     <button type="button" onClick={() => hapusPml(pml)} className="min-h-11 px-2 text-xs font-medium text-red-700 hover:underline sm:min-h-8">
@@ -282,12 +279,13 @@ export default function AlokasiForm(p: Props) {
       {pesan && <p role="status" className="mt-2 text-xs text-gray-700">{pesan}</p>}
 
       <div className="mt-3 space-y-2">
+        {pasangSaja > 0 && <p className="text-xs text-amber-800">{pasangSaja} Pencacah sudah bertugas: hanya PML-nya yang dipasang. Tanggal, uraian, dan maks. perjadin mereka tidak diubah.</p>}
         <LipatIsian judul="Isian Pencacah" nilai={pencacah} maks={p.maksPerjadin} onUbah={(u) => setUbahPencacah((l) => ({ ...l, ...u }))} />
         {adaPmlBaru && <LipatIsian judul="Isian PML baru" nilai={pengawas} maks={p.maksPerjadin} onUbah={(u) => setUbahPengawas((l) => ({ ...l, ...u }))} />}
       </div>
 
       <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-3 flex flex-wrap items-center justify-end gap-2 rounded-b-lg border-t border-blue-200 bg-white px-3 py-2">
-        <span className="mr-auto text-xs text-gray-600">{dipilih.length} PPL baru</span>
+        <span className="mr-auto text-xs text-gray-600">{dipilih.length - pasangSaja} PPL baru{pasangSaja > 0 ? ` · ${pasangSaja} hanya pasang PML` : ""}</span>
         <button type="button" disabled={p.proses} onClick={() => void batal()} className={BTN_GARIS}>
           Batal
         </button>

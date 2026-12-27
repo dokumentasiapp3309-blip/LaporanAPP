@@ -2,8 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 
 /**
- * Middleware (Edge): cek cookie sesi, redirect ke /login atau /ganti-password.
- * Tidak import src/lib/auth.ts (server-only + bcryptjs tidak jalan di Edge).
+ * Proxy (dulu middleware): cek cookie sesi, redirect ke /login atau /ganti-password.
+ * Tidak import src/lib/auth.ts (sengaja ringan: hanya verifikasi JWT).
  * Nama cookie HARUS sama dengan SESSION_COOKIE_NAME di lib/auth.ts.
  */
 const SESSION_COOKIE_NAME = "app_session";
@@ -29,7 +29,7 @@ async function readSession(token: string | undefined) {
   }
 }
 
-export async function middleware(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const isApi = pathname.startsWith("/api/");
 
@@ -91,5 +91,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
+  matcher: ["/((?!_next/|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
 };

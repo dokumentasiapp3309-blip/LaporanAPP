@@ -28,6 +28,7 @@ interface Data {
   bisa_unggah: boolean;
   jumlah_saya: number;
   maks: number;
+  total: number;
 }
 
 const KUNCI_KATEGORI = "dok-umum-kategori";
@@ -46,12 +47,13 @@ export default function DokumentasiUmumPanel({ kegiatanId }: { kegiatanId: strin
   const [sibuk, setSibuk] = useState(false);
   const [persen, setPersen] = useState<number | null>(null);
   const [tampil, setTampil] = useState(PER_HALAMAN);
+  const [menghapus, setMenghapus] = useState("");
   const kameraRef = useRef<HTMLInputElement>(null);
   const galeriRef = useRef<HTMLInputElement>(null);
 
   const muat = useCallback(async () => {
     try {
-      const res = await fetch(base, { cache: "no-store" });
+      const res = await fetch(`${base}?batas=${tampil}`, { cache: "no-store" });
       const j = (await res.json().catch(() => null)) as (Data & { ok?: boolean; error?: string }) | null;
       if (!res.ok || !j?.ok) throw new Error(j?.error ?? "Gagal memuat dokumentasi.");
       setData(j);
@@ -59,7 +61,7 @@ export default function DokumentasiUmumPanel({ kegiatanId }: { kegiatanId: strin
     } catch (e) {
       setGalat(e instanceof Error ? e.message : "Gagal memuat dokumentasi.");
     }
-  }, [base]);
+  }, [base, tampil]);
 
   useEffect(() => {
     if (buka) void muat();
@@ -119,6 +121,7 @@ export default function DokumentasiUmumPanel({ kegiatanId }: { kegiatanId: strin
 
   async function hapus(f: Item) {
     if (!(await konfirmasi({ judul: "Hapus foto ini?", pesan: f.keterangan, labelYa: "Hapus", bahaya: true }))) return;
+    setMenghapus(f.dok_umum_id);
     try {
       const res = await fetch(`${base}?dok_umum_id=${f.dok_umum_id}`, { method: "DELETE" });
       const j = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
@@ -127,6 +130,8 @@ export default function DokumentasiUmumPanel({ kegiatanId }: { kegiatanId: strin
       await muat();
     } catch {
       setGalat("Foto gagal dihapus. Periksa koneksi.");
+    } finally {
+      setMenghapus("");
     }
   }
 
@@ -168,7 +173,7 @@ export default function DokumentasiUmumPanel({ kegiatanId }: { kegiatanId: strin
                   {!!kategori?.contoh.length && (
                     <div className="flex flex-wrap gap-2">
                       {kategori.contoh.map((c) => (
-                        <button key={c} type="button" disabled={sibuk} onClick={() => setKeterangan(`${c} `)} className="min-h-11 rounded-full border border-blue-200 bg-blue-50 px-3 text-sm text-blue-800 sm:min-h-8">
+                        <button key={c} type="button" disabled={sibuk} onClick={() => setKeterangan((k) => (!k.trim() || kategori.contoh.includes(k.trim()) ? `${c} ` : k))} className="min-h-11 rounded-full border border-blue-200 bg-blue-50 px-3 text-sm text-blue-800 sm:min-h-8">
                           {c}
                         </button>
                       ))}
@@ -197,7 +202,7 @@ export default function DokumentasiUmumPanel({ kegiatanId }: { kegiatanId: strin
           {data && data.items.length === 0 && <p className="text-sm text-slate-500">Belum ada foto dokumentasi.</p>}
           {!!data?.items.length && (
             <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {data.items.slice(0, tampil).map((f) => (
+              {data.items.map((f) => (
                 <li key={f.dok_umum_id} className="overflow-hidden rounded-lg border border-slate-200">
                   <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.url} alt={f.keterangan} label={f.kategori} />
                   <div className="space-y-0.5 p-2 text-xs">
@@ -205,16 +210,18 @@ export default function DokumentasiUmumPanel({ kegiatanId }: { kegiatanId: strin
                     <p className="break-words text-slate-700">{f.keterangan}</p>
                     <p className="text-slate-500">{f.nama} · {tanggal(f.created_at)}</p>
                     {f.bisa_hapus && (
-                      <button type="button" onClick={() => void hapus(f)} className="min-h-11 font-semibold text-red-700 sm:min-h-8">Hapus</button>
+                      <button type="button" disabled={!!menghapus} onClick={() => void hapus(f)} className="min-h-11 font-semibold text-red-700 disabled:opacity-50 sm:min-h-8">
+                        {menghapus === f.dok_umum_id ? "Menghapus…" : "Hapus"}
+                      </button>
                     )}
                   </div>
                 </li>
               ))}
             </ul>
           )}
-          {!!data && data.items.length > tampil && (
+          {!!data && data.total > data.items.length && (
             <button type="button" onClick={() => setTampil((n) => n + PER_HALAMAN)} className="ui-btn ui-btn-sekunder min-h-11 w-full">
-              Tampilkan lebih banyak ({data.items.length - tampil})
+              Tampilkan lebih banyak ({data.total - data.items.length})
             </button>
           )}
         </div>

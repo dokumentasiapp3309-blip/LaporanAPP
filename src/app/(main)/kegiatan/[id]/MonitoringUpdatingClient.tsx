@@ -40,7 +40,6 @@ const MENIT = Math.round(INTERVAL_REFRESH_MS / 60000);
 const TANPA = "__tanpa__";
 const TENGAH = LABEL_STATUS_UPDATING.SEDANG;
 const TOMBOL = "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40 sm:text-sm";
-const INPUT = "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none";
 const WARNA: Record<StatusUpdating, string> = { BELUM: "bg-gray-100 text-gray-700", SEDANG: "bg-amber-100 text-amber-800", SELESAI: "bg-green-100 text-green-700" };
 
 const persen = (h: Hitung) => (h.total > 0 ? Math.floor((h.selesai / h.total) * 100) : 0);

@@ -10,7 +10,7 @@ import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua } from "@/lib/supabase-util";
 import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { periksaFileFoto } from "@/lib/sampel-foto";
-import { RE_UUID } from "@/lib/validators";
+import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID } from "@/lib/validators";
 import { MAKS_FOTO_PULSA, TERMIN_PULSA, dikirimPada, hitungWajib, kolomDikirim, pengaturanTermin, type TerminPulsa } from "@/lib/pulsa";
 import { catatAudit } from "@/lib/audit";
 
@@ -139,6 +139,7 @@ export async function POST(req: Request, ctx: Ctx) {
     if (!(file instanceof File)) return galat(422, "File foto wajib dikirim.");
     const pesan = periksaFileFoto(file.name, file.size);
     if (pesan) return galat(422, pesan);
+  if (!(await isiBerkasCocok(file, file.name))) return galat(422, PESAN_ISI_TIDAK_COCOK);
     const kg = a.h.kegiatan;
     if (!dikirimPada(kg, termin)) return galat(409, "Pulsa termin ini belum ditandai dikirim.");
     const d = await dataWajib(a.id, a.uid);

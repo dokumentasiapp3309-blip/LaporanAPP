@@ -2,15 +2,13 @@
  * P3.3 — Rancangan "Progres Tahap" (murni, hanya memakai lib/perjadin; aman dipakai di client & server).
  *
  * Satu kegiatan punya tahap 1..5 (Rapat Rutin hanya tahap 1). Tiap tahap berisi beberapa
- * ITEM checklist (mis. "Dokumen wajib diunggah", "Penugasan petugas dibuat"). Persen tahap =
- * rata-rata pecahan selesai/total semua item yang modulnya SUDAH tersedia. Item yang modulnya
- * belum dibangun tetap ditampilkan (abu-abu "Menyusul") tetapi tidak ikut dihitung.
+ * ITEM checklist (mis. "Dokumen wajib diunggah"). Persen tahap = rata-rata pecahan selesai/total semua item.
  */
 
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { hitungRekapPerjalanan } from "./perjadin";
 
-export type StatusTahap = "LENGKAP" | "SEBAGIAN" | "BELUM" | "TIDAK_ADA_TARGET" | "MENYUSUL";
+export type StatusTahap = "LENGKAP" | "SEBAGIAN" | "BELUM" | "TIDAK_ADA_TARGET" | "TIDAK_AKTIF";
 
 /** Item mentah hasil pengambilan data (server). */
 export interface ItemMentah {
@@ -27,8 +25,6 @@ export interface ItemMentah {
 }
 
 export interface ItemProgres extends ItemMentah {
-  /** false = modul pengisi item ini belum dibangun: tidak dihitung ke persen. */
-  tersedia: boolean;
   /** 0..100 */
   persen: number;
 }
@@ -37,7 +33,7 @@ export interface TahapProgres {
   tahap: number;
   nama: string;
   status: StatusTahap;
-  /** null = tidak ada target yang bisa dihitung (TIDAK_ADA_TARGET / MENYUSUL). */
+  /** null = tidak ada target yang bisa dihitung (TIDAK_ADA_TARGET / TIDAK_AKTIF). */
   persen: number | null;
   items: ItemProgres[];
   /** Jumlah file terunggah pada jenis dokumen tahap ini (info, termasuk dokumen opsional). */
@@ -51,28 +47,6 @@ export interface ProgresKegiatan {
   persen_total: number | null;
   /** Jumlah tahap berstatus BELUM atau SEBAGIAN (yang perlu diisi). */
   perlu_perhatian: number;
-}
-
-/**
- * Item yang modul pengisinya sudah ada. Kode yang tidak tercantum dianggap tersedia (mis. `DOK_T1`..`DOK_T5`).
- * SAAT MODUL SELESAI, ubah nilainya menjadi true (satu baris), mis. P4.1 -> T2_PENUGASAN.
- */
-export const MODUL_TERSEDIA: Record<string, boolean> = {
-  T2_PENUGASAN: true, // P4.1 (selesai)
-  T2_ST: true, // P4.2 (per orang) + P4.3 (lampiran) selesai
-  T2_SAMPEL: true, // P4.4 (selesai)
-  T3_SAMPEL: true, // P5.1 (selesai)
-  T3_FOTO: true, // P5.2 (selesai)
-  T4_LAPORAN: true, // P6.1
-  T4_DISETUJUI: true, // P6.5 (selesai)
-  T4_REKAP: true, // P6.5 (selesai)
-  T5_NILAI: true, // P7.1 (selesai)
-  T5_KETUA: true,
-  T5_SUPERVISI: true, // P7.1 (selesai)
-};
-
-export function itemTersedia(kode: string): boolean {
-  return MODUL_TERSEDIA[kode] !== false;
 }
 
 /** Pecahan 0..1 untuk satu item. total = 0 dihitung 0 (target belum ada). */
@@ -90,16 +64,14 @@ export function persenItem(i: Pick<ItemMentah, "selesai" | "total">): number {
 }
 
 export function hitungTahap(tahap: number, nama: string, mentah: ItemMentah[], jumlahFile: number): TahapProgres {
-  const items: ItemProgres[] = mentah.map((m) => ({ ...m, tersedia: itemTersedia(m.kode), persen: persenItem(m) }));
-  const dihitung = items.filter((i) => i.tersedia);
+  const items: ItemProgres[] = mentah.map((m) => ({ ...m, persen: persenItem(m) }));
 
   if (items.length === 0) return { tahap, nama, status: "TIDAK_ADA_TARGET", persen: null, items, jumlah_file: jumlahFile };
-  if (dihitung.length === 0) return { tahap, nama, status: "MENYUSUL", persen: null, items, jumlah_file: jumlahFile };
 
-  const lengkap = dihitung.every((i) => i.total > 0 && i.selesai >= i.total);
+  const lengkap = items.every((i) => i.total > 0 && i.selesai >= i.total);
   if (lengkap) return { tahap, nama, status: "LENGKAP", persen: 100, items, jumlah_file: jumlahFile };
 
-  const rata = dihitung.reduce((s, i) => s + pecahanItem(i), 0) / dihitung.length;
+  const rata = items.reduce((s, i) => s + pecahanItem(i), 0) / items.length;
   const persen = rata <= 0 ? 0 : Math.max(1, Math.min(99, Math.round(rata * 100)));
   return { tahap, nama, status: persen === 0 ? "BELUM" : "SEBAGIAN", persen, items, jumlah_file: jumlahFile };
 }
@@ -126,7 +98,7 @@ export const NAMA_STATUS_TAHAP: Record<StatusTahap, string> = {
   SEBAGIAN: "Sebagian",
   BELUM: "Belum diisi",
   TIDAK_ADA_TARGET: "Tanpa target",
-  MENYUSUL: "Menyusul",
+  TIDAK_AKTIF: "Tidak aktif",
 };
 
 /** 11.4 — Label singkat sesi untuk pilihan unggah dan daftar kekurangan. */
@@ -157,6 +129,11 @@ export interface DataProgres {
   kegiatanId: string;
   tipe: "RAPAT_RUTIN" | "LAPANGAN";
   wajibFoto: boolean;
+  /** false = tahap dimatikan pada kegiatan: tidak ada target. */
+  adaPelatihan?: boolean;
+  adaTranslok?: boolean;
+  /** PN.2: pengawas berstatus ASN (tidak disupervisi). */
+  pengawasAsn?: string[];
   /** Seluruh baris master_jenis_upload (difilter tipe/tahap di dalam). */
   jenis: JenisRingkas[];
   /** jenis_id dari tiap baris dokumen_kegiatan milik kegiatan ini (boleh berulang). */
@@ -164,9 +141,7 @@ export interface DataProgres {
   /** 11.4 — sesi pelatihan urut (pertama = paling awal) dan sesi tiap dokumen; null = sesi pertama. */
   sesiPelatihan?: { sesi_id: string; label: string }[];
   dokumenSesi?: { jenis_id: string; sesi_id: string | null }[];
-  /** Jumlah baris surat_tugas. */
-  stJumlah: number;
-  tugas: { tugas_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; asn?: boolean; /** 13.1: sisa jatah ditandai tidak terealisasi. */ sisaDitutup?: boolean }[];
+  tugas: { tugas_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; asn?: boolean; /** 13.1: sisa jatah ditandai tidak terealisasi. */ sisaDitutup?: boolean; adaSt?: boolean }[];
   sampel: { sampel_id: string; jenis_sampel: string; status_sampel: string; menggantikan_sampel_id: string | null }[];
   /** sampel_id yang punya minimal 1 foto (hanya perlu diisi bila wajibFoto). */
   sampelDenganFoto: Set<string>;
@@ -262,7 +237,7 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
   const hasil: TahapProgres[] = [];
 
   const tugasPetugas = new Set(daftarPetugasDinilai(d.tugas));
-  const asn = new Set(d.tugas.filter((t) => t.asn).map((t) => t.user_id));
+  const asn = new Set([...d.tugas.filter((t) => t.asn).map((t) => t.user_id), ...(d.pengawasAsn ?? [])]);
   const pengawas = new Set(d.tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x && !asn.has(x)));
   const laporanKirim = d.laporan.filter((l) => l.status_laporan !== "DRAFT");
   // 13.4: dihitung per perjalanan; yang ditandai tidak diambil keluar dari pembagi.
@@ -279,12 +254,18 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
 
   for (const t of daftarTahap) {
     const items: ItemMentah[] = [];
+    const dimatikan = d.tipe === "LAPANGAN" && ((t === 1 && d.adaPelatihan === false) || (t === 4 && d.adaTranslok === false));
+    if (dimatikan) {
+      hasil.push({ tahap: t, nama: namaTahap(t), status: "TIDAK_AKTIF", persen: null, items: [], jumlah_file: jumlahFileTahap(d, t) });
+      continue;
+    }
     const dok = itemDokumenWajib(d, t);
     if (dok) items.push(dok);
 
     if (t === 2) {
       items.push(biner("T2_PENUGASAN", "Penugasan petugas dibuat", d.tugas.length > 0, `${d.tugas.length} penugasan`));
-      items.push(biner("T2_ST", "Surat tugas dibuat", d.stJumlah > 0, `${d.stJumlah} surat tugas`));
+      const bersurat = d.tugas.filter((t) => t.adaSt).length;
+      items.push(biner("T2_ST", "Surat tugas dibuat", d.tugas.length > 0 && bersurat === d.tugas.length, `${bersurat} dari ${d.tugas.length} petugas`));
       items.push(biner("T2_SAMPEL", "Sampel lapangan diimpor", d.sampel.length > 0, `${d.sampel.length} sampel`));
     }
 
@@ -343,7 +324,8 @@ export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => 
       if (binaan.length > 0) {
         items.push({ kode: "T5_NILAI", label: "Petugas dinilai Pengawas", selesai: binaan.filter((id) => sudah("PENILAIAN", id, pml(id))).length, total: binaan.length });
       }
-      items.push({
+      // Semua petugas ASN: tidak ada yang dinilai, jadi tidak dijadikan target.
+      if (tugasPetugas.size > 0 || d.tugas.length === 0) items.push({
         kode: "T5_KETUA",
         label: "Petugas dinilai Ketua Tim",
         selesai: [...tugasPetugas].filter((id) => sudah("PENILAIAN", id, ketua)).length,

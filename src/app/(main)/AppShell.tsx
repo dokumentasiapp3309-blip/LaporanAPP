@@ -3,15 +3,15 @@
 import Logo, { NAMA_APLIKASI } from "@/components/Logo";
 import Link from "next/link";
 import { hapusSemuaDraf } from "@/lib/draf";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { UmpanBalikHost } from "@/components/umpan-balik";
+import { toast, UmpanBalikHost } from "@/components/umpan-balik";
+import { useKunciFokus } from "@/components/kunciFokus";
 
 interface NavItem {
   label: string;
   href: string;
   icon: string; // path SVG 24x24 (stroke)
-  soon?: boolean; // belum tersedia (menu kerangka)
   cariMitra?: boolean; // hanya Admin, Viewer, Ketua Tim
 }
 
@@ -51,6 +51,7 @@ const JUDUL_HALAMAN: { prefix: string; title: string }[] = [
   { prefix: "/admin/indikator", title: "Indikator" },
   { prefix: "/admin/jenis-pertemuan", title: "Jenis Pertemuan" },
   { prefix: "/admin/audit", title: "Log Aktivitas" },
+  { prefix: "/admin/keamanan", title: "Keamanan Akun" },
 ];
 
 function getJudulHalaman(pathname: string): string {
@@ -79,6 +80,7 @@ const NAV: NavGroup[] = [
       { label: "Template", href: "/admin/template", icon: ICON.file },
       { label: "Indikator", href: "/admin/indikator", icon: ICON.star },
       { label: "Jenis Pertemuan", href: "/admin/jenis-pertemuan", icon: ICON.calendar },
+      { label: "Keamanan Akun", href: "/admin/keamanan", icon: ICON.users },
       { label: "Log Aktivitas", href: "/admin/audit", icon: ICON.file },
     ],
   },
@@ -111,17 +113,6 @@ function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: b
             {g.items.filter((it) => !it.cariMitra || cariMitra).map((it) => {
               const aktif = pathname === it.href || pathname.startsWith(it.href + "/");
               const base = "flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm lg:min-h-9";
-              if (it.soon) {
-                return (
-                  <li key={it.href}>
-                    <span className={`${base} cursor-not-allowed text-gray-400`} title="Segera hadir">
-                      <Icon d={it.icon} />
-                      <span className="flex-1">{it.label}</span>
-                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">Segera</span>
-                    </span>
-                  </li>
-                );
-              }
               return (
                 <li key={it.href}>
                   <Link
@@ -187,7 +178,7 @@ export default function AppShell({
   nama,
   idPegawai,
   isAdmin,
-  adaTugasPetugas = false,
+  pilihan,
   cariMitra = false,
   children,
 }: {
@@ -195,32 +186,14 @@ export default function AppShell({
   idPegawai: string;
   isAdmin: boolean;
   cariMitra?: boolean;
-  /** P5.1b: tampilkan tombol pindah ke tampilan mobile Petugas (peran ganda). P5.3c: tombol Petugas/Pengawasan juga muncul dari `GET /api/petugas/tampilan`. */
-  adaTugasPetugas?: boolean;
+  /** P5.3c: pilihan tampilan dari server (layout); menentukan tombol pindah tampilan. */
+  pilihan: string[];
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [keluar, setKeluar] = useState(false);
-  // P5.3c: pilihan tampilan pengguna (petugas / pengawas / lengkap) dari server; menentukan tombol pindah tampilan.
-  const [pilihan, setPilihan] = useState<string[]>([]);
-
-  useEffect(() => {
-    let batal = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/petugas/tampilan", { cache: "no-store" });
-        const j = await res.json().catch(() => null);
-        if (!batal && res.ok && Array.isArray(j?.pilihan)) setPilihan(j.pilihan as string[]);
-      } catch {
-        /* tombol tambahan tidak tampil */
-      }
-    })();
-    return () => {
-      batal = true;
-    };
-  }, []);
+  const laci = useKunciFokus(open);
 
   useEffect(() => {
     setOpen(false);
@@ -238,13 +211,17 @@ export default function AppShell({
 
   async function logout() {
     setKeluar(true);
-    hapusSemuaDraf();
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
-    } finally {
-      router.replace("/login");
-      router.refresh();
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) throw new Error();
+    } catch {
+      setKeluar(false);
+      toast("Gagal keluar, Anda masih login. Periksa koneksi lalu coba lagi.", { gagal: true });
+      return;
     }
+    hapusSemuaDraf();
+    // Muat penuh agar data akun ini tidak tersisa di memori.
+    window.location.replace("/login");
   }
 
   async function keTampilan(t: "petugas" | "pengawas") {
@@ -256,7 +233,7 @@ export default function AppShell({
     window.location.assign(t === "pengawas" ? "/pengawas" : "/petugas");
   }
 
-  const tampilPetugas = adaTugasPetugas || pilihan.includes("petugas");
+  const tampilPetugas = pilihan.includes("petugas");
   const tampilPengawas = pilihan.includes("pengawas");
   const tujuan: ("petugas" | "pengawas")[] = [];
   if (tampilPetugas) tujuan.push("petugas");
@@ -331,14 +308,13 @@ export default function AppShell({
 
       {/* Drawer mobile */}
       {open && (
-        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+        <div ref={laci} className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} aria-hidden="true" />
           <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85%] flex-col bg-white shadow-xl">
             <div className="flex items-center justify-between pr-3">
               {brand}
               <button
                 type="button"
-                autoFocus
                 onClick={() => setOpen(false)}
                 aria-label="Tutup menu"
                 className="flex h-11 w-11 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100"

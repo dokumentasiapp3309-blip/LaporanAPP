@@ -5,7 +5,6 @@
 import { RE_UUID, type ValidationResult } from "@/lib/validators";
 
 export const STATUS_SAMPEL = ["BELUM", "BERHASIL", "NON_RESPON", "DIGANTI", "TIDAK_DIGUNAKAN"] as const;
-export type StatusSampel = (typeof STATUS_SAMPEL)[number];
 
 /** Status yang boleh dipilih langsung (DIGANTI hanya lewat penggantian; TIDAK_DIGUNAKAN bukan untuk petugas). */
 export const STATUS_DIUBAH_PETUGAS = ["BELUM", "BERHASIL", "NON_RESPON"] as const;

@@ -1,9 +1,10 @@
 import { NextResponse, NextRequest } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { ambilSemua } from "@/lib/supabase-util";
+import { potong } from "@/lib/supabase-util";
 import { EXCEL_MIME_TYPE, exportMitraExcel } from "@/lib/excel";
 import { hariIni, PENDIDIKAN, type NilaiMitra, type Pendidikan } from "@/lib/mitra";
 import { akunMitraApi, galat } from "@/lib/mitra-data";
+import { catatAudit } from "@/lib/audit";
 import { GET as cariMitra } from "../route";
 
 interface Baris {
@@ -34,9 +35,12 @@ export async function GET(req: NextRequest) {
     const res = await cariMitra(new NextRequest(url, { headers: req.headers }));
     if (!res.ok) return res;
     const { items } = (await res.json()) as { items: Baris[] };
-    const kontak = await ambilSemua<Kontak>((a, b) =>
-      getSupabaseAdmin().from("mitra_profil").select("user_id, no_telp, email, alamat_detail, tgl_lahir").order("user_id").range(a, b),
-    );
+    const kontak: Kontak[] = [];
+    for (const ids of potong(items.map((m) => m.user_id), 100)) {
+      const { data, error } = await getSupabaseAdmin().from("mitra_profil").select("user_id, no_telp, email, alamat_detail, tgl_lahir").in("user_id", ids);
+      if (error) throw new Error(error.message);
+      kontak.push(...((data ?? []) as Kontak[]));
+    }
     const peta = new Map(kontak.map((k) => [k.user_id, k]));
     const file = exportMitraExcel(
       ["SOBAT ID", "Nama", "Umur", "Tanggal lahir", "JK", "Pendidikan", "Desa", "Kecamatan", "Kabupaten", "Alamat detail", "No. telepon", "Email", "Posisi", "Nilai rata-rata", "Nilai Pencacah", "Nilai Pengawas", "Tugas berjalan"],
@@ -46,6 +50,7 @@ export async function GET(req: NextRequest) {
           k?.alamat_detail, k?.no_telp, k?.email, m.posisi, m.nilai.gabungan?.rata, m.nilai.pencacah?.rata, m.nilai.pengawas?.rata, m.sedang_bertugas];
       }),
     );
+    catatAudit(req, { userId: akun.userId, aksi: "MITRA_UNDUH", entitas: "users", entitasId: null, kegiatanId: null, ringkasan: `Unduh data mitra: ${items.length} baris`, metadata: null });
     return new NextResponse(new Uint8Array(file), {
       headers: {
         "Content-Type": EXCEL_MIME_TYPE,

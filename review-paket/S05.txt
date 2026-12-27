@@ -1,0 +1,1620 @@
+# S05 Daftar kegiatan & progres
+
+===== src/app/(main)/kegiatan/KegiatanProgresClient.tsx =====
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import type { ProgresKegiatan } from "@/lib/progres";
+import { BarTahap, ChecklistTahap } from "./ProgresKomponen";
+
+/**
+ * P3.3 — Daftar kegiatan dengan progress bar per tahap (data: GET /api/kegiatan + GET /api/kegiatan/progres).
+ * UI.6 — Monitoring pindah ke halaman /monitoring.
+ */
+
+type Tipe = "RAPAT_RUTIN" | "LAPANGAN";
+
+interface Item {
+  kegiatan_id: string;
+  kode_kegiatan: string;
+  nama_kegiatan: string;
+  tipe_kegiatan: Tipe;
+  ketua_tim_nama: string | null;
+  tgl_mulai: string;
+  tgl_selesai: string;
+  lokasi_pelatihan: string;
+  status_kegiatan: string;
+  peran_saya: string[];
+  /** P3.4: hak per kegiatan dari GET /api/kegiatan (opsional; server tetap memeriksa ulang). */
+  hak?: { bisaUbah?: boolean };
+}
+
+const NAMA_TIPE: Record<Tipe, string> = { RAPAT_RUTIN: "Rapat Rutin", LAPANGAN: "Lapangan" };
+const WARNA_STATUS: Record<string, string> = {
+  DRAFT: "bg-gray-100 text-gray-700",
+  AKTIF: "bg-green-50 text-green-700",
+  SELESAI: "bg-blue-50 text-blue-700",
+  ARSIP: "bg-amber-50 text-amber-700",
+};
+const input =
+  "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+
+function fmtTgl(s: string): string {
+  if (!s) return "-";
+  const d = new Date(String(s).slice(0, 10) + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return s;
+  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+}
+function rentang(a: string, b: string): string {
+  return String(a).slice(0, 10) === String(b).slice(0, 10) ? fmtTgl(a) : `${fmtTgl(a)} – ${fmtTgl(b)}`;
+}
+
+async function panggil(url: string) {
+  const r = await fetch(url, { cache: "no-store" });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let j: any = null;
+  try {
+    j = await r.json();
+  } catch {
+    /* body kosong */
+  }
+  if (r.status === 401) window.location.href = "/login";
+  return { ok: r.ok, j };
+}
+
+function DaftarKegiatan() {
+  const [tab, setTab] = useState<"aktif" | "arsip">("aktif");
+  const [qInput, setQInput] = useState("");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<Item[]>([]);
+  const [total, setTotal] = useState(0);
+  const [pageSize, setPageSize] = useState(20);
+  const [tahunAktif, setTahunAktif] = useState<number | null>(null);
+  const [memuat, setMemuat] = useState(true);
+  const [galat, setGalat] = useState("");
+  /** P5.3g: Viewer (peran_saya memuat "Viewer") -> tautan tulis disembunyikan. Hanya naik ke true, tidak di-reset saat ganti tab/halaman. */
+  const [viewer, setViewer] = useState(false);
+
+  const [progres, setProgres] = useState<Record<string, ProgresKegiatan>>({});
+  const [memuatProgres, setMemuatProgres] = useState(false);
+  const [galatProgres, setGalatProgres] = useState("");
+  const [belumLengkap, setBelumLengkap] = useState(false);
+  /** kegiatan_id -> nomor tahap yang sedang dibuka rinciannya */
+  const [terbuka, setTerbuka] = useState<Record<string, number | null>>({});
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(qInput.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [qInput]);
+
+  const muatProgres = useCallback(async (daftar: Item[]) => {
+    setGalatProgres("");
+    setProgres({});
+    if (daftar.length === 0) return;
+    setMemuatProgres(true);
+    const r = await panggil(`/api/kegiatan/progres?ids=${daftar.map((x) => x.kegiatan_id).join(",")}`);
+    if (!r.ok) setGalatProgres(r.j?.error ?? "Gagal memuat progres.");
+    else setProgres(r.j.items ?? {});
+    setMemuatProgres(false);
+  }, []);
+
+  const muat = useCallback(async () => {
+    setMemuat(true);
+    setGalat("");
+    const p = new URLSearchParams({ tab, page: String(page) });
+    if (q) p.set("q", q);
+    const r = await panggil(`/api/kegiatan?${p.toString()}`);
+    if (!r.ok) {
+      setGalat(r.j?.error ?? "Gagal memuat daftar kegiatan.");
+      setItems([]);
+      setTotal(0);
+      setMemuat(false);
+      return;
+    }
+    const daftar: Item[] = r.j.items ?? [];
+    setItems(daftar);
+    if (daftar.some((x) => x.peran_saya.includes("Viewer") && !x.hak?.bisaUbah)) setViewer(true);
+    setTotal(r.j.total ?? 0);
+    setPageSize(r.j.pageSize ?? 20);
+    setTahunAktif(r.j.tahun_aktif ?? null);
+    setMemuat(false);
+    void muatProgres(daftar);
+  }, [tab, page, q, muatProgres]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  const tampil = belumLengkap
+    ? items.filter((it) => {
+        const pr = progres[it.kegiatan_id];
+        return !pr || pr.perlu_perhatian > 0;
+      })
+    : items;
+  const jumlahHalaman = Math.max(1, Math.ceil(total / pageSize));
+
+  return (
+    <section className="rounded-lg border border-gray-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-gray-200 px-3 py-2.5 sm:px-4 sm:py-3">
+        <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs sm:text-sm">
+          {(["aktif", "arsip"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => {
+                setTab(t);
+                setPage(1);
+              }}
+              className={`whitespace-nowrap rounded-full px-3 py-1 font-medium transition-colors ${
+                tab === t ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
+              }`}
+            >
+              {t === "aktif" ? `Kegiatan ${tahunAktif ?? ""}` : "Arsip"}
+            </button>
+          ))}
+        </div>
+        {viewer ? (
+          <span className="inline-flex rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200">
+            Mode hanya-lihat
+          </span>
+        ) : (
+          <Link href="/dashboard" className="text-xs font-medium text-blue-700 hover:underline">
+            Kelola di Dashboard
+          </Link>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-gray-100 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+        <div className="relative min-w-0 flex-1 sm:max-w-xs lg:max-w-sm">
+          <input
+            value={qInput}
+            onChange={(e) => setQInput(e.target.value)}
+            placeholder="Cari nama atau kode kegiatan…"
+            className={`${input} pr-8`}
+          />
+          {qInput && (
+            <button
+              type="button"
+              onClick={() => setQInput("")}
+              aria-label="Hapus pencarian"
+              className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-gray-400 transition-colors hover:text-gray-700"
+            >
+              ×
+            </button>
+          )}
+        </div>
+        <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
+          <input type="checkbox" checked={belumLengkap} onChange={(e) => setBelumLengkap(e.target.checked)} />
+          Hanya yang belum lengkap (halaman ini)
+        </label>
+      </div>
+
+      {galat && <div className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{galat}</div>}
+      {galatProgres && (
+        <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <span>{galatProgres}</span>
+          <button onClick={() => void muatProgres(items)} className="font-medium underline">
+            Coba lagi
+          </button>
+        </div>
+      )}
+
+      <div className="divide-y divide-gray-100">
+        {memuat &&
+          [0, 1, 2].map((i) => (
+              <div key={i} className="space-y-3 px-3 py-3 sm:px-4 sm:py-4">
+              <div className="h-3 w-1/2 animate-pulse rounded bg-gray-100" />
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {[0, 1, 2, 3, 4].map((n) => (
+                  <div key={n} className="h-14 animate-pulse rounded-lg bg-gray-100" />
+                ))}
+              </div>
+            </div>
+          ))}
+
+        {!memuat &&
+          tampil.map((it) => {
+            const pr = progres[it.kegiatan_id];
+            const buka = terbuka[it.kegiatan_id] ?? null;
+            const tahapBuka = pr?.tahap.find((t) => t.tahap === buka) ?? null;
+            return (
+              <article key={it.kegiatan_id} className="relative px-4 py-4 hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-gray-900">
+                        <Link href={`/kegiatan/${it.kegiatan_id}`} className="after:absolute after:inset-0 hover:text-blue-700">
+                          {it.nama_kegiatan}
+                        </Link>
+                      </h3>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${WARNA_STATUS[it.status_kegiatan] ?? "bg-gray-100 text-gray-700"}`}>
+                        {it.status_kegiatan}
+                      </span>
+                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600">{NAMA_TIPE[it.tipe_kegiatan]}</span>
+                    </div>
+                    <p className="mt-1 text-xs text-gray-500">
+                      {[it.kode_kegiatan, rentang(it.tgl_mulai, it.tgl_selesai), it.lokasi_pelatihan].filter(Boolean).join(" · ")}
+                    </p>
+                    <p className="mt-1 text-xs text-gray-500">
+                      Ketua Tim: {it.ketua_tim_nama ?? "-"}
+                      {it.peran_saya.length > 0 && <span className="text-blue-700"> · Peran Anda: {it.peran_saya.join(", ")}</span>}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    {pr ? (
+                      <>
+                        <p className="text-lg font-semibold text-gray-900">{pr.persen_total === null ? "—" : `${pr.persen_total}%`}</p>
+                        <p className="text-[11px] text-gray-500">
+                          {pr.perlu_perhatian > 0 ? `${pr.perlu_perhatian} tahap perlu diisi` : pr.persen_total === 100 ? "Semua tahap lengkap" : "Keseluruhan"}
+                        </p>
+                      </>
+                    ) : (
+                      memuatProgres && <div className="h-8 w-14 animate-pulse rounded bg-gray-100" />
+                    )}
+                  </div>
+                </div>
+
+                <div className={`relative z-10 mt-3 grid gap-2 ${it.tipe_kegiatan === "LAPANGAN" ? "grid-cols-1 sm:grid-cols-5" : "grid-cols-1 sm:max-w-xs"}`}>
+                  {pr
+                    ? pr.tahap.map((t) => (
+                        <BarTahap
+                          key={t.tahap}
+                          t={t}
+                          terpilih={buka === t.tahap}
+                          onKlik={() => setTerbuka((p) => ({ ...p, [it.kegiatan_id]: p[it.kegiatan_id] === t.tahap ? null : t.tahap }))}
+                        />
+                      ))
+                    : (it.tipe_kegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5] : [1]).map((n) => (
+                        <div key={n} className="h-[3.75rem] animate-pulse rounded-lg border border-gray-100 bg-gray-50" />
+                      ))}
+                </div>
+
+                {pr && pr.perlu_perhatian > 0 && (
+                  <ul className="mt-2 space-y-1 text-xs text-gray-700">
+                    {pr.tahap
+                      .filter((t) => t.status === "BELUM" || t.status === "SEBAGIAN")
+                      .map((t) => {
+                        const kurang = t.items.filter((i) => i.tersedia && i.selesai < i.total);
+                        return (
+                          <li key={t.tahap}>
+                            <span className="font-semibold text-amber-800">
+                              Tahap {t.tahap} {t.nama}:
+                            </span>{" "}
+                            {kurang.length > 0 ? kurang.slice(0, 3).map((i) => `${i.label} (${i.selesai}/${i.total})`).join(", ") : "belum lengkap"}
+                            {kurang.length > 3 ? `, +${kurang.length - 3} lagi` : ""}
+                          </li>
+                        );
+                      })}
+                  </ul>
+                )}
+
+                {tahapBuka && (
+                  <div className="relative z-10 mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-semibold text-gray-800">
+                        Tahap {tahapBuka.tahap}. {tahapBuka.nama}
+                      </h4>
+                      <Link href={`/kegiatan/${it.kegiatan_id}?tahap=${tahapBuka.tahap}`} className="text-xs text-blue-700 hover:underline">
+                        Buka tahap ini →
+                      </Link>
+                    </div>
+                    <ChecklistTahap t={tahapBuka} />
+                  </div>
+                )}
+              </article>
+            );
+          })}
+      </div>
+
+      {!memuat && !galat && tampil.length === 0 && (
+        <p className="border-t border-gray-100 px-4 py-6 text-center text-sm text-gray-500">
+          {belumLengkap && items.length > 0
+            ? "Semua kegiatan di halaman ini sudah lengkap."
+            : q
+              ? "Tidak ada kegiatan yang cocok dengan pencarian."
+              : tab === "aktif"
+                ? "Belum ada kegiatan. Tambahkan lewat Dashboard."
+                : "Belum ada kegiatan di arsip."}
+        </p>
+      )}
+
+      {total > pageSize && (
+        <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-sm text-gray-600">
+          <span>
+            Halaman {page} dari {jumlahHalaman} · {total} kegiatan
+          </span>
+          <div className="flex gap-2">
+            <button disabled={page <= 1 || memuat} onClick={() => setPage(page - 1)} className="rounded-lg border border-gray-300 px-3 py-1 disabled:opacity-40">
+              Sebelumnya
+            </button>
+            <button disabled={page >= jumlahHalaman || memuat} onClick={() => setPage(page + 1)} className="rounded-lg border border-gray-300 px-3 py-1 disabled:opacity-40">
+              Berikutnya
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function KegiatanProgresClient() {
+  return <DaftarKegiatan />;
+}
+
+===== src/app/(main)/kegiatan/ProgresKomponen.tsx =====
+"use client";
+
+import type { ItemProgres, StatusTahap, TahapProgres } from "@/lib/progres";
+import { NAMA_STATUS_TAHAP } from "@/lib/progres";
+
+/**
+ * P3.3 — Komponen tampilan progres tahap (dipakai halaman /kegiatan dan halaman detail).
+ * Hanya presentasi; data dihitung server (lib/progres.ts, GET /api/kegiatan/progres).
+ */
+
+export const GAYA_STATUS: Record<StatusTahap, { bar: string; teks: string; titik: string }> = {
+  LENGKAP: { bar: "bg-green-500", teks: "text-green-700", titik: "bg-green-500" },
+  SEBAGIAN: { bar: "bg-amber-500", teks: "text-amber-700", titik: "bg-amber-500" },
+  BELUM: { bar: "bg-gray-400", teks: "text-gray-700", titik: "bg-gray-400" },
+  TIDAK_ADA_TARGET: { bar: "bg-green-500", teks: "text-green-700", titik: "bg-green-500" },
+  MENYUSUL: { bar: "bg-gray-300", teks: "text-gray-500", titik: "bg-gray-300" },
+};
+
+export function labelPersen(t: Pick<TahapProgres, "persen" | "status">): string {
+  if (t.persen !== null) return `${t.persen}%`;
+  return t.status === "MENYUSUL" ? "Menyusul" : "—";
+}
+
+/** Blok satu tahap. Tanpa target dianggap hijau (tidak ada yang kurang). */
+export function BarTahap({ t, terpilih = false, onKlik }: { t: TahapProgres; terpilih?: boolean; onKlik?: () => void }) {
+  const g = GAYA_STATUS[t.status];
+  const hijau = t.status === "LENGKAP" || t.status === "TIDAK_ADA_TARGET";
+  const lebar = t.status === "TIDAK_ADA_TARGET" ? 100 : (t.persen ?? 0);
+  const nilai = hijau ? "✓ Lengkap" : t.status === "BELUM" ? "Belum diisi" : labelPersen(t);
+  const latar = hijau ? "border-green-200 bg-green-50" : t.status === "SEBAGIAN" ? "border-amber-300 bg-amber-50" : "border-gray-300 bg-white";
+  const isi = (
+    <>
+      <span className="block text-xs font-medium text-gray-700">
+        {t.tahap}. {t.nama}
+      </span>
+      <span className={`mt-1 block text-sm font-semibold sm:mt-auto ${g.teks}`}>{nilai}</span>
+      <span
+        className="mt-1 block h-1.5 w-full overflow-hidden rounded-full bg-gray-200"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={lebar}
+        aria-label={`Progres tahap ${t.tahap} ${t.nama}: ${t.status === "TIDAK_ADA_TARGET" ? "tidak ada target" : NAMA_STATUS_TAHAP[t.status]}`}
+      >
+        <span className={`block h-full rounded-full ${g.bar}`} style={{ width: `${lebar}%` }} />
+      </span>
+    </>
+  );
+  const kelas = `flex w-full flex-col rounded-lg border p-2 text-left ${latar} ${terpilih ? "ring-2 ring-blue-500" : ""}`;
+  if (!onKlik) return <div className={kelas}>{isi}</div>;
+  return (
+    <button type="button" onClick={onKlik} aria-pressed={terpilih} className={`${kelas} min-h-11 hover:border-blue-400`}>
+      {isi}
+    </button>
+  );
+}
+
+function IkonItem({ i }: { i: ItemProgres }) {
+  if (!i.tersedia) {
+    return <span className="mt-0.5 inline-block h-4 w-4 shrink-0 rounded-full border border-dashed border-gray-300" aria-hidden="true" />;
+  }
+  const lengkap = i.total > 0 && i.selesai >= i.total;
+  if (lengkap) {
+    return (
+      <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-green-500 text-[10px] leading-none text-white" aria-hidden="true">
+        ✓
+      </span>
+    );
+  }
+  return <span className="mt-0.5 inline-block h-4 w-4 shrink-0 rounded-full border-2 border-amber-400" aria-hidden="true" />;
+}
+
+/** Daftar item checklist satu tahap: apa yang sudah / belum diisi. */
+export function ChecklistTahap({ t }: { t: TahapProgres }) {
+  if (t.items.length === 0) {
+    return (
+      <p className="text-xs text-gray-500">
+        Tidak ada target wajib pada tahap ini.
+        {t.jumlah_file > 0 ? ` ${t.jumlah_file} file sudah diunggah.` : ""}
+      </p>
+    );
+  }
+  return (
+    <ul className="space-y-2">
+      {t.items.map((i) => (
+        <li key={i.kode} className="flex items-start gap-2 text-xs">
+          <IkonItem i={i} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+              <span className={i.tersedia ? "text-gray-800" : "text-gray-400"}>{i.label}</span>
+              <span className={i.tersedia ? "font-medium text-gray-600" : "text-gray-400"}>
+                {i.tersedia ? (i.total > 0 ? `${i.selesai}/${i.total}` : "belum ada target") : "menyusul"}
+              </span>
+            </div>
+            {i.tersedia && i.catatan && <p className="text-gray-500">{i.catatan}</p>}
+            {i.tersedia && i.kurang && i.kurang.length > 0 && (
+              <p className="text-amber-700">
+                Belum: {i.kurang.join(", ")}
+                {i.kurangSisa ? ` (+${i.kurangSisa} lagi)` : ""}
+              </p>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+===== src/app/(main)/kegiatan/page.tsx =====
+import { Suspense } from "react";
+import KegiatanProgresClient from "./KegiatanProgresClient";
+
+/**
+ * P3.3 — /kegiatan: daftar kegiatan + progres tiap tahap (1–5).
+ * Tidak ada data dinamis di sisi server (login sudah dijaga (main)/layout.tsx), data dimuat di Client Component.
+ * Tanpa `export const dynamic` (lihat Bagian 10, cacheComponents).
+ * UI.6: Monitoring punya halaman sendiri (/monitoring).
+ */
+export default function KegiatanIndexPage() {
+  return (
+    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <header>
+        <h1 className="text-xl font-semibold text-gray-900">Kegiatan</h1>
+        <p className="mt-1 text-sm text-gray-600">
+          Pantau kelengkapan tiap tahap. Klik sebuah tahap untuk melihat apa yang belum diisi.
+        </p>
+      </header>
+      <Suspense fallback={<div className="h-40 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />}>
+        <KegiatanProgresClient />
+      </Suspense>
+    </main>
+  );
+}
+
+===== src/app/(main)/monitoring/page.tsx =====
+import { Suspense } from "react";
+import MonitoringTab from "../kegiatan/MonitoringTab";
+
+/**
+ * UI.6 — /monitoring: ketercapaian pendataan lapangan per Ketua Tim.
+ * Login & hak desktop dijaga (main)/layout.tsx; cakupan data dijaga GET /api/kegiatan/monitoring (RL.2).
+ */
+export default function MonitoringPage() {
+  return (
+    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <header>
+        <h1 className="text-xl font-semibold text-gray-900">Monitoring</h1>
+        <p className="mt-1 text-sm text-gray-600">Ketercapaian pendataan lapangan per Ketua Tim.</p>
+      </header>
+      <Suspense fallback={<div className="h-40 animate-pulse rounded-lg bg-slate-200" />}>
+        <MonitoringTab />
+      </Suspense>
+    </main>
+  );
+}
+
+===== src/app/api/kegiatan/route.ts =====
+import { NextResponse } from "next/server";
+import {
+  bolehBuatKegiatan,
+  filterCakupanDesktop,
+  getAkunAktif,
+  hitungHakKegiatan,
+  periksaRujukanKegiatan,
+  requireBuatKegiatan,
+  requireSession,
+} from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID, cleanSearchTerm, validateKegiatanInput } from "@/lib/validators";
+import { ambilTahunAktif, buatKodeOtomatis } from "@/lib/kegiatan-baru";
+import { bolehDuplikasi } from "@/lib/kegiatan-duplikasi";
+import { catatAudit } from "@/lib/audit";
+
+/**
+ * P3.1 — Daftar & tambah kegiatan. (P3.4: pembuat kode & tahun aktif dipindah ke lib/kegiatan-baru.ts; item.hak + bisaDuplikasi)
+ * GET  ?tab=aktif|arsip&q=&tahun=&page=&pageSize=  -> {items[], total, page, pageSize, tahun_aktif, kegiatan_aktif}
+ * POST body form kegiatan                          -> 201 {item: {kegiatan_id, kode_kegiatan}}
+ * RL.2: cakupan = filterCakupanDesktop. POST hanya ADMIN / KETUA_TIM.
+ * (Tanpa `export const dynamic`: lihat catatan cacheComponents, Bagian 10.)
+ */
+
+function galatAuth(e: unknown): NextResponse | null {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Anda wajib mengganti password dulu." }, { status: 403 });
+  if (m === "FORBIDDEN") return NextResponse.json({ error: "Akses ditolak." }, { status: 403 });
+  return null;
+}
+
+const KOLOM =
+  "kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, ketua_tim_id, created_by, anggaran_id, tgl_mulai, tgl_selesai, lokasi_pelatihan, wajib_foto_sampel, status_kegiatan, archived_at, created_at, dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas, mode_cadangan, pulsa_pelatihan, pulsa_pelatihan_tugas, pulsa_pelatihan_pegawai, pulsa_lapangan, pulsa_lapangan_tugas, pulsa_lapangan_pegawai, ada_pelatihan, ada_translok, ada_updating";
+
+export async function GET(req: Request) {
+  try {
+    const s = await requireSession();
+    const akun = await getAkunAktif(s.userId);
+    if (!akun) return NextResponse.json({ error: "Akun tidak aktif." }, { status: 401 });
+    if (!RE_UUID.test(s.userId)) return NextResponse.json({ error: "Sesi tidak valid." }, { status: 401 });
+
+    const db = getSupabaseAdmin();
+    const sp = new URL(req.url).searchParams;
+    const tab = sp.get("tab") === "arsip" ? "arsip" : "aktif";
+    const q = cleanSearchTerm(sp.get("q") ?? "");
+    const tahunQ = Number(sp.get("tahun"));
+    const page = Math.max(1, parseInt(sp.get("page") ?? "1", 10) || 1);
+    const pageSize = Math.min(50, Math.max(1, parseInt(sp.get("pageSize") ?? "20", 10) || 20));
+    const [tahunAktif, scope, bolehBuat] = await Promise.all([ambilTahunAktif(), filterCakupanDesktop(s.userId), bolehBuatKegiatan(s.userId)]);
+
+    const dasar = (select: string, opts?: { count: "exact"; head?: boolean }) => {
+      let qy = db.from("kegiatan").select(select, opts);
+      if (scope) qy = qy.or(scope);
+      if (tab === "aktif") qy = qy.eq("tahun_anggaran", tahunAktif).neq("status_kegiatan", "ARSIP");
+      else {
+        qy = qy.eq("status_kegiatan", "ARSIP");
+        if (Number.isInteger(tahunQ) && tahunQ >= 2000 && tahunQ <= 2100) qy = qy.eq("tahun_anggaran", tahunQ);
+      }
+      return qy;
+    };
+
+    let qy = dasar(KOLOM, { count: "exact" });
+    if (q) qy = qy.or(`nama_kegiatan.ilike.%${q}%,kode_kegiatan.ilike.%${q}%`);
+    const from = (page - 1) * pageSize;
+    // A3: kartu "Kegiatan Aktif" dihitung bersamaan dengan daftar.
+    const [{ data: rows, count, error }, hitungAktif] = await Promise.all([
+      qy
+        .order("tgl_mulai", { ascending: false })
+        .order("created_at", { ascending: false })
+        .range(from, from + pageSize - 1),
+      tab === "aktif" ? dasar("kegiatan_id", { count: "exact", head: true }).eq("status_kegiatan", "AKTIF") : null,
+    ]);
+    // PGRST103 = halaman di luar jangkauan (item terakhirnya baru dihapus): kirim daftar kosong.
+    if (error && error.code !== "PGRST103") {
+      console.error("[GET /api/kegiatan]", error);
+      return NextResponse.json({ error: "Gagal memuat daftar kegiatan." }, { status: 500 });
+    }
+
+    const list = (rows ?? []) as unknown as Record<string, unknown>[];
+    const kegIds = list.map((r) => String(r.kegiatan_id));
+
+    // Data pelengkap halaman ini (tanpa embed relasi).
+    const [roles, tPetugas, tPengawas] = await Promise.all([
+      kegIds.length
+        ? db.from("kegiatan_role").select("kegiatan_id, user_id, peran").in("kegiatan_id", kegIds).then((r) => r.data ?? [])
+        : [],
+      kegIds.length
+        ? db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("user_id", s.userId).then((r) => r.data ?? [])
+        : [],
+      kegIds.length
+        ? db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("pengawas_id", s.userId).then((r) => r.data ?? [])
+        : [],
+    ]);
+
+    const userIds = Array.from(
+      new Set([
+        ...list.map((r) => String(r.ketua_tim_id ?? "")).filter(Boolean),
+        ...roles.filter((r) => r.peran === "OPERATOR").map((r) => String(r.user_id)),
+      ])
+    );
+    const anggIds = Array.from(new Set(list.map((r) => String(r.anggaran_id ?? "")).filter(Boolean)));
+    const namaUser = new Map<string, string>();
+    const labelAng = new Map<string, string>();
+    await Promise.all([
+      (async () => {
+        if (!userIds.length) return;
+        const { data } = await db.from("users").select("user_id, nama_lengkap").in("user_id", userIds);
+        for (const u of data ?? []) namaUser.set(String(u.user_id), String(u.nama_lengkap));
+      })(),
+      (async () => {
+        if (!anggIds.length) return;
+        const { data } = await db.from("master_anggaran").select("anggaran_id, label_ringkas").in("anggaran_id", anggIds);
+        for (const a of data ?? []) labelAng.set(String(a.anggaran_id), String(a.label_ringkas));
+      })(),
+    ]);
+    const setPetugas = new Set(tPetugas.map((t) => String(t.kegiatan_id)));
+    const setPengawas = new Set(tPengawas.map((t) => String(t.kegiatan_id)));
+
+    const items = list.map((r) => {
+      const id = String(r.kegiatan_id);
+      const roleItem = roles.filter((x) => String(x.kegiatan_id) === id);
+      const hak = hitungHakKegiatan({
+        isAdmin: akun.isAdmin,
+        isViewer: akun.isViewer,
+        userId: s.userId,
+        kegiatan: {
+          created_by: (r.created_by as string | null) ?? null,
+          ketua_tim_id: (r.ketua_tim_id as string | null) ?? null,
+          status_kegiatan: String(r.status_kegiatan),
+        },
+        peranRole: roleItem.filter((x) => String(x.user_id) === s.userId).map((x) => String(x.peran)),
+        adaTugasSebagaiPetugas: setPetugas.has(id),
+        adaTugasSebagaiPengawas: setPengawas.has(id),
+      });
+      const operators = roleItem
+        .filter((x) => x.peran === "OPERATOR")
+        .map((x) => ({ user_id: String(x.user_id), nama: namaUser.get(String(x.user_id)) ?? "-" }));
+      return {
+        ...r,
+        ketua_tim_nama: r.ketua_tim_id ? namaUser.get(String(r.ketua_tim_id)) ?? "-" : null,
+        anggaran_label: r.anggaran_id ? labelAng.get(String(r.anggaran_id)) ?? null : null,
+        operators,
+        operator_ids: operators.map((o) => o.user_id),
+        peran_saya: hak.peranSaya,
+        hak: {
+          bisaUbah: hak.bisaUbah,
+          bisaKelolaTim: hak.bisaKelolaTim,
+          bisaArsip: hak.bisaArsip,
+          bisaHapus: hak.bisaHapus,
+          bisaDuplikasi: bolehBuat && bolehDuplikasi(hak.peranSaya),
+        },
+      };
+    });
+
+    // Kartu statistik "Kegiatan Aktif" (status AKTIF pada Tahun Aktif, sesuai cakupan user).
+    let kegiatanAktif: number | null = null;
+    if (tab === "aktif") {
+      kegiatanAktif = hitungAktif?.count ?? 0;
+    }
+
+    return NextResponse.json({
+      items,
+      total: count ?? 0,
+      page,
+      pageSize,
+      tahun_aktif: tahunAktif,
+      kegiatan_aktif: kegiatanAktif,
+    });
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[GET /api/kegiatan]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const s = await requireBuatKegiatan();
+    const akun = await getAkunAktif(s.userId);
+    if (!akun) return NextResponse.json({ error: "Akun tidak aktif." }, { status: 401 });
+
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Body harus JSON." }, { status: 400 });
+    }
+    const v = validateKegiatanInput(body);
+    if (!v.ok) return NextResponse.json({ error: v.errors[0], errors: v.errors }, { status: 422 });
+    const d = v.data;
+
+    // Non-Admin selalu menjadi Ketua Tim kegiatan yang dibuatnya; Admin wajib memilih.
+    const ketuaId = akun.isAdmin ? d.ketua_tim_id : s.userId;
+    if (!ketuaId) return NextResponse.json({ error: "Ketua Tim wajib dipilih." }, { status: 422 });
+    if (d.operator_ids.includes(ketuaId)) {
+      return NextResponse.json({ error: "Ketua Tim tidak perlu dipilih lagi sebagai Operator." }, { status: 422 });
+    }
+
+    const galatRujukan = await periksaRujukanKegiatan({ ketuaId, operatorIds: d.operator_ids, anggaranId: d.anggaran_id });
+    if (galatRujukan.length) return NextResponse.json({ error: galatRujukan[0], errors: galatRujukan }, { status: 422 });
+
+    const db = getSupabaseAdmin();
+    const tahun = await ambilTahunAktif();
+
+    if (d.kode_kegiatan) {
+      const { data: ada } = await db.from("kegiatan").select("kegiatan_id").eq("kode_kegiatan", d.kode_kegiatan).limit(1);
+      if (ada && ada.length) return NextResponse.json({ error: "Kode kegiatan sudah dipakai." }, { status: 409 });
+    }
+
+    let baru: { kegiatan_id: string; kode_kegiatan: string } | null = null;
+    for (let percobaan = 0; percobaan < 3 && !baru; percobaan++) {
+      const kode = d.kode_kegiatan ?? (await buatKodeOtomatis(d.tipe_kegiatan, tahun));
+      const { data, error } = await db
+        .from("kegiatan")
+        .insert({
+          kode_kegiatan: kode,
+          nama_kegiatan: d.nama_kegiatan,
+          tahun_anggaran: tahun,
+          tipe_kegiatan: d.tipe_kegiatan,
+          ketua_tim_id: ketuaId,
+          created_by: s.userId,
+          anggaran_id: d.anggaran_id,
+          tgl_mulai: d.tgl_mulai,
+          tgl_selesai: d.tgl_selesai,
+          lokasi_pelatihan: d.lokasi_pelatihan,
+          wajib_foto_sampel: d.wajib_foto_sampel,
+          status_kegiatan: d.status_kegiatan,
+          dasar_surat_pengirim: d.dasar_surat_pengirim,
+          dasar_surat_nomor: d.dasar_surat_nomor,
+          dasar_surat_tanggal: d.dasar_surat_tanggal,
+          dasar_surat_perihal: d.dasar_surat_perihal,
+          sebutan_tugas: d.sebutan_tugas,
+          mode_cadangan: d.mode_cadangan,
+          pulsa_pelatihan: d.pulsa_pelatihan,
+          pulsa_pelatihan_tugas: d.pulsa_pelatihan_tugas,
+          pulsa_pelatihan_pegawai: d.pulsa_pelatihan_pegawai,
+          pulsa_lapangan: d.pulsa_lapangan,
+          pulsa_lapangan_tugas: d.pulsa_lapangan_tugas,
+          pulsa_lapangan_pegawai: d.pulsa_lapangan_pegawai,
+          ada_pelatihan: d.ada_pelatihan,
+          ada_translok: d.ada_translok,
+          ada_updating: d.ada_updating,
+        })
+        .select("kegiatan_id, kode_kegiatan")
+        .single();
+      if (!error && data) {
+        baru = { kegiatan_id: String(data.kegiatan_id), kode_kegiatan: String(data.kode_kegiatan) };
+        break;
+      }
+      if (error?.code === "23505") {
+        if (d.kode_kegiatan) return NextResponse.json({ error: "Kode kegiatan sudah dipakai." }, { status: 409 });
+        continue; // kode otomatis bentrok: hitung ulang
+      }
+      console.error("[POST /api/kegiatan] insert", error);
+      return NextResponse.json({ error: "Gagal menyimpan kegiatan." }, { status: 500 });
+    }
+    if (!baru) return NextResponse.json({ error: "Gagal membuat kode kegiatan otomatis. Coba lagi." }, { status: 409 });
+
+    if (d.operator_ids.length) {
+      const { error: errRole } = await db
+        .from("kegiatan_role")
+        .insert(d.operator_ids.map((uid) => ({ kegiatan_id: baru!.kegiatan_id, user_id: uid, peran: "OPERATOR" })));
+      if (errRole) {
+        console.error("[POST /api/kegiatan] role", errRole);
+        await db.from("kegiatan").delete().eq("kegiatan_id", baru.kegiatan_id); // batalkan agar tidak setengah jadi
+        return NextResponse.json({ error: "Gagal menyimpan Operator kegiatan. Coba lagi." }, { status: 500 });
+      }
+    }
+
+    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_BUAT", entitas: "kegiatan", entitasId: baru!.kegiatan_id, kegiatanId: baru!.kegiatan_id, ringkasan: `Buat kegiatan ${d.nama_kegiatan}`, metadata: null });
+    return NextResponse.json({ item: baru }, { status: 201 });
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[POST /api/kegiatan]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}
+
+===== src/app/api/kegiatan/progres/route.ts =====
+import { NextRequest, NextResponse } from "next/server";
+import { getAkunAktif, getKegiatanHak, requireSession, filterCakupanDesktop } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilProgresKegiatan } from "@/lib/progres-data";
+import { idPengguna } from "@/lib/supabase-util";
+import { RE_UUID } from "@/lib/validators";
+
+/**
+ * P3.3 — GET /api/kegiatan/progres?ids=<uuid>,<uuid>,...  (maks 20 id)
+ * -> { items: { [kegiatan_id]: ProgresKegiatan } }
+ * A3: `&menunggu=1` menambah { menunggu: { [kegiatan_id]: jumlah } } = laporan perjadin DIAJUKAN yang bisa disetujui pemanggil.
+ * Id yang tidak ada / tidak berhak dilihat dilewati begitu saja (tidak bocor keberadaannya).
+ */
+
+const MAKS_ID = 20;
+
+/** Sama dengan `aksi_verifikasi` berisi SETUJUI di GET perjadin: status DIAJUKAN, pengelola, kegiatan Lapangan aktif bertranslok. */
+async function hitungMenunggu(h: Awaited<ReturnType<typeof getKegiatanHak>>): Promise<number> {
+  // bisaUbah sudah false untuk Viewer dan kegiatan ARSIP.
+  if (!h || !h.hak.bisaUbah || h.kegiatan.tipe_kegiatan !== "LAPANGAN" || h.kegiatan.ada_translok === false) return 0;
+  const { count, error } = await getSupabaseAdmin()
+    .from("laporan_perjadin")
+    .select("perjadin_id", { count: "exact", head: true })
+    .eq("kegiatan_id", String(h.kegiatan.kegiatan_id))
+    .eq("status_laporan", "DIAJUKAN");
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
+export async function GET(req: NextRequest) {
+  let sesi;
+  try {
+    sesi = await requireSession();
+  } catch (e) {
+    const pesan = e instanceof Error ? e.message : "";
+    if (pesan === "MUST_CHANGE_PASSWORD") {
+      return NextResponse.json({ ok: false, error: "Anda harus mengganti password terlebih dahulu." }, { status: 403 });
+    }
+    return NextResponse.json({ ok: false, error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  }
+  const userId = idPengguna(sesi);
+  if (!userId) return NextResponse.json({ ok: false, error: "Sesi tidak valid." }, { status: 401 });
+
+  const mentah = (req.nextUrl.searchParams.get("ids") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const ids = Array.from(new Set(mentah));
+  if (ids.length === 0) return NextResponse.json({ ok: false, error: "Parameter ids wajib diisi." }, { status: 422 });
+  if (ids.length > MAKS_ID) return NextResponse.json({ ok: false, error: `Maksimal ${MAKS_ID} kegiatan per permintaan.` }, { status: 422 });
+  if (ids.some((x) => !RE_UUID.test(x))) return NextResponse.json({ ok: false, error: "Format id kegiatan tidak valid." }, { status: 422 });
+
+  try {
+    const akun = getAkunAktif(userId); // A2: dibaca sekali untuk semua id
+    const [cek, cakupan] = await Promise.all([
+      Promise.all(ids.map((id) => getKegiatanHak(userId, id, akun))),
+      filterCakupanDesktop(userId), // RL.2
+    ]);
+    let boleh = ids.filter((_, i) => !!cek[i]);
+    if (cakupan !== null && boleh.length) {
+      const { data, error } = await getSupabaseAdmin().from("kegiatan").select("kegiatan_id").in("kegiatan_id", boleh).or(cakupan);
+      if (error) throw new Error(error.message);
+      boleh = (data ?? []).map((r) => String(r.kegiatan_id));
+    }
+    const mintaMenunggu = req.nextUrl.searchParams.get("menunggu") === "1";
+    const [items, menunggu] = await Promise.all([
+      ambilProgresKegiatan(boleh),
+      mintaMenunggu
+        ? Promise.all(boleh.map(async (id) => [id, await hitungMenunggu(cek[ids.indexOf(id)])] as const)).then(Object.fromEntries)
+        : undefined,
+    ]);
+    return NextResponse.json({ items, menunggu });
+  } catch (e) {
+    console.error("[kegiatan/progres]", e);
+    return NextResponse.json({ ok: false, error: "Gagal menghitung progres kegiatan." }, { status: 500 });
+  }
+}
+
+===== src/app/api/kegiatan/opsi/route.ts =====
+import { NextResponse } from "next/server";
+import { getAkunAktif, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+
+/**
+ * P3.1 — Opsi dropdown form kegiatan (untuk semua user login).
+ * GET -> {tahun_aktif, is_admin, anggaran[{anggaran_id, label_ringkas, program, akun}], users[{user_id, nama_lengkap, jabatan, status_pegawai}]}
+ * Sengaja TIDAK mengirim id_pegawai (itu ID login): hanya nama & jabatan.
+ */
+export async function GET() {
+  try {
+    const s = await requireSession();
+    const akun = await getAkunAktif(s.userId);
+    if (!akun) return NextResponse.json({ error: "Akun tidak aktif." }, { status: 401 });
+
+    const db = getSupabaseAdmin();
+    const [inst, ang, usr] = await Promise.all([
+      db.from("pengaturan_instansi").select("tahun_aktif").eq("id", 1).maybeSingle(),
+      db
+        .from("master_anggaran")
+        .select("anggaran_id, label_ringkas, program, akun")
+        .eq("is_aktif", true)
+        .order("label_ringkas", { ascending: true })
+        .limit(1000),
+      db
+        .from("users")
+        .select("user_id, nama_lengkap, jabatan, status_pegawai, role_global")
+        .eq("is_aktif", true)
+        .order("nama_lengkap", { ascending: true })
+        .limit(5000),
+    ]);
+    if (ang.error || usr.error) {
+      console.error("[GET /api/kegiatan/opsi]", ang.error ?? usr.error);
+      return NextResponse.json({ error: "Gagal memuat pilihan form." }, { status: 500 });
+    }
+    return NextResponse.json({
+      tahun_aktif: (inst.data?.tahun_aktif as number | undefined) ?? null,
+      is_admin: akun.isAdmin,
+      anggaran: ang.data ?? [],
+      // role_global tidak dikirim mentah; hanya penanda boleh dipilih sebagai Ketua Tim.
+      users: (usr.data ?? []).map(({ role_global, ...u }) => ({ ...u, boleh_ketua: role_global === "KETUA_TIM" })),
+    });
+  } catch (e) {
+    const m = e instanceof Error ? e.message : "";
+    if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+    if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Anda wajib mengganti password dulu." }, { status: 403 });
+    console.error("[GET /api/kegiatan/opsi]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}
+
+===== src/app/api/kegiatan/nilai/route.ts =====
+import { NextResponse, type NextRequest } from "next/server";
+import { filterCakupanDesktop, getAkunAktif, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { susunRekapNilai, type HeaderNilai } from "@/lib/rekap-nilai";
+
+/**
+ * P7.2 — GET ?tab=aktif|arsip[&tahun=] : rekap nilai kegiatan LAPANGAN.
+ * Admin/Viewer: semua kegiatan. Ketua Tim/Operator: sesuai filterCakupanDesktop. Selain itu 403
+ * (orang yang dinilai tidak melihat nilainya, sama dengan P7.1).
+ */
+
+interface Keg {
+  kegiatan_id: string;
+  nama_kegiatan: string;
+  tahun_anggaran: number;
+  status_kegiatan: string;
+  created_by: string | null;
+  ketua_tim_id: string | null;
+}
+
+function galat(status: number, error: string) {
+  return NextResponse.json({ ok: false, error }, { status });
+}
+
+export async function GET(req: NextRequest) {
+  let uid: string | null;
+  try {
+    uid = idPengguna(await requireSession());
+  } catch (e) {
+    const pesan = e instanceof Error ? e.message : "";
+    if (pesan === "FORBIDDEN" || pesan === "MUST_CHANGE_PASSWORD") return galat(403, "Akses ditolak.");
+    return galat(401, "Silakan login kembali.");
+  }
+  if (!uid) return galat(401, "Silakan login kembali.");
+
+  try {
+    const akun = await getAkunAktif(uid);
+    if (!akun) return galat(403, "Akses ditolak.");
+    const sb = getSupabaseAdmin();
+    const cakupan = await filterCakupanDesktop(uid); // RL.2: null = semua
+
+    const keg0 = await ambilSemua<Keg>((a, b) => {
+      let qy = sb
+        .from("kegiatan")
+        .select("kegiatan_id, nama_kegiatan, tahun_anggaran, status_kegiatan, created_by, ketua_tim_id")
+        .eq("tipe_kegiatan", "LAPANGAN");
+      if (cakupan !== null) qy = qy.or(cakupan);
+      return qy.order("kegiatan_id").range(a, b);
+    });
+    if (cakupan !== null && keg0.length === 0) return galat(403, "Rekap nilai hanya untuk pengelola kegiatan.");
+    let keg = keg0;
+
+    const tab = req.nextUrl.searchParams.get("tab") === "arsip" ? "arsip" : "aktif";
+    if (tab === "arsip") {
+      const tahun = Number(req.nextUrl.searchParams.get("tahun") || 0);
+      keg = keg.filter((k) => k.status_kegiatan === "ARSIP" && (!tahun || Number(k.tahun_anggaran) === tahun));
+    } else {
+      const { data, error } = await sb.from("pengaturan_instansi").select("tahun_aktif").eq("id", 1).maybeSingle();
+      if (error) throw new Error(error.message);
+      const aktif = Number(data?.tahun_aktif);
+      keg = keg.filter((k) => k.status_kegiatan !== "ARSIP" && Number(k.tahun_anggaran) === aktif);
+    }
+    keg.sort((a, b) => a.nama_kegiatan.localeCompare(b.nama_kegiatan, "id"));
+
+    const header: HeaderNilai[] = [];
+    for (const ids of potong(keg.map((k) => k.kegiatan_id), 50)) {
+      header.push(
+        ...(await ambilSemua<HeaderNilai>((a, b) =>
+          sb
+            .from("penilaian_header")
+            .select("kegiatan_id, dinilai_id, kategori, skor_rata_rata")
+            .in("kegiatan_id", ids)
+            .order("nilai_id")
+            .range(a, b),
+        )),
+      );
+    }
+
+    const nama = new Map<string, string>();
+    const asn = new Set<string>(); // PN.2: nilai ASN tidak dihitung
+    for (const ids of potong([...new Set([...header.map((h) => h.dinilai_id)])], 100)) {
+      const { data, error } = await sb.from("users").select("user_id, nama_lengkap, status_pegawai").in("user_id", ids);
+      if (error) throw new Error(error.message);
+      for (const u of (data ?? []) as { user_id: string; nama_lengkap: string; status_pegawai: string | null }[]) {
+        nama.set(u.user_id, u.nama_lengkap);
+        if (u.status_pegawai === "ASN") asn.add(u.user_id);
+      }
+    }
+
+    return NextResponse.json({ ok: true, tab, ...susunRekapNilai(keg, header.filter((h) => !asn.has(h.dinilai_id)), nama) });
+  } catch (e) {
+    console.error("rekap nilai:", e);
+    return galat(500, "Gagal memuat rekap nilai.");
+  }
+}
+
+===== src/lib/progres.ts =====
+/**
+ * P3.3 — Rancangan "Progres Tahap" (murni, hanya memakai lib/perjadin; aman dipakai di client & server).
+ *
+ * Satu kegiatan punya tahap 1..5 (Rapat Rutin hanya tahap 1). Tiap tahap berisi beberapa
+ * ITEM checklist (mis. "Dokumen wajib diunggah", "Penugasan petugas dibuat"). Persen tahap =
+ * rata-rata pecahan selesai/total semua item yang modulnya SUDAH tersedia. Item yang modulnya
+ * belum dibangun tetap ditampilkan (abu-abu "Menyusul") tetapi tidak ikut dihitung.
+ */
+
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
+import { hitungRekapPerjalanan } from "./perjadin";
+
+export type StatusTahap = "LENGKAP" | "SEBAGIAN" | "BELUM" | "TIDAK_ADA_TARGET" | "MENYUSUL";
+
+/** Item mentah hasil pengambilan data (server). */
+export interface ItemMentah {
+  kode: string;
+  label: string;
+  selesai: number;
+  /** 0 = target belum ada (mis. belum ada sampel): dihitung 0 dari 1 agar tahap tidak tampak selesai. */
+  total: number;
+  /** Nama dokumen wajib yang belum diunggah (maks 8). */
+  kurang?: string[];
+  /** Jumlah nama lain yang tidak ikut ditampilkan di `kurang`. */
+  kurangSisa?: number;
+  catatan?: string;
+}
+
+export interface ItemProgres extends ItemMentah {
+  /** false = modul pengisi item ini belum dibangun: tidak dihitung ke persen. */
+  tersedia: boolean;
+  /** 0..100 */
+  persen: number;
+}
+
+export interface TahapProgres {
+  tahap: number;
+  nama: string;
+  status: StatusTahap;
+  /** null = tidak ada target yang bisa dihitung (TIDAK_ADA_TARGET / MENYUSUL). */
+  persen: number | null;
+  items: ItemProgres[];
+  /** Jumlah file terunggah pada jenis dokumen tahap ini (info, termasuk dokumen opsional). */
+  jumlah_file: number;
+}
+
+export interface ProgresKegiatan {
+  kegiatan_id: string;
+  tahap: TahapProgres[];
+  /** Rata-rata persen tahap yang punya persen; null bila tidak ada. */
+  persen_total: number | null;
+  /** Jumlah tahap berstatus BELUM atau SEBAGIAN (yang perlu diisi). */
+  perlu_perhatian: number;
+}
+
+/**
+ * Item yang modul pengisinya sudah ada. Kode yang tidak tercantum dianggap tersedia (mis. `DOK_T1`..`DOK_T5`).
+ * SAAT MODUL SELESAI, ubah nilainya menjadi true (satu baris), mis. P4.1 -> T2_PENUGASAN.
+ */
+export const MODUL_TERSEDIA: Record<string, boolean> = {
+  T2_PENUGASAN: true, // P4.1 (selesai)
+  T2_ST: true, // P4.2 (per orang) + P4.3 (lampiran) selesai
+  T2_SAMPEL: true, // P4.4 (selesai)
+  T3_SAMPEL: true, // P5.1 (selesai)
+  T3_FOTO: true, // P5.2 (selesai)
+  T4_LAPORAN: true, // P6.1
+  T4_DISETUJUI: true, // P6.5 (selesai)
+  T4_REKAP: true, // P6.5 (selesai)
+  T5_NILAI: true, // P7.1 (selesai)
+  T5_KETUA: true,
+  T5_SUPERVISI: true, // P7.1 (selesai)
+};
+
+export function itemTersedia(kode: string): boolean {
+  return MODUL_TERSEDIA[kode] !== false;
+}
+
+/** Pecahan 0..1 untuk satu item. total = 0 dihitung 0 (target belum ada). */
+export function pecahanItem(i: Pick<ItemMentah, "selesai" | "total">): number {
+  if (!(i.total > 0)) return 0;
+  const f = i.selesai / i.total;
+  return Math.max(0, Math.min(1, f));
+}
+
+export function persenItem(i: Pick<ItemMentah, "selesai" | "total">): number {
+  const f = pecahanItem(i);
+  if (f >= 1) return 100;
+  if (f <= 0) return 0;
+  return Math.max(1, Math.min(99, Math.round(f * 100)));
+}
+
+export function hitungTahap(tahap: number, nama: string, mentah: ItemMentah[], jumlahFile: number): TahapProgres {
+  const items: ItemProgres[] = mentah.map((m) => ({ ...m, tersedia: itemTersedia(m.kode), persen: persenItem(m) }));
+  const dihitung = items.filter((i) => i.tersedia);
+
+  if (items.length === 0) return { tahap, nama, status: "TIDAK_ADA_TARGET", persen: null, items, jumlah_file: jumlahFile };
+  if (dihitung.length === 0) return { tahap, nama, status: "MENYUSUL", persen: null, items, jumlah_file: jumlahFile };
+
+  const lengkap = dihitung.every((i) => i.total > 0 && i.selesai >= i.total);
+  if (lengkap) return { tahap, nama, status: "LENGKAP", persen: 100, items, jumlah_file: jumlahFile };
+
+  const rata = dihitung.reduce((s, i) => s + pecahanItem(i), 0) / dihitung.length;
+  const persen = rata <= 0 ? 0 : Math.max(1, Math.min(99, Math.round(rata * 100)));
+  return { tahap, nama, status: persen === 0 ? "BELUM" : "SEBAGIAN", persen, items, jumlah_file: jumlahFile };
+}
+
+export function ringkasKegiatan(kegiatanId: string, tahap: TahapProgres[]): ProgresKegiatan {
+  const berpersen = tahap.filter((t) => t.persen !== null);
+  const persenTotal = berpersen.length
+    ? (() => {
+        const rata = berpersen.reduce((s, t) => s + (t.persen as number), 0) / berpersen.length;
+        const bulat = Math.round(rata);
+        return berpersen.every((t) => t.status === "LENGKAP") ? 100 : Math.min(99, bulat);
+      })()
+    : null;
+  return {
+    kegiatan_id: kegiatanId,
+    tahap,
+    persen_total: persenTotal,
+    perlu_perhatian: tahap.filter((t) => t.status === "BELUM" || t.status === "SEBAGIAN").length,
+  };
+}
+
+export const NAMA_STATUS_TAHAP: Record<StatusTahap, string> = {
+  LENGKAP: "Lengkap",
+  SEBAGIAN: "Sebagian",
+  BELUM: "Belum diisi",
+  TIDAK_ADA_TARGET: "Tanpa target",
+  MENYUSUL: "Menyusul",
+};
+
+/** 11.4 — Label singkat sesi untuk pilihan unggah dan daftar kekurangan. */
+export function labelSesi(s: { gelombang: string; kelas: string; lokasi: string; tgl_mulai: string | null; tgl_selesai: string | null }): string {
+  return (
+    [
+      s.gelombang && `Gel. ${s.gelombang}`,
+      s.kelas && `Kelas ${s.kelas}`,
+      s.lokasi,
+      s.tgl_mulai && formatTanggalKegiatan(s.tgl_mulai, s.tgl_selesai ?? s.tgl_mulai),
+    ].filter(Boolean).join(", ") || "Sesi pertama"
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Pembangun progres satu kegiatan dari data mentah (murni, bisa diuji) */
+/* ------------------------------------------------------------------ */
+
+export interface JenisRingkas {
+  jenis_id: string;
+  tipe_kegiatan: string;
+  tahap: number;
+  nama_dokumen: string;
+  is_wajib: boolean;
+}
+
+export interface DataProgres {
+  kegiatanId: string;
+  tipe: "RAPAT_RUTIN" | "LAPANGAN";
+  wajibFoto: boolean;
+  /** Seluruh baris master_jenis_upload (difilter tipe/tahap di dalam). */
+  jenis: JenisRingkas[];
+  /** jenis_id dari tiap baris dokumen_kegiatan milik kegiatan ini (boleh berulang). */
+  dokumenJenisIds: string[];
+  /** 11.4 — sesi pelatihan urut (pertama = paling awal) dan sesi tiap dokumen; null = sesi pertama. */
+  sesiPelatihan?: { sesi_id: string; label: string }[];
+  dokumenSesi?: { jenis_id: string; sesi_id: string | null }[];
+  /** Jumlah baris surat_tugas. */
+  stJumlah: number;
+  tugas: { tugas_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; asn?: boolean; /** 13.1: sisa jatah ditandai tidak terealisasi. */ sisaDitutup?: boolean }[];
+  sampel: { sampel_id: string; jenis_sampel: string; status_sampel: string; menggantikan_sampel_id: string | null }[];
+  /** sampel_id yang punya minimal 1 foto (hanya perlu diisi bila wajibFoto). */
+  sampelDenganFoto: Set<string>;
+  laporan: { tugas_id: string; status_laporan: string }[];
+  /** Jumlah dokumen_spj ber-kode REKAP_TRANSLOK. */
+  rekapJumlah: number;
+  nilai: { dinilai_id: string; kategori: string; penilai_id: string }[];
+  /** user_id Ketua Tim kegiatan. */
+  ketua: string[];
+}
+
+const TANGANI = new Set(["BERHASIL", "NON_RESPON"]);
+const MAKS_NAMA_KURANG = 8;
+
+/**
+ * P7.1 — user_id yang dinilai sebagai petugas: semua yang ditugaskan, kecuali yang hanya berperan
+ * sebagai pengawas (ia disupervisi, bukan dinilai). Pengawas yang juga punya pengawas tetap dihitung.
+ */
+export function daftarPetugasDinilai(tugas: { user_id: string; pengawas_id: string | null; asn?: boolean }[]): string[] {
+  const asn = new Set(tugas.filter((t) => t.asn).map((t) => t.user_id)); // PN.2: ASN tidak dinilai
+  const pengawas = new Set(tugas.map((t) => t.pengawas_id).filter(Boolean));
+  const binaan = new Set(tugas.filter((t) => t.pengawas_id).map((t) => t.user_id));
+  return [...new Set(tugas.map((t) => t.user_id))].filter((u) => !asn.has(u) && (binaan.has(u) || !pengawas.has(u)));
+}
+
+/** Sampel UTAMA yang menjadi penyebut (TIDAK_DIGUNAKAN dikecualikan) + status "sudah ditangani". */
+export function analisisSampel(sampel: DataProgres["sampel"]) {
+  const pengganti = new Map<string, DataProgres["sampel"]>();
+  for (const s of sampel) {
+    if (s.jenis_sampel === "CADANGAN" && s.menggantikan_sampel_id) {
+      const arr = pengganti.get(s.menggantikan_sampel_id) ?? [];
+      arr.push(s);
+      pengganti.set(s.menggantikan_sampel_id, arr);
+    }
+  }
+  const utama = sampel.filter((s) => s.jenis_sampel === "UTAMA" && s.status_sampel !== "TIDAK_DIGUNAKAN");
+  let ditangani = 0;
+  const idBerhasil: string[] = []; // sampel final (utama / penggantinya) berstatus BERHASIL
+  for (const u of utama) {
+    const cad = (pengganti.get(u.sampel_id) ?? []).filter((c) => TANGANI.has(c.status_sampel));
+    if (TANGANI.has(u.status_sampel) || (u.status_sampel === "DIGANTI" && cad.length > 0)) ditangani++;
+    if (u.status_sampel === "BERHASIL") idBerhasil.push(u.sampel_id);
+    else if (u.status_sampel === "DIGANTI") {
+      const ok = cad.find((c) => c.status_sampel === "BERHASIL");
+      if (ok) idBerhasil.push(ok.sampel_id);
+    }
+  }
+  return { totalUtama: utama.length, ditangani, idBerhasil };
+}
+
+function itemDokumenWajib(d: DataProgres, tahap: number): ItemMentah | null {
+  const wajib = d.jenis.filter(
+    (j) => Number(j.tahap) === tahap && j.is_wajib && (j.tipe_kegiatan === d.tipe || j.tipe_kegiatan === "SEMUA"),
+  );
+  if (wajib.length === 0) return null;
+  // 11.4: pelatihan lebih dari satu sesi -> dokumen wajib diminta di tiap sesi. Opsional tidak dihitung.
+  const sesi = tahap === 1 && (d.sesiPelatihan?.length ?? 0) > 1 ? d.sesiPelatihan! : null;
+  let total = wajib.length;
+  let kurang: string[];
+  if (sesi) {
+    const ada = new Set((d.dokumenSesi ?? []).map((x) => `${x.jenis_id}|${x.sesi_id ?? sesi[0].sesi_id}`));
+    total *= sesi.length;
+    kurang = sesi.flatMap((s) => wajib.filter((j) => !ada.has(`${j.jenis_id}|${s.sesi_id}`)).map((j) => `${j.nama_dokumen} (${s.label})`));
+  } else {
+    const ada = new Set(d.dokumenJenisIds);
+    kurang = wajib.filter((j) => !ada.has(j.jenis_id)).map((j) => j.nama_dokumen);
+  }
+  return {
+    kode: `DOK_T${tahap}`,
+    label: "Dokumen wajib diunggah",
+    selesai: total - kurang.length,
+    total,
+    kurang: kurang.slice(0, MAKS_NAMA_KURANG),
+    kurangSisa: Math.max(0, kurang.length - MAKS_NAMA_KURANG),
+  };
+}
+
+function jumlahFileTahap(d: DataProgres, tahap: number): number {
+  const idTahap = new Set(
+    d.jenis
+      .filter((j) => Number(j.tahap) === tahap && (j.tipe_kegiatan === d.tipe || j.tipe_kegiatan === "SEMUA"))
+      .map((j) => j.jenis_id),
+  );
+  return d.dokumenJenisIds.filter((id) => idTahap.has(id)).length;
+}
+
+function biner(kode: string, label: string, ada: boolean, catatan?: string): ItemMentah {
+  return { kode, label, selesai: ada ? 1 : 0, total: 1, catatan };
+}
+
+export function bangunProgresKegiatan(d: DataProgres, namaTahap: (t: number) => string): ProgresKegiatan {
+  const daftarTahap = d.tipe === "LAPANGAN" ? [1, 2, 3, 4, 5] : [1];
+  const hasil: TahapProgres[] = [];
+
+  const tugasPetugas = new Set(daftarPetugasDinilai(d.tugas));
+  const asn = new Set(d.tugas.filter((t) => t.asn).map((t) => t.user_id));
+  const pengawas = new Set(d.tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x && !asn.has(x)));
+  const laporanKirim = d.laporan.filter((l) => l.status_laporan !== "DRAFT");
+  // 13.4: dihitung per perjalanan; yang ditandai tidak diambil keluar dari pembagi.
+  const statusPer = new Map<string, string[]>();
+  for (const l of d.laporan) statusPer.set(l.tugas_id, [...(statusPer.get(l.tugas_id) ?? []), l.status_laporan]);
+  const perjalanan = { jatah: 0, kirim: 0, tidak: 0 };
+  for (const t of d.tugas) {
+    const r = hitungRekapPerjalanan(Number(t.max_perjadin ?? 0), statusPer.get(t.tugas_id) ?? [], !!t.sisaDitutup);
+    perjalanan.jatah += r.jatah;
+    perjalanan.kirim += r.kirim;
+    perjalanan.tidak += r.tidak;
+  }
+  const harusDilapor = perjalanan.jatah - perjalanan.tidak;
+
+  for (const t of daftarTahap) {
+    const items: ItemMentah[] = [];
+    const dok = itemDokumenWajib(d, t);
+    if (dok) items.push(dok);
+
+    if (t === 2) {
+      items.push(biner("T2_PENUGASAN", "Penugasan petugas dibuat", d.tugas.length > 0, `${d.tugas.length} penugasan`));
+      items.push(biner("T2_ST", "Surat tugas dibuat", d.stJumlah > 0, `${d.stJumlah} surat tugas`));
+      items.push(biner("T2_SAMPEL", "Sampel lapangan diimpor", d.sampel.length > 0, `${d.sampel.length} sampel`));
+    }
+
+    if (t === 3) {
+      const a = analisisSampel(d.sampel);
+      items.push({
+        kode: "T3_SAMPEL",
+        label: "Sampel utama selesai (termasuk non-respon)",
+        selesai: a.ditangani,
+        total: a.totalUtama,
+        catatan: a.totalUtama === 0 ? "Belum ada sampel" : undefined,
+      });
+      if (d.wajibFoto) {
+        const denganFoto = a.idBerhasil.filter((id) => d.sampelDenganFoto.has(id)).length;
+        items.push({
+          kode: "T3_FOTO",
+          label: "Foto sampel berhasil terunggah",
+          selesai: denganFoto,
+          total: a.idBerhasil.length,
+          catatan: a.idBerhasil.length === 0 ? "Belum ada sampel berhasil" : undefined,
+        });
+      }
+    }
+
+    if (t === 4) {
+      if (perjalanan.jatah > 0 || d.tugas.length === 0) {
+        const semuaDitutup = perjalanan.jatah > 0 && harusDilapor === 0;
+        items.push({
+          kode: "T4_LAPORAN",
+          label: "Perjalanan sudah dilaporkan",
+          selesai: semuaDitutup ? 1 : perjalanan.kirim,
+          total: semuaDitutup ? 1 : harusDilapor,
+          catatan: d.tugas.length === 0 ? "Belum ada penugasan" : perjalanan.tidak > 0 ? `${perjalanan.tidak} perjalanan tidak diambil` : undefined,
+        });
+      }
+      if (laporanKirim.length > 0) {
+        items.push({
+          kode: "T4_DISETUJUI",
+          label: "Laporan perjadin disetujui",
+          selesai: laporanKirim.filter((l) => l.status_laporan === "DISETUJUI").length,
+          total: laporanKirim.length,
+        });
+      }
+      if (harusDilapor > 0 || laporanKirim.length > 0) {
+        items.push(biner("T4_REKAP", "Rekap Translok dibuat", d.rekapJumlah > 0));
+      }
+    }
+
+    if (t === 5) {
+      // Lengkap bila tiap Pengawas menilai binaannya DAN Ketua Tim menilai semua petugas serta pengawas.
+      const ketua = new Set(d.ketua);
+      const sudah = (kategori: string, id: string, oleh: Set<string | null>) =>
+        d.nilai.some((n) => n.kategori === kategori && n.dinilai_id === id && oleh.has(n.penilai_id));
+      const pml = (id: string) => new Set(d.tugas.filter((x) => x.user_id === id && x.pengawas_id && x.pengawas_id !== id).map((x) => x.pengawas_id));
+      const binaan = [...tugasPetugas].filter((id) => pml(id).size > 0);
+      if (binaan.length > 0) {
+        items.push({ kode: "T5_NILAI", label: "Petugas dinilai Pengawas", selesai: binaan.filter((id) => sudah("PENILAIAN", id, pml(id))).length, total: binaan.length });
+      }
+      items.push({
+        kode: "T5_KETUA",
+        label: "Petugas dinilai Ketua Tim",
+        selesai: [...tugasPetugas].filter((id) => sudah("PENILAIAN", id, ketua)).length,
+        total: tugasPetugas.size,
+        catatan: tugasPetugas.size === 0 ? "Belum ada penugasan" : undefined,
+      });
+      if (pengawas.size > 0) {
+        items.push({ kode: "T5_SUPERVISI", label: "Pengawas dinilai Ketua Tim", selesai: [...pengawas].filter((id) => sudah("SUPERVISI", id, ketua)).length, total: pengawas.size });
+      }
+    }
+
+    hasil.push(hitungTahap(t, namaTahap(t), items, jumlahFileTahap(d, t)));
+  }
+  return ringkasKegiatan(d.kegiatanId, hasil);
+}
+
+===== src/lib/progres-data.ts =====
+import "server-only";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { NAMA_TAHAP } from "@/lib/validators";
+import { ambilSemua, potong } from "@/lib/supabase-util";
+import {
+  analisisSampel,
+  bangunProgresKegiatan,
+  type DataProgres,
+  labelSesi,
+  type JenisRingkas,
+  type ProgresKegiatan,
+} from "@/lib/progres";
+
+/**
+ * P3.3 — Mengambil data dari Supabase lalu menghitung progres tahap untuk beberapa kegiatan sekaligus.
+ * PEMANGGIL WAJIB sudah memastikan hak lihat tiap id (getKegiatanHak); fungsi ini tidak memeriksa hak.
+ */
+
+interface KegRow { ketua_tim_id: string | null;
+  kegiatan_id: string;
+  tipe_kegiatan: "RAPAT_RUTIN" | "LAPANGAN";
+  wajib_foto_sampel: boolean | null;
+  ada_pelatihan: boolean | null;
+}
+
+function kelompok<T extends Record<string, unknown>>(rows: T[], kunci: keyof T & string): Map<string, T[]> {
+  const peta = new Map<string, T[]>();
+  for (const r of rows) {
+    const k = String(r[kunci]);
+    const arr = peta.get(k);
+    if (arr) arr.push(r);
+    else peta.set(k, [r]);
+  }
+  return peta;
+}
+
+export async function ambilProgresKegiatan(ids: string[]): Promise<Record<string, ProgresKegiatan>> {
+  const unik = Array.from(new Set(ids));
+  if (unik.length === 0) return {};
+  const sb = getSupabaseAdmin();
+
+  const { data: kegData, error: kegErr } = await sb
+    .from("kegiatan")
+    .select("kegiatan_id, tipe_kegiatan, wajib_foto_sampel, ada_pelatihan, ketua_tim_id")
+    .in("kegiatan_id", unik);
+  if (kegErr) throw new Error(kegErr.message);
+  const kegiatan = (kegData ?? []) as KegRow[];
+  if (kegiatan.length === 0) return {};
+  const idKeg = kegiatan.map((k) => k.kegiatan_id);
+  const idLapangan = kegiatan.filter((k) => k.tipe_kegiatan === "LAPANGAN").map((k) => k.kegiatan_id);
+
+  const { data: jenisData, error: jenisErr } = await sb
+    .from("master_jenis_upload")
+    .select("jenis_id, tipe_kegiatan, tahap, nama_dokumen, is_wajib");
+  if (jenisErr) throw new Error(jenisErr.message);
+  const jenis = ((jenisData ?? []) as JenisRingkas[]).map((j) => ({ ...j, tahap: Number(j.tahap) }));
+
+  const dokumen = await ambilSemua<{ kegiatan_id: string; jenis_id: string; sesi_id: string | null }>((a, b) =>
+    sb.from("dokumen_kegiatan").select("kegiatan_id, jenis_id, sesi_id").in("kegiatan_id", idKeg).order("doc_id").range(a, b),
+  );
+
+  type Tugas = { tugas_id: string; kegiatan_id: string; user_id: string; pengawas_id: string | null; max_perjadin: number | null; sisa_ditutup_at: string | null };
+  type Sampel = {
+    sampel_id: string;
+    kegiatan_id: string;
+    jenis_sampel: string;
+    status_sampel: string;
+    menggantikan_sampel_id: string | null;
+  };
+  type Laporan = { kegiatan_id: string; tugas_id: string; status_laporan: string };
+  type Nilai = { kegiatan_id: string; dinilai_id: string; kategori: string; penilai_id: string };
+
+  let st: { kegiatan_id: string }[] = [];
+  let tugas: Tugas[] = [];
+  let sampel: Sampel[] = [];
+  let laporan: Laporan[] = [];
+  let rekap: { kegiatan_id: string }[] = [];
+  let nilai: Nilai[] = [];
+
+  if (idLapangan.length > 0) {
+    [st, tugas, sampel, laporan, rekap, nilai] = await Promise.all([
+      ambilSemua<{ kegiatan_id: string }>((a, b) =>
+        sb.from("surat_tugas").select("kegiatan_id").in("kegiatan_id", idLapangan).order("st_id").range(a, b),
+      ),
+      ambilSemua<Tugas>((a, b) =>
+        sb
+          .from("penugasan_petugas")
+          .select("tugas_id, kegiatan_id, user_id, pengawas_id, max_perjadin, sisa_ditutup_at")
+          .in("kegiatan_id", idLapangan)
+          .order("tugas_id")
+          .range(a, b),
+      ),
+      ambilSemua<Sampel>((a, b) =>
+        sb
+          .from("sampel_lapangan")
+          .select("sampel_id, kegiatan_id, jenis_sampel, status_sampel, menggantikan_sampel_id")
+          .in("kegiatan_id", idLapangan)
+          .order("sampel_id")
+          .range(a, b),
+      ),
+      ambilSemua<Laporan>((a, b) =>
+        sb
+          .from("laporan_perjadin")
+          .select("kegiatan_id, tugas_id, status_laporan")
+          .in("kegiatan_id", idLapangan)
+          .order("perjadin_id")
+          .range(a, b),
+      ),
+      ambilSemua<{ kegiatan_id: string }>((a, b) =>
+        sb
+          .from("dokumen_spj")
+          .select("kegiatan_id")
+          .in("kegiatan_id", idLapangan)
+          .eq("kode_template", "REKAP_TRANSLOK")
+          .order("spj_id")
+          .range(a, b),
+      ),
+      ambilSemua<Nilai>((a, b) =>
+        sb
+          .from("penilaian_header")
+          .select("kegiatan_id, dinilai_id, kategori, penilai_id")
+          .in("kegiatan_id", idLapangan)
+          .order("nilai_id")
+          .range(a, b),
+      ),
+    ]);
+  }
+
+  // 11.4: sesi pelatihan hanya untuk kegiatan Lapangan yang ada pelatihannya.
+  type Sesi = { sesi_id: string; kegiatan_id: string; gelombang: string; kelas: string; lokasi: string; tgl_mulai: string | null; tgl_selesai: string | null };
+  const idPelatihan = kegiatan.filter((k) => k.tipe_kegiatan === "LAPANGAN" && k.ada_pelatihan).map((k) => k.kegiatan_id);
+  const sesi = idPelatihan.length
+    ? await ambilSemua<Sesi>((a, b) =>
+        sb
+          .from("sesi")
+          .select("sesi_id, kegiatan_id, gelombang, kelas, lokasi, tgl_mulai, tgl_selesai")
+          .in("kegiatan_id", idPelatihan)
+          .eq("kategori", "PELATIHAN")
+          .order("created_at")
+          .order("sesi_id")
+          .range(a, b),
+      )
+    : [];
+  const sesiPer = kelompok(sesi, "kegiatan_id");
+
+  // PN.2: ASN (termasuk pengawas ASN) tidak masuk hitungan penilaian.
+  const idAsn = new Set<string>();
+  const idOrang = [...new Set(tugas.flatMap((t) => [t.user_id, t.pengawas_id]).filter((x): x is string => !!x))];
+  for (let i = 0; i < idOrang.length; i += 100) {
+    const { data, error } = await sb.from("users").select("user_id").eq("status_pegawai", "ASN").in("user_id", idOrang.slice(i, i + 100));
+    if (error) throw new Error(error.message);
+    for (const u of (data ?? []) as { user_id: string }[]) idAsn.add(u.user_id);
+  }
+
+  const peranKetua = idLapangan.length
+    ? await ambilSemua<{ kegiatan_id: string; user_id: string }>((a, b) =>
+        sb.from("kegiatan_role").select("kegiatan_id, user_id").in("kegiatan_id", idLapangan).eq("peran", "KETUA_TIM").order("kegiatan_id").order("user_id").range(a, b),
+      )
+    : [];
+  const ketuaPer = kelompok(peranKetua, "kegiatan_id");
+
+  const dokPer = kelompok(dokumen, "kegiatan_id");
+  const stPer = kelompok(st, "kegiatan_id");
+  const tugasPer = kelompok(tugas, "kegiatan_id");
+  const sampelPer = kelompok(sampel, "kegiatan_id");
+  const laporanPer = kelompok(laporan, "kegiatan_id");
+  const rekapPer = kelompok(rekap, "kegiatan_id");
+  const nilaiPer = kelompok(nilai, "kegiatan_id");
+
+  // Foto sampel hanya dibaca untuk kegiatan yang mewajibkannya.
+  const fotoPer = new Map<string, Set<string>>();
+  for (const k of kegiatan) {
+    if (k.tipe_kegiatan !== "LAPANGAN" || !k.wajib_foto_sampel) continue;
+    const a = analisisSampel(sampelPer.get(k.kegiatan_id) ?? []);
+    const adaFoto = new Set<string>();
+    for (const potongan of potong(a.idBerhasil, 100)) {
+      const { data, error } = await sb.from("sampel_foto").select("sampel_id").in("sampel_id", potongan);
+      if (error) throw new Error(error.message);
+      for (const f of (data ?? []) as { sampel_id: string }[]) adaFoto.add(f.sampel_id);
+    }
+    fotoPer.set(k.kegiatan_id, adaFoto);
+  }
+
+  const hasil: Record<string, ProgresKegiatan> = {};
+  for (const k of kegiatan) {
+    const id = k.kegiatan_id;
+    const data: DataProgres = {
+      kegiatanId: id,
+      tipe: k.tipe_kegiatan,
+      wajibFoto: !!k.wajib_foto_sampel,
+      jenis,
+      dokumenJenisIds: (dokPer.get(id) ?? []).map((d) => d.jenis_id),
+      dokumenSesi: (dokPer.get(id) ?? []).map((d) => ({ jenis_id: d.jenis_id, sesi_id: d.sesi_id })),
+      sesiPelatihan: (sesiPer.get(id) ?? []).map((s) => ({ sesi_id: s.sesi_id, label: labelSesi(s) })),
+      stJumlah: (stPer.get(id) ?? []).length,
+      tugas: (tugasPer.get(id) ?? []).map((t) => ({ tugas_id: t.tugas_id, user_id: t.user_id, pengawas_id: t.pengawas_id, max_perjadin: t.max_perjadin, asn: idAsn.has(t.user_id), sisaDitutup: !!t.sisa_ditutup_at })).concat(
+        (tugasPer.get(id) ?? []).filter((t) => t.pengawas_id && idAsn.has(t.pengawas_id)).map((t) => ({ tugas_id: "", user_id: t.pengawas_id as string, pengawas_id: t.pengawas_id, max_perjadin: 0, asn: true, sisaDitutup: false })),
+      ),
+      sampel: (sampelPer.get(id) ?? []).map((s) => ({
+        sampel_id: s.sampel_id,
+        jenis_sampel: s.jenis_sampel,
+        status_sampel: s.status_sampel,
+        menggantikan_sampel_id: s.menggantikan_sampel_id,
+      })),
+      sampelDenganFoto: fotoPer.get(id) ?? new Set<string>(),
+      laporan: (laporanPer.get(id) ?? []).map((l) => ({ tugas_id: l.tugas_id, status_laporan: l.status_laporan })),
+      rekapJumlah: (rekapPer.get(id) ?? []).length,
+      nilai: (nilaiPer.get(id) ?? []).map((n) => ({ dinilai_id: n.dinilai_id, kategori: n.kategori, penilai_id: n.penilai_id })),
+      ketua: [...(ketuaPer.get(id) ?? []).map((p) => p.user_id), ...(k.ketua_tim_id ? [k.ketua_tim_id] : [])],
+    };
+    hasil[id] = bangunProgresKegiatan(data, (t) => NAMA_TAHAP[t] ?? `Tahap ${t}`);
+  }
+  return hasil;
+}
+
+===== src/lib/kegiatan-baru.ts =====
+import "server-only";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { formatKode, nomorBerikutKode } from "@/lib/kegiatan-duplikasi";
+
+/**
+ * P3.4 — Logika pembuatan kegiatan baru yang dipakai bersama `POST /api/kegiatan`
+ * dan `POST /api/kegiatan/[id]/duplikasi` (dipindahkan dari api/kegiatan/route.ts, tanpa perubahan perilaku).
+ */
+
+/** Tahun Aktif dari pengaturan_instansi; bila belum valid, tahun berjalan (WIB). */
+export async function ambilTahunAktif(): Promise<number> {
+  const { data } = await getSupabaseAdmin().from("pengaturan_instansi").select("tahun_aktif").eq("id", 1).maybeSingle();
+  const t = Number(data?.tahun_aktif);
+  if (Number.isInteger(t) && t >= 2000 && t <= 2100) return t;
+  return Number(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric" }).format(new Date()));
+}
+
+export function prefixKode(tipe: string): string {
+  return tipe === "LAPANGAN" ? "LP" : "RR";
+}
+
+/** Kode otomatis `LP|RR-<tahun>-NNN` (nomor berikutnya). Bentrok unik ditangani pemanggil (coba ulang). */
+export async function buatKodeOtomatis(tipe: string, tahun: number): Promise<string> {
+  const awal = `${prefixKode(tipe)}-${tahun}-`;
+  const { data } = await getSupabaseAdmin().from("kegiatan").select("kode_kegiatan").like("kode_kegiatan", `${awal}%`);
+  return formatKode(awal, nomorBerikutKode((data ?? []).map((r) => String(r.kode_kegiatan)), awal));
+}

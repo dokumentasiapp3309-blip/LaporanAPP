@@ -32,9 +32,15 @@ export async function GET(req: NextRequest) {
 
   try {
     const drive = getDriveClient();
-    const { data: meta } = await drive.files.get({ fileId, fields: "name, mimeType, trashed", supportsAllDrives: true });
-    if (meta.trashed) return pesan("File tidak ditemukan.", 404);
-    const res = await drive.files.get({ fileId, alt: "media", supportsAllDrives: true }, { responseType: "stream" });
+    // Info dan isi diminta bersamaan.
+    const [{ data: meta }, res] = await Promise.all([
+      drive.files.get({ fileId, fields: "name, mimeType, trashed", supportsAllDrives: true }),
+      drive.files.get({ fileId, alt: "media", supportsAllDrives: true }, { responseType: "stream" }),
+    ]);
+    if (meta.trashed) {
+      (res.data as Readable).destroy();
+      return pesan("File tidak ditemukan.", 404);
+    }
     const tipe = meta.mimeType ?? "application/octet-stream";
     const cara = q.get("unduh") !== "1" && BOLEH_TAMPIL.includes(tipe) ? "inline" : "attachment";
     return new Response(Readable.toWeb(res.data as Readable) as ReadableStream, {

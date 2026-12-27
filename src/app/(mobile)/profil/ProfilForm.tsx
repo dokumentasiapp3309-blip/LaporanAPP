@@ -60,41 +60,40 @@ export default function ProfilForm({
   const [kec, setKec] = useState<Opsi[]>([]);
   const [desa, setDesa] = useState<{ kec: string; items: Opsi[] }>({ kec: "", items: [] });
   const [galatWilayah, setGalatWilayah] = useState(false);
+  const [cobaWilayah, setCobaWilayah] = useState(0);
+  const [kabupaten, setKabupaten] = useState("");
   const [proses, setProses] = useState(false);
-  const setPesan = (p: { ok: boolean; teks: string } | null) => {
-    if (p) toast(p.teks, { gagal: !p.ok });
-  };
   const [kurang, setKurang] = useState(() => kolomBelumLengkap(awal));
 
   const ubah = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const v = e.target.value;
     setF((x) => ({ ...x, [k]: v, ...(k === "kec_kode" ? { desa_kode: "" } : {}) }));
-    setPesan(null);
   };
 
-  async function muat(url: string): Promise<Opsi[]> {
+  async function muat(url: string): Promise<{ items: Opsi[]; kabupaten?: string }> {
     const j = await (await fetch(url)).json();
     if (!j.ok) throw new Error(j.error);
-    return j.items;
+    return j;
   }
 
   const dalam = f.domisili === "dalam";
 
   useEffect(() => {
-    if (!dalam || kec.length) return;
+    if (kec.length) return;
     muat("/api/mitra/wilayah")
-      .then((items) => {
-        setKec(items);
+      .then((j) => {
+        setKec(j.items);
+        setKabupaten(j.kabupaten ?? "");
         setGalatWilayah(false);
       })
       .catch(() => setGalatWilayah(true));
-  }, [dalam, kec.length]);
+  }, [kec.length, cobaWilayah]);
 
   useEffect(() => {
     if (!dalam || !f.kec_kode) return;
     let batal = false;
     muat(`/api/mitra/wilayah?kec=${encodeURIComponent(f.kec_kode)}`)
-      .then((items) => {
+      .then(({ items }) => {
         if (batal) return;
         setDesa({ kec: f.kec_kode, items });
         setGalatWilayah(false);
@@ -103,12 +102,11 @@ export default function ProfilForm({
     return () => {
       batal = true;
     };
-  }, [dalam, f.kec_kode]);
+  }, [dalam, f.kec_kode, cobaWilayah]);
 
   async function simpan(e: React.FormEvent) {
     e.preventDefault();
     setProses(true);
-    setPesan(null);
     const { domisili, hari, bulan, tahun, ...isi } = f;
     const tgl_lahir = `${tahun}-${bulan}-${hari.padStart(2, "0")}`;
     try {
@@ -117,14 +115,14 @@ export default function ProfilForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...isi, domisili_dalam: domisili === "" ? null : domisili === "dalam", tgl_lahir }),
       });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error);
-      setPesan({ ok: true, teks: "Profil tersimpan." });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.ok) throw new Error(j?.error ?? `Gagal menyimpan (kode ${r.status}). Coba lagi.`);
+      toast("Profil tersimpan.");
       setKurang([]);
       if (onTersimpan) onTersimpan();
       else router.refresh();
     } catch (err) {
-      setPesan({ ok: false, teks: err instanceof Error && err.message ? err.message : "Gagal menyimpan. Coba lagi." });
+      toast(err instanceof TypeError ? "Gagal terhubung. Periksa koneksi lalu coba lagi." : err instanceof Error && err.message ? err.message : "Gagal menyimpan. Coba lagi.", { gagal: true });
     } finally {
       setProses(false);
     }
@@ -169,8 +167,8 @@ export default function ProfilForm({
       <Isian label="Domisili">
         <select className={KELAS} value={f.domisili} onChange={ubah("domisili")} required>
           <option value="">Pilih</option>
-          <option value="dalam">Di Kabupaten Boyolali</option>
-          <option value="luar">Di luar Boyolali</option>
+          <option value="dalam">{kabupaten ? `Di Kabupaten ${kabupaten}` : "Di dalam kabupaten"}</option>
+          <option value="luar">{kabupaten ? `Di luar ${kabupaten}` : "Di luar kabupaten"}</option>
         </select>
       </Isian>
 
@@ -192,7 +190,14 @@ export default function ProfilForm({
               ))}
             </select>
           </Isian>
-          {galatWilayah && <p role="alert" className="text-sm text-red-700">Daftar wilayah gagal dimuat. Muat ulang halaman.</p>}
+          {galatWilayah && (
+            <p role="alert" className="text-sm text-red-700">
+              Daftar wilayah gagal dimuat.{" "}
+              <button type="button" onClick={() => { setGalatWilayah(false); setCobaWilayah((n) => n + 1); }} className="min-h-11 font-semibold underline">
+                Coba lagi
+              </button>
+            </p>
+          )}
         </>
       )}
       {f.domisili === "luar" && (

@@ -92,7 +92,7 @@ export function validateUserInput(raw: unknown): ValidationResult<UserInput> {
 
 /** Bersihkan kata kunci pencarian agar aman dipakai di filter PostgREST `or(...ilike...)`. */
 export function cleanSearchTerm(q: string): string {
-  return q.replace(/[,()%*\\"']/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+  return q.replace(/[,()%*\\"]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 }
 
 /* ======================================================================
@@ -419,17 +419,12 @@ export function validateIndikatorInput(raw: unknown): ValidationResult<Indikator
 
 export const TIPE_KEGIATAN = ["RAPAT_RUTIN", "LAPANGAN"] as const;
 export const STATUS_KEGIATAN_FORM = ["DRAFT", "AKTIF", "SELESAI"] as const;
-export const STATUS_KEGIATAN_SEMUA = ["DRAFT", "AKTIF", "SELESAI", "ARSIP"] as const;
 
 export type TipeKegiatan = (typeof TIPE_KEGIATAN)[number];
 
 /** P5.4a (Aturan 15) — cara cadangan sampel: tiap petugas punya cadangan sendiri, atau target total kabupaten dialihkan antar petugas. */
 export const MODE_CADANGAN = ["PER_PETUGAS", "GLOBAL_KAB"] as const;
 export type ModeCadangan = (typeof MODE_CADANGAN)[number];
-export const NAMA_MODE_CADANGAN: Record<ModeCadangan, string> = {
-  PER_PETUGAS: "Per petugas",
-  GLOBAL_KAB: "Target kabupaten (dialihkan antar petugas)",
-};
 export type StatusKegiatanForm = (typeof STATUS_KEGIATAN_FORM)[number];
 
 export const RE_TANGGAL = /^\d{4}-\d{2}-\d{2}$/;
@@ -666,6 +661,21 @@ export function bersihkanNamaFile(nama: string, fallback = "dokumen"): string {
   return `${bersih.slice(0, 150 - ext.length - 1).trim()}.${ext}`;
 }
 
+export const PESAN_ISI_TIDAK_COCOK = "Isi file tidak sesuai dengan jenisnya. Pilih file asli, jangan hanya mengganti nama ekstensinya.";
+
+/** Cocokkan byte awal file dengan ekstensinya (JPG/PNG saling diterima). */
+export async function isiBerkasCocok(berkas: Blob, namaFile: string): Promise<boolean> {
+  const b = new Uint8Array(await berkas.slice(0, 1024).arrayBuffer());
+  const awal = (...x: number[]) => x.every((v, i) => b[i] === v);
+  const zip = awal(0x50, 0x4b);
+  const ext = ekstensiFile(namaFile);
+  if (["jpg", "jpeg", "png"].includes(ext)) return awal(0xff, 0xd8, 0xff) || awal(0x89, 0x50, 0x4e, 0x47);
+  if (ext === "pdf") return String.fromCharCode(...b).includes("%PDF");
+  if (["docx", "xlsx", "pptx", "zip"].includes(ext)) return zip;
+  if (["doc", "xls", "ppt"].includes(ext)) return zip || awal(0xd0, 0xcf, 0x11, 0xe0);
+  return true;
+}
+
 /**
  * Periksa satu file terhadap aturan jenis upload. Mengembalikan pesan galat
  * (bahasa Indonesia) atau null bila lolos. `formatIzin` = "pdf,jpg,png".
@@ -785,7 +795,7 @@ export function validateDaftarId(raw: unknown, nama: string, maks: number): Vali
 /* ------------------------------------------------------------------ */
 
 /** Maks. ST yang dibuat per permintaan (tiap ST = 1 render Docs + 2 export; hindari batas waktu Vercel). Klien memanggil berulang. */
-export const MAKS_ST_SEKALI = 5;
+export const MAKS_ST_SEKALI = 3;
 export const MAKS_NO_SURAT = 100;
 
 export interface SuratTugasPerOrangInput {
@@ -799,10 +809,7 @@ export function validateSuratTugasPerOrang(raw: unknown): ValidationResult<Surat
   const errors: string[] = [];
 
   const tgl = teks(r.tgl_surat);
-  const tglObj = new Date(`${tgl}T00:00:00Z`);
-  if (!RE_TANGGAL.test(tgl) || Number.isNaN(tglObj.getTime()) || tglObj.toISOString().slice(0, 10) !== tgl) {
-    errors.push("Tanggal surat tidak valid (format YYYY-MM-DD).");
-  }
+  if (!tanggalValid(tgl)) errors.push("Tanggal surat tidak valid (format YYYY-MM-DD).");
 
   const pj = teks(r.pejabat_ttd_id);
   if (pj && !RE_UUID.test(pj)) errors.push("Pejabat penandatangan tidak valid.");

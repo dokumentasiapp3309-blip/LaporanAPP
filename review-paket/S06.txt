@@ -1,0 +1,2027 @@
+# S06 Detail kegiatan & duplikasi
+
+===== src/app/(main)/kegiatan/[id]/page.tsx =====
+import { Suspense } from "react";
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { bolehKegiatanDesktop, getKegiatanHak, verifySession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID } from "@/lib/validators";
+import KegiatanDetailClient from "./KegiatanDetailClient";
+
+/**
+ * P3.2 — Detail kegiatan. Server Component dibungkus <Suspense> (cacheComponents:
+ * params + cookies + query DB bersifat dinamis; TANPA `export const dynamic`).
+ */
+
+const BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+
+/** "2026-11-25" -> "25 Nov 2026" (tanpa konversi zona waktu). */
+function formatTanggal(v: unknown): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? ""));
+  if (!m) return "-";
+  return `${Number(m[3])} ${BULAN[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
+const BADGE_STATUS: Record<string, string> = {
+  DRAFT: "bg-gray-100 text-gray-700",
+  AKTIF: "bg-green-100 text-green-700",
+  SELESAI: "bg-blue-100 text-blue-700",
+  ARSIP: "bg-amber-100 text-amber-800",
+};
+
+export default function KegiatanDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  return (
+    <Suspense fallback={<Kerangka />}>
+      <Isi params={params} />
+    </Suspense>
+  );
+}
+
+function Kerangka() {
+  return (
+    <main className="mx-auto max-w-6xl p-4 sm:p-6">
+      <div className="h-5 w-40 animate-pulse rounded bg-gray-200" />
+      <div className="mt-4 h-28 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
+      <div className="mt-4 h-64 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
+    </main>
+  );
+}
+
+async function Isi({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+
+  const sesi = await verifySession();
+  if (!sesi) redirect("/api/auth/sesi-habis");
+  if (sesi.mustChange) redirect("/ganti-password");
+
+  if (!RE_UUID.test(id)) notFound();
+  const hasil = await getKegiatanHak(sesi.userId, id);
+  if (!hasil) notFound(); // tidak ada / tidak berhak: 404 agar keberadaan tidak bocor
+  if (!(await bolehKegiatanDesktop(sesi.userId, id))) notFound(); // RL.2
+  const { kegiatan, hak } = hasil;
+
+  const tipe = kegiatan.tipe_kegiatan === "LAPANGAN" ? "LAPANGAN" : "RAPAT_RUTIN";
+  const status = String(kegiatan.status_kegiatan ?? "");
+  const arsip = status === "ARSIP";
+
+  let ketuaNama = "-";
+  const ketuaId = (kegiatan.ketua_tim_id as string | null) ?? null;
+  if (ketuaId) {
+    const { data } = await getSupabaseAdmin()
+      .from("users")
+      .select("nama_lengkap")
+      .eq("user_id", ketuaId)
+      .maybeSingle();
+    if (data?.nama_lengkap) ketuaNama = String(data.nama_lengkap);
+  }
+
+  const periode =
+    kegiatan.tgl_mulai && kegiatan.tgl_selesai && kegiatan.tgl_mulai !== kegiatan.tgl_selesai
+      ? `${formatTanggal(kegiatan.tgl_mulai)} – ${formatTanggal(kegiatan.tgl_selesai)}`
+      : formatTanggal(kegiatan.tgl_mulai ?? kegiatan.tgl_selesai);
+
+  return (
+    <main className="mx-auto max-w-6xl p-4 sm:p-6">
+      <Link href="/dashboard" className="text-sm text-blue-700 hover:underline">
+        ← Kembali
+      </Link>
+
+      <section className="mt-2 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <h1 className="text-lg font-semibold text-gray-900 sm:text-xl">{String(kegiatan.nama_kegiatan ?? "")}</h1>
+          <span className={`rounded px-2 py-0.5 text-xs font-medium ${BADGE_STATUS[status] ?? "bg-gray-100 text-gray-700"}`}>{status || "-"}</span>
+        </div>
+        <p className="mt-1 text-sm text-gray-600">
+          {periode} · Ketua Tim: {ketuaNama}
+        </p>
+        <details className="text-sm">
+          <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Info kegiatan</summary>
+          <p className="text-gray-600">
+            {String(kegiatan.kode_kegiatan ?? "-")} · {tipe === "LAPANGAN" ? "Kegiatan Lapangan" : "Rapat Rutin"}
+          </p>
+        <dl className="mt-2 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
+          {(tipe === "RAPAT_RUTIN" || kegiatan.ada_pelatihan !== false) && (
+            <div>
+              <dt className="text-xs text-gray-500">Lokasi Pelatihan</dt>
+              <dd className="text-gray-900">{String(kegiatan.lokasi_pelatihan || "-")}</dd>
+            </div>
+          )}
+          <div>
+            <dt className="text-xs text-gray-500">Peran Anda</dt>
+            <dd className="text-gray-900">{hak.peranSaya.length ? hak.peranSaya.join(", ") : "-"}</dd>
+          </div>
+        </dl>
+        </details>
+        {tipe === "LAPANGAN" && kegiatan.ada_translok === false && hak.bisaUbah && !arsip && (
+          <p className="mt-3 rounded border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">
+            Translok nonaktif. Aktifkan lewat Ubah Kegiatan.
+          </p>
+        )}
+        {arsip && (
+          <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            Kegiatan ini sudah diarsipkan: hanya bisa dilihat, dokumen tidak dapat diunggah atau dihapus.
+          </p>
+        )}
+      </section>
+
+      <KegiatanDetailClient kegiatanId={id} tipeKegiatan={tipe} bisaUbah={hak.bisaUbah}
+        adaTranslok={kegiatan.ada_translok !== false}
+        adaUpdating={kegiatan.ada_updating === true}
+        adaPulsa={
+          (kegiatan.pulsa_pelatihan === true || kegiatan.pulsa_lapangan === true) &&
+          hak.peranSaya.some((p) => ["Admin", "Viewer", "Ketua Tim", "Pembuat", "Operator"].includes(p))
+        }
+      />
+    </main>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/KegiatanDetailClient.tsx =====
+"use client";
+
+import DokumentasiUmumPanel from "@/components/DokumentasiUmumPanel";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { DOKUMEN_MAX_BYTES, NAMA_TAHAP, ekstensiFile, periksaFileUpload } from "@/lib/validators";
+import { NAMA_STATUS_TAHAP, type ProgresKegiatan, type TahapProgres } from "@/lib/progres";
+import { BarTahap } from "../ProgresKomponen";
+import PenugasanPanel from "./PenugasanPanel";
+import SuratTugasPanel from "./SuratTugasPanel";
+import SampelPanel from "./SampelPanel";
+import UpdatingPanel from "./UpdatingPanel";
+import SampelTugasPanel from "./SampelTugasPanel";
+import SpdPanel from "./SpdPanel";
+import VerifikasiPanel from "./VerifikasiPanel";
+import RekapTranslokPanel from "./RekapTranslokPanel";
+import PenilaianPanel from "./PenilaianPanel";
+import CetakPanel from "./CetakPanel";
+import PulsaPanel from "./PulsaPanel";
+import SesiPanel from "./SesiPanel";
+import DaftarHadir from "./DaftarHadir";
+import { ProgressUpload, konfirmasi, toast, Sibuk } from "@/components/umpan-balik";
+import { uploadXhr } from "@/lib/uploadXhr";
+
+/**
+ * P3.2 — Isi halaman detail kegiatan: tab per tahap (sama dengan sub-folder Drive)
+ * + panel unggah dokumen sesuai daftar default Admin (master_jenis_upload).
+ * Rapat Rutin hanya Tahap 1; Lapangan Tahap 1-5.
+ * Tidak mengimpor modul server-only (lib/validators.ts aman di client).
+ * P5.3g: Viewer hanya-lihat — `bisaUbah` (server) diteruskan ke semua panel tulis (PenugasanPanel, SuratTugasPanel, SampelPanel) dan
+ * Daftar Hadir tidak dimuat bila `bisaUbah=false`; panel sampel petugas memakai `peran.viewer`/`hanyaLihat` sendiri.
+ * P6.1d: Tahap 4 (Lapangan) memuat SpdPanel (nomor SPD oleh pengelola; Viewer hanya-lihat).
+ * P7.1: Tahap 5 (Lapangan) memuat PenilaianPanel (hak tulis ditentukan API penilaian, bukan `bisaUbah`).
+ * P3.3: tab menampilkan progres tahap + checklist, panel Daftar Hadir (Tahap 1), dan ?tahap=N dari halaman /kegiatan.
+ */
+
+interface DokumenItem {
+  doc_id: string;
+  sesi_id: string;
+  judul_file: string;
+  drive_url: string | null;
+  mime_type: string | null;
+  uploaded_at: string | null;
+  uploaded_by_nama: string;
+}
+
+interface JenisItem {
+  jenis_id: string;
+  tahap: number;
+  nama_dokumen: string;
+  is_wajib: boolean;
+  format_izin: string;
+  berlaku: boolean;
+  dokumen: DokumenItem[];
+}
+
+interface DokumenResponse {
+  hak: { bisaUbah: boolean };
+  maks_byte: number;
+  jenis: JenisItem[];
+  ringkasan: { wajibTotal: number; wajibTerpenuhi: number; totalFile: number };
+  sesi: { sesi_id: string; label: string }[];
+}
+
+interface Props {
+  kegiatanId: string;
+  tipeKegiatan: "RAPAT_RUTIN" | "LAPANGAN";
+  /** Dari server (hak.bisaUbah); server tetap memeriksa ulang di setiap permintaan. */
+  bisaUbah: boolean;
+  /** PL.3 — sakelar pulsa hidup dan user boleh memantau. */
+  adaPulsa: boolean;
+  /** 10.3 — tanpa translok, Tahap 4 (perjadin & SPJ) hilang. */
+  adaTranslok: boolean;
+  /** 12.2 — dengan updating, Tahap 2 memuat pembagian & monitoring SLS. */
+  adaUpdating: boolean;
+}
+
+const TAB_PULSA = 6; // hanya Rapat Rutin (tanpa Tahap 4); bukan tahap, tidak masuk progres
+const TAB_ALOKASI = 7; // AL.2: tampil sebelum Tahap 1; bukan tahap, tidak masuk progres
+/** Kode item progres -> bagian tempat mengerjakannya. */
+function bagianDari(kode: string): string {
+  if (kode.startsWith("DOK_")) return "dokumen";
+  if (kode === "T2_PENUGASAN") return "alokasi";
+  if (kode === "T2_ST") return "st";
+  if (kode === "T2_SAMPEL" || kode.startsWith("T3_")) return "sampel";
+  if (kode === "T4_REKAP") return "rekap";
+  if (kode.startsWith("T4_")) return "verifikasi";
+  return "nilai";
+}
+
+const BATAS_KOMPRES_BYTE = 2 * 1024 * 1024;
+const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
+const INPUT =
+  "rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
+
+function formatWaktu(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Gambar > 2 MB dikompres di browser (browser-image-compression) agar muat batas upload. */
+async function siapkanFile(file: File): Promise<File> {
+  const ext = ekstensiFile(file.name);
+  if (!["jpg", "jpeg", "png"].includes(ext) || file.size <= BATAS_KOMPRES_BYTE) return file;
+  try {
+    const { default: imageCompression } = await import("browser-image-compression");
+    const hasil = await imageCompression(file, { maxSizeMB: 1.5, maxWidthOrHeight: 2400, useWebWorker: true });
+    if (hasil.size >= file.size) return file;
+    return new File([hasil], file.name, { type: hasil.type || file.type });
+  } catch {
+    return file;
+  }
+}
+
+export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah, adaPulsa, adaTranslok, adaUpdating }: Props) {
+  const [versiVerifikasi, setVersiVerifikasi] = useState(0); // P6.5b: muat ulang panel SPD & Rekap
+  const [versiTugas, setVersiTugas] = useState(0);
+  const [versiSt, setVersiSt] = useState(0);
+  const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5].filter((t) => t !== 4 || adaTranslok || adaPulsa) : [1];
+  const [tahap, setTahap] = useState(1);
+  const [versiSesi, setVersiSesi] = useState(0); // 11.3: sesi/peserta berubah -> Daftar Hadir dimuat ulang
+  const [progres, setProgres] = useState<ProgresKegiatan | null>(null);
+
+  const [bagian, setBagian] = useState<string | null>(null);
+  const [siap, setSiap] = useState(tipeKegiatan !== "LAPANGAN");
+  const sudahPilih = useRef(false);
+  const areaBagian = useRef<HTMLDivElement>(null);
+
+  // SPJ yang menunggu persetujuan user ini: ikut respons progres (A3), tanpa mengambil daftar perjadin.
+  const [menunggu, setMenunggu] = useState(0);
+  const [adaBaru, setAdaBaru] = useState(0);
+  const jumlahLama = useRef<number | null>(null);
+  // ?tahap=N (tautan dari halaman /kegiatan) -> buka tab itu. Dibaca setelah mount agar tidak beda dengan HTML server.
+  useEffect(() => {
+    const n = Number(new URLSearchParams(window.location.search).get("tahap"));
+    if (Number.isInteger(n) && daftarTahap.includes(n)) {
+      sudahPilih.current = true;
+      setTahap(n);
+      setSiap(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const muatProgres = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/kegiatan/progres?ids=${kegiatanId}&menunggu=1`, { cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as { items?: Record<string, ProgresKegiatan>; menunggu?: Record<string, number> } | null;
+      const n = json?.menunggu?.[kegiatanId];
+      if (res.ok && n !== undefined) {
+        // Hanya muat ulang panel Verifikasi bila ada laporan baru.
+        if (jumlahLama.current !== null && n > jumlahLama.current) setAdaBaru((v) => v + 1);
+        jumlahLama.current = n;
+        setMenunggu(n);
+      }
+      if (res.ok && json?.items?.[kegiatanId]) {
+        const hasil = json.items[kegiatanId];
+        setProgres(hasil);
+        // Buka otomatis tahap pertama yang belum lengkap (sekali, bila belum ada pilihan).
+        if (!sudahPilih.current) {
+          sudahPilih.current = true;
+          const penugasan = hasil.tahap.flatMap((x) => x.items).find((i) => i.kode === "T2_PENUGASAN");
+          const t = hasil.tahap.find((x) => (x.status === "BELUM" || x.status === "SEBAGIAN") && (x.tahap !== 4 || adaTranslok));
+          if (penugasan && penugasan.selesai === 0) setTahap(TAB_ALOKASI);
+          else if (t) setTahap(t.tahap);
+        }
+      }
+    } catch {
+      /* progres hanya pelengkap; abaikan galat */
+    } finally {
+      setSiap(true);
+    }
+  }, [kegiatanId, adaTranslok]);
+
+  useEffect(() => {
+    void muatProgres();
+  }, [muatProgres]);
+
+  // Saat kembali ke tab browser: segarkan progres dan jumlah yang menunggu persetujuan.
+  useEffect(() => {
+    if (tipeKegiatan !== "LAPANGAN" || !adaTranslok) return;
+    const lihat = () => {
+      if (document.visibilityState === "visible") void muatProgres();
+    };
+    document.addEventListener("visibilitychange", lihat);
+    return () => document.removeEventListener("visibilitychange", lihat);
+  }, [tipeKegiatan, adaTranslok, muatProgres]);
+
+  const tahapProgres = (t: number): TahapProgres | null => progres?.tahap.find((x) => x.tahap === t) ?? null;
+  const aktifProgres = tahapProgres(tahap);
+  const lapangan = tipeKegiatan === "LAPANGAN";
+  const diTahap = tahap <= 5;
+  const tanpaTranslok = tahap === 4 && !adaTranslok; // Tahap 4 hanya berisi Pulsa
+  const kurang = tanpaTranslok ? [] : (aktifProgres?.items.filter((i) => i.selesai < i.total) ?? []);
+  const penugasan = tahapProgres(2)?.items.find((i) => i.kode === "T2_PENUGASAN");
+
+  // Urutan bagian per tahap = urutan kerja; bagian yang tidak boleh diakses tidak dibuat.
+  const daftarBagian: { id: string; nama: string }[] = [];
+  const tambah = (id: string, nama: string, ada = true) => ada && daftarBagian.push({ id, nama });
+  if (tahap === 1) {
+    tambah("dokumen", "Dokumen");
+    tambah("sesi", lapangan ? "Sesi & Daftar Hadir" : "Daftar Hadir", bisaUbah);
+  } else if (tahap === 2) {
+    tambah("st", "Surat Tugas");
+    tambah("sampel", "Sampel");
+    tambah("dokumen", "Dokumen");
+    tambah("updating", "Updating SLS", adaUpdating);
+  } else if (tahap === 3) {
+    tambah("sampel", "Sampel");
+    tambah("dokumen", "Dokumen");
+    tambah("sesi", "Rapat Evaluasi", bisaUbah);
+  } else if (tahap === 4) {
+    tambah("verifikasi", "Verifikasi", adaTranslok);
+    tambah("spd", "Nomor SPD", adaTranslok);
+    tambah("rekap", "Rekap Translok", adaTranslok);
+    tambah("cetak", "Cetak Dokumen", adaTranslok && bisaUbah);
+    tambah("pulsa", "Pulsa", adaPulsa);
+    tambah("dokumen", "Dokumen", adaTranslok);
+  } else if (tahap === 5) {
+    tambah("nilai", "Penilaian");
+    tambah("dokumen", "Dokumen");
+  }
+  const aktifBagian =
+    daftarBagian.find((b) => b.id === bagian)?.id ??
+    daftarBagian.find((b) => kurang.some((i) => bagianDari(i.kode) === b.id))?.id ??
+    daftarBagian[0]?.id;
+
+  function pilihTahap(t: number) {
+    sudahPilih.current = true;
+    setTahap(t);
+    setBagian(null);
+  }
+
+  function kerjakan(kode: string) {
+    const tujuan = bagianDari(kode);
+    if (tujuan === "alokasi") return pilihTahap(TAB_ALOKASI);
+    setBagian(tujuan);
+    requestAnimationFrame(() => areaBagian.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+
+  /** Bagian tetap terpasang (hanya disembunyikan) agar isian tidak hilang saat pindah bagian. */
+  const isi = (id: string, anak: React.ReactNode) => (
+    <div hidden={aktifBagian !== id} className="space-y-4">
+      {anak}
+    </div>
+  );
+
+  const alat = [
+    { id: TAB_PULSA, nama: "Pulsa", ada: adaPulsa && !lapangan },
+  ].filter((a) => a.ada);
+
+  if (!siap) {
+    return <div className="mt-4 h-64 animate-pulse rounded-lg border border-gray-200 bg-white" aria-busy="true" />;
+  }
+
+  return (
+    <section className="mt-4 space-y-4">
+      {!bisaUbah && <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">Mode hanya-lihat.</p>}
+
+      {menunggu > 0 && !(tahap === 4 && aktifBagian === "verifikasi") && (
+        <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">
+          {menunggu} laporan perjalanan menunggu persetujuan Anda
+          <button
+            type="button"
+            onClick={() => {
+              pilihTahap(4);
+              setBagian("verifikasi");
+            }}
+            className="ui-btn ui-btn-utama min-h-11 shrink-0 sm:min-h-9"
+          >
+            Periksa
+          </button>
+        </div>
+      )}
+
+      <nav aria-label="Tahap kegiatan" className="space-y-2">
+        {lapangan && (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
+            <button
+              type="button"
+              onClick={() => pilihTahap(TAB_ALOKASI)}
+              aria-pressed={tahap === TAB_ALOKASI}
+              className={`min-h-11 rounded-lg border p-2 text-left sm:w-36 ${penugasan?.selesai ? "border-green-200 bg-green-50" : "border-gray-300 bg-white"} ${tahap === TAB_ALOKASI ? "ring-2 ring-blue-500" : ""}`}
+            >
+              <span className="block text-xs font-medium text-gray-700">Langkah awal: Alokasi</span>
+              <span className={`block text-sm font-semibold ${penugasan?.selesai ? "text-green-700" : "text-gray-700"}`}>
+                {!penugasan ? "…" : penugasan.selesai ? `✓ ${penugasan.catatan ?? "Terisi"}` : "Belum diisi"}
+              </span>
+            </button>
+            <span aria-hidden="true" className="hidden self-center text-gray-400 sm:block">›</span>
+            <div className="hidden flex-1 grid-cols-5 gap-2 sm:grid">
+              {[1, 2, 3, 4, 5].map((n) => {
+                const tp = tahapProgres(n);
+                if (!daftarTahap.includes(n) || !tp || (n === 4 && !adaTranslok)) {
+                  const berlaku = daftarTahap.includes(n);
+                  return (
+                    <button key={n} type="button" disabled={!berlaku} onClick={() => pilihTahap(n)} className="rounded-lg border border-gray-200 bg-gray-50 p-2 text-left text-xs text-gray-600">
+                      {n}. {NAMA_TAHAP[n]}
+                      <span className="block">{!berlaku ? "Tidak berlaku (tanpa translok)" : n === 4 && !adaTranslok ? "Pulsa" : ""}</span>
+                    </button>
+                  );
+                }
+                return <BarTahap key={n} t={tp} terpilih={tahap === n} onKlik={() => pilihTahap(n)} />;
+              })}
+            </div>
+            <div className="flex justify-between gap-1 sm:hidden">
+              {[1, 2, 3, 4, 5].map((n) => {
+                const st = n === 4 && !adaTranslok ? undefined : tahapProgres(n)?.status;
+                const warna =
+                  st === "LENGKAP" || st === "TIDAK_ADA_TARGET" ? "border-green-300 bg-green-50 text-green-800" : st === "SEBAGIAN" ? "border-amber-300 bg-amber-50 text-amber-800" : "border-gray-300 bg-white text-gray-700";
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    disabled={!daftarTahap.includes(n)}
+                    onClick={() => pilihTahap(n)}
+                    aria-pressed={tahap === n}
+                    aria-label={`Tahap ${n} ${NAMA_TAHAP[n]}${st ? `, ${NAMA_STATUS_TAHAP[st]}` : ""}`}
+                    className={`min-h-11 flex-1 rounded-lg border text-sm font-semibold disabled:opacity-40 ${warna} ${tahap === n ? "ring-2 ring-blue-500" : ""}`}
+                  >
+                    {st === "LENGKAP" || st === "TIDAK_ADA_TARGET" ? `✓ ${n}` : n}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {diTahap && lapangan && <p className="mr-auto text-sm font-semibold text-gray-900 sm:hidden">{tahap}. {NAMA_TAHAP[tahap]}</p>}
+          {!lapangan && alat.length > 0 && (
+            <button type="button" onClick={() => pilihTahap(1)} aria-pressed={diTahap} className={`min-h-11 rounded-lg border px-3 text-sm font-medium sm:min-h-9 ${diTahap ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-300 bg-white"}`}>
+              Rapat
+            </button>
+          )}
+          {alat.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => pilihTahap(a.id)}
+              aria-pressed={tahap === a.id}
+              className={`min-h-11 rounded-lg border px-3 text-sm font-medium sm:min-h-9 ${tahap === a.id ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-300 bg-white text-gray-700"}`}
+            >
+              {a.nama}
+            </button>
+          ))}
+          {progres && progres.persen_total !== null && <p className="ml-auto text-sm text-gray-600">Total {progres.persen_total}%</p>}
+        </div>
+      </nav>
+
+      {diTahap && kurang.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-sm">
+          <span className="font-semibold text-amber-800">Kurang:</span>
+          {kurang.map((i) => (
+            <button
+              key={i.kode}
+              type="button"
+              onClick={() => kerjakan(i.kode)}
+              title={i.kurang?.join(", ")}
+              className="min-h-11 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-left text-gray-800 hover:border-amber-500 sm:min-h-8"
+            >
+              {i.label} <span className="font-semibold tabular-nums">{i.selesai}/{i.total}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {diTahap && (daftarBagian.length > 1 || tanpaTranslok) && (
+        <div ref={areaBagian} className="flex scroll-mt-2 gap-2 overflow-x-auto p-0.5">
+          {daftarBagian.map((b) => {
+            const item = aktifProgres?.items.filter((i) => bagianDari(i.kode) === b.id) ?? [];
+            const belum = item.some((i) => i.selesai < i.total);
+            return (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => setBagian(b.id)}
+                aria-pressed={aktifBagian === b.id}
+                className={`min-h-11 whitespace-nowrap rounded-full border px-4 text-sm font-medium sm:min-h-9 ${aktifBagian === b.id ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 bg-white text-gray-700"}`}
+              >
+                {b.nama}
+                {b.id === "verifikasi" && menunggu > 0 && <span className="ml-1.5 rounded-full bg-amber-200 px-1.5 text-xs text-amber-900">{menunggu} menunggu</span>}
+                {item.length > 0 && (
+                  <>
+                    <span aria-hidden="true" className="ml-1.5">{belum ? "!" : "✓"}</span>
+                    <span className="sr-only">{belum ? ", belum lengkap" : ", lengkap"}</span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {diTahap && (
+        <div key={tahap}>
+          {tahap === 1 &&
+            bisaUbah &&
+            isi(
+              "sesi",
+              <>
+                {lapangan && (
+                  <SesiPanel
+                    kegiatanId={kegiatanId}
+                    kategori="PELATIHAN"
+                    onUbah={() => {
+                      setVersiSesi((v) => v + 1);
+                      void muatProgres();
+                    }}
+                  />
+                )}
+                {/* Hanya tampil bila belum ada sesi pelatihan; bila ada, cetak dari baris sesi. */}
+                <DaftarHadir kegiatanId={kegiatanId} kategori="PELATIHAN" versi={versiSesi} />
+              </>,
+            )}
+          {tahap === 2 && (
+            <>
+              {isi(
+                "st",
+                <SuratTugasPanel
+                  kegiatanId={kegiatanId}
+                  bisaUbah={bisaUbah}
+                  versi={versiTugas}
+                  onUbah={() => {
+                    setVersiSt((v) => v + 1);
+                    void muatProgres();
+                  }}
+                />,
+              )}
+              {isi("sampel", <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} adaUpdating={adaUpdating} onUbah={() => void muatProgres()} />)}
+              {adaUpdating && isi("updating", <UpdatingPanel mode="pantau" kegiatanId={kegiatanId} bisaUbah={bisaUbah} />)}
+            </>
+          )}
+          {tahap === 3 && (
+            <>
+              {isi(
+                "sampel",
+                <>
+                  <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+                  {lapangan && <DokumentasiUmumPanel kegiatanId={kegiatanId} />}
+                </>,
+              )}
+              {bisaUbah &&
+                isi(
+                  "sesi",
+                  <SesiPanel
+                    kegiatanId={kegiatanId}
+                    kategori="EVALUASI"
+                    onUbah={() => {
+                      setVersiSesi((v) => v + 1);
+                      void muatProgres();
+                    }}
+                  />,
+                )}
+            </>
+          )}
+          {tahap === 4 && adaTranslok && (
+            <>
+              {isi(
+                "verifikasi",
+                <VerifikasiPanel
+                  key={`ver-${adaBaru}`}
+                  kegiatanId={kegiatanId}
+                  sertakanMilikSaya
+                  onUbah={() => {
+                    setVersiVerifikasi((v) => v + 1);
+                    void muatProgres();
+                  }}
+                />,
+              )}
+              {isi("spd", <SpdPanel key={`spd-${versiVerifikasi}`} kegiatanId={kegiatanId} bisaUbah={bisaUbah} onHapus={() => {
+                setVersiVerifikasi((v) => v + 1);
+                setAdaBaru((v) => v + 1);
+                void muatProgres();
+              }} />)}
+              {isi("rekap", <RekapTranslokPanel key={`rekap-${versiVerifikasi}`} kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
+              {bisaUbah && isi("cetak", <CetakPanel kegiatanId={kegiatanId} />)}
+            </>
+          )}
+          {tahap === 4 && adaPulsa && isi("pulsa", <PulsaPanel kegiatanId={kegiatanId} />)}
+          {tahap === 5 && isi("nilai", <PenilaianPanel ringkas kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
+          {!tanpaTranslok && isi("dokumen", <DokumenPanel versiSesi={versiSesi} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />)}
+        </div>
+      )}
+
+      {tahap === TAB_PULSA && <PulsaPanel kegiatanId={kegiatanId} />}
+      {tahap === TAB_ALOKASI && (
+        <div className="space-y-4">
+          <PenugasanPanel
+            kegiatanId={kegiatanId}
+            bisaUbah={bisaUbah}
+            versi={versiSt}
+            adaTranslok={adaTranslok}
+            onUbah={() => {
+              setVersiTugas((v) => v + 1);
+              void muatProgres();
+            }}
+          />
+          {adaUpdating && <UpdatingPanel mode="bagi" versi={versiTugas} kegiatanId={kegiatanId} bisaUbah={bisaUbah} />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function DokumenPanel({
+  kegiatanId,
+  tahap,
+  bisaUbah,
+  onUbah,
+  versiSesi,
+}: {
+  versiSesi: number;
+  kegiatanId: string;
+  tahap: number;
+  bisaUbah: boolean;
+  /** Dipanggil setelah unggah/hapus selesai (untuk menyegarkan progres). */
+  onUbah?: () => void;
+}) {
+  const [data, setData] = useState<DokumenResponse | null>(null);
+  const [memuat, setMemuat] = useState(true);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  const [sibukJenis, setSibukJenis] = useState<string | null>(null);
+  const [kirim, setKirim] = useState<{ nama: string; persen: number } | null>(null);
+  const [pesan, setPesan] = useState<Record<string, { tipe: "ok" | "err"; teks: string }>>({});
+  const [sibukHapus, setSibukHapus] = useState<string | null>(null);
+  const [sesiPilih, setSesiPilih] = useState("");
+  const urlDasar = `/api/kegiatan/${kegiatanId}/dokumen`;
+  // 11.4: tahap 3 punya pilihan "Umum" (dokumen lapangan di luar rapat).
+  const pilihanSesi = data?.sesi.length ? (tahap === 3 ? [{ sesi_id: "", label: "Umum (lapangan)" }, ...data.sesi] : data.sesi) : [];
+  const sesiAktif = pilihanSesi.some((s) => s.sesi_id === sesiPilih) ? sesiPilih : pilihanSesi[0]?.sesi_id ?? "";
+
+  const muat = useCallback(async () => {
+    try {
+      const res = await fetch(`${urlDasar}?tahap=${tahap}`, { cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as (DokumenResponse & { error?: string }) | null;
+      if (!res.ok || !json) {
+        setGalatMuat(json?.error ?? "Gagal memuat dokumen.");
+        return;
+      }
+      setData(json);
+      setGalatMuat(null);
+    } catch {
+      setGalatMuat("Gagal terhubung ke server.");
+    } finally {
+      setMemuat(false);
+    }
+  }, [urlDasar, tahap]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat, versiSesi]);
+
+  const boleh = bisaUbah && (data?.hak.bisaUbah ?? bisaUbah);
+
+  async function unggah(jenis: JenisItem, daftar: FileList | null, input: HTMLInputElement) {
+    const files = daftar ? Array.from(daftar) : [];
+    input.value = "";
+    if (!files.length) return;
+
+    setSibukJenis(jenis.jenis_id);
+    setPesan((p) => ({ ...p, [jenis.jenis_id]: { tipe: "ok", teks: "" } }));
+    const sukses: string[] = [];
+    const gagal: string[] = [];
+
+    // Berurutan (bukan paralel): pembuatan folder Drive pertama kali tidak boleh balapan.
+    for (const asli of files) {
+      const siap = await siapkanFile(asli);
+      const salah = periksaFileUpload({
+        namaFile: siap.name,
+        ukuranByte: siap.size,
+        formatIzin: jenis.format_izin,
+      });
+      if (salah) {
+        gagal.push(`${asli.name}: ${salah}`);
+        continue;
+      }
+      const form = new FormData();
+      form.append("jenis_id", jenis.jenis_id);
+      if (sesiAktif) form.append("sesi_id", sesiAktif);
+      form.append("file", siap, siap.name);
+      try {
+        const res = await uploadXhr(urlDasar, form, (persen) => setKirim({ nama: siap.name, persen }));
+        const json = (await res.json().catch(() => null)) as { error?: string } | null;
+        if (res.ok) sukses.push(asli.name);
+        else if (res.status === 413) gagal.push(`${asli.name}: File terlalu besar untuk diunggah.`);
+        else gagal.push(`${asli.name}: ${json?.error ?? "Gagal mengunggah."}`);
+      } catch {
+        gagal.push(`${asli.name}: Koneksi terputus. Cek daftar dulu sebelum mengunggah lagi.`);
+      }
+    }
+
+    await muat();
+    onUbah?.();
+    setSibukJenis(null);
+    setKirim(null);
+    if (sukses.length) toast(`${sukses.length} file berhasil diunggah`, { daftar: sukses });
+    if (gagal.length) {
+      toast(`${gagal.length} file gagal diunggah.`, { gagal: true });
+      setPesan((p) => ({
+        ...p,
+        [jenis.jenis_id]: {
+          tipe: "err",
+          teks: `${sukses.length ? `${sukses.length} file berhasil. ` : ""}${gagal.join(" ")}`,
+        },
+      }));
+    } else {
+      setPesan((p) => ({
+        ...p,
+        [jenis.jenis_id]: { tipe: "ok", teks: `${sukses.length} file berhasil diunggah.` },
+      }));
+    }
+  }
+
+  async function hapus(jenisId: string, docId: string, nama: string) {
+    if (sibukHapus) return;
+    const ya = await konfirmasi({ judul: "Hapus file?", pesan: `"${nama}" akan dihapus permanen.`, bahaya: true });
+    if (!ya) return;
+    setSibukHapus(docId);
+    try {
+      const res = await fetch(`${urlDasar}?doc_id=${encodeURIComponent(docId)}`, { method: "DELETE" });
+      const json = (await res.json().catch(() => null)) as { error?: string; driveDihapus?: boolean } | null;
+      if (!res.ok) {
+        toast(json?.error ?? "Gagal menghapus dokumen.", { gagal: true });
+      } else {
+        if (json?.driveDihapus === false) toast("Dokumen dihapus dari daftar, tetapi file di Google Drive belum terhapus (hapus manual bila perlu).", { gagal: true });
+        else toast(`"${nama}" dihapus`);
+      }
+    } catch {
+      toast("Gagal terhubung ke server.", { gagal: true });
+    } finally {
+      setSibukHapus(null);
+      await muat();
+      onUbah?.();
+    }
+  }
+
+  if (memuat) {
+    return (
+      <div className="space-y-3">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="h-24 animate-pulse rounded-xl border border-gray-200 bg-white shadow-sm" />
+        ))}
+      </div>
+    );
+  }
+  if (galatMuat || !data) {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        {galatMuat ?? "Gagal memuat dokumen."}{" "}
+        <button type="button" onClick={() => { setMemuat(true); void muat(); }} className="font-semibold underline">
+          Coba lagi
+        </button>
+      </div>
+    );
+  }
+
+  const jenisTampil = pilihanSesi.length
+    ? data.jenis.map((j) => ({ ...j, dokumen: j.dokumen.filter((d) => d.sesi_id === sesiAktif) }))
+    : data.jenis;
+  // Pelatihan: kewajiban per sesi. Tahap lain: unggahan di mana pun memenuhi.
+  const wajib = jenisTampil.filter((j) => j.berlaku && j.is_wajib);
+  const ringkasan =
+    tahap === 1 ? { wajibTotal: wajib.length, wajibTerpenuhi: wajib.filter((j) => j.dokumen.length > 0).length } : data.ringkasan;
+  // Wajib yang belum ada tampil paling atas.
+  const belumWajib = (j: JenisItem) => (j.berlaku && j.is_wajib && j.dokumen.length === 0 ? 0 : 1);
+  const urut = [...jenisTampil].sort((a, b) => belumWajib(a) - belumWajib(b));
+  const maksMb = DOKUMEN_MAX_BYTES / (1024 * 1024);
+
+  return (
+    <div className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-gray-900">Dokumen {NAMA_TAHAP[tahap]}</h2>
+        {kirim && <ProgressUpload nama={kirim.nama} persen={kirim.persen} />}
+        {ringkasan.wajibTotal > 0 && (
+          <span
+            className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${
+              ringkasan.wajibTerpenuhi === ringkasan.wajibTotal
+                ? "bg-green-100 text-green-700"
+                : "bg-amber-100 text-amber-800"
+            }`}
+          >
+            Wajib terpenuhi {ringkasan.wajibTerpenuhi}/{ringkasan.wajibTotal}
+          </span>
+        )}
+      </div>
+      <p className="mt-1 text-xs leading-relaxed text-gray-500">
+        Maksimal {maksMb} MB per file. Gambar JPG/PNG yang besar dikompres otomatis sebelum diunggah.
+        {!boleh && " Mode hanya-lihat aktif."}
+        {tahap === 4 && " Laporan perjalanan dinas diisi petugas lewat aplikasi (menu Laporan)."}
+      </p>
+
+      {pilihanSesi.length > 0 && (
+        <label className="mt-3 block max-w-md text-xs font-medium text-gray-700">
+          Dokumen untuk
+          <select
+            value={sesiAktif}
+            disabled={sibukJenis !== null}
+            onChange={(e) => {
+              setSesiPilih(e.target.value);
+              setPesan({});
+            }}
+            className={`${INPUT} mt-1 w-full`}
+          >
+            {pilihanSesi.map((s) => (
+              <option key={s.sesi_id} value={s.sesi_id}>{s.label}</option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {data.jenis.length === 0 ? (
+        <div className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center text-sm text-gray-600">
+          Admin belum menetapkan daftar dokumen untuk tahap ini (menu Template &amp; Upload → Jenis Upload).
+        </div>
+      ) : (
+        <ul className="mt-3 divide-y divide-gray-200">
+          {urut.map((j) => {
+            const sibuk = sibukJenis === j.jenis_id;
+            const info = pesan[j.jenis_id];
+            const izin = j.format_izin.split(",").filter(Boolean);
+            return (
+              <li key={j.jenis_id} className="py-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-gray-900">{j.nama_dokumen}</h3>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                          belumWajib(j) === 0 ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-600"
+                        }`}
+                      >
+                        {j.is_wajib ? "Wajib" : "Opsional"}
+                      </span>
+                      {j.dokumen.length > 0 ? (
+                        <span className="rounded bg-green-50 px-1.5 py-0.5 text-[11px] font-medium text-green-700">
+                          {j.dokumen.length} file
+                        </span>
+                      ) : (
+                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500">Belum ada</span>
+                      )}
+                      {!j.berlaku && (
+                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-800">
+                          Tidak lagi berlaku untuk tipe kegiatan ini
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-gray-500">Format: {izin.map((x) => x.toUpperCase()).join(", ")}</p>
+                  </div>
+
+                  {boleh && j.berlaku && (
+                    <UnggahTombol
+                      sibuk={sibuk}
+                      disabled={sibukJenis !== null}
+                      accept={izin.map((x) => `.${x}`).join(",")}
+                      onPilih={(files, input) => void unggah(j, files, input)}
+                    />
+                  )}
+                </div>
+
+                {info?.teks && (
+                  <p className={`mt-2 rounded-md px-2.5 py-1.5 text-xs ${info.tipe === "err" ? "bg-red-50 text-red-700" : "bg-green-50 text-green-700"}`}>
+                    {info.teks}
+                  </p>
+                )}
+
+                {j.dokumen.length > 0 && (
+                  <details>
+                  <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-700 sm:min-h-8">Lihat file ({j.dokumen.length})</summary>
+                  <ul className="divide-y divide-gray-200">
+                    {j.dokumen.map((d) => (
+                      <li key={d.doc_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                        <div className="min-w-0">
+                          {d.drive_url ? (
+                            <a
+                              href={d.drive_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="break-all text-sm font-medium text-blue-700 hover:underline"
+                            >
+                              {d.judul_file}
+                            </a>
+                          ) : (
+                            <span className="break-all text-sm font-medium text-gray-900">{d.judul_file}</span>
+                          )}
+                          <p className="text-xs text-gray-500">
+                            {[d.uploaded_by_nama, formatWaktu(d.uploaded_at)].filter(Boolean).join(" · ")}
+                          </p>
+                        </div>
+                        {boleh && (
+                          <button type="button" disabled={sibukHapus !== null} onClick={() => void hapus(j.jenis_id, d.doc_id, d.judul_file)} className="min-h-11 min-w-11 text-sm font-medium text-red-700 hover:underline disabled:opacity-50 sm:min-h-8">
+                            {sibukHapus === d.doc_id ? <Sibuk>Menghapus…</Sibuk> : "Hapus"}
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  </details>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function UnggahTombol(props: {
+  sibuk: boolean;
+  disabled: boolean;
+  accept: string;
+  onPilih: (files: FileList | null, input: HTMLInputElement) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={ref}
+        type="file"
+        multiple
+        accept={props.accept}
+        className="hidden"
+        onChange={(e) => props.onPilih(e.target.files, e.currentTarget)}
+      />
+      <button
+        type="button"
+        disabled={props.disabled}
+        onClick={() => ref.current?.click()}
+        className="min-h-11 shrink-0 rounded-lg bg-blue-600 sm:min-h-9 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {props.sibuk ? <Sibuk>Mengunggah…</Sibuk> : "Unggah file"}
+      </button>
+    </>
+  );
+}
+===== src/app/(main)/kegiatan/[id]/isian-tugas.tsx =====
+"use client";
+
+import { createContext, useContext, useState } from "react";
+
+/** 10.3b — false bila translok nonaktif: isian maks. perjadin disembunyikan (nilainya tetap). */
+export const TranslokAktif = createContext(true);
+
+/** AL.4/AL.7 — isian per status (uraian, tanggal, maks. perjadin): nilai otomatis, penanda beda, dan blok formnya. */
+
+export interface Isian {
+  uraian_kegiatan: string;
+  tgl_mulai_tugas: string;
+  tgl_selesai_tugas: string;
+  max_perjadin: string;
+}
+export interface TugasIsian {
+  status_tugas: string;
+  uraian_kegiatan: string;
+  tgl_mulai_tugas: string;
+  tgl_selesai_tugas: string;
+  max_perjadin: number;
+}
+
+function terbanyak<T>(daftar: T[], kunci: (x: T) => string): T | undefined {
+  const hitung = new Map<string, number>();
+  for (const x of daftar) hitung.set(kunci(x), (hitung.get(kunci(x)) ?? 0) + 1);
+  let hasil: T | undefined;
+  let n = 0;
+  for (const x of daftar) {
+    const c = hitung.get(kunci(x))!;
+    if (c > n) [hasil, n] = [x, c];
+  }
+  return hasil;
+}
+const tanggal = (i: TugasIsian) => `${i.tgl_mulai_tugas}|${i.tgl_selesai_tugas}`;
+
+/** Nilai terbanyak pada status yang sama; belum ada: uraian kosong, tanggal kegiatan, perjadin 0. */
+export function isianBawaan(items: TugasIsian[], status: string, tglMulai: string, tglSelesai: string): Isian {
+  const sama = items.filter((i) => i.status_tugas === status);
+  const tgl = terbanyak(sama, tanggal);
+  return {
+    uraian_kegiatan: terbanyak(sama, (i) => i.uraian_kegiatan)?.uraian_kegiatan ?? "",
+    tgl_mulai_tugas: tgl?.tgl_mulai_tugas ?? tglMulai,
+    tgl_selesai_tugas: tgl?.tgl_selesai_tugas ?? tglSelesai,
+    max_perjadin: String(terbanyak(sama, (i) => String(i.max_perjadin))?.max_perjadin ?? 0),
+  };
+}
+
+/** Kolom yang berbeda dari mayoritas statusnya. */
+export function bedaDari(items: TugasIsian[], i: TugasIsian): string[] {
+  const m = isianBawaan(items, i.status_tugas, "", "");
+  return [
+    i.uraian_kegiatan !== m.uraian_kegiatan && "uraian",
+    tanggal(i) !== `${m.tgl_mulai_tugas}|${m.tgl_selesai_tugas}` && "tanggal",
+    String(i.max_perjadin) !== m.max_perjadin && "perjadin",
+  ].filter((x): x is string => !!x);
+}
+
+export const isianLengkap = (v: Isian) => v.uraian_kegiatan.trim().length >= 3;
+
+const INPUT = "mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+
+export function BlokIsian({ judul, nilai, maks, onUbah }: { judul?: string; nilai: Isian; maks: number; onUbah: (u: Partial<Isian>) => void }) {
+  const adaTranslok = useContext(TranslokAktif);
+  return (
+    <fieldset className="grid gap-3 text-xs font-medium text-gray-700 sm:grid-cols-2">
+      {judul && <legend className="mb-2 text-sm font-semibold text-gray-900">{judul}</legend>}
+      <label className="sm:col-span-2">
+        Uraian kegiatan
+        <textarea rows={2} maxLength={500} value={nilai.uraian_kegiatan} onChange={(e) => onUbah({ uraian_kegiatan: e.target.value })} className={INPUT} />
+      </label>
+      <label>
+        Tanggal mulai tugas
+        <input type="date" value={nilai.tgl_mulai_tugas} onChange={(e) => onUbah({ tgl_mulai_tugas: e.target.value })} className={INPUT} />
+      </label>
+      <label>
+        Tanggal selesai tugas
+        <input type="date" value={nilai.tgl_selesai_tugas} onChange={(e) => onUbah({ tgl_selesai_tugas: e.target.value })} className={INPUT} />
+      </label>
+      {adaTranslok && <label>
+        Maks. perjadin (0–{maks})
+        <input type="number" min={0} max={maks} value={nilai.max_perjadin} onChange={(e) => onUbah({ max_perjadin: e.target.value })} className={INPUT} />
+        <span className="mt-1 block font-normal text-gray-500">Isi 0 berarti petugas tidak bisa membuat laporan perjadin.</span>
+      </label>}
+    </fieldset>
+  );
+}
+
+export const tglSingkat = (a: string, b: string) => {
+  const f = (s: string) => s.split("-").reverse().map(Number).join("/");
+  return a === b ? f(a) : `${f(a)} – ${f(b)}`;
+};
+
+/** Blok isian terlipat jadi satu baris; terbuka sendiri bila uraian belum lengkap. */
+export function LipatIsian({ judul, ...p }: { judul: string; nilai: Isian; maks: number; onUbah: (u: Partial<Isian>) => void }) {
+  const adaTranslok = useContext(TranslokAktif);
+  const [buka, setBuka] = useState(!isianLengkap(p.nilai));
+  if (!buka && !isianLengkap(p.nilai)) setBuka(true);
+  const v = p.nilai;
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white p-2 text-xs">
+      <button type="button" aria-expanded={buka} onClick={() => setBuka(!buka)} className="flex min-h-11 w-full items-center gap-2 text-left sm:min-h-8">
+        <span className="shrink-0 font-semibold text-gray-900">{judul}</span>
+        <span className="min-w-0 flex-1 truncate text-gray-600">
+          {tglSingkat(v.tgl_mulai_tugas, v.tgl_selesai_tugas)}
+          {adaTranslok ? ` · ${v.max_perjadin} perjadin` : ""} · {v.uraian_kegiatan || "uraian belum diisi"}
+        </span>
+        <span className="shrink-0 font-medium text-blue-700">{buka ? "Tutup" : "Ubah"}</span>
+      </button>
+      {buka && <div className="mt-2"><BlokIsian {...p} /></div>}
+    </div>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/MonitoringPilihan.tsx =====
+"use client";
+
+import { useEffect, useState } from "react";
+import MonitoringKegiatanClient from "./MonitoringKegiatanClient";
+import MonitoringUpdatingClient from "./MonitoringUpdatingClient";
+
+/** 12.2c — Pilihan tab di halaman monitoring kegiatan yang memakai updating. `?tab=updating` membuka tab updating. */
+export default function MonitoringPilihan({ kegiatanId, namaKegiatan }: { kegiatanId: string; namaKegiatan: string }) {
+  const [tab, setTab] = useState<"pendataan" | "updating">("pendataan");
+
+  // Dibaca setelah mount agar tidak beda dengan HTML server.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "updating") setTab("updating");
+  }, []);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-1 border-b border-gray-200" role="tablist" aria-label="Jenis monitoring">
+        {(["pendataan", "updating"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className={`min-h-11 rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium ${tab === t ? "border-blue-600 bg-blue-50/60 text-blue-700" : "border-transparent text-gray-600 hover:bg-gray-50"}`}
+          >
+            {t === "updating" ? "Updating SLS" : "Pendataan lapangan"}
+          </button>
+        ))}
+      </div>
+      {tab === "updating" ? <MonitoringUpdatingClient kegiatanId={kegiatanId} namaKegiatan={namaKegiatan} /> : <MonitoringKegiatanClient kegiatanId={kegiatanId} />}
+    </div>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/monitoring/page.tsx =====
+import { Suspense } from "react";
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { bolehKegiatanDesktop, getKegiatanHak, verifySession } from "@/lib/auth";
+import { RE_UUID } from "@/lib/validators";
+import MonitoringKegiatanClient from "../MonitoringKegiatanClient";
+import MonitoringPilihan from "../MonitoringPilihan";
+
+/**
+ * Halaman monitoring khusus per kegiatan.
+ * Server Component guard saja, dibungkus <Suspense> (TANPA `export const dynamic`).
+ */
+export default function KegiatanMonitoringPage({ params }: { params: Promise<{ id: string }> }) {
+  return (
+    <Suspense fallback={<Kerangka />}>
+      <Isi params={params} />
+    </Suspense>
+  );
+}
+
+function Kerangka() {
+  return (
+    <main className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+      <div className="h-4 w-56 animate-pulse rounded bg-slate-200" />
+      <div className="h-24 animate-pulse rounded-lg bg-slate-200" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="h-20 animate-pulse rounded-lg bg-slate-200" />
+        ))}
+      </div>
+      <div className="h-64 animate-pulse rounded-lg bg-slate-200" />
+    </main>
+  );
+}
+
+async function Isi({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+
+  const sesi = await verifySession();
+  if (!sesi) redirect("/api/auth/sesi-habis");
+  if (sesi.mustChange) redirect("/ganti-password");
+
+  if (!RE_UUID.test(id)) notFound();
+  const hasil = await getKegiatanHak(sesi.userId, id);
+  if (!hasil) notFound(); // tidak ada / tidak berhak: 404 agar keberadaan tidak bocor
+  if (!(await bolehKegiatanDesktop(sesi.userId, id))) notFound(); // RL.2
+  const { kegiatan } = hasil;
+  const namaKegiatan = String(kegiatan.nama_kegiatan ?? "Detail Kegiatan");
+
+  return (
+    <main className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-gray-500 sm:text-sm">
+        <Link href="/kegiatan" className="hover:text-blue-700 hover:underline">
+          Kegiatan
+        </Link>
+        <span aria-hidden="true" className="text-gray-400">
+          /
+        </span>
+        <Link href={`/kegiatan/${id}`} className="max-w-[16rem] truncate hover:text-blue-700 hover:underline sm:max-w-xs">
+          {namaKegiatan}
+        </Link>
+        <span aria-hidden="true" className="text-gray-400">
+          /
+        </span>
+        <span className="font-medium text-gray-900" aria-current="page">
+          Monitoring
+        </span>
+      </nav>
+
+      {kegiatan.tipe_kegiatan === "LAPANGAN" && kegiatan.ada_updating === true ? (
+        <MonitoringPilihan kegiatanId={id} namaKegiatan={namaKegiatan} />
+      ) : (
+        <MonitoringKegiatanClient kegiatanId={id} />
+      )}
+    </main>
+  );
+}
+
+===== src/app/api/kegiatan/[id]/route.ts =====
+import { NextResponse } from "next/server";
+import { getKegiatanHak, periksaRujukanKegiatan, requireAdmin, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID, validateKegiatanInput } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+
+/**
+ * P3.1 — Detail, ubah, arsipkan, hapus kegiatan.
+ * GET    -> {item, hak}                       (pemakai yang berhak melihat; selain itu 404)
+ * PUT    body form kegiatan -> {item}         (Admin / pembuat / Ketua Tim / Operator; ARSIP = hanya-lihat)
+ * PATCH  {aksi:"ARSIPKAN"} -> {ok}            (Admin / pembuat / Ketua Tim)
+ * DELETE -> {ok}                              (khusus ADMIN, hapus permanen; 409 bila sudah punya data turunan)
+ */
+
+type Ctx = { params: Promise<{ id: string }> };
+
+function galatAuth(e: unknown): NextResponse | null {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Anda wajib mengganti password dulu." }, { status: 403 });
+  if (m === "FORBIDDEN") return NextResponse.json({ error: "Akses ditolak." }, { status: 403 });
+  return null;
+}
+
+const tgl = (v: unknown) => String(v ?? "").slice(0, 10);
+const tidakAda = () => NextResponse.json({ error: "Kegiatan tidak ditemukan." }, { status: 404 });
+
+// P5.4a: mode_cadangan ikut dibaca di sini (dibaca terpisah, tidak bergantung pada kolom getKegiatanHak).
+const KOLOM_DASAR = "dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas, mode_cadangan, ada_pelatihan, ada_translok, ada_updating";
+
+/** P4.3b: dibaca terpisah agar tidak bergantung pada kolom yang dipilih getKegiatanHak. */
+async function bacaDasarSurat(kegiatanId: string): Promise<Record<string, unknown>> {
+  const { data } = await getSupabaseAdmin().from("kegiatan").select(KOLOM_DASAR).eq("kegiatan_id", kegiatanId).maybeSingle();
+  return (data as Record<string, unknown> | null) ?? {};
+}
+
+async function operatorIdsLama(kegiatanId: string): Promise<string[]> {
+  const { data } = await getSupabaseAdmin()
+    .from("kegiatan_role")
+    .select("user_id")
+    .eq("kegiatan_id", kegiatanId)
+    .eq("peran", "OPERATOR");
+  return (data ?? []).map((r) => String(r.user_id));
+}
+
+/**
+ * 10.1 — Data yang menghalangi sebuah tahap dimatikan. Kembalian: nama data pertama yang ditemukan, atau null.
+ * Updating = baris updating_sls (12.1). Galat query dilempar (tolak, jangan loloskan).
+ */
+async function isiTahap(kegiatanId: string, tahap: "ada_pelatihan" | "ada_translok" | "ada_updating"): Promise<string | null> {
+  const db = getSupabaseAdmin();
+  const hitung = async (tabel: string, saring?: { kolom: string; nilai: string[] }) => {
+    let q = db.from(tabel).select("*", { count: "exact", head: true }).eq("kegiatan_id", kegiatanId);
+    if (saring) q = q.in(saring.kolom, saring.nilai);
+    const { count, error } = await q;
+    if (error) throw new Error(`${tabel}: ${error.message}`);
+    return count ?? 0;
+  };
+  // Updating tidak punya dokumen unggahan.
+  if (tahap === "ada_updating") return (await hitung("updating_sls")) ? "pembagian SLS" : null;
+  // Dokumen unggahan pada tab tahap tersebut (1 = Pelatihan, 4 = Perjadin & SPJ).
+  const { data: jenis, error } = await db
+    .from("master_jenis_upload")
+    .select("jenis_id")
+    .eq("tahap", tahap === "ada_pelatihan" ? 1 : 4);
+  if (error) throw new Error(`master_jenis_upload: ${error.message}`);
+  const jenisIds = (jenis ?? []).map((j) => String(j.jenis_id));
+  if (jenisIds.length && (await hitung("dokumen_kegiatan", { kolom: "jenis_id", nilai: jenisIds }))) return "dokumen unggahan";
+
+  if (tahap === "ada_pelatihan") {
+    return (await hitung("pulsa_bukti", { kolom: "termin", nilai: ["PELATIHAN"] })) ? "bukti pulsa pelatihan" : null;
+  }
+  if (await hitung("laporan_perjadin")) return "laporan perjalanan dinas";
+  return (await hitung("dokumen_spj")) ? "dokumen SPJ" : null;
+}
+
+export async function GET(_req: Request, ctx: Ctx) {
+  try {
+    const { id } = await ctx.params;
+    if (!RE_UUID.test(id)) return tidakAda();
+    const s = await requireSession();
+    const h = await getKegiatanHak(s.userId, id);
+    if (!h) return tidakAda();
+
+    const db = getSupabaseAdmin();
+    const [opIds, dasar] = await Promise.all([operatorIdsLama(id), bacaDasarSurat(id)]);
+    const userIds = Array.from(new Set([...(h.kegiatan.ketua_tim_id ? [String(h.kegiatan.ketua_tim_id)] : []), ...opIds]));
+    const nama = new Map<string, string>();
+    let anggaran: { anggaran_id: string; label_ringkas: string } | null = null;
+    await Promise.all([
+      (async () => {
+        if (!userIds.length) return;
+        const { data } = await db.from("users").select("user_id, nama_lengkap").in("user_id", userIds);
+        for (const u of data ?? []) nama.set(String(u.user_id), String(u.nama_lengkap));
+      })(),
+      (async () => {
+        if (!h.kegiatan.anggaran_id) return;
+        const { data } = await db
+          .from("master_anggaran")
+          .select("anggaran_id, label_ringkas")
+          .eq("anggaran_id", String(h.kegiatan.anggaran_id))
+          .maybeSingle();
+        if (data) anggaran = { anggaran_id: String(data.anggaran_id), label_ringkas: String(data.label_ringkas) };
+      })(),
+    ]);
+    return NextResponse.json({
+      item: {
+        ...h.kegiatan,
+        ...dasar,
+        dasar_surat_tanggal: dasar.dasar_surat_tanggal ? tgl(dasar.dasar_surat_tanggal) : null,
+        ketua_tim_nama: h.kegiatan.ketua_tim_id ? nama.get(String(h.kegiatan.ketua_tim_id)) ?? "-" : null,
+        operators: opIds.map((u) => ({ user_id: u, nama: nama.get(u) ?? "-" })),
+        operator_ids: opIds,
+        anggaran,
+      },
+      hak: h.hak,
+    });
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[GET /api/kegiatan/[id]]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}
+
+export async function PUT(req: Request, ctx: Ctx) {
+  try {
+    const { id } = await ctx.params;
+    if (!RE_UUID.test(id)) return tidakAda();
+    const s = await requireSession();
+    const h = await getKegiatanHak(s.userId, id);
+    if (!h) return tidakAda();
+    if (String(h.kegiatan.status_kegiatan) === "ARSIP") {
+      return NextResponse.json({ error: "Kegiatan yang sudah diarsipkan bersifat hanya-lihat." }, { status: 409 });
+    }
+    if (!h.hak.bisaUbah) return NextResponse.json({ error: "Anda tidak berhak mengubah kegiatan ini." }, { status: 403 });
+
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Body harus JSON." }, { status: 400 });
+    }
+
+    // Pola PUT (P2.5): data lama digabung dengan perubahan, lalu divalidasi penuh.
+    const k = h.kegiatan;
+    const opLama = await operatorIdsLama(id);
+    const dasarLama = await bacaDasarSurat(id);
+    const ketuaLama = (k.ketua_tim_id as string | null) ?? null;
+    const anggaranLama = (k.anggaran_id as string | null) ?? null;
+    const gabung = {
+      kode_kegiatan: k.kode_kegiatan,
+      nama_kegiatan: k.nama_kegiatan,
+      tipe_kegiatan: k.tipe_kegiatan,
+      ketua_tim_id: ketuaLama,
+      anggaran_id: anggaranLama,
+      tgl_mulai: tgl(k.tgl_mulai),
+      tgl_selesai: tgl(k.tgl_selesai),
+      lokasi_pelatihan: k.lokasi_pelatihan,
+      wajib_foto_sampel: k.wajib_foto_sampel,
+      status_kegiatan: k.status_kegiatan,
+      operator_ids: opLama,
+      pulsa_pelatihan: k.pulsa_pelatihan,
+      pulsa_pelatihan_tugas: k.pulsa_pelatihan_tugas,
+      pulsa_pelatihan_pegawai: k.pulsa_pelatihan_pegawai,
+      pulsa_lapangan: k.pulsa_lapangan,
+      pulsa_lapangan_tugas: k.pulsa_lapangan_tugas,
+      pulsa_lapangan_pegawai: k.pulsa_lapangan_pegawai,
+      dasar_surat_pengirim: dasarLama.dasar_surat_pengirim,
+      dasar_surat_nomor: dasarLama.dasar_surat_nomor,
+      dasar_surat_tanggal: dasarLama.dasar_surat_tanggal ? tgl(dasarLama.dasar_surat_tanggal) : null,
+      dasar_surat_perihal: dasarLama.dasar_surat_perihal,
+      sebutan_tugas: dasarLama.sebutan_tugas,
+      mode_cadangan: dasarLama.mode_cadangan,
+      ada_pelatihan: dasarLama.ada_pelatihan,
+      ada_translok: dasarLama.ada_translok,
+      ada_updating: dasarLama.ada_updating,
+      ...(body && typeof body === "object" ? (body as Record<string, unknown>) : {}),
+    };
+    const v = validateKegiatanInput(gabung);
+    if (!v.ok) return NextResponse.json({ error: v.errors[0], errors: v.errors }, { status: 422 });
+    const d = v.data;
+
+    if (d.tipe_kegiatan !== k.tipe_kegiatan) {
+      return NextResponse.json({ error: "Tipe kegiatan tidak dapat diubah setelah dibuat." }, { status: 422 });
+    }
+    if (d.kode_kegiatan && d.kode_kegiatan !== k.kode_kegiatan) {
+      return NextResponse.json({ error: "Kode kegiatan tidak dapat diubah setelah dibuat." }, { status: 422 });
+    }
+
+    const ketuaBaru = d.ketua_tim_id ?? ketuaLama;
+    if (!ketuaBaru) return NextResponse.json({ error: "Ketua Tim wajib dipilih." }, { status: 422 });
+    if (d.operator_ids.includes(ketuaBaru)) {
+      return NextResponse.json({ error: "Ketua Tim tidak perlu dipilih lagi sebagai Operator." }, { status: 422 });
+    }
+
+    const samaOperator =
+      d.operator_ids.length === opLama.length && d.operator_ids.every((x) => opLama.includes(x));
+    if (!h.hak.bisaKelolaTim) {
+      if (ketuaBaru !== ketuaLama || !samaOperator || d.status_kegiatan !== k.status_kegiatan) {
+        return NextResponse.json(
+          { error: "Hanya Ketua Tim atau Admin yang dapat mengubah Ketua Tim, Operator, dan status." },
+          { status: 403 }
+        );
+      }
+    }
+
+    const galat = await periksaRujukanKegiatan({
+      ketuaId: ketuaBaru,
+      operatorIds: d.operator_ids,
+      anggaranId: d.anggaran_id,
+      ketuaLama,
+      tetapBoleh: [...(ketuaLama ? [ketuaLama] : []), ...opLama, ...(anggaranLama ? [anggaranLama] : [])],
+    });
+    if (galat.length) return NextResponse.json({ error: galat[0], errors: galat }, { status: 422 });
+
+    // 10.1 — tahap hanya boleh dimatikan selama belum berisi data.
+    for (const [tahap, label] of [
+      ["ada_pelatihan", "Pelatihan"],
+      ["ada_translok", "Translok"],
+      ["ada_updating", "Updating"],
+    ] as const) {
+      if (dasarLama[tahap] !== true || d[tahap]) continue;
+      const isi = await isiTahap(id, tahap);
+      if (isi) return NextResponse.json({ error: `${label} tidak bisa dimatikan karena sudah ada ${isi}.` }, { status: 409 });
+    }
+
+    const db = getSupabaseAdmin();
+    const { data: upd, error } = await db
+      .from("kegiatan")
+      .update({
+        nama_kegiatan: d.nama_kegiatan,
+        ketua_tim_id: ketuaBaru,
+        anggaran_id: d.anggaran_id,
+        tgl_mulai: d.tgl_mulai,
+        tgl_selesai: d.tgl_selesai,
+        lokasi_pelatihan: d.lokasi_pelatihan,
+        wajib_foto_sampel: d.wajib_foto_sampel,
+        status_kegiatan: d.status_kegiatan,
+        dasar_surat_pengirim: d.dasar_surat_pengirim,
+        dasar_surat_nomor: d.dasar_surat_nomor,
+        dasar_surat_tanggal: d.dasar_surat_tanggal,
+        dasar_surat_perihal: d.dasar_surat_perihal,
+        sebutan_tugas: d.sebutan_tugas,
+        mode_cadangan: d.mode_cadangan,
+        pulsa_pelatihan: d.pulsa_pelatihan,
+        pulsa_pelatihan_tugas: d.pulsa_pelatihan_tugas,
+        pulsa_pelatihan_pegawai: d.pulsa_pelatihan_pegawai,
+        pulsa_lapangan: d.pulsa_lapangan,
+        pulsa_lapangan_tugas: d.pulsa_lapangan_tugas,
+        pulsa_lapangan_pegawai: d.pulsa_lapangan_pegawai,
+        ada_pelatihan: d.ada_pelatihan,
+        ada_translok: d.ada_translok,
+        ada_updating: d.ada_updating,
+      })
+      .eq("kegiatan_id", id)
+      .neq("status_kegiatan", "ARSIP")
+      .select("kegiatan_id");
+    if (error) {
+      console.error("[PUT /api/kegiatan/[id]]", error);
+      return NextResponse.json({ error: "Gagal menyimpan perubahan." }, { status: 500 });
+    }
+    if (!upd || upd.length === 0) {
+      return NextResponse.json({ error: "Kegiatan sudah diarsipkan atau tidak ditemukan." }, { status: 409 });
+    }
+
+    if (!samaOperator) {
+      const dihapus = opLama.filter((x) => !d.operator_ids.includes(x));
+      const ditambah = d.operator_ids.filter((x) => !opLama.includes(x));
+      if (dihapus.length) {
+        const { error: e1 } = await db
+          .from("kegiatan_role")
+          .delete()
+          .eq("kegiatan_id", id)
+          .eq("peran", "OPERATOR")
+          .in("user_id", dihapus);
+        if (e1) {
+          console.error("[PUT /api/kegiatan/[id]] hapus operator", e1);
+          return NextResponse.json({ error: "Data tersimpan, tetapi Operator gagal diperbarui. Simpan ulang." }, { status: 500 });
+        }
+      }
+      if (ditambah.length) {
+        const { error: e2 } = await db
+          .from("kegiatan_role")
+          .insert(ditambah.map((u) => ({ kegiatan_id: id, user_id: u, peran: "OPERATOR" })));
+        if (e2) {
+          console.error("[PUT /api/kegiatan/[id]] tambah operator", e2);
+          return NextResponse.json({ error: "Data tersimpan, tetapi Operator gagal diperbarui. Simpan ulang." }, { status: 500 });
+        }
+      }
+    }
+    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_UBAH", entitas: "kegiatan", entitasId: id, kegiatanId: id, ringkasan: `Ubah kegiatan ${d.nama_kegiatan}`, metadata: { wajib_foto: d.wajib_foto_sampel, status: d.status_kegiatan } });
+    return NextResponse.json({ item: { kegiatan_id: id } });
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[PUT /api/kegiatan/[id]]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: Request, ctx: Ctx) {
+  try {
+    const { id } = await ctx.params;
+    if (!RE_UUID.test(id)) return tidakAda();
+    const s = await requireSession();
+
+    let body: { aksi?: unknown } = {};
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Body harus JSON." }, { status: 400 });
+    }
+    if (String(body.aksi ?? "").toUpperCase() !== "ARSIPKAN") {
+      return NextResponse.json({ error: "Aksi tidak dikenal. Gunakan { aksi: \"ARSIPKAN\" }." }, { status: 422 });
+    }
+
+    const h = await getKegiatanHak(s.userId, id);
+    if (!h) return tidakAda();
+    if (String(h.kegiatan.status_kegiatan) === "ARSIP") {
+      return NextResponse.json({ error: "Kegiatan sudah diarsipkan." }, { status: 409 });
+    }
+    if (!h.hak.bisaArsip) {
+      return NextResponse.json({ error: "Hanya Ketua Tim atau Admin yang dapat mengarsipkan kegiatan." }, { status: 403 });
+    }
+
+    const { data, error } = await getSupabaseAdmin()
+      .from("kegiatan")
+      .update({ status_kegiatan: "ARSIP", archived_at: new Date().toISOString() })
+      .eq("kegiatan_id", id)
+      .neq("status_kegiatan", "ARSIP")
+      .select("kegiatan_id");
+    if (error) {
+      console.error("[PATCH /api/kegiatan/[id]]", error);
+      return NextResponse.json({ error: "Gagal mengarsipkan kegiatan." }, { status: 500 });
+    }
+    if (!data || data.length === 0) return NextResponse.json({ error: "Kegiatan sudah diarsipkan." }, { status: 409 });
+    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_ARSIP", entitas: "kegiatan", entitasId: id, kegiatanId: id, ringkasan: "Arsipkan kegiatan", metadata: null });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[PATCH /api/kegiatan/[id]]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}
+
+/** Tabel turunan yang harus kosong sebelum kegiatan boleh dihapus permanen. */
+const TABEL_TURUNAN = [
+  "dokumentasi_umum",
+  "dokumen_kegiatan",
+  "surat_tugas",
+  "penugasan_petugas",
+  "sampel_lapangan",
+  "laporan_perjadin",
+  "dokumen_spj",
+  "penilaian_header",
+  "pulsa_bukti",
+  "updating_sls",
+] as const;
+
+export async function DELETE(_req: Request, ctx: Ctx) {
+  try {
+    const { id } = await ctx.params;
+    if (!RE_UUID.test(id)) return tidakAda();
+    const admin = await requireAdmin();
+
+    const db = getSupabaseAdmin();
+    const { data: ada } = await db.from("kegiatan").select("kegiatan_id, nama_kegiatan").eq("kegiatan_id", id).maybeSingle();
+    if (!ada) return tidakAda();
+
+    for (const t of TABEL_TURUNAN) {
+      const { count, error } = await db.from(t).select("*", { count: "exact", head: true }).eq("kegiatan_id", id);
+      if (error) {
+        console.error(`[DELETE /api/kegiatan/[id]] hitung ${t}`, error);
+        return NextResponse.json({ error: "Gagal memeriksa data turunan kegiatan." }, { status: 500 });
+      }
+      if ((count ?? 0) > 0) {
+        return NextResponse.json(
+          { error: "Kegiatan sudah memiliki data turunan (dokumen, penugasan, sampel, SPJ, pembagian SLS, dll). Arsipkan saja." },
+          { status: 409 }
+        );
+      }
+    }
+
+    const { error: eRole } = await db.from("kegiatan_role").delete().eq("kegiatan_id", id);
+    if (eRole) {
+      console.error("[DELETE /api/kegiatan/[id]] role", eRole);
+      return NextResponse.json({ error: "Gagal menghapus kegiatan." }, { status: 500 });
+    }
+    const { error } = await db.from("kegiatan").delete().eq("kegiatan_id", id);
+    if (error) {
+      if (error.code === "23503") {
+        return NextResponse.json({ error: "Kegiatan masih dirujuk data lain. Arsipkan saja." }, { status: 409 });
+      }
+      console.error("[DELETE /api/kegiatan/[id]]", error);
+      return NextResponse.json({ error: "Gagal menghapus kegiatan." }, { status: 500 });
+    }
+    catatAudit(_req, { userId: admin.userId, aksi: "KEGIATAN_HAPUS", entitas: "kegiatan", entitasId: id, kegiatanId: id, ringkasan: `Hapus kegiatan ${ada.nama_kegiatan}`, metadata: null });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[DELETE /api/kegiatan/[id]]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}
+
+===== src/app/api/kegiatan/[id]/duplikasi/route.ts =====
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { bolehBuatKegiatan, getKegiatanHak, periksaRujukanKegiatan, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID, validateKegiatanInput } from "@/lib/validators";
+import { ambilTahunAktif, buatKodeOtomatis } from "@/lib/kegiatan-baru";
+import { bolehDuplikasi, geserTanggal, selisihHari } from "@/lib/kegiatan-duplikasi";
+import { KOLOM_SALIN_SAMPEL, salinSampel, type SampelBaru } from "@/lib/sampel-import";
+import { catatAudit } from "@/lib/audit";
+
+export const maxDuration = 60;
+
+/**
+ * P3.4 — Duplikasi kegiatan ("Salin ke periode berikutnya", Aturan 14).
+ * POST body {nama_kegiatan, tgl_mulai, tgl_selesai, kode_kegiatan?, salin_penugasan, salin_sampel?}
+ *   -> 201 {ok, item{kegiatan_id, kode_kegiatan}, disalin{penugasan, sampel}, peringatan[]}
+ * Hak: Admin / pembuat / Ketua Tim / Operator sumber (sumber boleh ARSIP). Petugas/Pengawas 403.
+ * 10.4: salin_sampel (hanya Lapangan) menyalin daftar sampel dengan status BELUM, tanpa foto dan penggantian.
+ *   Pemilik sampel ikut hanya bila petugasnya ikut disalin; selain itu kosong.
+ * TIDAK disalin: nomor/berkas ST (st_id NULL), folder_drive_id, dokumen, foto sampel, perjadin, SPJ, penilaian, archived_at.
+ */
+
+type Ctx = { params: Promise<{ id: string }> };
+
+function galatAuth(e: unknown): NextResponse | null {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Anda wajib mengganti password dulu." }, { status: 403 });
+  if (m === "FORBIDDEN") return NextResponse.json({ error: "Akses ditolak." }, { status: 403 });
+  return null;
+}
+
+const tidakAda = () => NextResponse.json({ error: "Kegiatan tidak ditemukan." }, { status: 404 });
+const tgl = (v: unknown) => String(v ?? "").slice(0, 10);
+const teksNull = (v: unknown) => (v == null || v === "" ? null : String(v));
+
+/** Peta user_id -> is_aktif untuk daftar id (batch 200 agar URL .in() tidak kepanjangan). */
+async function petaAktif(ids: string[]): Promise<Map<string, boolean>> {
+  const db = getSupabaseAdmin();
+  const peta = new Map<string, boolean>();
+  const unik = Array.from(new Set(ids.filter((x) => RE_UUID.test(x))));
+  for (let i = 0; i < unik.length; i += 200) {
+    const { data, error } = await db.from("users").select("user_id, is_aktif").in("user_id", unik.slice(i, i + 200));
+    if (error) throw new Error("Gagal memeriksa data petugas.");
+    for (const u of data ?? []) peta.set(String(u.user_id), u.is_aktif === true);
+  }
+  return peta;
+}
+
+async function bacaPenugasanSumber(kegiatanId: string): Promise<Record<string, unknown>[]> {
+  const db = getSupabaseAdmin();
+  const hasil: Record<string, unknown>[] = [];
+  for (let dari = 0; dari < 20000; dari += 1000) {
+    const { data, error } = await db
+      .from("penugasan_petugas")
+      .select("user_id, pengawas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id, max_perjadin, tugas_id")
+      .eq("kegiatan_id", kegiatanId)
+      .order("tugas_id", { ascending: true })
+      .range(dari, dari + 999);
+    if (error) throw new Error("Gagal membaca penugasan sumber.");
+    hasil.push(...((data ?? []) as Record<string, unknown>[]));
+    if (!data || data.length < 1000) break;
+  }
+  return hasil;
+}
+
+async function bacaSampelSumber(kegiatanId: string): Promise<SampelBaru[]> {
+  const db = getSupabaseAdmin();
+  const hasil: SampelBaru[] = [];
+  for (let dari = 0; ; dari += 1000) {
+    const { data, error } = await db
+      .from("sampel_lapangan")
+      .select(KOLOM_SALIN_SAMPEL)
+      .eq("kegiatan_id", kegiatanId)
+      .order("sampel_id", { ascending: true })
+      .range(dari, dari + 999);
+    if (error) throw new Error("Gagal membaca sampel sumber.");
+    hasil.push(...((data ?? []) as unknown as SampelBaru[]));
+    if (!data || data.length < 1000) break;
+  }
+  return hasil;
+}
+
+export async function POST(req: Request, ctx: Ctx) {
+  try {
+    const { id } = await ctx.params;
+    if (!RE_UUID.test(id)) return tidakAda();
+    const s = await requireSession();
+    const h = await getKegiatanHak(s.userId, id);
+    if (!h) return tidakAda();
+    if (!(await bolehBuatKegiatan(s.userId))) {
+      return NextResponse.json({ error: "Hanya Admin atau Ketua Tim yang dapat membuat kegiatan." }, { status: 403 });
+    }
+    if (!bolehDuplikasi(h.hak.peranSaya)) {
+      return NextResponse.json({ error: "Hanya Admin, pembuat, Ketua Tim, atau Operator yang dapat menduplikasi kegiatan." }, { status: 403 });
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      const b = await req.json();
+      if (!b || typeof b !== "object" || Array.isArray(b)) throw new Error("bukan objek");
+      body = b as Record<string, unknown>;
+    } catch {
+      return NextResponse.json({ error: "Body harus JSON." }, { status: 400 });
+    }
+    if (body.salin_penugasan !== undefined && typeof body.salin_penugasan !== "boolean") {
+      return NextResponse.json({ error: "salin_penugasan harus true atau false." }, { status: 422 });
+    }
+    const salinPenugasan = body.salin_penugasan === true;
+    if (body.salin_sampel !== undefined && typeof body.salin_sampel !== "boolean") {
+      return NextResponse.json({ error: "salin_sampel harus true atau false." }, { status: 422 });
+    }
+    const mintaSampel = body.salin_sampel === true;
+
+    const db = getSupabaseAdmin();
+    const k = h.kegiatan; // getKegiatanHak memakai select("*"): termasuk 5 kolom dasar surat & seri_id
+    if (!("seri_id" in k)) {
+      return NextResponse.json({ error: "Kolom seri_id belum ada. Jalankan migrations/p3-4-seri-kegiatan.sql di Supabase SQL Editor." }, { status: 500 });
+    }
+    const peringatan: string[] = [];
+
+    // Ketua Tim: non-Admin otomatis dirinya; Admin mewarisi dari sumber.
+    const ketuaId = h.isAdmin ? ((k.ketua_tim_id as string | null) ?? null) : s.userId;
+    if (!ketuaId) return NextResponse.json({ error: "Kegiatan sumber tidak punya Ketua Tim. Ubah kegiatan sumber dulu." }, { status: 422 });
+
+    // Operator sumber (tanpa Ketua Tim baru), yang nonaktif dilewati.
+    const { data: rOp, error: eOp } = await db.from("kegiatan_role").select("user_id").eq("kegiatan_id", id).eq("peran", "OPERATOR");
+    if (eOp) throw new Error("Gagal membaca Operator sumber.");
+    const opSumber = Array.from(new Set((rOp ?? []).map((r) => String(r.user_id)))).filter((u) => u !== ketuaId);
+
+    const penSumber = salinPenugasan && String(k.tipe_kegiatan) === "LAPANGAN" ? await bacaPenugasanSumber(id) : [];
+    // Dibaca sebelum kegiatan baru dibuat: bila gagal, tidak ada salinan setengah jadi.
+    const sampelSumber = mintaSampel && String(k.tipe_kegiatan) === "LAPANGAN" ? await bacaSampelSumber(id) : [];
+    const aktif = await petaAktif([
+      ...opSumber,
+      ...penSumber.flatMap((p) => [String(p.user_id), ...(p.pengawas_id ? [String(p.pengawas_id)] : [])]),
+    ]);
+    const operatorIds = opSumber.filter((u) => aktif.get(u) === true);
+    const opDilewati = opSumber.length - operatorIds.length;
+    if (opDilewati) peringatan.push(`${opDilewati} Operator sumber nonaktif sehingga tidak disalin.`);
+
+    // Anggaran nonaktif -> dikosongkan (bisa diisi lagi lewat Ubah).
+    let anggaranId = (k.anggaran_id as string | null) ?? null;
+    if (anggaranId) {
+      const { data: ag, error: eAg } = await db.from("master_anggaran").select("is_aktif").eq("anggaran_id", anggaranId).maybeSingle();
+      if (eAg) throw new Error("Gagal memeriksa data anggaran.");
+      if (!ag || !ag.is_aktif) {
+        anggaranId = null;
+        peringatan.push("Anggaran kegiatan sumber sudah nonaktif, kolom anggaran dikosongkan. Pilih anggaran lewat Ubah.");
+      }
+    }
+
+    // Validasi penuh (nama 3–200, tanggal, kode, dasar surat) lewat validator yang sama dengan form kegiatan.
+    const v = validateKegiatanInput({
+      kode_kegiatan: body.kode_kegiatan,
+      nama_kegiatan: body.nama_kegiatan,
+      tipe_kegiatan: k.tipe_kegiatan,
+      ketua_tim_id: ketuaId,
+      anggaran_id: anggaranId,
+      tgl_mulai: body.tgl_mulai,
+      tgl_selesai: body.tgl_selesai,
+      lokasi_pelatihan: k.lokasi_pelatihan,
+      ada_pelatihan: k.ada_pelatihan,
+      ada_translok: k.ada_translok,
+      ada_updating: k.ada_updating,
+      wajib_foto_sampel: k.wajib_foto_sampel,
+      status_kegiatan: "AKTIF",
+      operator_ids: operatorIds,
+      dasar_surat_pengirim: k.dasar_surat_pengirim,
+      dasar_surat_nomor: k.dasar_surat_nomor,
+      dasar_surat_tanggal: k.dasar_surat_tanggal ? tgl(k.dasar_surat_tanggal) : null,
+      dasar_surat_perihal: k.dasar_surat_perihal,
+      sebutan_tugas: k.sebutan_tugas,
+      mode_cadangan: k.mode_cadangan, // P5.4a: ikut disalin
+    });
+    if (!v.ok) return NextResponse.json({ error: v.errors[0], errors: v.errors }, { status: 422 });
+    const d = v.data;
+
+    const galatRujukan = await periksaRujukanKegiatan({ ketuaId, operatorIds: d.operator_ids, anggaranId: d.anggaran_id, ketuaLama: h.isAdmin ? ketuaId : null });
+    if (galatRujukan.length) return NextResponse.json({ error: galatRujukan[0], errors: galatRujukan }, { status: 422 });
+
+    const tahun = await ambilTahunAktif();
+    if (Number(d.tgl_mulai.slice(0, 4)) !== tahun) {
+      peringatan.push(`Periode baru berada di luar Tahun Aktif ${tahun}; kegiatan tetap dicatat pada tahun anggaran ${tahun}.`);
+    }
+    if (d.kode_kegiatan) {
+      const { data: ada } = await db.from("kegiatan").select("kegiatan_id").eq("kode_kegiatan", d.kode_kegiatan).limit(1);
+      if (ada && ada.length) return NextResponse.json({ error: "Kode kegiatan sudah dipakai." }, { status: 409 });
+    }
+
+    // seri_id: sumber belum punya -> buat satu UUID untuk sumber DAN kegiatan baru (atomik: hanya bila masih NULL).
+    let seriId = (k.seri_id as string | null) ?? null;
+    if (!seriId) {
+      const calon = randomUUID();
+      const { data: upd, error: eSeri } = await db
+        .from("kegiatan")
+        .update({ seri_id: calon })
+        .eq("kegiatan_id", id)
+        .is("seri_id", null)
+        .select("kegiatan_id");
+      if (eSeri) {
+        console.error("[POST /api/kegiatan/[id]/duplikasi] seri", eSeri);
+        return NextResponse.json({ error: "Gagal menyiapkan seri kegiatan." }, { status: 500 });
+      }
+      if (upd && upd.length) seriId = calon;
+      else {
+        const { data: ulang } = await db.from("kegiatan").select("seri_id").eq("kegiatan_id", id).maybeSingle();
+        seriId = (ulang?.seri_id as string | null) ?? calon;
+      }
+    }
+
+    let baru: { kegiatan_id: string; kode_kegiatan: string } | null = null;
+    for (let percobaan = 0; percobaan < 3 && !baru; percobaan++) {
+      const kode = d.kode_kegiatan ?? (await buatKodeOtomatis(d.tipe_kegiatan, tahun));
+      const { data, error } = await db
+        .from("kegiatan")
+        .insert({
+          kode_kegiatan: kode,
+          nama_kegiatan: d.nama_kegiatan,
+          tahun_anggaran: tahun,
+          tipe_kegiatan: d.tipe_kegiatan,
+          ketua_tim_id: ketuaId,
+          created_by: s.userId,
+          anggaran_id: d.anggaran_id,
+          tgl_mulai: d.tgl_mulai,
+          tgl_selesai: d.tgl_selesai,
+          lokasi_pelatihan: d.lokasi_pelatihan,
+          ada_pelatihan: d.ada_pelatihan,
+          ada_translok: d.ada_translok,
+          ada_updating: d.ada_updating,
+          wajib_foto_sampel: d.wajib_foto_sampel,
+          status_kegiatan: "AKTIF",
+          dasar_surat_pengirim: d.dasar_surat_pengirim,
+          dasar_surat_nomor: d.dasar_surat_nomor,
+          dasar_surat_tanggal: d.dasar_surat_tanggal,
+          dasar_surat_perihal: d.dasar_surat_perihal,
+          sebutan_tugas: d.sebutan_tugas,
+          mode_cadangan: d.mode_cadangan,
+          seri_id: seriId,
+        })
+        .select("kegiatan_id, kode_kegiatan")
+        .single();
+      if (!error && data) {
+        baru = { kegiatan_id: String(data.kegiatan_id), kode_kegiatan: String(data.kode_kegiatan) };
+        break;
+      }
+      if (error?.code === "23505") {
+        if (d.kode_kegiatan) return NextResponse.json({ error: "Kode kegiatan sudah dipakai." }, { status: 409 });
+        continue;
+      }
+      console.error("[POST /api/kegiatan/[id]/duplikasi] insert", error);
+      return NextResponse.json({ error: "Gagal menyimpan kegiatan." }, { status: 500 });
+    }
+    if (!baru) return NextResponse.json({ error: "Gagal membuat kode kegiatan otomatis. Coba lagi." }, { status: 409 });
+
+    if (d.operator_ids.length) {
+      const { error: errRole } = await db
+        .from("kegiatan_role")
+        .insert(d.operator_ids.map((uid) => ({ kegiatan_id: baru!.kegiatan_id, user_id: uid, peran: "OPERATOR" })));
+      if (errRole) {
+        console.error("[POST /api/kegiatan/[id]/duplikasi] role", errRole);
+        await db.from("kegiatan").delete().eq("kegiatan_id", baru.kegiatan_id);
+        return NextResponse.json({ error: "Gagal menyimpan Operator kegiatan. Coba lagi." }, { status: 500 });
+      }
+    }
+
+    // Penugasan (opsional, hanya Lapangan): st_id NULL, tanggal tugas digeser selisih tgl_mulai baru − lama.
+    let jumlahPenugasan = 0;
+    const petaTugas = new Map<string, string>(); // 10.4: tugas_id lama -> baru, untuk pemilik sampel
+    if (salinPenugasan && d.tipe_kegiatan !== "LAPANGAN") {
+      peringatan.push("Kegiatan Rapat Rutin tidak memakai penugasan; penugasan tidak disalin.");
+    } else if (penSumber.length) {
+      const geser = selisihHari(d.tgl_mulai, tgl(k.tgl_mulai));
+      const baris: Record<string, unknown>[] = [];
+      let petugasLewat = 0;
+      let pengawasKosong = 0;
+      for (const p of penSumber) {
+        if (aktif.get(String(p.user_id)) !== true) {
+          petugasLewat++;
+          continue;
+        }
+        let pengawas = (p.pengawas_id as string | null) ?? null;
+        if (pengawas && aktif.get(pengawas) !== true) {
+          pengawas = null;
+          pengawasKosong++;
+        }
+        const tugasBaru = randomUUID();
+        petaTugas.set(String(p.tugas_id), tugasBaru);
+        baris.push({
+          tugas_id: tugasBaru,
+          kegiatan_id: baru.kegiatan_id,
+          st_id: null,
+          user_id: p.user_id,
+          pengawas_id: pengawas,
+          status_tugas: p.status_tugas,
+          uraian_kegiatan: teksNull(p.uraian_kegiatan),
+          tgl_mulai_tugas: geserTanggal(p.tgl_mulai_tugas, geser),
+          tgl_selesai_tugas: geserTanggal(p.tgl_selesai_tugas, geser),
+          kec_id: p.kec_id ?? null,
+          desa_id: p.desa_id ?? null,
+          max_perjadin: p.max_perjadin,
+        });
+      }
+      if (petugasLewat) peringatan.push(`${petugasLewat} penugasan dilewati karena petugasnya nonaktif.`);
+      if (pengawasKosong) peringatan.push(`${pengawasKosong} penugasan disalin tanpa pengawas karena pengawasnya nonaktif.`);
+
+      let gagal = false;
+      for (let i = 0; i < baris.length && !gagal; i += 100) {
+        const { error: eIns } = await db.from("penugasan_petugas").insert(baris.slice(i, i + 100));
+        if (eIns) {
+          console.error("[POST /api/kegiatan/[id]/duplikasi] penugasan", eIns);
+          gagal = true;
+        }
+      }
+      if (gagal) {
+        await db.from("penugasan_petugas").delete().eq("kegiatan_id", baru.kegiatan_id); // bersihkan salinan setengah jadi
+        petaTugas.clear();
+        peringatan.push("Penugasan gagal disalin; tambahkan lewat panel Penugasan di kegiatan baru.");
+      } else {
+        jumlahPenugasan = baris.length;
+        if (jumlahPenugasan) peringatan.push("Tanggal tugas digeser mengikuti periode baru; periksa kembali di panel Penugasan.");
+      }
+    }
+
+    // Sampel (opsional, hanya Lapangan). Gagal sebagian -> semua salinan sampel dihapus, kegiatan tetap ada.
+    let jumlahSampel = 0;
+    if (mintaSampel && d.tipe_kegiatan !== "LAPANGAN") {
+      peringatan.push("Kegiatan Rapat Rutin tidak memakai sampel; sampel tidak disalin.");
+    } else if (sampelSumber.length) {
+      const { baris, kehilanganPetugas } = salinSampel(sampelSumber, petaTugas, baru.kegiatan_id);
+      let gagal = false;
+      for (let i = 0; i < baris.length && !gagal; i += 500) {
+        const { error: eIns } = await db.from("sampel_lapangan").insert(baris.slice(i, i + 500));
+        if (eIns) {
+          console.error("[POST /api/kegiatan/[id]/duplikasi] sampel", eIns);
+          gagal = true;
+        }
+      }
+      if (gagal) {
+        const { error: eHapus } = await db.from("sampel_lapangan").delete().eq("kegiatan_id", baru.kegiatan_id);
+        if (eHapus) console.error("[POST /api/kegiatan/[id]/duplikasi] hapus sampel", eHapus);
+        peringatan.push(
+          eHapus
+            ? "Sampel hanya tersalin sebagian; periksa dan bersihkan di panel Sampel kegiatan baru."
+            : "Sampel gagal disalin; impor lewat panel Sampel di kegiatan baru.",
+        );
+      } else {
+        jumlahSampel = baris.length;
+        if (kehilanganPetugas) peringatan.push(`${kehilanganPetugas} sampel disalin tanpa petugas; alokasikan di panel Sampel.`);
+      }
+    } else if (mintaSampel) {
+      peringatan.push("Kegiatan sumber belum punya sampel.");
+    }
+
+    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_DUPLIKASI", entitas: "kegiatan", entitasId: null, kegiatanId: (baru as { kegiatan_id?: string } | null)?.kegiatan_id, ringkasan: "Duplikasi kegiatan", metadata: { sumber: id, penugasan: jumlahPenugasan, sampel: jumlahSampel } });
+    return NextResponse.json(
+      { ok: true, item: baru, disalin: { penugasan: jumlahPenugasan, sampel: jumlahSampel }, peringatan },
+      { status: 201 },
+    );
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[POST /api/kegiatan/[id]/duplikasi]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}
+
+===== src/lib/kegiatan-duplikasi.ts =====
+/**
+ * P3.4 — Fungsi MURNI (tanpa DB, aman di client & server) untuk Duplikasi Kegiatan.
+ */
+
+/** Peran (label dari hitungHakKegiatan.peranSaya) yang boleh menduplikasi kegiatan; sumber boleh ARSIP. */
+export function bolehDuplikasi(peranSaya: string[]): boolean {
+  return peranSaya.some((p) => p === "Admin" || p === "Ketua Tim" || p === "Pembuat" || p === "Operator");
+}
+
+/** Nomor urut berikutnya dari daftar kode berawalan `awal` (mis. "LP-2026-" -> 3 bila ada LP-2026-001..002). */
+export function nomorBerikutKode(kodeAda: string[], awal: string): number {
+  let maks = 0;
+  for (const k of kodeAda) {
+    if (!k.startsWith(awal)) continue;
+    const n = parseInt(k.slice(awal.length), 10);
+    if (Number.isInteger(n) && n > maks) maks = n;
+  }
+  return maks + 1;
+}
+
+export function formatKode(awal: string, nomor: number): string {
+  return `${awal}${String(nomor).padStart(3, "0")}`;
+}
+
+const MS_HARI = 86_400_000;
+
+function ms(tgl: string): number {
+  return Date.parse(String(tgl).slice(0, 10) + "T00:00:00Z");
+}
+
+/** Selisih hari kalender `a - b` (keduanya YYYY-MM-DD). NaN bila tanggal tidak valid. */
+export function selisihHari(a: string, b: string): number {
+  return Math.round((ms(a) - ms(b)) / MS_HARI);
+}
+
+/** Geser tanggal YYYY-MM-DD sebanyak `hari` hari (bisa negatif). null/kosong/tidak valid -> null. */
+export function geserTanggal(tgl: unknown, hari: number): string | null {
+  const s = String(tgl ?? "").slice(0, 10);
+  const t = ms(s);
+  if (!s || Number.isNaN(t) || !Number.isFinite(hari)) return null;
+  const d = new Date(t + hari * MS_HARI);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}

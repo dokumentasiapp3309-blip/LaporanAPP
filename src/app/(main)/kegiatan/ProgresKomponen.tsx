@@ -13,12 +13,12 @@ export const GAYA_STATUS: Record<StatusTahap, { bar: string; teks: string; titik
   SEBAGIAN: { bar: "bg-amber-500", teks: "text-amber-700", titik: "bg-amber-500" },
   BELUM: { bar: "bg-gray-400", teks: "text-gray-700", titik: "bg-gray-400" },
   TIDAK_ADA_TARGET: { bar: "bg-green-500", teks: "text-green-700", titik: "bg-green-500" },
-  MENYUSUL: { bar: "bg-gray-300", teks: "text-gray-500", titik: "bg-gray-300" },
+  TIDAK_AKTIF: { bar: "bg-gray-300", teks: "text-gray-500", titik: "bg-gray-300" },
 };
 
-export function labelPersen(t: Pick<TahapProgres, "persen" | "status">): string {
+export function labelPersen(t: Pick<TahapProgres, "persen">): string {
   if (t.persen !== null) return `${t.persen}%`;
-  return t.status === "MENYUSUL" ? "Menyusul" : "—";
+  return "—";
 }
 
 /** Blok satu tahap. Tanpa target dianggap hijau (tidak ada yang kurang). */
@@ -26,8 +26,8 @@ export function BarTahap({ t, terpilih = false, onKlik }: { t: TahapProgres; ter
   const g = GAYA_STATUS[t.status];
   const hijau = t.status === "LENGKAP" || t.status === "TIDAK_ADA_TARGET";
   const lebar = t.status === "TIDAK_ADA_TARGET" ? 100 : (t.persen ?? 0);
-  const nilai = hijau ? "✓ Lengkap" : t.status === "BELUM" ? "Belum diisi" : labelPersen(t);
-  const latar = hijau ? "border-green-200 bg-green-50" : t.status === "SEBAGIAN" ? "border-amber-300 bg-amber-50" : "border-gray-300 bg-white";
+  const nilai = t.status === "TIDAK_AKTIF" ? "Tidak aktif" : hijau ? "✓ Lengkap" : t.status === "BELUM" ? "Belum diisi" : labelPersen(t);
+  const latar = hijau ? "border-green-200 bg-green-50" : t.status === "SEBAGIAN" ? "border-amber-300 bg-amber-50" : t.status === "TIDAK_AKTIF" ? "border-gray-200 bg-gray-50" : "border-gray-300 bg-white";
   const isi = (
     <>
       <span className="block text-xs font-medium text-gray-700">
@@ -56,9 +56,6 @@ export function BarTahap({ t, terpilih = false, onKlik }: { t: TahapProgres; ter
 }
 
 function IkonItem({ i }: { i: ItemProgres }) {
-  if (!i.tersedia) {
-    return <span className="mt-0.5 inline-block h-4 w-4 shrink-0 rounded-full border border-dashed border-gray-300" aria-hidden="true" />;
-  }
   const lengkap = i.total > 0 && i.selesai >= i.total;
   if (lengkap) {
     return (
@@ -75,7 +72,7 @@ export function ChecklistTahap({ t }: { t: TahapProgres }) {
   if (t.items.length === 0) {
     return (
       <p className="text-xs text-gray-500">
-        Tidak ada target wajib pada tahap ini.
+        {t.status === "TIDAK_AKTIF" ? "Tahap ini tidak aktif." : "Tidak ada target wajib pada tahap ini."}
         {t.jumlah_file > 0 ? ` ${t.jumlah_file} file sudah diunggah.` : ""}
       </p>
     );
@@ -87,13 +84,11 @@ export function ChecklistTahap({ t }: { t: TahapProgres }) {
           <IkonItem i={i} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-              <span className={i.tersedia ? "text-gray-800" : "text-gray-400"}>{i.label}</span>
-              <span className={i.tersedia ? "font-medium text-gray-600" : "text-gray-400"}>
-                {i.tersedia ? (i.total > 0 ? `${i.selesai}/${i.total}` : "belum ada target") : "menyusul"}
-              </span>
+              <span className="text-gray-800">{i.label}</span>
+              <span className="font-medium text-gray-600">{i.total > 0 ? `${i.selesai}/${i.total}` : "belum ada target"}</span>
             </div>
-            {i.tersedia && i.catatan && <p className="text-gray-500">{i.catatan}</p>}
-            {i.tersedia && i.kurang && i.kurang.length > 0 && (
+            {i.catatan && <p className="text-gray-500">{i.catatan}</p>}
+            {i.kurang && i.kurang.length > 0 && (
               <p className="text-amber-700">
                 Belum: {i.kurang.join(", ")}
                 {i.kurangSisa ? ` (+${i.kurangSisa} lagi)` : ""}

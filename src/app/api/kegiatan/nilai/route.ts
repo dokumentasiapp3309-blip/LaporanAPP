@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { filterCakupanDesktop, getAkunAktif, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { ambilTahunAktif } from "@/lib/kegiatan-baru";
 import { susunRekapNilai, type HeaderNilai } from "@/lib/rekap-nilai";
 
 /**
@@ -56,9 +57,7 @@ export async function GET(req: NextRequest) {
       const tahun = Number(req.nextUrl.searchParams.get("tahun") || 0);
       keg = keg.filter((k) => k.status_kegiatan === "ARSIP" && (!tahun || Number(k.tahun_anggaran) === tahun));
     } else {
-      const { data, error } = await sb.from("pengaturan_instansi").select("tahun_aktif").eq("id", 1).maybeSingle();
-      if (error) throw new Error(error.message);
-      const aktif = Number(data?.tahun_aktif);
+      const aktif = await ambilTahunAktif();
       keg = keg.filter((k) => k.status_kegiatan !== "ARSIP" && Number(k.tahun_anggaran) === aktif);
     }
     keg.sort((a, b) => a.nama_kegiatan.localeCompare(b.nama_kegiatan, "id"));

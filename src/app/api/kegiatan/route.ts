@@ -12,6 +12,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, cleanSearchTerm, validateKegiatanInput } from "@/lib/validators";
 import { ambilTahunAktif, buatKodeOtomatis } from "@/lib/kegiatan-baru";
 import { bolehDuplikasi } from "@/lib/kegiatan-duplikasi";
+import { ambilSemua } from "@/lib/supabase-util";
 import { catatAudit } from "@/lib/audit";
 
 /**
@@ -71,7 +72,8 @@ export async function GET(req: Request) {
         .range(from, from + pageSize - 1),
       tab === "aktif" ? dasar("kegiatan_id", { count: "exact", head: true }).eq("status_kegiatan", "AKTIF") : null,
     ]);
-    if (error) {
+    // PGRST103 = halaman di luar jangkauan (item terakhirnya baru dihapus): kirim daftar kosong.
+    if (error && error.code !== "PGRST103") {
       console.error("[GET /api/kegiatan]", error);
       return NextResponse.json({ error: "Gagal memuat daftar kegiatan." }, { status: 500 });
     }
@@ -80,17 +82,20 @@ export async function GET(req: Request) {
     const kegIds = list.map((r) => String(r.kegiatan_id));
 
     // Data pelengkap halaman ini (tanpa embed relasi).
-    const [roles, tPetugas, tPengawas] = await Promise.all([
-      kegIds.length
-        ? db.from("kegiatan_role").select("kegiatan_id, user_id, peran").in("kegiatan_id", kegIds).then((r) => r.data ?? [])
-        : [],
-      kegIds.length
-        ? db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("user_id", s.userId).then((r) => r.data ?? [])
-        : [],
-      kegIds.length
-        ? db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq("pengawas_id", s.userId).then((r) => r.data ?? [])
-        : [],
-    ]);
+    type Peran = { kegiatan_id: string; user_id: string; peran: string };
+    const tugasSaya = (kolom: "user_id" | "pengawas_id") =>
+      ambilSemua<{ kegiatan_id: string }>((a, b) =>
+        db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", kegIds).eq(kolom, s.userId).order("tugas_id").range(a, b),
+      );
+    const [roles, tPetugas, tPengawas] = kegIds.length
+      ? await Promise.all([
+          ambilSemua<Peran>((a, b) =>
+            db.from("kegiatan_role").select("kegiatan_id, user_id, peran").in("kegiatan_id", kegIds).order("kegiatan_id").order("user_id").order("peran").range(a, b),
+          ),
+          tugasSaya("user_id"),
+          tugasSaya("pengawas_id"),
+        ])
+      : [[] as Peran[], [], []];
 
     const userIds = Array.from(
       new Set([

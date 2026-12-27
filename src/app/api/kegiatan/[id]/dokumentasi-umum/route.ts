@@ -7,12 +7,12 @@ import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDri
 import { kirimFoto } from "@/lib/foto-respons";
 import { periksaFileFoto } from "@/lib/sampel-foto";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { ambilSemua, idPengguna } from "@/lib/supabase-util";
-import { RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/lib/validators";
+import { idPengguna } from "@/lib/supabase-util";
+import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/lib/validators";
 
 /**
  * Backlog 21 — Dokumentasi umum (foto tanpa sampel), kegiatan Lapangan.
- * GET                      -> { items[], kategori[], bisa_unggah, jumlah_saya, maks }
+ * GET    ?batas=12         -> { items[] (terbaru, sebanyak batas), total, kategori[], bisa_unggah, jumlah_saya, maks }
  * GET    ?lihat=id         -> isi gambar (&ukuran=kecil -> thumbnail)
  * POST   multipart {file, kategori_id, keterangan} -> 201 { ok, dok_umum_id }
  * DELETE ?dok_umum_id=     -> { ok, driveDihapus }
@@ -87,18 +87,21 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       return await kirimFoto(String(f.drive_file_id), req.nextUrl.searchParams.get("ukuran") === "kecil");
     }
 
-    const [semua, kat] = await Promise.all([
-      ambilSemua<Baris>((a, b) => {
-        let q = c.sb
-          .from("dokumentasi_umum")
-          .select("dok_umum_id, user_id, kategori_id, keterangan, drive_file_id, created_at, users(nama_lengkap), kategori_dokumentasi(nama)")
-          .eq("kegiatan_id", id);
-        if (!c.lihatSemua) q = q.in("user_id", [...c.bolehDilihat]);
-        return q.order("created_at", { ascending: false }).order("dok_umum_id").range(a, b) as unknown as PromiseLike<{ data: Baris[] | null; error: { message: string } | null }>;
-      }),
+    // 1000 = batas baris Supabase per permintaan.
+    const batas = Math.min(1000, Math.max(1, parseInt(req.nextUrl.searchParams.get("batas") ?? "12", 10) || 12));
+    let q = c.sb
+      .from("dokumentasi_umum")
+      .select("dok_umum_id, user_id, kategori_id, keterangan, drive_file_id, created_at, users(nama_lengkap), kategori_dokumentasi(nama)", { count: "exact" })
+      .eq("kegiatan_id", id);
+    if (!c.lihatSemua) q = q.in("user_id", [...c.bolehDilihat]);
+    const [daftar, kat, milik] = await Promise.all([
+      q.order("created_at", { ascending: false }).order("dok_umum_id").range(0, batas - 1),
       c.sb.from("kategori_dokumentasi").select("kategori_id, nama, contoh_isian").eq("is_aktif", true).order("urutan").order("nama"),
+      c.sb.from("dokumentasi_umum").select("dok_umum_id", { count: "exact", head: true }).eq("kegiatan_id", id).eq("user_id", userId),
     ]);
-    if (kat.error) throw new Error(kat.error.message);
+    const gagal = daftar.error ?? kat.error ?? milik.error;
+    if (gagal) throw new Error(gagal.message);
+    const semua = (daftar.data ?? []) as unknown as Baris[];
 
     return NextResponse.json({
       ok: true,
@@ -116,7 +119,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       })),
       kategori: (kat.data ?? []).map((k) => ({ kategori_id: k.kategori_id, nama: k.nama, contoh: daftarContoh(k.contoh_isian) })),
       bisa_unggah: c.bisaUnggah,
-      jumlah_saya: semua.filter((f) => f.user_id === userId).length,
+      jumlah_saya: milik.count ?? 0,
+      total: daftar.count ?? semua.length,
       maks: DOK_UMUM_MAKS_PER_ORANG,
     });
   } catch (e) {
@@ -152,6 +156,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const namaAsli = bersihkanNamaFile(berkas.name);
     const pesanFile = periksaFileFoto(namaAsli, berkas.size);
     if (pesanFile) return galat(pesanFile, 422);
+  if (!(await isiBerkasCocok(berkas, namaAsli))) return galat(PESAN_ISI_TIDAK_COCOK, 422);
 
     const [kat, jml] = await Promise.all([
       c.sb.from("kategori_dokumentasi").select("is_aktif").eq("kategori_id", kategoriId).maybeSingle(),

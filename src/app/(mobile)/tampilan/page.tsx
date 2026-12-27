@@ -23,12 +23,13 @@ export default function PemilihTampilan() {
   const [galat, setGalat] = useState<string | null>(null);
   const [proses, setProses] = useState<Tampilan | null>(null);
 
-  async function pilih(t: Tampilan) {
+  // satuSatunya: cookie hanya mengatur halaman awal, jadi gagal menyimpannya (mis. Viewer 403) tidak boleh menahan.
+  async function pilih(t: Tampilan, satuSatunya = false) {
     setProses(t);
     setGalat(null);
     try {
       const res = await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tampilan: t }) });
-      if (!res.ok) {
+      if (!res.ok && !satuSatunya) {
         const j = await res.json().catch(() => null);
         setGalat(j?.error ?? "Gagal memilih tampilan.");
         setProses(null);
@@ -39,6 +40,8 @@ export default function PemilihTampilan() {
     }
     window.location.assign(KARTU[t].href);
   }
+
+  const [ulang, setUlang] = useState(0);
 
   useEffect(() => {
     let batal = false;
@@ -56,7 +59,7 @@ export default function PemilihTampilan() {
         }
         const p = ((j?.pilihan as Tampilan[]) ?? []).filter((x) => URUTAN.includes(x));
         setPilihan(p);
-        if (p.length <= 1) void pilih(p[0] ?? "lengkap");
+        if (p.length <= 1) void pilih(p[0] ?? "lengkap", true);
       } catch {
         if (!batal) setGalat("Gagal memuat pilihan tampilan. Periksa koneksi Anda.");
       }
@@ -67,7 +70,7 @@ export default function PemilihTampilan() {
       reset();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [ulang]);
 
   return (
     <div className="space-y-3">
@@ -77,6 +80,12 @@ export default function PemilihTampilan() {
       </div>
 
       {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {galat && !pilihan && (
+        <div className="flex gap-2">
+          <button type="button" onClick={() => { setGalat(null); setUlang((n) => n + 1); }} className="ui-btn ui-btn-utama">Coba lagi</button>
+          <a href="/dashboard" className="ui-btn ui-btn-sekunder">Ke halaman utama</a>
+        </div>
+      )}
       {!pilihan && !galat && <Skeleton baris={3} />}
 
       {pilihan && pilihan.length > 1 &&

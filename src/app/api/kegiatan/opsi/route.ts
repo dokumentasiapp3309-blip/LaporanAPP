@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getAkunAktif, requireSession } from "@/lib/auth";
+import { bolehBuatKegiatan, filterCakupanDesktop, getAkunAktif, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilTahunAktif } from "@/lib/kegiatan-baru";
 
 /**
  * P3.1 — Opsi dropdown form kegiatan (untuk semua user login).
@@ -14,8 +15,18 @@ export async function GET() {
     if (!akun) return NextResponse.json({ error: "Akun tidak aktif." }, { status: 401 });
 
     const db = getSupabaseAdmin();
-    const [inst, ang, usr] = await Promise.all([
-      db.from("pengaturan_instansi").select("tahun_aktif").eq("id", 1).maybeSingle(),
+    // Daftar pengguna & anggaran hanya untuk pengelola (Admin, Viewer, Ketua Tim, Operator).
+    const cakupan = await filterCakupanDesktop(s.userId);
+    let pengelola = cakupan === null || (await bolehBuatKegiatan(s.userId));
+    if (!pengelola && cakupan) {
+      const { count, error } = await db.from("kegiatan").select("kegiatan_id", { count: "exact", head: true }).or(cakupan);
+      if (error) throw new Error(error.message);
+      pengelola = !!count;
+    }
+    if (!pengelola) return NextResponse.json({ tahun_aktif: await ambilTahunAktif(), is_admin: false, anggaran: [], users: [] });
+
+    const [tahunAktif, ang, usr] = await Promise.all([
+      ambilTahunAktif(),
       db
         .from("master_anggaran")
         .select("anggaran_id, label_ringkas, program, akun")
@@ -34,7 +45,7 @@ export async function GET() {
       return NextResponse.json({ error: "Gagal memuat pilihan form." }, { status: 500 });
     }
     return NextResponse.json({
-      tahun_aktif: (inst.data?.tahun_aktif as number | undefined) ?? null,
+      tahun_aktif: tahunAktif,
       is_admin: akun.isAdmin,
       anggaran: ang.data ?? [],
       // role_global tidak dikirim mentah; hanya penanda boleh dipilih sebagai Ketua Tim.

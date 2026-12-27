@@ -1,10 +1,10 @@
 import { Suspense } from "react";
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { bolehKegiatanDesktop, getKegiatanHak, verifySession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID } from "@/lib/validators";
 import KegiatanDetailClient from "./KegiatanDetailClient";
+import { TautanKembali, TombolBatalArsip } from "./AksiDetail";
 
 /**
  * P3.2 — Detail kegiatan. Server Component dibungkus <Suspense> (cacheComponents:
@@ -80,9 +80,7 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <main className="mx-auto max-w-6xl p-4 sm:p-6">
-      <Link href="/dashboard" className="text-sm text-blue-700 hover:underline">
-        ← Kembali
-      </Link>
+      <TautanKembali />
 
       <section className="mt-2 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -120,9 +118,11 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
             Kegiatan ini sudah diarsipkan: hanya bisa dilihat, dokumen tidak dapat diunggah atau dihapus.
           </p>
         )}
+        {arsip && hasil.isAdmin && <TombolBatalArsip kegiatanId={id} />}
       </section>
 
       <KegiatanDetailClient kegiatanId={id} tipeKegiatan={tipe} bisaUbah={hak.bisaUbah}
+        adaPelatihan={kegiatan.ada_pelatihan !== false}
         adaTranslok={kegiatan.ada_translok !== false}
         adaUpdating={kegiatan.ada_updating === true}
         adaPulsa={

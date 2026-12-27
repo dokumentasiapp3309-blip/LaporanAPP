@@ -1,0 +1,1971 @@
+# S07 Penugasan & alokasi
+
+===== src/app/api/kegiatan/[id]/penugasan/route.ts =====
+import { NextRequest, NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { periksaPeranGanda } from "@/lib/monitoring";
+import { teksDomisili, type ProfilDomisili } from "@/lib/domisili";
+import {
+  MAKS_PERJADIN,
+  MAKS_PETUGAS_SEKALI,
+  RE_UUID,
+  validateDaftarId,
+  validatePenugasanInput,
+} from "@/lib/validators";
+import { catatAudit, ipDari } from "@/lib/audit";
+
+/**
+ * P4.1 — Penugasan petugas (tabel penugasan_petugas), hanya kegiatan LAPANGAN.
+ *  GET    -> { kegiatan, hak{bisaUbah, lihat_semua}, items[], opsi | null, ... }
+ *  POST   -> { user_ids[], status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id?, desa_id?, pengawas_id?, max_perjadin? }
+ *  PUT    -> { tugas_id, ...bidang yang sama tanpa user_ids }  (ubah satu penugasan)
+ *  PATCH  -> { tugas_ids[], pengawas_id | null }               (set pengawas massal)
+ *  DELETE -> ?tugas_id=
+ *  POST   -> { mode: "alokasi", alokasi: [{ pengawas_id, user_ids[] }], ...bidang bersama }  (AL.1, form PML–PPL)
+ *  GET    ?salin=<kegiatan_id> -> { pasangan: [{ pengawas_id, user_ids[] }] }  (pasangan PML–PPL kegiatan lain)
+ * Satu petugas satu penugasan per kegiatan (dijaga di kode). Penulisan butuh hak.bisaUbah (ARSIP = hanya-lihat).
+ */
+
+const USERS_MAKS = 3000;
+const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
+
+interface TugasRow {
+  tugas_id: string;
+  user_id: string;
+  pengawas_id: string | null;
+  status_tugas: string;
+  uraian_kegiatan: string;
+  tgl_mulai_tugas: string;
+  tgl_selesai_tugas: string;
+  kec_id: string | null;
+  desa_id: string | null;
+  max_perjadin: number;
+  st_id: string | null;
+}
+interface UserRow {
+  user_id: string;
+  nama_lengkap: string;
+  jabatan: string;
+  status_pegawai: string;
+}
+
+const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+
+async function sesiAtauGalat(): Promise<{ userId: string } | NextResponse> {
+  try {
+    const sesi = await requireSession();
+    const userId = idPengguna(sesi);
+    if (!userId) return galat("Sesi tidak valid.", 401);
+    return { userId };
+  } catch (e) {
+    if (e instanceof Error && e.message === "MUST_CHANGE_PASSWORD") return galat("Anda harus mengganti password terlebih dahulu.", 403);
+    return galat("Sesi berakhir. Silakan login ulang.", 401);
+  }
+}
+
+type Konteks = NonNullable<Awaited<ReturnType<typeof getKegiatanHak>>>;
+
+/** Hak untuk MENULIS penugasan. Mengembalikan respons galat, atau null bila boleh. */
+function tolakTulis(k: Konteks): NextResponse | null {
+  if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return galat("Penugasan hanya untuk kegiatan Lapangan.", 409);
+  if (k.kegiatan.status_kegiatan === "ARSIP") return galat("Kegiatan sudah diarsipkan (hanya-lihat).", 409);
+  if (!k.hak.bisaUbah) return galat("Anda tidak berhak mengubah penugasan kegiatan ini.", 403);
+  return null;
+}
+
+/** Domisili singkat per user_id; hanya untuk Mitra. */
+async function bacaDomisili(users: { user_id: string; status_pegawai?: string | null }[]): Promise<Map<string, string>> {
+  const sb = getSupabaseAdmin();
+  const ids = Array.from(new Set(users.filter((u) => u.status_pegawai === "MITRA").map((u) => u.user_id)));
+  const profil = new Map<string, ProfilDomisili>();
+  for (const bagian of potong(ids, 100)) {
+    const { data, error } = await sb.from("mitra_profil").select("user_id, domisili_dalam, kab_nama, kec_nama, desa_nama").in("user_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const p of (data ?? []) as (ProfilDomisili & { user_id: string })[]) profil.set(p.user_id, p);
+  }
+  return new Map(ids.map((id) => [id, teksDomisili(profil.get(id))]));
+}
+
+async function bacaUsers(ids: string[]): Promise<Map<string, UserRow & { is_aktif: boolean }>> {
+  const sb = getSupabaseAdmin();
+  const peta = new Map<string, UserRow & { is_aktif: boolean }>();
+  for (const bagian of potong(Array.from(new Set(ids)), 100)) {
+    const { data, error } = await sb.from("users").select("user_id, nama_lengkap, jabatan, status_pegawai, is_aktif").in("user_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const u of (data ?? []) as (UserRow & { is_aktif: boolean })[]) peta.set(u.user_id, u);
+  }
+  return peta;
+}
+
+/** Galat rujukan wilayah (kecamatan aktif; desa milik kecamatan itu), atau null. */
+async function periksaWilayah(kecId: string | null, desaId: string | null): Promise<string | null> {
+  const sb = getSupabaseAdmin();
+  if (kecId) {
+    const { data, error } = await sb.from("master_kecamatan").select("kec_id, is_aktif").eq("kec_id", kecId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data || data.is_aktif === false) return "Kecamatan tidak ditemukan atau nonaktif.";
+  }
+  if (desaId) {
+    const { data, error } = await sb.from("master_desa").select("desa_id, kec_id").eq("desa_id", desaId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return "Desa tidak ditemukan.";
+    if (data.kec_id !== kecId) return "Desa tidak berada di kecamatan yang dipilih.";
+  }
+  return null;
+}
+
+async function periksaPengawas(pengawasId: string): Promise<string | null> {
+  const u = (await bacaUsers([pengawasId])).get(pengawasId);
+  return !u || !u.is_aktif ? "Pengawas tidak ditemukan atau nonaktif." : null;
+}
+
+async function bacaBody(req: NextRequest): Promise<Record<string, unknown> | null> {
+  try {
+    const b = await req.json();
+    return b && typeof b === "object" ? (b as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/* AL.3/AL.6 — satu orang satu peran; hanya Pencacah yang ber-pengawas. Data lama yang melanggar tidak diubah otomatis. */
+type BarisTim = { tugas_id: string; user_id: string; status_tugas: string; pengawas_id: string | null };
+
+const bacaTim = (kegiatanId: string) =>
+  ambilSemua<BarisTim>((a, b) =>
+    getSupabaseAdmin().from("penugasan_petugas").select("tugas_id, user_id, status_tugas, pengawas_id").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
+  );
+/** PML hanya boleh berstatus Pengawas atau belum bertugas. */
+const bisaJadiPml = (tim: BarisTim[], u: string) => tim.every((r) => r.user_id !== u || r.status_tugas === "PENGAWASAN");
+const punyaPpl = (tim: BarisTim[], u: string) => tim.some((r) => r.pengawas_id === u && r.user_id !== u);
+const punyaBaris = (tim: BarisTim[], u: string) => tim.some((r) => r.user_id === u);
+const GALAT_PML = "Pencacah atau Supervisor tidak boleh menjadi pengawas.";
+const GALAT_SUDAH_PML = "sudah menjadi PML, jadi hanya boleh berstatus Pengawas.";
+
+/** Baris penugasan Pengawas untuk PML yang belum bertugas (wilayah tidak diisi karena membawahi banyak PPL). */
+function barisPml(kegiatanId: string, pmlId: string, d: { uraian_kegiatan: string; tgl_mulai_tugas: string; tgl_selesai_tugas: string; max_perjadin: number }) {
+  return {
+    kegiatan_id: kegiatanId,
+    user_id: pmlId,
+    status_tugas: "PENGAWASAN",
+    uraian_kegiatan: d.uraian_kegiatan,
+    tgl_mulai_tugas: d.tgl_mulai_tugas,
+    tgl_selesai_tugas: d.tgl_selesai_tugas,
+    max_perjadin: d.max_perjadin,
+    pengawas_id: null,
+    kec_id: null,
+    desa_id: null,
+  };
+}
+
+/** AL.4 — isian penugasan Pengawas yang dibuat otomatis (blok "pengawas" pada body). */
+const isianPml = (raw: unknown) =>
+  validatePenugasanInput({ ...(raw && typeof raw === "object" ? raw : {}), status_tugas: "PENGAWASAN", kec_id: null, desa_id: null, pengawas_id: null });
+const galatPml = (errors: string[]) => galat(`Isian Pengawas: ${errors.join(" ")}`, 422);
+
+/** AL.7 — maks. perjadin yang diturunkan tidak boleh di bawah jumlah laporan yang sudah dibuat. */
+async function laporanMelebihi(tugasIds: string[], maks: number): Promise<number> {
+  const jumlah = new Map<string, number>();
+  for (const bagian of potong(tugasIds, 100)) {
+    const rows = await ambilSemua<{ tugas_id: string }>((a, b) =>
+      getSupabaseAdmin().from("laporan_perjadin").select("tugas_id").in("tugas_id", bagian).order("tugas_id").range(a, b),
+    );
+    for (const r of rows) jumlah.set(r.tugas_id, (jumlah.get(r.tugas_id) ?? 0) + 1);
+  }
+  return Array.from(jumlah.values()).filter((n) => n > maks).length;
+}
+const BIDANG_SERENTAK = ["uraian_kegiatan", "tgl_mulai_tugas", "tgl_selesai_tugas", "max_perjadin"] as const;
+
+/** AL.1 — pasangan PML–PPL dari kegiatan sumber; hanya untuk pengelola/Viewer kegiatan itu. */
+async function bacaPasangan(userId: string, sumberId: string): Promise<NextResponse> {
+  if (!RE_UUID.test(sumberId)) return galat("Kegiatan sumber tidak valid.", 422);
+  const k = await getKegiatanHak(userId, sumberId);
+  if (!k || !(k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p) || p === "Viewer"))) {
+    return galat("Anda tidak berhak menyalin dari kegiatan itu.", 403);
+  }
+  const sb = getSupabaseAdmin();
+  const rows = await ambilSemua<{ user_id: string; pengawas_id: string | null; status_tugas: string }>((a, b) =>
+    sb.from("penugasan_petugas").select("user_id, pengawas_id, status_tugas").eq("kegiatan_id", sumberId).order("tugas_id").range(a, b),
+  );
+  const peta = new Map<string, string[]>();
+  for (const r of rows) {
+    if (r.status_tugas !== "PENDATAAN" || !r.pengawas_id) continue;
+    peta.set(r.pengawas_id, [...(peta.get(r.pengawas_id) ?? []), r.user_id]);
+  }
+  return NextResponse.json({ pasangan: Array.from(peta, ([pengawas_id, user_ids]) => ({ pengawas_id, user_ids })) });
+}
+
+/**
+ * AL.1 — simpan alokasi. PPL tanpa penugasan dibuatkan (Pencacah); Pencacah tanpa PML hanya diisi pengawasnya;
+ * penugasan lain tidak disentuh (ditolak). PML tanpa penugasan dibuatkan penugasan Pengawas.
+ */
+async function simpanAlokasi(userId: string, id: string, body: Record<string, unknown>, ipAudit: string): Promise<NextResponse> {
+  const v = validatePenugasanInput({ ...body, status_tugas: "PENDATAAN", pengawas_id: null });
+  if (!v.ok) return galat(v.errors.join(" "), 422);
+  const d = v.data;
+
+  const pmlDari = new Map<string, string>(); // PPL -> PML
+  for (const g of Array.isArray(body.alokasi) ? (body.alokasi as Record<string, unknown>[]) : []) {
+    const pml = String(g?.pengawas_id ?? "");
+    for (const u of Array.isArray(g?.user_ids) ? (g.user_ids as unknown[]) : []) {
+      const ppl = String(u);
+      if (!RE_UUID.test(pml) || !RE_UUID.test(ppl)) return galat("Data alokasi tidak valid.", 422);
+      if (pmlDari.has(ppl)) return galat("Satu PPL hanya boleh berada di bawah satu PML.", 422);
+      pmlDari.set(ppl, pml);
+    }
+  }
+  const ppl = Array.from(pmlDari.keys());
+  const pmls = Array.from(new Set(pmlDari.values()));
+  if (ppl.length === 0) return galat("Pilih minimal satu PPL.", 422);
+  if (ppl.length > MAKS_PETUGAS_SEKALI) return galat(`Maksimal ${MAKS_PETUGAS_SEKALI} PPL sekali simpan.`, 422);
+  if (pmls.some((p) => pmlDari.has(p))) return galat("Seorang PML tidak boleh sekaligus menjadi PPL.", 422);
+
+  const k = await getKegiatanHak(userId, id);
+  if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+  const tolak = tolakTulis(k);
+  if (tolak) return tolak;
+
+  const pengguna = await bacaUsers([...ppl, ...pmls]);
+  if ([...ppl, ...pmls].some((u) => !pengguna.get(u)?.is_aktif)) return galat("Ada PML/PPL yang tidak ditemukan atau nonaktif. Muat ulang halaman.", 422);
+  const eWil = await periksaWilayah(d.kec_id, d.desa_id);
+  if (eWil) return galat(eWil, 422);
+
+  const sb = getSupabaseAdmin();
+  const ada = await ambilSemua<{ tugas_id: string; user_id: string; status_tugas: string; pengawas_id: string | null; st_id: string | null }>((a, b) =>
+    sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas, pengawas_id, st_id").eq("kegiatan_id", id).order("tugas_id").range(a, b),
+  );
+  const terkunci = ada.filter((r) => pmlDari.has(r.user_id) && (r.status_tugas !== "PENDATAAN" || r.pengawas_id));
+  if (terkunci.length) {
+    const nama = terkunci.slice(0, 5).map((r) => pengguna.get(r.user_id)?.nama_lengkap ?? "-");
+    return galat(`Sudah punya PML atau bertugas lain: ${nama.join(", ")}. Muat ulang halaman.`, 409);
+  }
+
+  if (pmls.some((u) => !bisaJadiPml(ada, u))) return galat(GALAT_PML, 409);
+  const sudahPml = ppl.find((u) => punyaPpl(ada, u));
+  if (sudahPml) return galat(`${pengguna.get(sudahPml)?.nama_lengkap} ${GALAT_SUDAH_PML}`, 409);
+
+  const punya = new Set(ada.map((r) => r.user_id));
+  const pplBaru = ppl.filter((u) => !punya.has(u));
+  const pmlBaru = pmls.filter((u) => !punya.has(u));
+  const vp = pmlBaru.length ? isianPml(body.pengawas) : null;
+  if (vp && !vp.ok) return galatPml(vp.errors);
+  const baris = [
+    ...pplBaru.map((u) => ({ ...d, kegiatan_id: id, user_id: u, pengawas_id: pmlDari.get(u)! })),
+    ...(vp?.ok ? pmlBaru.map((u) => barisPml(id, u, vp.data)) : []),
+  ];
+  if (baris.length) {
+    const { error } = await sb.from("penugasan_petugas").insert(baris);
+    if (error) throw new Error(error.message);
+  }
+
+  const lama = ada.filter((r) => pmlDari.has(r.user_id));
+  for (const pml of pmls) {
+    const ids = lama.filter((r) => pmlDari.get(r.user_id) === pml).map((r) => r.tugas_id);
+    for (const bagian of potong(ids, 100)) {
+      const { error } = await sb.from("penugasan_petugas").update({ pengawas_id: pml }).eq("kegiatan_id", id).is("pengawas_id", null).in("tugas_id", bagian);
+      if (error) throw new Error(error.message);
+    }
+  }
+  catatAudit(ipAudit, { userId: userId, aksi: "PENUGASAN_TAMBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: `Alokasi ${pplBaru.length} PPL`, metadata: { ppl: pplBaru.length, pml: pmlBaru.length, dipasangkan: lama.length } });
+  return NextResponse.json(
+    {
+      ok: true,
+      dibuat: pplBaru.length,
+      dipasangkan: lama.length,
+      pml_dibuat: pmlBaru.length,
+      peringatan: lama.some((r) => r.st_id) ? ["Ada PPL yang surat tugasnya sudah dibuat; buat ulang agar sesuai."] : [],
+    },
+    { status: 201 },
+  );
+}
+
+export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return galat("Kegiatan tidak ditemukan.", 404);
+
+  try {
+    const salin = req.nextUrl.searchParams.get("salin");
+    if (salin !== null) return await bacaPasangan(s.userId, salin);
+    const k = await getKegiatanHak(s.userId, id);
+    if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+    const kg = k.kegiatan;
+    if (kg.tipe_kegiatan !== "LAPANGAN") return galat("Penugasan hanya untuk kegiatan Lapangan.", 409);
+
+    const sb = getSupabaseAdmin();
+    const bisaUbah = !!k.hak.bisaUbah;
+    const lihatSemua = k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p));
+
+    let rows = await ambilSemua<TugasRow>((a, b) =>
+      sb
+        .from("penugasan_petugas")
+        .select("tugas_id, user_id, pengawas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id, max_perjadin, st_id")
+        .eq("kegiatan_id", id)
+        .order("tugas_id")
+        .range(a, b),
+    );
+    // Pengawas hanya melihat binaannya (+ tugasnya sendiri); Petugas hanya miliknya.
+    if (!lihatSemua) rows = rows.filter((r) => r.user_id === s.userId || r.pengawas_id === s.userId);
+
+    const kecamatan = await ambilSemua<{ kec_id: string; nama_kec: string; is_aktif: boolean }>((a, b) =>
+      sb.from("master_kecamatan").select("kec_id, nama_kec, is_aktif").order("nama_kec").order("kec_id").range(a, b),
+    );
+    const desa = await ambilSemua<{ desa_id: string; kec_id: string; nama_desa: string }>((a, b) =>
+      sb.from("master_desa").select("desa_id, kec_id, nama_desa").order("nama_desa").order("desa_id").range(a, b),
+    );
+    const namaKec = new Map(kecamatan.map((x) => [x.kec_id, x.nama_kec]));
+    const namaDesa = new Map(desa.map((x) => [x.desa_id, x.nama_desa]));
+
+    const pengguna = await bacaUsers(rows.flatMap((r) => [r.user_id, ...(r.pengawas_id ? [r.pengawas_id] : [])]));
+    const domisili = await bacaDomisili([...pengguna.values()]);
+    const items = rows
+      .map((r) => ({
+        domisili: domisili.get(r.user_id) ?? null,
+        tugas_id: r.tugas_id,
+        user_id: r.user_id,
+        nama_petugas: pengguna.get(r.user_id)?.nama_lengkap ?? "-",
+        jabatan: pengguna.get(r.user_id)?.jabatan ?? "-",
+        pengawas_id: r.pengawas_id,
+        nama_pengawas: r.pengawas_id ? (pengguna.get(r.pengawas_id)?.nama_lengkap ?? "-") : null,
+        status_tugas: r.status_tugas,
+        uraian_kegiatan: r.uraian_kegiatan,
+        tgl_mulai_tugas: String(r.tgl_mulai_tugas).slice(0, 10),
+        tgl_selesai_tugas: String(r.tgl_selesai_tugas).slice(0, 10),
+        kec_id: r.kec_id,
+        nama_kec: r.kec_id ? (namaKec.get(r.kec_id) ?? null) : null,
+        desa_id: r.desa_id,
+        nama_desa: r.desa_id ? (namaDesa.get(r.desa_id) ?? null) : null,
+        max_perjadin: r.max_perjadin,
+        sudah_st: !!r.st_id,
+      }))
+      .sort((a, b) => a.nama_petugas.localeCompare(b.nama_petugas, "id"));
+
+    // Opsi form hanya untuk yang boleh menulis (tanpa id_pegawai).
+    let opsi: unknown = null;
+    if (bisaUbah) {
+      const users = await ambilSemua<UserRow>((a, b) =>
+        sb.from("users").select("user_id, nama_lengkap, jabatan, status_pegawai").eq("is_aktif", true).order("nama_lengkap").order("user_id").range(a, b),
+      );
+      const dipakai = users.slice(0, USERS_MAKS);
+      const domisiliOpsi = await bacaDomisili(dipakai);
+      opsi = {
+        users: dipakai.map((u) => ({ ...u, domisili: domisiliOpsi.get(u.user_id) ?? null })),
+        kecamatan: kecamatan.filter((x) => x.is_aktif !== false).map((x) => ({ kec_id: x.kec_id, nama_kec: x.nama_kec })),
+        desa,
+      };
+    }
+
+    return NextResponse.json({
+      kegiatan: {
+        kegiatan_id: String(kg.kegiatan_id),
+        kode_kegiatan: String(kg.kode_kegiatan ?? ""),
+        nama_kegiatan: String(kg.nama_kegiatan ?? ""),
+        status_kegiatan: String(kg.status_kegiatan ?? ""),
+        tgl_mulai: String(kg.tgl_mulai ?? "").slice(0, 10),
+        tgl_selesai: String(kg.tgl_selesai ?? "").slice(0, 10),
+      },
+      hak: { bisaUbah, lihat_semua: lihatSemua },
+      maks_perjadin: MAKS_PERJADIN,
+      maks_sekali: MAKS_PETUGAS_SEKALI,
+      items,
+      opsi,
+    });
+  } catch (e) {
+    console.error("[penugasan GET]", e);
+    return galat("Gagal memuat penugasan.", 500);
+  }
+}
+
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return galat("Kegiatan tidak ditemukan.", 404);
+
+  const body = await bacaBody(req);
+  if (!body) return galat("Body harus berupa JSON.", 422);
+  if (body.mode === "alokasi") {
+    try {
+      return await simpanAlokasi(s.userId, id, body, ipDari(req));
+    } catch (e) {
+      console.error("[penugasan alokasi]", e);
+      return galat("Gagal menyimpan alokasi.", 500);
+    }
+  }
+  const daftar = validateDaftarId(body.user_ids, "petugas", MAKS_PETUGAS_SEKALI);
+  if (!daftar.ok) return galat(daftar.errors.join(" "), 422);
+  const v = validatePenugasanInput(body);
+  if (!v.ok) return galat(v.errors.join(" "), 422);
+  const d = v.data;
+  if (d.status_tugas !== "PENDATAAN") d.pengawas_id = null;
+  else if (!d.pengawas_id) return galat("Pengawas wajib dipilih untuk Pencacah.", 422);
+
+  try {
+    const k = await getKegiatanHak(s.userId, id);
+    if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+    const tolak = tolakTulis(k);
+    if (tolak) return tolak;
+
+    const pengguna = await bacaUsers(daftar.data);
+    if (daftar.data.some((u) => !pengguna.get(u)?.is_aktif)) return galat("Ada petugas yang tidak ditemukan atau nonaktif. Muat ulang halaman.", 422);
+    if (d.pengawas_id) {
+      if (daftar.data.includes(d.pengawas_id)) return galat("Pengawas tidak boleh sekaligus menjadi petugas yang ditugaskan.", 422);
+      const e = await periksaPengawas(d.pengawas_id);
+      if (e) return galat(e, 422);
+    }
+    const eWil = await periksaWilayah(d.kec_id, d.desa_id);
+    if (eWil) return galat(eWil, 422);
+
+    const sb = getSupabaseAdmin();
+    const ada = await ambilSemua<{ tugas_id: string; user_id: string; status_tugas: string | null }>((a, b) =>
+      sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", id).order("tugas_id").range(a, b),
+    );
+    // P5.3a (Aturan 19a): pengawas != petugas; satu orang tidak boleh sekaligus petugas dan Supervisi di kegiatan yang sama.
+    const gandaPeran = periksaPeranGanda({
+      userIds: daftar.data,
+      statusTugas: String((d as unknown as Record<string, unknown>).status_tugas ?? ""),
+      pengawasId: d.pengawas_id ?? null,
+      lain: ada,
+      namaDari: (u) => pengguna.get(u)?.nama_lengkap ?? u,
+    });
+    if (gandaPeran) return galat(gandaPeran.pesan, gandaPeran.kode === "SAMA" ? 422 : 409);
+    const sudah = new Set(ada.map((x) => x.user_id));
+    const ganda = daftar.data.filter((u) => sudah.has(u)).map((u) => pengguna.get(u)?.nama_lengkap ?? u);
+    if (ganda.length) {
+      return galat(`Sudah punya penugasan di kegiatan ini: ${ganda.slice(0, 5).join(", ")}${ganda.length > 5 ? ` dan ${ganda.length - 5} lainnya` : ""}. Ubah penugasan yang ada.`, 409);
+    }
+
+    const tim = await bacaTim(id);
+    if (d.status_tugas !== "PENGAWASAN") {
+      const sudahPml = daftar.data.find((u) => punyaPpl(tim, u));
+      if (sudahPml) return galat(`${pengguna.get(sudahPml)?.nama_lengkap} ${GALAT_SUDAH_PML}`, 409);
+    }
+    if (d.pengawas_id && !bisaJadiPml(tim, d.pengawas_id)) return galat(GALAT_PML, 409);
+    const pmlBaru: ReturnType<typeof barisPml>[] = [];
+    if (d.pengawas_id && !punyaBaris(tim, d.pengawas_id)) {
+      const vp = isianPml(body.pengawas);
+      if (!vp.ok) return galatPml(vp.errors);
+      pmlBaru.push(barisPml(id, d.pengawas_id, vp.data));
+    }
+
+    const baris = daftar.data.map((u) => ({ kegiatan_id: id, user_id: u, ...d }));
+    const { error } = await sb.from("penugasan_petugas").insert([...pmlBaru, ...baris]);
+    if (error) throw new Error(error.message);
+    catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_TAMBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: `Tambah ${baris.length} penugasan`, metadata: null });
+    return NextResponse.json({ ok: true, dibuat: baris.length, pml_dibuat: pmlBaru.length }, { status: 201 });
+  } catch (e) {
+    console.error("[penugasan POST]", e);
+    return galat("Gagal menyimpan penugasan.", 500);
+  }
+}
+
+export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return galat("Kegiatan tidak ditemukan.", 404);
+
+  const body = await bacaBody(req);
+  if (!body) return galat("Body harus berupa JSON.", 422);
+  const tugasId = String(body.tugas_id ?? "");
+  if (!RE_UUID.test(tugasId)) return galat("Penugasan tidak valid.", 422);
+  const v = validatePenugasanInput(body);
+  if (!v.ok) return galat(v.errors.join(" "), 422);
+  const d = v.data;
+  if (d.status_tugas !== "PENDATAAN") d.pengawas_id = null;
+  else if (!d.pengawas_id) return galat("Pengawas wajib dipilih untuk Pencacah.", 422);
+
+  try {
+    const k = await getKegiatanHak(s.userId, id);
+    if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+    const tolak = tolakTulis(k);
+    if (tolak) return tolak;
+
+    const sb = getSupabaseAdmin();
+    const { data: lama, error: eBaca } = await sb
+      .from("penugasan_petugas")
+      .select("tugas_id, user_id, st_id, status_tugas, pengawas_id, max_perjadin")
+      .eq("tugas_id", tugasId)
+      .eq("kegiatan_id", id)
+      .maybeSingle();
+    if (eBaca) throw new Error(eBaca.message);
+    if (!lama) return galat("Penugasan tidak ditemukan.", 404);
+
+    // P5.3a (Aturan 19a): peran ganda di kegiatan yang sama (data lama bisa punya baris lain untuk orang yang sama).
+    const { data: lainRows, error: eLain } = await sb
+      .from("penugasan_petugas")
+      .select("user_id, status_tugas")
+      .eq("kegiatan_id", id)
+      .eq("user_id", lama.user_id)
+      .neq("tugas_id", tugasId);
+    if (eLain) throw new Error(eLain.message);
+    const gandaPeran = periksaPeranGanda({
+      userIds: [lama.user_id],
+      statusTugas: String((d as unknown as Record<string, unknown>).status_tugas ?? ""),
+      pengawasId: d.pengawas_id ?? null,
+      lain: (lainRows ?? []) as { user_id: string; status_tugas: string | null }[],
+      namaDari: () => "Petugas ini",
+    });
+    if (gandaPeran) return galat(gandaPeran.pesan, gandaPeran.kode === "SAMA" ? 422 : 409);
+
+    if (d.pengawas_id) {
+      if (d.pengawas_id === lama.user_id) return galat("Pengawas tidak boleh sama dengan petugasnya.", 422);
+      const e = await periksaPengawas(d.pengawas_id);
+      if (e) return galat(e, 422);
+    }
+    const eWil = await periksaWilayah(d.kec_id, d.desa_id);
+    if (eWil) return galat(eWil, 422);
+
+    // Hanya perubahan yang diperiksa, agar data lama yang melanggar masih bisa diperbaiki.
+    const tim = await bacaTim(id);
+    if (d.status_tugas !== lama.status_tugas && d.status_tugas !== "PENGAWASAN" && punyaPpl(tim, lama.user_id)) {
+      return galat("Masih membina PPL. Pindahkan PPL-nya dulu sebelum mengganti status.", 409);
+    }
+    // AL.7 — "Terapkan juga ke semua <status>": hanya kolom yang diubah, hanya bila statusnya tetap.
+    const diminta = Array.isArray(body.terapkan_semua) ? (body.terapkan_semua as unknown[]) : [];
+    const bidang = d.status_tugas === lama.status_tugas ? BIDANG_SERENTAK.filter((f) => diminta.includes(f)) : [];
+    let lain: { tugas_id: string; tgl_mulai_tugas: string; tgl_selesai_tugas: string; max_perjadin: number; st_id: string | null }[] = [];
+    if (bidang.length) {
+      lain = await ambilSemua<(typeof lain)[number]>((a, b) =>
+        sb
+          .from("penugasan_petugas")
+          .select("tugas_id, tgl_mulai_tugas, tgl_selesai_tugas, max_perjadin, st_id")
+          .eq("kegiatan_id", id)
+          .eq("status_tugas", d.status_tugas)
+          .neq("tugas_id", tugasId)
+          .order("tugas_id")
+          .range(a, b),
+      );
+    }
+    const terbalik = lain.filter((o) => {
+      const mulai = bidang.includes("tgl_mulai_tugas") ? d.tgl_mulai_tugas : String(o.tgl_mulai_tugas).slice(0, 10);
+      const selesai = bidang.includes("tgl_selesai_tugas") ? d.tgl_selesai_tugas : String(o.tgl_selesai_tugas).slice(0, 10);
+      return selesai < mulai;
+    }).length;
+    if (terbalik) return galat(`Tanggal selesai jadi sebelum tanggal mulai pada ${terbalik} penugasan lain. Ubah kedua tanggal.`, 409);
+    const turun = [
+      ...(d.max_perjadin < Number(lama.max_perjadin) ? [tugasId] : []),
+      ...(bidang.includes("max_perjadin") ? lain.filter((o) => d.max_perjadin < o.max_perjadin).map((o) => o.tugas_id) : []),
+    ];
+    const lebih = await laporanMelebihi(turun, d.max_perjadin);
+    if (lebih) return galat(`Maks. perjadin ${d.max_perjadin} di bawah jumlah laporan yang sudah dibuat pada ${lebih} penugasan.`, 409);
+
+    if (d.pengawas_id) {
+      if (d.pengawas_id !== lama.pengawas_id && !bisaJadiPml(tim, d.pengawas_id)) return galat(GALAT_PML, 409);
+      if (!punyaBaris(tim, d.pengawas_id)) {
+        const vp = isianPml(body.pengawas);
+        if (!vp.ok) return galatPml(vp.errors);
+        const { error: ePml } = await sb.from("penugasan_petugas").insert(barisPml(id, d.pengawas_id, vp.data));
+        if (ePml) throw new Error(ePml.message);
+      }
+    }
+
+    const { error } = await sb.from("penugasan_petugas").update(d).eq("tugas_id", tugasId).eq("kegiatan_id", id);
+    if (error) throw new Error(error.message);
+    const patch = Object.fromEntries(bidang.map((f) => [f, d[f]]));
+    for (const bagian of potong(lain.map((o) => o.tugas_id), 100)) {
+      const { error: eSerentak } = await sb.from("penugasan_petugas").update(patch).eq("kegiatan_id", id).in("tugas_id", bagian);
+      if (eSerentak) throw new Error(eSerentak.message);
+    }
+    const adaSt = !!lama.st_id || lain.some((o) => o.st_id);
+    catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_UBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: "Ubah penugasan", metadata: null });
+    return NextResponse.json({
+      ok: true,
+      diterapkan: lain.length,
+      peringatan: adaSt ? ["Ada surat tugas yang sudah dibuat; buat ulang agar sesuai perubahan."] : [],
+    });
+  } catch (e) {
+    console.error("[penugasan PUT]", e);
+    return galat("Gagal mengubah penugasan.", 500);
+  }
+}
+
+export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return galat("Kegiatan tidak ditemukan.", 404);
+
+  const body = await bacaBody(req);
+  if (!body) return galat("Body harus berupa JSON.", 422);
+  const daftar = validateDaftarId(body.tugas_ids, "penugasan", 500);
+  if (!daftar.ok) return galat(daftar.errors.join(" "), 422);
+  const pengawasId = body.pengawas_id === null || body.pengawas_id === "" || body.pengawas_id === undefined ? null : String(body.pengawas_id);
+  if (pengawasId === null) return galat("Pilih pengawas.", 422);
+  if (!RE_UUID.test(pengawasId)) return galat("Pengawas tidak valid.", 422);
+
+  try {
+    const k = await getKegiatanHak(s.userId, id);
+    if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+    const tolak = tolakTulis(k);
+    if (tolak) return tolak;
+
+    const sb = getSupabaseAdmin();
+    const rows: { tugas_id: string; user_id: string; status_tugas: string }[] = [];
+    for (const bagian of potong(daftar.data, 100)) {
+      const { data, error } = await sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", id).in("tugas_id", bagian);
+      if (error) throw new Error(error.message);
+      rows.push(...((data ?? []) as typeof rows));
+    }
+    if (rows.length !== daftar.data.length) return galat("Sebagian penugasan tidak ditemukan. Muat ulang halaman.", 422);
+    if (pengawasId) {
+      if (rows.some((r) => r.user_id === pengawasId)) return galat("Pengawas tidak boleh sama dengan petugas yang dipilih.", 422);
+      const e = await periksaPengawas(pengawasId);
+      if (e) return galat(e, 422);
+    }
+    if (rows.some((r) => r.status_tugas !== "PENDATAAN")) return galat("Pengawas hanya bisa diatur untuk Pencacah.", 422);
+    const tim = await bacaTim(id);
+    if (!bisaJadiPml(tim, pengawasId)) return galat(GALAT_PML, 409);
+    if (!punyaBaris(tim, pengawasId)) {
+      const vp = isianPml(body.pengawas);
+      if (!vp.ok) return galatPml(vp.errors);
+      const { error } = await sb.from("penugasan_petugas").insert(barisPml(id, pengawasId, vp.data));
+      if (error) throw new Error(error.message);
+    }
+
+    for (const bagian of potong(daftar.data, 100)) {
+      const { error } = await sb.from("penugasan_petugas").update({ pengawas_id: pengawasId }).eq("kegiatan_id", id).in("tugas_id", bagian);
+      if (error) throw new Error(error.message);
+    }
+    catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_UBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: `Ubah ${rows.length} penugasan`, metadata: null });
+    return NextResponse.json({ ok: true, diubah: rows.length });
+  } catch (e) {
+    console.error("[penugasan PATCH]", e);
+    return galat("Gagal mengatur pengawas.", 500);
+  }
+}
+
+export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return galat("Kegiatan tidak ditemukan.", 404);
+  const tugasId = req.nextUrl.searchParams.get("tugas_id") ?? "";
+  if (!RE_UUID.test(tugasId)) return galat("Penugasan tidak valid.", 422);
+
+  try {
+    const k = await getKegiatanHak(s.userId, id);
+    if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+    const tolak = tolakTulis(k);
+    if (tolak) return tolak;
+
+    const sb = getSupabaseAdmin();
+    const { data: t, error: eBaca } = await sb
+      .from("penugasan_petugas")
+      .select("tugas_id, st_id, user_id, status_tugas")
+      .eq("tugas_id", tugasId)
+      .eq("kegiatan_id", id)
+      .maybeSingle();
+    if (eBaca) throw new Error(eBaca.message);
+    if (!t) return galat("Penugasan tidak ditemukan.", 404);
+    if (t.st_id) return galat("Penugasan sudah tercantum di surat tugas dan tidak dapat dihapus.", 409);
+
+    const tim = await bacaTim(id);
+    if (t.status_tugas === "PENGAWASAN" && punyaPpl(tim, t.user_id) && !tim.some((r) => r.user_id === t.user_id && r.tugas_id !== tugasId && r.status_tugas === "PENGAWASAN")) {
+      return galat("Masih membina PPL. Pindahkan PPL-nya ke PML lain dulu.", 409);
+    }
+
+    const hitung = async (tabel: "sampel_lapangan" | "laporan_perjadin") => {
+      const { count, error } = await sb.from(tabel).select("tugas_id", { count: "exact", head: true }).eq("tugas_id", tugasId);
+      if (error) throw new Error(error.message);
+      return count ?? 0;
+    };
+    if ((await hitung("sampel_lapangan")) > 0) return galat("Penugasan sudah memiliki sampel lapangan dan tidak dapat dihapus.", 409);
+    if ((await hitung("laporan_perjadin")) > 0) return galat("Penugasan sudah memiliki laporan perjadin dan tidak dapat dihapus.", 409);
+
+    const { error } = await sb.from("penugasan_petugas").delete().eq("tugas_id", tugasId).eq("kegiatan_id", id);
+    if (error) throw new Error(error.message);
+    catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_HAPUS", entitas: "penugasan_petugas", entitasId: tugasId, kegiatanId: id, ringkasan: "Hapus penugasan", metadata: null });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    console.error("[penugasan DELETE]", e);
+    return galat("Gagal menghapus penugasan.", 500);
+  }
+}
+
+===== src/app/(main)/kegiatan/[id]/PenugasanPanel.tsx =====
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import AlokasiForm from "./AlokasiForm";
+import { Fragment } from "react";
+import PilihOrang, { namaKelompok, urutPegawai } from "./PilihOrang";
+import { namaKembar } from "@/lib/domisili";
+import MenuAksi, { klikBaris, type Aksi } from "@/components/MenuAksi";
+import { IkonTambah, IkonUbah } from "@/components/ikon";
+import { konfirmasi, Sibuk, Skeleton, TombolProses, toast } from "@/components/umpan-balik";
+import { TranslokAktif, BlokIsian, LipatIsian, tglSingkat, bedaDari, isianBawaan, isianLengkap, type Isian } from "./isian-tugas";
+import { NAMA_STATUS_TUGAS, STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
+
+/**
+ * P4.1 — Panel Penugasan Petugas (Tahap 2, hanya kegiatan Lapangan).
+ * Semua data lewat /api/kegiatan/[id]/penugasan; server memeriksa hak di setiap permintaan.
+ * Tidak mengimpor modul server-only.
+ */
+
+interface Item {
+  tugas_id: string;
+  user_id: string;
+  nama_petugas: string;
+  jabatan: string;
+  pengawas_id: string | null;
+  nama_pengawas: string | null;
+  status_tugas: string;
+  uraian_kegiatan: string;
+  tgl_mulai_tugas: string;
+  tgl_selesai_tugas: string;
+  kec_id: string | null;
+  nama_kec: string | null;
+  desa_id: string | null;
+  nama_desa: string | null;
+  max_perjadin: number;
+  sudah_st: boolean;
+  domisili?: string | null;
+}
+interface UserOpsi {
+  user_id: string;
+  nama_lengkap: string;
+  jabatan: string;
+  status_pegawai: string;
+  domisili?: string | null;
+}
+interface Data {
+  kegiatan: { tgl_mulai: string; tgl_selesai: string };
+  hak: { bisaUbah: boolean; lihat_semua: boolean };
+  maks_perjadin: number;
+  maks_sekali: number;
+  items: Item[];
+  opsi: { users: UserOpsi[]; kecamatan: { kec_id: string; nama_kec: string }[]; desa: { desa_id: string; kec_id: string; nama_desa: string }[] } | null;
+}
+interface Form {
+  status_tugas: StatusTugas;
+  uraian_kegiatan: string;
+  tgl_mulai_tugas: string;
+  tgl_selesai_tugas: string;
+  kec_id: string;
+  desa_id: string;
+  pengawas_id: string;
+  max_perjadin: string;
+}
+
+const INPUT = "rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+
+/** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
+export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, versi = 0, adaTranslok = true }: { adaTranslok?: boolean; kegiatanId: string; onUbah: () => void; bisaUbah?: boolean; versi?: number }) {
+  const url = `/api/kegiatan/${kegiatanId}/penugasan`;
+  const [data, setData] = useState<Data | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
+  const [editId, setEditId] = useState<string | null>(null); // null = tambah
+  const [pilihPetugas, setPilihPetugas] = useState<string[]>([]);
+  const [cariPetugas, setCariPetugas] = useState("");
+  const [centang, setCentang] = useState<string[]>([]);
+  const [pengawasMassal, setPengawasMassal] = useState("");
+  const [proses, setProses] = useState(false);
+  const setGalat = (teks: string | null) => {
+    if (teks) toast(teks, { gagal: true });
+  };
+  const [alokasi, setAlokasi] = useState(false);
+  const [disentuh, setDisentuh] = useState<string[]>([]); // kolom yang diketik manual
+  const [ubahPml, setUbahPml] = useState<Partial<Isian>>({});
+  const [terapkan, setTerapkan] = useState(false);
+
+  const [cariTim, setCariTim] = useState("");
+  const [tutup, setTutup] = useState<string[]>([]);
+  const akar = useRef<HTMLDivElement>(null);
+  const terbuka = alokasi || !!form;
+  // Form menggantikan daftar; pastikan terlihat.
+  useEffect(() => {
+    if (terbuka) akar.current?.scrollIntoView({ block: "start" });
+  }, [terbuka]);
+
+  const muat = useCallback(async () => {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as (Data & { error?: string }) | null;
+      if (!res.ok || !json) {
+        setGalatMuat(json?.error ?? "Gagal memuat penugasan.");
+        return;
+      }
+      setGalatMuat(null);
+      setData(json);
+      setCentang((c) => c.filter((id) => json.items.some((i) => i.tugas_id === id)));
+    } catch {
+      setGalatMuat("Gagal terhubung ke server.");
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat, versi]);
+
+  async function kirim(method: string, body: unknown, target = url): Promise<{ ok: boolean; json: Record<string, unknown> | null }> {
+    setProses(true);
+    setGalat(null);
+    try {
+      const res = await fetch(target, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!res.ok || !json?.ok) {
+        setGalat(String(json?.error ?? "Permintaan gagal."));
+        return { ok: false, json };
+      }
+      await muat();
+      onUbah();
+      return { ok: true, json };
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+      return { ok: false, json: null };
+    } finally {
+      setProses(false);
+    }
+  }
+
+  if (galatMuat) return <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galatMuat}</p>;
+  if (!data) return <Skeleton />;
+
+  const { opsi } = data;
+  const bisaUbah = bisaUbahInduk && data.hak.bisaUbah;
+  const sudahDitugaskan = new Set(data.items.map((i) => i.user_id));
+
+  function bukaTambah() {
+    setEditId(null);
+    setPilihPetugas([]);
+    setCariPetugas("");
+    setGalat(null);
+    setDisentuh([]);
+    setUbahPml({});
+    setForm({
+      status_tugas: "PENDATAAN",
+      ...isianBawaan(data!.items, "PENDATAAN", data!.kegiatan.tgl_mulai, data!.kegiatan.tgl_selesai),
+      kec_id: "",
+      desa_id: "",
+      pengawas_id: "",
+    });
+  }
+
+  function bukaUbah(i: Item) {
+    setEditId(i.tugas_id);
+    setUbahPml({});
+    setTerapkan(false);
+    setGalat(null);
+    setForm({
+      status_tugas: (STATUS_TUGAS as readonly string[]).includes(i.status_tugas) ? (i.status_tugas as StatusTugas) : "PENDATAAN",
+      uraian_kegiatan: i.uraian_kegiatan,
+      tgl_mulai_tugas: i.tgl_mulai_tugas,
+      tgl_selesai_tugas: i.tgl_selesai_tugas,
+      kec_id: i.kec_id ?? "",
+      desa_id: i.desa_id ?? "",
+      pengawas_id: i.pengawas_id ?? "",
+      max_perjadin: String(i.max_perjadin),
+    });
+  }
+
+  async function simpan() {
+    if (!form) return;
+    const bidang = { ...form, pengawas: pmlIsian };
+    const namaDari = (id: string) => data!.opsi?.users.find((u) => u.user_id === id)?.nama_lengkap ?? "-";
+    const dipilihNama = pilihPetugas.map(namaDari);
+    const lamaEdit = data!.items.find((i) => i.tugas_id === editId);
+    const berubah =
+      terapkan && lamaEdit && lamaEdit.status_tugas === form.status_tugas
+        ? (["uraian_kegiatan", "tgl_mulai_tugas", "tgl_selesai_tugas", "max_perjadin"] as const).filter((k) => String(lamaEdit[k]) !== form[k])
+        : [];
+    const r = editId
+      ? await kirim("PUT", { tugas_id: editId, ...bidang, terapkan_semua: berubah })
+      : await kirim("POST", { user_ids: pilihPetugas, ...bidang });
+    if (r.ok) {
+      const w = Array.isArray(r.json?.peringatan) ? (r.json?.peringatan as string[]) : [];
+      if (editId) {
+        toast(`Penugasan ${lamaEdit?.nama_petugas ?? ""} diperbarui`, {
+          daftar: [...(Number(r.json?.diterapkan) ? [`Juga diterapkan ke ${r.json?.diterapkan} lainnya`] : []), ...w],
+        });
+      } else toast(`${dipilihNama.length} penugasan dibuat`, { daftar: dipilihNama });
+      setForm(null);
+      setEditId(null);
+    }
+  }
+
+  async function hapus(i: Item) {
+    if (!(await konfirmasi({ judul: "Hapus penugasan?", pesan: i.nama_petugas, labelYa: "Hapus", bahaya: true }))) return;
+    const r = await kirim("DELETE", undefined, `${url}?tugas_id=${i.tugas_id}`);
+    if (r.ok) toast(`Penugasan ${i.nama_petugas} dihapus`);
+  }
+
+  async function terapkanPengawas() {
+    const orang = data!.items.filter((i) => centang.includes(i.tugas_id)).map((i) => i.nama_petugas);
+    const pml = data!.opsi?.users.find((u) => u.user_id === pengawasMassal)?.nama_lengkap ?? "-";
+    const r = await kirim("PATCH", { tugas_ids: centang, pengawas_id: pengawasMassal || null, pengawas: pmlIsian });
+    if (r.ok) {
+      toast(`Pengawas dipindah ke ${pml}`, { daftar: orang });
+      setCentang([]);
+    }
+  }
+
+  const kata = cariPetugas.trim().toLowerCase();
+  const petugasTersaring = urutPegawai(opsi?.users ?? [])
+    .filter((u) => !kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata) || (u.domisili ?? "").toLowerCase().includes(kata))
+    .slice(0, 150);
+  const kembar = namaKembar(opsi?.users ?? []);
+  const itemEdit = editId ? data.items.find((i) => i.tugas_id === editId) : null;
+
+  // AL.3/AL.6 — satu orang satu peran; server memeriksa ulang.
+  const statusDari = new Map(data.items.map((i) => [i.user_id, i.status_tugas]));
+  const sudahPml = new Set(data.items.flatMap((i) => (i.pengawas_id && i.pengawas_id !== i.user_id ? [i.pengawas_id] : [])));
+  const bolehPml = (u: string) => (statusDari.get(u) ?? "PENGAWASAN") === "PENGAWASAN";
+  async function batalForm() {
+    if (!editId && (pilihPetugas.length || disentuh.length) && !(await konfirmasi({ judul: "Buang isian yang belum disimpan?", labelYa: "Buang", bahaya: true }))) return;
+    setForm(null);
+    setEditId(null);
+  }
+  // AL.8 — tiap penugasan masuk tepat satu kelompok. Kunci "~" = bukan kelompok PML.
+  const kelompok = new Map<string, { nama: string; items: Item[] }>();
+  for (const i of data.items) {
+    const [kunci, nama] =
+      i.status_tugas === "PENGAWASAN"
+        ? [i.user_id, i.nama_petugas]
+        : i.status_tugas === "SUPERVISI"
+          ? ["~2", "Supervisor"]
+          : i.pengawas_id
+            ? [i.pengawas_id, i.nama_pengawas ?? "-"]
+            : ["~1", "Pencacah tanpa PML"];
+    const g = kelompok.get(kunci) ?? { nama, items: [] };
+    // Baris PML sendiri di urutan pertama kelompoknya.
+    if (i.user_id === kunci) g.items.unshift(i);
+    else g.items.push(i);
+    kelompok.set(kunci, g);
+  }
+  const urutan = (kunci: string) => (kunci === "~1" ? 0 : kunci === "~2" ? 2 : 1);
+  const grup = Array.from(kelompok, ([kunci, g]) => ({ kunci, ...g })).sort((a, b) => urutan(a.kunci) - urutan(b.kunci) || a.nama.localeCompare(b.nama, "id"));
+
+  const bawaan = (status: string) => isianBawaan(data.items, status, data.kegiatan.tgl_mulai, data.kegiatan.tgl_selesai);
+  const pmlIsian: Isian = { ...bawaan("PENGAWASAN"), ...ubahPml };
+  const pmlBaruForm = !!form && form.status_tugas === "PENDATAAN" && !!form.pengawas_id && !statusDari.has(form.pengawas_id);
+  const pmlBaruMassal = !!pengawasMassal && !statusDari.has(pengawasMassal);
+
+  function gantiStatus(status: StatusTugas) {
+    if (!form) return;
+    // Tambah: isian mengikuti status baru, kecuali yang sudah diketik manual.
+    const otomatis = editId ? [] : Object.entries(bawaan(status)).filter(([k]) => !disentuh.includes(k));
+    setForm({ ...form, ...Object.fromEntries(otomatis), status_tugas: status });
+  }
+  function ubahIsian(u: Partial<Isian>) {
+    setForm((f) => (f ? { ...f, ...u } : f));
+    setDisentuh((d) => [...d, ...Object.keys(u)]);
+  }
+  const centangBukanPencacah = data.items.some((i) => centang.includes(i.tugas_id) && i.status_tugas !== "PENDATAAN");
+  const peringatan = (i: Item): string[] => {
+    const w: string[] = [];
+    if (i.status_tugas === "PENDATAAN") {
+      if (!i.pengawas_id) w.push("Belum ada pengawas");
+      else if (!bolehPml(i.pengawas_id)) w.push("Pengawasnya bukan berstatus Pengawas");
+    } else if (i.pengawas_id) w.push("Seharusnya tanpa pengawas");
+    if (i.status_tugas !== "PENGAWASAN" && sudahPml.has(i.user_id)) w.push("Juga menjadi PML");
+    return w;
+  };
+
+  const selectPengawas = (nilai: string, setNilai: (v: string) => void, daftar: UserOpsi[], kecuali: string[]) => (
+    <PilihOrang
+      nilai={nilai}
+      onPilih={setNilai}
+      kembar={kembar}
+      placeholder="Ketik nama pengawas…"
+      daftar={daftar
+        .filter((u) => u.user_id === nilai || (bolehPml(u.user_id) && !kecuali.includes(u.user_id)))
+        // Yang sudah berstatus Pengawas di urutan atas.
+        .sort((a, b) => Number(statusDari.has(b.user_id)) - Number(statusDari.has(a.user_id)))
+        .map((u) => ({ ...u, ket: statusDari.has(u.user_id) ? "" : "belum bertugas" }))}
+    />
+  );
+
+  const q = cariTim.trim().toLowerCase();
+  const cocok = (i: Item) => `${i.nama_petugas} ${i.domisili ?? ""}`.toLowerCase().includes(q);
+  const grupTampil = grup.flatMap((g) => {
+    const items = !q || g.nama.toLowerCase().includes(q) ? g.items : g.items.filter((i) => i.user_id === g.kunci || cocok(i));
+    return !q || g.nama.toLowerCase().includes(q) || items.some(cocok) ? [{ ...g, items }] : [];
+  });
+  const centangi = (id: string) => setCentang((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
+
+  /** Hanya yang berbeda dari kebanyakan; tanpa hak lihat semua, tanggal selalu ditampilkan. */
+  const catatan = (i: Item) => {
+    if (!data.hak.lihat_semua) return [tglSingkat(i.tgl_mulai_tugas, i.tgl_selesai_tugas)];
+    return bedaDari(data.items, i).map((k) =>
+      k === "tanggal" ? `tanggal: ${tglSingkat(i.tgl_mulai_tugas, i.tgl_selesai_tugas)}` : k === "perjadin" ? `perjadin: ${i.max_perjadin}` : `uraian: ${i.uraian_kegiatan}`,
+    ).filter((x) => adaTranslok || !x.startsWith("perjadin"));
+  };
+
+  const aksiBaris = (i: Item) => {
+    const aksi: Aksi[] = [];
+    if (i.status_tugas === "PENDATAAN") aksi.push({ teks: i.pengawas_id ? "Pindahkan ke PML lain" : "Pasang PML", jalan: () => setCentang([i.tugas_id]) });
+    aksi.push({ teks: "Hapus penugasan", nada: "bahaya", jalan: () => void hapus(i) });
+    return (
+      <div className="flex shrink-0 items-center gap-1">
+        {i.status_tugas === "PENDATAAN" && !i.pengawas_id && (
+          <button type="button" disabled={proses} onClick={() => setCentang([i.tugas_id])} className="ui-btn ui-btn-sekunder">
+            Pasang PML
+          </button>
+        )}
+        <button type="button" disabled={proses} onClick={() => bukaUbah(i)} aria-label={`Ubah penugasan ${i.nama_petugas}`} title="Ubah" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-50 sm:min-h-8 sm:min-w-8">
+          <IkonUbah />
+        </button>
+        <MenuAksi label={`Aksi lain untuk ${i.nama_petugas}`} sibuk={proses} aksi={aksi} />
+      </div>
+    );
+  };
+
+  const isiBaris = (i: Item) => (
+    <>
+      {bisaUbah && (
+        <label className="flex min-h-11 min-w-8 cursor-pointer items-center justify-center">
+          <input type="checkbox" aria-label={`Pilih ${i.nama_petugas}`} checked={centang.includes(i.tugas_id)} onChange={() => centangi(i.tugas_id)} />
+        </label>
+      )}
+      <div className="min-w-0 flex-1 py-1">
+        <span className="text-sm font-medium text-gray-900">{i.nama_petugas}</span>
+        {kembar.has(i.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+        {i.domisili && <span className="ml-2 text-xs text-gray-500">{i.domisili}</span>}
+        {catatan(i).map((w) => <span key={w} className="block break-words text-xs text-gray-700">{w}</span>)}
+        {bisaUbah && peringatan(i).filter((w) => w !== "Belum ada pengawas").map((w) => <span key={w} className="block text-xs text-amber-700">{w}</span>)}
+        {i.sudah_st && <span className="block text-xs text-green-700">Sudah ada ST</span>}
+      </div>
+      {bisaUbah && aksiBaris(i)}
+    </>
+  );
+
+  const barisOrang = (i: Item) => (
+    <li key={i.tugas_id} {...(bisaUbah ? klikBaris(() => bukaUbah(i)) : {})} className={`flex items-center gap-2 px-2 ${bisaUbah ? "cursor-pointer hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]" : ""}`}>
+      {isiBaris(i)}
+    </li>
+  );
+
+  const ringkasStatus = (["PENDATAAN", "PENGAWASAN"] as const)
+    .filter((s) => data.items.some((i) => i.status_tugas === s))
+    .map((s) => ({ s, v: bawaan(s) }));
+
+  return (
+    <TranslokAktif.Provider value={adaTranslok}>
+    <div ref={akar} className="mt-3 scroll-mt-16 rounded-lg border border-gray-200 bg-white p-3 shadow-sm sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-gray-900">
+          Penugasan <span className="text-sm font-normal text-gray-500">{data.items.length} orang{!data.hak.lihat_semua ? " (terkait Anda)" : ""}</span>
+        </h2>
+        {bisaUbah && !terbuka && (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => { setGalat(null); setCentang([]); setAlokasi(true); }} className="ui-btn ui-btn-utama">
+              Alokasi PML–PPL
+            </button>
+            <button type="button" onClick={bukaTambah} className="ui-btn ui-btn-sekunder">
+              <IkonTambah /> Tambah
+            </button>
+          </div>
+        )}
+      </div>
+
+
+      {bisaUbah && alokasi && opsi && (
+        <AlokasiForm
+          kegiatanId={kegiatanId}
+          users={opsi.users}
+          items={data.items}
+          kecamatan={opsi.kecamatan}
+          desa={opsi.desa}
+          tglMulai={data.kegiatan.tgl_mulai}
+          tglSelesai={data.kegiatan.tgl_selesai}
+          maksPerjadin={data.maks_perjadin}
+          maksSekali={data.maks_sekali}
+          proses={proses}
+          onBatal={() => setAlokasi(false)}
+          onSimpan={async (body) => {
+            const r = await kirim("POST", body);
+            if (!r.ok) return;
+            const w = Array.isArray(r.json?.peringatan) ? (r.json.peringatan as string[]).join(" ") : "";
+            const nama = new Map(opsi.users.map((u) => [u.user_id, u.nama_lengkap]));
+            const grupBaru = (body.alokasi as { pengawas_id: string; user_ids: string[] }[]).filter((x) => x.user_ids.length);
+            toast(`Alokasi disimpan: ${grupBaru.reduce((n, x) => n + x.user_ids.length, 0)} PPL`, {
+              daftar: [...grupBaru.map((x) => `PML ${nama.get(x.pengawas_id)}: ${x.user_ids.map((u) => nama.get(u)).join(", ")}`), ...(w ? [w] : [])],
+            });
+            setAlokasi(false);
+          }}
+        />
+      )}
+
+      {bisaUbah && form && opsi && (
+        <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+          <h3 className="text-sm font-semibold text-gray-900">{editId ? `Ubah penugasan: ${itemEdit?.nama_petugas ?? ""}` : "Tambah penugasan"}</h3>
+
+          {!editId && (
+            <div className="mt-2">
+              <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-medium text-gray-700">
+                  {pilihPetugas.length} petugas dipilih (maks {data.maks_sekali})
+                </span>
+                <button type="button" onClick={() => setPilihPetugas([])} className="text-gray-600 hover:underline">
+                  Kosongkan
+                </button>
+              </div>
+              <input value={cariPetugas} onChange={(e) => setCariPetugas(e.target.value)} placeholder="Cari nama, jabatan, desa, kecamatan…" className={`${INPUT} mb-2 w-full max-w-xs`} />
+              <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white">
+                {petugasTersaring.map((u, n) => {
+                  const kunciPml = form.status_tugas !== "PENGAWASAN" && sudahPml.has(u.user_id);
+                  const ditugaskan = sudahDitugaskan.has(u.user_id) || kunciPml;
+                  return (
+                    <Fragment key={u.user_id}>{(n === 0 || namaKelompok(petugasTersaring[n - 1].status_pegawai) !== namaKelompok(u.status_pegawai)) && <p className="bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">{namaKelompok(u.status_pegawai)}</p>}<label className={`flex items-center gap-2 px-3 py-1.5 text-sm ${ditugaskan ? "opacity-50" : "cursor-pointer hover:bg-gray-50"}`}>
+                      <input
+                        type="checkbox"
+                        disabled={ditugaskan}
+                        checked={pilihPetugas.includes(u.user_id)}
+                        onChange={() => setPilihPetugas((p) => (p.includes(u.user_id) ? p.filter((x) => x !== u.user_id) : [...p, u.user_id]))}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">
+                          {u.nama_lengkap}
+                          {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+                        </span>
+                        {u.domisili && <span className="block truncate text-xs text-gray-500">{u.domisili}</span>}
+                      </span>
+                      <span className="truncate text-xs text-gray-400">{ditugaskan ? (kunciPml ? "sudah PML" : "sudah ditugaskan") : [u.jabatan, u.status_pegawai].filter((x) => x && x !== "-").join(" · ")}</span>
+                    </label></Fragment>
+                  );
+                })}
+                {petugasTersaring.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="text-xs font-medium text-gray-700">
+              Status tugas
+              <select value={form.status_tugas} onChange={(e) => gantiStatus(e.target.value as StatusTugas)} className={`${INPUT} mt-1 block w-full`}>
+                {STATUS_TUGAS.map((s) => (
+                  <option key={s} value={s}>
+                    {NAMA_STATUS_TUGAS[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="sm:col-span-2">
+              {editId ? <BlokIsian nilai={form} maks={data.maks_perjadin} onUbah={ubahIsian} /> : <LipatIsian judul="Isian" nilai={form} maks={data.maks_perjadin} onUbah={ubahIsian} />}
+            </div>
+            {form.status_tugas === "PENDATAAN" && (
+              <div className="text-xs font-medium text-gray-700 sm:col-span-2">
+                Pengawas (wajib)
+                {selectPengawas(form.pengawas_id, (v) => setForm({ ...form, pengawas_id: v }), opsi.users, editId ? [itemEdit?.user_id ?? ""] : pilihPetugas)}
+                {pmlBaruForm && (
+                  <div className="mt-2">
+                    <LipatIsian judul="Isian PML baru" nilai={pmlIsian} maks={data.maks_perjadin} onUbah={(u) => setUbahPml((l) => ({ ...l, ...u }))} />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {editId && itemEdit?.status_tugas === form.status_tugas && (
+            <label className="mt-3 flex items-start gap-2 text-xs text-gray-700">
+              <input type="checkbox" checked={terapkan} onChange={(e) => setTerapkan(e.target.checked)} />
+              <span>Terapkan juga ke semua {NAMA_STATUS_TUGAS[form.status_tugas]}. Hanya uraian, tanggal{adaTranslok ? ", dan maks. perjadin" : ""} yang Anda ubah.</span>
+            </label>
+          )}
+
+          <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-3 flex flex-wrap justify-end gap-2 rounded-b-lg border-t border-blue-200 bg-white px-3 py-2">
+            <button type="button" disabled={proses || (!editId && pilihPetugas.length === 0) || (form.status_tugas === "PENDATAAN" && !form.pengawas_id) || !isianLengkap(form) || (pmlBaruForm && !isianLengkap(pmlIsian))} onClick={() => void simpan()} className="ui-btn ui-btn-utama">
+              {proses ? <Sibuk>Menyimpan…</Sibuk> : editId ? "Simpan perubahan" : `Simpan${pilihPetugas.length ? ` (${pilihPetugas.length})` : ""}`}
+            </button>
+            <button type="button" disabled={proses} onClick={() => void batalForm()} className="ui-btn ui-btn-sekunder">
+              Batal
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!terbuka && (data.items.length === 0 ? (
+        <p className="mt-3 text-sm text-gray-500">Belum ada penugasan.</p>
+      ) : (
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {bisaUbah && (
+              <label className="flex min-h-11 items-center gap-1.5 px-2 text-xs text-gray-600">
+                <input type="checkbox" checked={centang.length === data.items.length} onChange={(e) => setCentang(e.target.checked ? data.items.map((i) => i.tugas_id) : [])} />
+                Semua
+              </label>
+            )}
+            <input value={cariTim} onChange={(e) => setCariTim(e.target.value)} aria-label="Cari petugas" placeholder="Cari nama atau desa…" className={`${INPUT} min-w-0 flex-1 sm:max-w-xs`} />
+            <button type="button" onClick={() => setTutup(tutup.length ? [] : grup.map((g) => g.kunci))} className="min-h-11 text-xs font-medium text-blue-700 hover:underline sm:min-h-8">
+              {tutup.length ? "Buka semua" : "Tutup semua"}
+            </button>
+          </div>
+          {data.hak.lihat_semua && ringkasStatus.map(({ s, v }) => (
+            <details key={s} className="mt-1 text-xs text-gray-600">
+              <summary className="cursor-pointer py-1">
+                {NAMA_STATUS_TUGAS[s]}: {tglSingkat(v.tgl_mulai_tugas, v.tgl_selesai_tugas)}
+                {adaTranslok ? ` · ${v.max_perjadin} perjadin` : ""} · uraian
+              </summary>
+              <p className="pl-4">{v.uraian_kegiatan}</p>
+            </details>
+          ))}
+
+          <div className="mt-2 space-y-2">
+            {grupTampil.map((g) => {
+              const kepala = g.items[0]?.user_id === g.kunci && g.items[0].status_tugas === "PENGAWASAN" ? g.items[0] : null;
+              const anggota = kepala ? g.items.slice(1) : g.items;
+              const bukaGrup = !!q || !tutup.includes(g.kunci);
+              const tanpa = g.kunci === "~1";
+              const jumlah = g.kunci.startsWith("~") ? `${anggota.length} orang` : `PML · ${anggota.filter((i) => i.status_tugas === "PENDATAAN").length} PPL`;
+              return (
+                <div key={g.kunci} className={`rounded-lg border ${tanpa ? "border-amber-300" : "border-gray-200"}`}>
+                  <div {...(kepala && bisaUbah ? klikBaris(() => bukaUbah(kepala)) : {})} className={`flex items-center gap-2 px-2 ${tanpa ? "bg-amber-50" : "bg-blue-50"} rounded-t-lg ${kepala && bisaUbah ? "cursor-pointer hover:shadow-[inset_4px_0_0_var(--color-blue-600)]" : ""}`}>
+                    <button type="button" aria-expanded={bukaGrup} aria-label={`${bukaGrup ? "Tutup" : "Buka"} ${g.nama}`} onClick={() => setTutup((l) => (l.includes(g.kunci) ? l.filter((x) => x !== g.kunci) : [...l, g.kunci]))} className="min-h-11 min-w-8 shrink-0 text-gray-600">
+                      {bukaGrup ? "▾" : "▸"}
+                    </button>
+                    {kepala ? isiBaris(kepala) : <span className="min-h-11 flex-1 content-center text-sm font-semibold text-gray-900">{tanpa ? "Tanpa PML" : g.nama}</span>}
+                    <span className={`shrink-0 text-xs font-medium ${tanpa ? "text-amber-800" : "text-blue-800"}`}>{jumlah}</span>
+                  </div>
+                  {bukaGrup && anggota.length > 0 && <ul className="divide-y divide-gray-100">{anggota.map(barisOrang)}</ul>}
+                </div>
+              );
+            })}
+            {grupTampil.length === 0 && <p className="text-sm text-gray-500">Tidak ada yang cocok.</p>}
+          </div>
+        </>
+      ))}
+
+      {bisaUbah && opsi && !terbuka && centang.length > 0 && (
+        <div className="sticky bottom-0 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-blue-300 bg-white p-2 text-xs shadow-lg">
+          <span className="font-medium text-gray-700">
+            {centang.length === 1 ? data.items.find((i) => i.tugas_id === centang[0])?.nama_petugas : `${centang.length} dipilih`}
+          </span>
+          <div className="min-w-0 flex-1 basis-56">
+            <PilihOrang
+              keAtas
+              nilai={pengawasMassal}
+              onPilih={setPengawasMassal}
+              kembar={kembar}
+              placeholder="Ketik nama PML tujuan…"
+              daftar={opsi.users
+                .filter((u) => bolehPml(u.user_id) && !data.items.some((i) => i.user_id === u.user_id && centang.includes(i.tugas_id)))
+                .sort((a, b) => Number(statusDari.has(b.user_id)) - Number(statusDari.has(a.user_id)))
+                .map((u) => ({ ...u, ket: statusDari.has(u.user_id) ? "" : "belum bertugas" }))}
+            />
+          </div>
+          {centangBukanPencacah && <span className="text-red-700">Pilih Pencacah saja.</span>}
+          <TombolProses sibuk={proses} disabled={!pengawasMassal || centangBukanPencacah || (pmlBaruMassal && !isianLengkap(pmlIsian))} onClick={() => void terapkanPengawas()}>
+            Terapkan
+          </TombolProses>
+          <button type="button" onClick={() => setCentang([])} className="ui-btn ui-btn-sekunder">
+            Batal
+          </button>
+          {pmlBaruMassal && (
+            <div className="max-h-60 w-full overflow-y-auto">
+              <LipatIsian judul="Isian PML baru" nilai={pmlIsian} maks={data.maks_perjadin} onUbah={(u) => setUbahPml((l) => ({ ...l, ...u }))} />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+    </TranslokAktif.Provider>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/AlokasiForm.tsx =====
+"use client";
+
+import { useEffect, useState } from "react";
+import { Fragment } from "react";
+import PilihOrang, { namaKelompok, urutPegawai } from "./PilihOrang";
+import { namaKembar } from "@/lib/domisili";
+import { konfirmasi, Sibuk } from "@/components/umpan-balik";
+import { LipatIsian, isianBawaan, isianLengkap, type Isian, type TugasIsian } from "./isian-tugas";
+
+/** AL.1 — Form alokasi PML–PPL. Rencana disusun di browser; server memeriksa ulang semuanya saat disimpan. */
+
+interface User {
+  user_id: string;
+  nama_lengkap: string;
+  jabatan: string;
+  status_pegawai: string;
+  domisili?: string | null;
+}
+interface Props {
+  kegiatanId: string;
+  users: User[];
+  items: (TugasIsian & { user_id: string; pengawas_id: string | null; nama_pengawas: string | null })[];
+  kecamatan: { kec_id: string; nama_kec: string }[];
+  desa: { desa_id: string; kec_id: string; nama_desa: string }[];
+  tglMulai: string;
+  tglSelesai: string;
+  maksPerjadin: number;
+  maksSekali: number;
+  proses: boolean;
+  onBatal: () => void;
+  onSimpan: (body: Record<string, unknown>) => void;
+}
+
+const INPUT = "rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const BTN = "rounded-md px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
+const BTN_GARIS = `${BTN} min-h-11 sm:min-h-8 border border-gray-300 bg-white text-gray-700 hover:bg-gray-50`;
+
+export default function AlokasiForm(p: Props) {
+  const [pmls, setPmls] = useState<string[]>([]);
+  const [aktif, setAktif] = useState("");
+  const [rencana, setRencana] = useState<Record<string, string>>({}); // PPL -> PML
+  const [cari, setCari] = useState("");
+  const [sumber, setSumber] = useState<{ kegiatan_id: string; nama_kegiatan: string; tahun_anggaran: number }[]>([]);
+  const [pesan, setPesan] = useState("");
+  const [ubahPencacah, setUbahPencacah] = useState<Partial<Isian>>({});
+  const [ubahPengawas, setUbahPengawas] = useState<Partial<Isian>>({});
+  const wilayah = { kec_id: "", desa_id: "" }; // belum ada filter wilayah di layar
+
+  useEffect(() => {
+    void (async () => {
+      const ambil = async (tab: string) => {
+        const res = await fetch(`/api/kegiatan?tab=${tab}&pageSize=50`, { cache: "no-store" }).catch(() => null);
+        const json = res?.ok ? await res.json().catch(() => null) : null;
+        return (json?.items ?? []) as ((typeof sumber)[number] & { tipe_kegiatan: string })[];
+      };
+      const semua = [...(await ambil("aktif")), ...(await ambil("arsip"))];
+      setSumber(semua.filter((k) => k.tipe_kegiatan === "LAPANGAN" && k.kegiatan_id !== p.kegiatanId));
+    })();
+  }, [p.kegiatanId]);
+
+  const nama = new Map(p.users.map((u) => [u.user_id, u.nama_lengkap]));
+  const domisili = new Map(p.users.map((u) => [u.user_id, u.domisili]));
+  const kembar = namaKembar(p.users);
+  const tugas = new Map(p.items.map((i) => [i.user_id, i]));
+  /** Alasan PPL tidak bisa dipilih, atau null. Hanya yang belum bertugas atau Pencacah tanpa PML. */
+  const kunci = (id: string): string | null => {
+    if (p.items.some((i) => i.pengawas_id === id)) return "sudah PML";
+    const t = tugas.get(id);
+    if (!t) return null;
+    if (t.status_tugas !== "PENDATAAN") return "bertugas lain";
+    return t.pengawas_id ? `PML: ${t.nama_pengawas ?? "-"}` : null;
+  };
+  const dipilih = Object.keys(rencana);
+  const bolehPml = (id: string) => (tugas.get(id)?.status_tugas ?? "PENGAWASAN") === "PENGAWASAN";
+  const binaan = (pml: string) => p.items.filter((i) => i.pengawas_id === pml).map((i) => i.user_id);
+  const kata = cari.trim().toLowerCase();
+  const tampil = urutPegawai(p.users.filter((u) => !pmls.includes(u.user_id) && (!kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata) || (u.domisili ?? "").toLowerCase().includes(kata))));
+
+  function tambahPml(id: string) {
+    if (!id) return;
+    setPmls((l) => (l.includes(id) ? l : [...l, id]));
+    setAktif(id);
+    setRencana((r) => Object.fromEntries(Object.entries(r).filter(([ppl]) => ppl !== id)));
+  }
+
+  function hapusPml(id: string) {
+    const sisa = pmls.filter((x) => x !== id);
+    setPmls(sisa);
+    if (aktif === id) setAktif(sisa[0] ?? "");
+    setRencana((r) => Object.fromEntries(Object.entries(r).filter(([, pml]) => pml !== id)));
+  }
+
+  function toggle(id: string) {
+    setPesan("");
+    setRencana((r) => {
+      const baru = { ...r };
+      if (baru[id] === aktif) delete baru[id];
+      else if (baru[id] || Object.keys(baru).length < p.maksSekali) baru[id] = aktif;
+      return baru;
+    });
+  }
+
+  function pilihSemua(jenis: "MITRA" | "ASN") {
+    const calon = tampil.filter((u) => u.status_pegawai === jenis && !rencana[u.user_id] && !kunci(u.user_id));
+    const muat = calon.slice(0, Math.max(0, p.maksSekali - dipilih.length));
+    setRencana((r) => ({ ...r, ...Object.fromEntries(muat.map((u) => [u.user_id, aktif])) }));
+    setPesan(`${muat.length} ${jenis} ditambahkan${calon.length > muat.length ? `; ${calon.length - muat.length} tidak muat (maks ${p.maksSekali} sekali simpan)` : ""}.`);
+  }
+
+  function bagiRata() {
+    const urut = [...dipilih].sort((a, b) => (nama.get(a) ?? "").localeCompare(nama.get(b) ?? "", "id"));
+    // Total per PML (lama + baru) diseimbangkan; PPL lama tidak dipindah.
+    const total = new Map(pmls.map((pml) => [pml, binaan(pml).length]));
+    const hasil: Record<string, string> = {};
+    for (const id of urut) {
+      const pml = pmls.reduce((a, b) => (total.get(b)! < total.get(a)! ? b : a));
+      hasil[id] = pml;
+      total.set(pml, total.get(pml)! + 1);
+    }
+    setRencana(hasil);
+    setPesan(`${urut.length} PPL dibagi ke ${pmls.length} PML.`);
+  }
+
+  async function salin(id: string) {
+    if (!id) return;
+    setPesan("Menyalin…");
+    const res = await fetch(`/api/kegiatan/${p.kegiatanId}/penugasan?salin=${id}`, { cache: "no-store" }).catch(() => null);
+    const json = res ? await res.json().catch(() => null) : null;
+    if (!res?.ok || !json) return setPesan(json?.error ?? "Gagal menyalin.");
+
+    const baru = { ...rencana };
+    const daftarPml = [...pmls];
+    let masuk = 0;
+    let lewat = 0;
+    for (const g of json.pasangan as { pengawas_id: string; user_ids: string[] }[]) {
+      for (const u of g.user_ids) {
+        // Dilewati: nonaktif, terkunci, sudah direncanakan, bentrok peran PML/PPL, atau melebihi batas.
+        const bisa =
+          nama.has(g.pengawas_id) && bolehPml(g.pengawas_id) && !baru[g.pengawas_id] && nama.has(u) && !kunci(u) && !baru[u] && !daftarPml.includes(u) && Object.keys(baru).length < p.maksSekali;
+        if (!bisa) {
+          lewat++;
+          continue;
+        }
+        if (!daftarPml.includes(g.pengawas_id)) daftarPml.push(g.pengawas_id);
+        baru[u] = g.pengawas_id;
+        masuk++;
+      }
+    }
+    setRencana(baru);
+    setPmls(daftarPml);
+    setAktif(aktif || daftarPml[0] || "");
+    setPesan(masuk + lewat === 0 ? "Kegiatan itu belum punya pasangan PML–PPL." : `${masuk} PPL disalin, ${lewat} dilewati.`);
+  }
+
+  const pencacah = { ...isianBawaan(p.items, "PENDATAAN", p.tglMulai, p.tglSelesai), ...ubahPencacah };
+  const pengawas = { ...isianBawaan(p.items, "PENGAWASAN", p.tglMulai, p.tglSelesai), ...ubahPengawas };
+  const adaPmlBaru = dipilih.some((u) => !tugas.has(rencana[u]));
+  const lengkap = isianLengkap(pencacah) && (!adaPmlBaru || isianLengkap(pengawas));
+
+  const simpan = () =>
+    p.onSimpan({
+      mode: "alokasi",
+      ...pencacah,
+      ...wilayah,
+      pengawas,
+      alokasi: pmls.map((pml) => ({ pengawas_id: pml, user_ids: dipilih.filter((u) => rencana[u] === pml) })),
+    });
+
+  const terkunci = tampil.filter((u) => kunci(u.user_id));
+  const bisa = tampil.filter((u) => !kunci(u.user_id));
+  const baris = (u: User, n: number, daftar: User[]) => {
+    const alasan = kunci(u.user_id);
+    const pml = rencana[u.user_id];
+    return (
+      <Fragment key={u.user_id}>
+        {(n === 0 || namaKelompok(daftar[n - 1].status_pegawai) !== namaKelompok(u.status_pegawai)) && <p className="bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">{namaKelompok(u.status_pegawai)}</p>}
+        <label className={`flex min-h-11 items-center gap-2 px-3 py-1 text-sm ${alasan ? "text-gray-500" : "cursor-pointer hover:bg-blue-50"}`}>
+          <input type="checkbox" disabled={!!alasan} checked={pml === aktif} onChange={() => toggle(u.user_id)} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">
+              {u.nama_lengkap}
+              {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+            </span>
+            {u.domisili && <span className="block truncate text-xs text-gray-500">{u.domisili}</span>}
+          </span>
+          <span className="max-w-[40%] truncate text-xs text-gray-500">{alasan ?? (pml && pml !== aktif ? `di ${nama.get(pml)}` : "")}</span>
+        </label>
+      </Fragment>
+    );
+  };
+
+  async function batal() {
+    if (pmls.length && !(await konfirmasi({ judul: "Buang alokasi yang belum disimpan?", labelYa: "Buang", bahaya: true }))) return;
+    p.onBatal();
+  }
+
+  return (
+    <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-gray-900">Alokasi PML–PPL</h3>
+        <select value="" onChange={(e) => void salin(e.target.value)} aria-label="Salin dari kegiatan lain" className={`${INPUT} min-h-11 w-full bg-white sm:min-h-8 sm:w-60`}>
+          <option value="">Salin dari kegiatan lain…</option>
+          {sumber.map((k) => (
+            <option key={k.kegiatan_id} value={k.kegiatan_id}>
+              {k.nama_kegiatan} ({k.tahun_anggaran})
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="mt-2">
+        <PilihOrang daftar={p.users.filter((u) => !pmls.includes(u.user_id) && bolehPml(u.user_id))} kembar={kembar} onPilih={tambahPml} placeholder="+ Ketik nama PML…" />
+      </div>
+
+      {pmls.length === 0 ? (
+        <p className="mt-2 text-xs text-gray-600">Pilih PML dulu, lalu centang PPL yang diawasinya.</p>
+      ) : (
+        <div className="mt-3 grid items-start gap-3 lg:grid-cols-2">
+          <div className="space-y-2">
+            {pmls.map((pml) => {
+              const anggota = dipilih.filter((u) => rencana[u] === pml);
+              const lama = binaan(pml);
+              return (
+                <div key={pml} className={`rounded-lg border bg-white p-2 ${aktif === pml ? "border-blue-600 ring-1 ring-blue-600" : "border-gray-200"}`}>
+                  <div className="flex items-center gap-2 text-sm">
+                    <button type="button" aria-pressed={aktif === pml} onClick={() => setAktif(pml)} className="min-h-11 min-w-0 flex-1 text-left sm:min-h-8">
+                      <span className="font-semibold text-gray-900">{nama.get(pml)}</span>
+                      <span className="ml-2 text-xs text-gray-600">{lama.length} lama + {anggota.length} baru</span>
+                      {domisili.get(pml) && <span className="block text-xs text-gray-500">{domisili.get(pml)}</span>}
+                    </button>
+                    <button type="button" onClick={() => hapusPml(pml)} className="min-h-11 px-2 text-xs font-medium text-red-700 hover:underline sm:min-h-8">
+                      Hapus
+                    </button>
+                  </div>
+                  {anggota.length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {anggota.map((u) => (
+                        <button key={u} type="button" aria-label={`Batalkan ${nama.get(u)}`} onClick={() => setRencana((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== u)))} className="min-h-11 rounded-full border border-blue-200 bg-blue-50 px-3 text-xs text-blue-800 sm:min-h-7">
+                          {nama.get(u)} ×
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {lama.length > 0 && (
+                    <details className="mt-1 text-xs text-gray-500">
+                      <summary className="cursor-pointer py-1">PPL lama ({lama.length})</summary>
+                      {lama.map((u) => nama.get(u) ?? "(nonaktif)").join("; ")}
+                    </details>
+                  )}
+                </div>
+              );
+            })}
+            {pmls.length > 1 && (
+              <button type="button" disabled={dipilih.length === 0} onClick={bagiRata} className={BTN_GARIS}>
+                Bagi rata
+              </button>
+            )}
+          </div>
+
+          <div>
+            <div className="flex flex-wrap gap-2">
+              <input value={cari} onChange={(e) => setCari(e.target.value)} aria-label="Cari calon PPL" placeholder="Cari nama, jabatan, desa, kecamatan…" className={`${INPUT} min-w-0 flex-1 basis-48 bg-white`} />
+              <button type="button" onClick={() => pilihSemua("MITRA")} className={BTN_GARIS}>
+                Semua Mitra
+              </button>
+              <button type="button" onClick={() => pilihSemua("ASN")} className={BTN_GARIS}>
+                Semua ASN
+              </button>
+            </div>
+            <div className="mt-2 max-h-80 overflow-y-auto rounded-lg border border-gray-200 bg-white">
+              {bisa.map((u, n) => baris(u, n, bisa))}
+              {bisa.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang bisa dipilih.</p>}
+              {terkunci.length > 0 && (
+                <details className="border-t border-gray-200" open={kata ? true : undefined}>
+                  <summary className="cursor-pointer px-3 py-2 text-xs text-gray-600">Tidak bisa dipilih ({terkunci.length})</summary>
+                  {terkunci.map((u, n) => baris(u, n, terkunci))}
+                </details>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {pesan && <p role="status" className="mt-2 text-xs text-gray-700">{pesan}</p>}
+
+      <div className="mt-3 space-y-2">
+        <LipatIsian judul="Isian Pencacah" nilai={pencacah} maks={p.maksPerjadin} onUbah={(u) => setUbahPencacah((l) => ({ ...l, ...u }))} />
+        {adaPmlBaru && <LipatIsian judul="Isian PML baru" nilai={pengawas} maks={p.maksPerjadin} onUbah={(u) => setUbahPengawas((l) => ({ ...l, ...u }))} />}
+      </div>
+
+      <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-3 flex flex-wrap items-center justify-end gap-2 rounded-b-lg border-t border-blue-200 bg-white px-3 py-2">
+        <span className="mr-auto text-xs text-gray-600">{dipilih.length} PPL baru</span>
+        <button type="button" disabled={p.proses} onClick={() => void batal()} className={BTN_GARIS}>
+          Batal
+        </button>
+        <button type="button" disabled={p.proses || dipilih.length === 0 || !lengkap} onClick={simpan} className="ui-btn ui-btn-utama">
+          {p.proses ? <Sibuk>Menyimpan…</Sibuk> : "Simpan alokasi"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/BagiSlsMassal.tsx =====
+"use client";
+
+import { toast } from "@/components/umpan-balik";
+import { useRef, useState } from "react";
+import { ketGalat, LABEL_KET_BAGI, pecahSls, type EntriBagi, type KetBagi } from "@/lib/updating";
+
+/** 12.2b — Bagi SLS lewat ketik/tempel atau template Excel; selalu lewat pratinjau sebelum disimpan. */
+
+interface BarisPratinjau {
+  id_sub_sls: string;
+  tugas_id: string;
+  ket: KetBagi;
+  nama_sls: string;
+  nama_desa: string;
+  nama_kec: string;
+  pemilik_lama: string;
+}
+interface Pratinjau {
+  entri: EntriBagi[];
+  baris: BarisPratinjau[];
+  galat_berkas: string[];
+}
+
+const TAMPIL = 200;
+const TOMBOL = "rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
+
+export default function BagiSlsMassal(props: {
+  kegiatanId: string;
+  tugasId: string;
+  namaPetugas: Map<string, string>;
+  onSimpan: () => Promise<unknown>;
+}) {
+  const url = `/api/kegiatan/${props.kegiatanId}/updating/massal`;
+  const [teks, setTeks] = useState("");
+  const [pratinjau, setPratinjau] = useState<Pratinjau | null>(null);
+  const [asalKetik, setAsalKetik] = useState(false);
+  const [pindahkan, setPindahkan] = useState(false);
+  const [proses, setProses] = useState(false);
+  const setGalat = (teks: string | null) => {
+    if (teks) toast(teks, { gagal: true });
+  };
+  const berkasRef = useRef<HTMLInputElement>(null);
+
+  async function kirim<T>(body: BodyInit, json: boolean): Promise<T | null> {
+    setProses(true);
+    setGalat("");
+    try {
+      const res = await fetch(url, { method: "POST", body, headers: json ? { "Content-Type": "application/json" } : undefined });
+      const j = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+      if (res.ok && j) return j;
+      setGalat(j?.error ?? "Gagal memproses.");
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    } finally {
+      setProses(false);
+    }
+    return null;
+  }
+
+  async function periksa(body: BodyInit, json: boolean, dariKetik: boolean) {
+    setPratinjau(null);
+    setPindahkan(false);
+    const j = await kirim<Pratinjau>(body, json);
+    if (!j) return;
+    setAsalKetik(dariKetik);
+    setPratinjau(j);
+  }
+
+  async function periksaBerkas(f: File | undefined) {
+    if (!f) return;
+    const fd = new FormData();
+    fd.append("file", f);
+    await periksa(fd, false, false);
+    if (berkasRef.current) berkasRef.current.value = "";
+  }
+
+  async function simpan() {
+    if (!pratinjau) return;
+    const j = await kirim<{ disimpan: number; dilewati: number }>(JSON.stringify({ entri: pratinjau.entri, simpan: true, pindahkan }), true);
+    if (!j) return;
+    setPratinjau(null);
+    if (asalKetik) setTeks("");
+    toast(`${j.disimpan} SLS disimpan`, {
+      daftar: [...new Set(pratinjau.baris.map((b) => props.namaPetugas.get(b.tugas_id) ?? "-"))].map((n) => `Untuk ${n}`).concat(j.dilewati ? [`${j.dilewati} milik petugas lain tidak dipindahkan`] : []),
+    });
+    await props.onSimpan();
+  }
+
+  const hitung = (k: KetBagi) => pratinjau?.baris.filter((b) => b.ket === k).length ?? 0;
+  const adaGalat = Boolean(pratinjau && (pratinjau.galat_berkas.length || pratinjau.baris.some((b) => ketGalat(b.ket))));
+  const akanDisimpan = hitung("BARU") + (pindahkan ? hitung("PINDAH") : 0);
+  // Bermasalah di atas agar langsung terlihat.
+  const urut = pratinjau ? [...pratinjau.baris].sort((a, b) => Number(ketGalat(b.ket)) - Number(ketGalat(a.ket)) || Number(b.ket === "PINDAH") - Number(a.ket === "PINDAH")) : [];
+  const jumlahKetik = pecahSls(teks).length;
+
+  return (
+    <div className="mt-2 space-y-2">
+      <textarea
+        aria-label="Daftar ID SLS"
+        rows={4}
+        value={teks}
+        onChange={(e) => {
+          setTeks(e.target.value);
+          if (asalKetik) setPratinjau(null);
+        }}
+        placeholder={"Ketik atau tempel ID SLS 16 digit, satu per baris atau dipisah koma\n3309010001000400\n3309010001000500"}
+        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-mono text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className={TOMBOL}
+          disabled={proses || !props.tugasId || !jumlahKetik}
+          onClick={() => void periksa(JSON.stringify({ entri: [{ tugas_id: props.tugasId, teks }] }), true, true)}
+        >
+          Periksa {jumlahKetik || ""} ID
+        </button>
+        {!props.tugasId && jumlahKetik > 0 && <span className="text-xs text-amber-800">Pilih Pencacah dulu.</span>}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2 text-sm">
+        <span className="text-gray-700">Banyak petugas sekaligus:</span>
+        <a href={url} className="rounded-lg border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50">
+          Unduh template
+        </a>
+        <button type="button" disabled={proses} onClick={() => berkasRef.current?.click()} className="rounded-lg border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+          Unggah template
+        </button>
+        <input ref={berkasRef} type="file" accept=".xlsx" className="hidden" onChange={(e) => void periksaBerkas(e.target.files?.[0])} />
+      </div>
+
+      {proses && <p className="text-xs text-gray-500">Memproses…</p>}
+
+      {pratinjau && (
+        <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-2">
+          <p className="text-xs font-medium text-gray-800">
+            Pratinjau (belum disimpan):{" "}
+            {(Object.keys(LABEL_KET_BAGI) as KetBagi[])
+              .filter((k) => hitung(k))
+              .map((k) => `${hitung(k)} ${LABEL_KET_BAGI[k].toLowerCase()}`)
+              .join(", ") || "tidak ada ID"}
+          </p>
+          {pratinjau.galat_berkas.map((g) => (
+            <p key={g} className="text-xs text-red-700">
+              {g}
+            </p>
+          ))}
+          <ul className="max-h-60 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200 bg-white text-xs">
+            {urut.slice(0, TAMPIL).map((b) => (
+              <li key={`${b.id_sub_sls}|${b.tugas_id}`} className="flex flex-wrap items-center justify-between gap-1 px-3 py-1.5">
+                <span className="min-w-0">
+                  <span className="block font-medium text-gray-900">{[b.nama_sls, b.nama_desa, b.nama_kec].filter(Boolean).join(", ") || b.id_sub_sls}</span>
+                  <span className="block text-gray-500">
+                    {b.id_sub_sls} → {props.namaPetugas.get(b.tugas_id) ?? ""}
+                  </span>
+                </span>
+                <span className={`rounded px-1.5 py-0.5 font-medium ${ketGalat(b.ket) ? "bg-red-100 text-red-700" : b.ket === "PINDAH" ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-700"}`}>
+                  {LABEL_KET_BAGI[b.ket]}
+                  {b.ket === "PINDAH" && b.pemilik_lama ? `: ${b.pemilik_lama}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {urut.length > TAMPIL && <p className="text-xs text-gray-500">{urut.length - TAMPIL} baris lain tidak ditampilkan.</p>}
+          {hitung("PINDAH") > 0 && (
+            <label className="flex items-center gap-2 text-xs text-gray-800">
+              <input type="checkbox" checked={pindahkan} onChange={(e) => setPindahkan(e.target.checked)} />
+              Pindahkan {hitung("PINDAH")} SLS yang dipegang orang lain
+            </label>
+          )}
+          {adaGalat && <p className="text-xs text-red-700">Perbaiki yang bermasalah, lalu periksa ulang. Belum ada yang disimpan.</p>}
+          <div className="flex gap-2">
+            <button type="button" className={TOMBOL} disabled={proses || adaGalat || !akanDisimpan} onClick={() => void simpan()}>
+              Simpan {akanDisimpan || ""} SLS
+            </button>
+            <button type="button" onClick={() => setPratinjau(null)} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700">
+              Batal
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/PilihOrang.tsx =====
+"use client";
+
+// Pemilih orang dengan ketik-cari; hasil dikelompokkan ASN di atas, Mitra di bawah.
+import { useState } from "react";
+
+export interface OrangPilihan {
+  user_id: string;
+  nama_lengkap: string;
+  status_pegawai: string;
+  domisili?: string | null;
+  ket?: string;
+}
+
+const BATAS = 50;
+
+export const urutPegawai = <T extends { status_pegawai: string }>(l: T[]) =>
+  [...l].sort((a, b) => Number(b.status_pegawai === "ASN") - Number(a.status_pegawai === "ASN"));
+
+export const namaKelompok = (s: string) => (s === "ASN" ? "ASN" : "Mitra");
+
+export default function PilihOrang({ daftar, kembar, nilai = "", onPilih, placeholder, keAtas }: {
+  /** Daftar membuka ke atas (dipakai di bilah bawah). */
+  keAtas?: boolean;
+  daftar: OrangPilihan[];
+  kembar: Set<string>;
+  nilai?: string;
+  onPilih: (id: string) => void;
+  placeholder: string;
+}) {
+  const [buka, setBuka] = useState(false);
+  const [cari, setCari] = useState("");
+  const kata = cari.trim().toLowerCase();
+  const cocok = daftar.filter((u) => !kata || u.nama_lengkap.toLowerCase().includes(kata) || (u.domisili ?? "").toLowerCase().includes(kata));
+  const kelompok = ["ASN", "Mitra"].map((judul) => ({ judul, isi: cocok.filter((u) => namaKelompok(u.status_pegawai) === judul) }));
+  const terpilih = daftar.find((u) => u.user_id === nilai);
+
+  function pilih(id: string) {
+    onPilih(id);
+    setBuka(false);
+    setCari("");
+  }
+
+  return (
+    <div className="relative w-full max-w-sm" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) { setBuka(false); setCari(""); } }}>
+      <div className="flex gap-1">
+        <input
+          value={buka ? cari : (terpilih?.nama_lengkap ?? "")}
+          placeholder={terpilih?.nama_lengkap ?? placeholder}
+          aria-label={placeholder}
+          onFocus={() => setBuka(true)}
+          onClick={() => setBuka(true)}
+          onChange={(e) => { setCari(e.target.value); setBuka(true); }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setBuka(false);
+            if (e.key === "Enter") {
+              e.preventDefault();
+              const pertama = kelompok.flatMap((g) => g.isi)[0];
+              if (buka && kata && pertama) pilih(pertama.user_id);
+            }
+          }}
+          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+        />
+        {nilai && (
+          <button type="button" onClick={() => pilih("")} aria-label="Kosongkan pilihan" className="rounded-lg border border-gray-300 bg-white px-2 text-sm text-gray-600">×</button>
+        )}
+      </div>
+      {buka && (
+        // preventDefault menjaga fokus di kotak cari saat daftar diklik atau digulir.
+        <div onMouseDown={(e) => e.preventDefault()} className={`absolute left-0 right-0 z-20 ${keAtas ? "bottom-full mb-1" : "mt-1"} max-h-72 overflow-y-auto rounded-lg border border-gray-300 bg-white shadow-lg`}>
+          {kelompok.map((g) => g.isi.length > 0 && (
+            <div key={g.judul}>
+              <p className="sticky top-0 bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">{g.judul} ({g.isi.length})</p>
+              {g.isi.slice(0, BATAS).map((u) => (
+                <button key={u.user_id} type="button" onClick={() => pilih(u.user_id)} className="block w-full px-3 py-1.5 text-left text-sm text-gray-900 hover:bg-blue-50">
+                  <span className="block">
+                    {u.nama_lengkap}
+                    {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+                  </span>
+                  {(u.domisili || u.ket) && <span className="block text-xs text-gray-500">{[u.domisili, u.ket].filter(Boolean).join(" · ")}</span>}
+                </button>
+              ))}
+              {g.isi.length > BATAS && <p className="px-3 py-1 text-xs text-gray-500">{g.isi.length - BATAS} lainnya: ketik untuk mempersempit.</p>}
+            </div>
+          ))}
+          {cocok.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada yang cocok.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/BintangPilih.tsx =====
+"use client";
+import { SKOR_MAKS } from "@/lib/penilaian";
+
+export default function BintangPilih({ nilai, mati, onPilih }: { nilai: number; mati?: boolean; onPilih: (n: number) => void }) {
+  return (
+    <div className="mt-1.5 grid max-w-md grid-cols-5 gap-1.5 sm:grid-cols-10 sm:gap-1">
+      {Array.from({ length: SKOR_MAKS }, (_, x) => x + 1).map((b) => (
+        <button
+          key={b}
+          type="button"
+          disabled={mati}
+          aria-label={`${b} dari ${SKOR_MAKS}`}
+          aria-pressed={nilai === b}
+          onClick={() => onPilih(b)}
+          className={`flex min-h-12 items-center justify-center rounded-lg border text-base font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 sm:min-h-11 ${nilai === b ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 bg-white text-gray-800 hover:bg-blue-50"}`}
+        >
+          {b}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+===== src/lib/data-kolom-petugas.ts =====
+import "server-only";
+import { kolomPetugas, type OrangKolom, type TugasKolom } from "@/lib/kolom-petugas";
+import type { getSupabaseAdmin } from "@/lib/supabase";
+import { potong } from "@/lib/supabase-util";
+
+/** Ambil data kolom petugas (lihat `kolom-petugas.ts`) untuk dokumen berbasis laporan: hasil per tugas_id. */
+export async function ambilKolomPetugas(
+  sb: ReturnType<typeof getSupabaseAdmin>,
+  daftar: { user_id: string; tugas_id: string }[],
+): Promise<Map<string, ReturnType<typeof kolomPetugas>>> {
+  async function ambil<T>(tabel: string, kolom: string, kunci: string, nilai: (string | null | undefined)[]): Promise<T[]> {
+    const hasil: T[] = [];
+    for (const bagian of potong(Array.from(new Set(nilai.filter((x): x is string => !!x))), 100)) {
+      const { data, error } = await sb.from(tabel).select(kolom).in(kunci, bagian);
+      if (error) throw new Error(error.message);
+      hasil.push(...((data ?? []) as unknown as T[]));
+    }
+    return hasil;
+  }
+
+  const users = await ambil<OrangKolom & { user_id: string }>(
+    "users", "user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan, status_pegawai", "user_id", daftar.map((d) => d.user_id),
+  );
+  const tugas = await ambil<TugasKolom & { tugas_id: string }>(
+    "penugasan_petugas", "tugas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id", "tugas_id", daftar.map((d) => d.tugas_id),
+  );
+  const kec = await ambil<{ kec_id: string; nama_kec: string }>("master_kecamatan", "kec_id, nama_kec", "kec_id", tugas.map((t) => t.kec_id));
+  const desa = await ambil<{ desa_id: string; nama_desa: string }>("master_desa", "desa_id, nama_desa", "desa_id", tugas.map((t) => t.desa_id));
+
+  const wilayah = {
+    kecNama: new Map(kec.map((k) => [k.kec_id, k.nama_kec])),
+    desaNama: new Map(desa.map((d) => [d.desa_id, d.nama_desa])),
+  };
+  const orang = new Map(users.map((u) => [u.user_id, u]));
+  const perTugas = new Map(tugas.map((t) => [t.tugas_id, t]));
+  const hasil = new Map<string, ReturnType<typeof kolomPetugas>>();
+  for (const d of daftar) {
+    const u = orang.get(d.user_id);
+    if (u) hasil.set(d.tugas_id, kolomPetugas(u, perTugas.get(d.tugas_id) ?? null, wilayah));
+  }
+  return hasil;
+}
+
+===== src/lib/kolom-petugas.ts =====
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
+import { NAMA_STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
+
+/**
+ * Satu-satunya daftar kolom baris petugas untuk tabel template (Surat Tugas & Daftar Hadir).
+ * Template bebas memakai kolom mana pun; kolom baru cukup ditambahkan di sini.
+ */
+
+export interface OrangKolom {
+  nama_lengkap: string;
+  id_pegawai?: string | null;
+  pangkat?: string | null;
+  golongan?: string | null;
+  jabatan?: string | null;
+  status_pegawai?: string | null;
+}
+
+export interface TugasKolom {
+  status_tugas: string;
+  uraian_kegiatan?: string | null;
+  tgl_mulai_tugas?: string | null;
+  tgl_selesai_tugas?: string | null;
+  kec_id?: string | null;
+  desa_id?: string | null;
+}
+
+export function kolomPetugas(
+  u: OrangKolom,
+  t: TugasKolom | null,
+  wilayah: { kecNama: Map<string, string>; desaNama: Map<string, string> },
+  /** Dipakai bila orang itu tanpa penugasan, mis. "Ketua Tim" atau "Panitia". */
+  peranTanpaTugas = "",
+) {
+  const pg = [u.pangkat, u.golongan].filter((x) => x && x !== "-");
+  const lokasi = [t?.desa_id ? wilayah.desaNama.get(t.desa_id) : null, t?.kec_id ? wilayah.kecNama.get(t.kec_id) : null]
+    .filter(Boolean)
+    .join(", ");
+  return {
+    nama: u.nama_lengkap,
+    nip_id: u.id_pegawai ?? "",
+    pangkat_gol: pg.length === 2 ? `${pg[0]} (${pg[1]})` : pg[0] ?? "-",
+    jabatan: u.jabatan ?? "",
+    status_pegawai: u.status_pegawai ?? "",
+    status_tugas: t ? NAMA_STATUS_TUGAS[t.status_tugas as StatusTugas] ?? t.status_tugas : peranTanpaTugas,
+    uraian_kegiatan: t?.uraian_kegiatan ?? "",
+    periode: t?.tgl_mulai_tugas && t.tgl_selesai_tugas ? formatTanggalKegiatan(t.tgl_mulai_tugas, t.tgl_selesai_tugas) : "",
+    lokasi: t ? lokasi || "-" : "",
+  };
+}

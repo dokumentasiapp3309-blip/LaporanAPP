@@ -202,7 +202,7 @@ export async function POST(req: Request) {
     }));
   if (kecUbah.length > 0) {
     const { error } = await db.from("master_kecamatan").upsert(kecUbah);
-    if (error) return gagal(500, "Gagal memperbarui kecamatan.");
+    if (error) return gagal(500, "Gagal memperbarui kecamatan. Unggah ulang file yang sama.");
   }
 
   // 8. Tulis desa.
@@ -230,7 +230,7 @@ export async function POST(req: Request) {
       .map((x) => ({ desa_id: x.ada.desa_id, kec_id: x.ada.kec_id, kode_desa: x.ada.kode_desa, nama_desa: x.nama }));
     for (const bagian of potong(desaUbah, CHUNK)) {
       const { error } = await db.from("master_desa").upsert(bagian);
-      if (error) return gagal(500, "Gagal memperbarui desa.");
+      if (error) return gagal(500, "Gagal memperbarui desa. Unggah ulang file yang sama.");
     }
   }
 

@@ -394,21 +394,21 @@ export default function LaporanKegiatan({
                 return (
                   <Fragment key={it.perjadin_id}>
                     <tr className="align-top hover:bg-slate-50/60">
-                      <td className="px-4 py-3 font-medium text-slate-900">{it.perjadin_ke}</td>
-                      <td className="px-3 py-3 text-slate-800">
+                      <td data-label="Ke" className="px-4 py-3 font-medium text-slate-900">{it.perjadin_ke}</td>
+                      <td data-label="Tanggal" className="px-3 py-3 text-slate-800">
                         {formatTanggalKegiatan(it.tgl_berangkat, it.tgl_kembali)}
                         <span className="block text-xs text-slate-500">{it.lama_hari} hari</span>
                       </td>
-                      <td className="px-3 py-3 text-slate-800">
+                      <td data-label="Tujuan" className="px-3 py-3 text-slate-800">
                         {lokasi(it)}
                         {it.petugas_nama && <span className="block text-xs text-slate-500">{it.petugas_nama}</span>}
                       </td>
-                      <td className="px-3 py-3">
+                      <td data-label="Status" className="px-3 py-3">
                         <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${WARNA[it.status_laporan] ?? WARNA.DRAFT}`}>
                           {NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-xs text-slate-600">
+                      <td data-label="Dokumen" className="px-3 py-3 text-xs text-slate-600">
                         {info?.dokumen.length
                           ? info.dokumen.map((d) => (
                               <div key={d.kode_template}>
@@ -420,7 +420,7 @@ export default function LaporanKegiatan({
                             ))
                           : "-"}
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Aksi" className="px-4 py-3">
                         <div className="flex items-center justify-end gap-2">
               {tombolUtama(it, info, !!boleh)}
               <MenuAksi label={`Aksi lain laporan ke-${it.perjadin_ke}`} aksi={aksiLain(it, info, !!boleh)} sibuk={menghapus === it.perjadin_id} />

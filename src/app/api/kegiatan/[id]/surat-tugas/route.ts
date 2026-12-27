@@ -30,7 +30,7 @@ import { catatAudit, ipDari } from "@/lib/audit";
  *  POST (PER_ORANG) -> { tgl_surat, pejabat_ttd_id?, items:[{tugas_id, no_surat}] } (maks MAKS_ST_SEKALI)
  *          => { ok, berhasil[], gagal[], peringatan[] }. Penugasan yang sudah ber-ST PER_ORANG dibuat ulang
  *          (baris surat_tugas yang sama diperbarui, file Drive lama dipindah ke Sampah).
- *  POST (LAMPIRAN) -> { mode:"LAMPIRAN", tgl_surat, pejabat_ttd_id?, gabung?:false, items:[{status_tugas, jenis:"MITRA"|"ASN", no_surat}] } (maks 6)
+ *  POST (LAMPIRAN) -> { mode:"LAMPIRAN", tgl_surat, pejabat_ttd_id?, gabung?:false, items:[{status_tugas, jenis:"MITRA"|"ASN", no_surat}] } (satu kelompok per permintaan)
  *          T1a: default satu surat per status tugas per jenis (Mitra/ASN, dari users.status_pegawai). gabung:true -> satu surat per status tugas (jenis dibaca "SEMUA", maks 3).
  *          Surat Lampiran lama berpola lain (pisah <-> gabung) ditolak; pengguna menghapusnya dulu (DELETE).
  *          => { ok, berhasil[{kunci, nama, jumlah, no_surat, pdf_url, docx_url}], gagal[{kunci, nama, error}], peringatan[] }.
@@ -46,8 +46,8 @@ export const maxDuration = 60;
 const KODE_TEMPLATE = "ST_INDIVIDU";
 const KODE_TEMPLATE_LAMPIRAN = "ST_LAMPIRAN";
 const KOLOM_TUGAS = "tugas_id, st_id, user_id, pengawas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id";
-const KOLOM_ST = "st_id, no_surat, tgl_surat, mode_cetak, status_tugas_group, drive_pdf_id, drive_docx_id";
-const PERAN_LIHAT_SEMUA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
+const KOLOM_ST = "st_id, no_surat, tgl_surat, mode_cetak, status_tugas_group, drive_pdf_id, drive_docx_id, jenis_lampiran";
+const PERAN_LIHAT_SEMUA = ["Admin", "Ketua Tim", "Pembuat", "Operator", "Viewer"];
 const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 
 interface KegRow {
@@ -84,6 +84,16 @@ interface StRow {
   status_tugas_group: string | null;
   drive_pdf_id: string | null;
   drive_docx_id: string | null;
+  jenis_lampiran: JenisLampiran | null;
+}
+interface Orang {
+  user_id: string;
+  id_pegawai: string;
+  nama_lengkap: string;
+  pangkat: string;
+  golongan: string;
+  jabatan: string;
+  status_pegawai: string | null;
 }
 
 /** Urutan surat tugas: status tugas (Pendataan, Pengawasan, Supervisi), lalu Mitra sebelum ASN, lalu nama. */
@@ -179,26 +189,41 @@ async function bacaTemplate(kode: string = KODE_TEMPLATE): Promise<{ template_id
   return r?.google_doc_id ? { template_id: String(r.template_id), google_doc_id: String(r.google_doc_id) } : null;
 }
 
-async function bacaStByIds(ids: string[]): Promise<Map<string, StRow>> {
-  const peta = new Map<string, StRow>();
-  const sb = getSupabaseAdmin();
+const bacaSemuaTugas = (id: string) =>
+  ambilSemua<TugasRow>((a, b) =>
+    getSupabaseAdmin().from("penugasan_petugas").select(KOLOM_TUGAS).eq("kegiatan_id", id).order("created_at").order("tugas_id").range(a, b),
+  );
+const bacaSemuaSt = (id: string) =>
+  ambilSemua<StRow>((a, b) => getSupabaseAdmin().from("surat_tugas").select(KOLOM_ST).eq("kegiatan_id", id).order("st_id").range(a, b));
+
+async function bacaOrang(ids: string[]): Promise<Map<string, Orang>> {
+  const peta = new Map<string, Orang>();
   for (const bagian of potong(Array.from(new Set(ids)), 100)) {
-    const { data, error } = await sb
-      .from("surat_tugas")
-      .select(KOLOM_ST)
-      .in("st_id", bagian);
+    const { data, error } = await getSupabaseAdmin().from("users").select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan, status_pegawai").in("user_id", bagian);
     if (error) throw new Error(error.message);
-    for (const r of (data ?? []) as StRow[]) peta.set(r.st_id, r);
+    for (const u of (data ?? []) as Orang[]) peta.set(u.user_id, u);
   }
   return peta;
 }
 
+/** Cocokkan surat Lampiran dengan jenis kelompok. Surat lama (tanpa jenis_lampiran) dibaca dari komposisi anggota. */
+function penentuJenis(semuaSt: StRow[], komposisi: Map<string, JenisLampiran>) {
+  return (st: StRow, j: JenisLampiran): boolean => {
+    if (st.jenis_lampiran) return st.jenis_lampiran === j;
+    if (komposisi.get(st.st_id) === j) return true;
+    // Surat lama berisi satu jenis: dianggap gabungan bila satu-satunya lampiran status itu.
+    return j === "SEMUA" && komposisi.has(st.st_id) && semuaSt.filter((x) => x.mode_cetak === "LAMPIRAN" && x.status_tugas_group === st.status_tugas_group && komposisi.has(x.st_id)).length === 1;
+  };
+}
+
 async function defaultPejabat(): Promise<{ user_id: string; nama: string } | null> {
   const sb = getSupabaseAdmin();
-  const { data: ins } = await sb.from("pengaturan_instansi").select("default_pejabat_ttd_st_id").eq("id", 1).maybeSingle();
+  const { data: ins, error } = await sb.from("pengaturan_instansi").select("default_pejabat_ttd_st_id").eq("id", 1).maybeSingle();
+  if (error) throw new Error(error.message);
   const uid = (ins as { default_pejabat_ttd_st_id: string | null } | null)?.default_pejabat_ttd_st_id;
   if (!uid) return null;
-  const { data: u } = await sb.from("users").select("user_id, nama_lengkap").eq("user_id", uid).maybeSingle();
+  const { data: u, error: e2 } = await sb.from("users").select("user_id, nama_lengkap").eq("user_id", uid).eq("is_aktif", true).maybeSingle();
+  if (e2) throw new Error(e2.message);
   const r = u as { user_id: string; nama_lengkap: string } | null;
   return r ? { user_id: r.user_id, nama: r.nama_lengkap } : null;
 }
@@ -212,35 +237,37 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   try {
     const akses = await getKegiatanHak(s.userId, id);
     if (!akses) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
-    const keg = await bacaKegiatan(id);
-    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    const keg = akses.kegiatan as unknown as KegRow;
 
     const sb = getSupabaseAdmin();
     const bisaUbah = !!akses.hak.bisaUbah && keg.status_kegiatan !== "ARSIP";
     const lihatSemua = akses.isAdmin || akses.hak.peranSaya.some((p) => PERAN_LIHAT_SEMUA.includes(p));
 
-    let tugas = await ambilSemua<TugasRow>((a, b) =>
-      sb
-        .from("penugasan_petugas")
-        .select("tugas_id, st_id, user_id, pengawas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id")
-        .eq("kegiatan_id", id)
-        .order("created_at")
-        .order("tugas_id")
-        .range(a, b),
-    );
-    if (!lihatSemua) tugas = tugas.filter((t) => t.user_id === s.userId || t.pengawas_id === s.userId);
-
-    const nama = new Map<string, string>();
-    const statusPegawai = new Map<string, string | null>();
-    for (const bagian of potong(Array.from(new Set(tugas.map((t) => t.user_id))), 100)) {
-      const { data, error } = await sb.from("users").select("user_id, nama_lengkap, status_pegawai").in("user_id", bagian);
-      if (error) throw new Error(error.message);
-      for (const u of (data ?? []) as { user_id: string; nama_lengkap: string; status_pegawai: string | null }[]) {
-        nama.set(u.user_id, u.nama_lengkap);
-        statusPegawai.set(u.user_id, u.status_pegawai);
-      }
-    }
-    const stMap = await bacaStByIds(tugas.map((t) => t.st_id).filter((x): x is string => !!x));
+    const [semuaTugas, semuaSt, templ, templLampiran, usersAsn, pejabatDefault] = await Promise.all([
+      bacaSemuaTugas(id),
+      bacaSemuaSt(id),
+      bacaTemplate(),
+      bacaTemplate(KODE_TEMPLATE_LAMPIRAN),
+      bisaUbah
+        ? ambilSemua<{ user_id: string; nama_lengkap: string; jabatan: string }>((a, b) =>
+            sb.from("users").select("user_id, nama_lengkap, jabatan").eq("is_aktif", true).eq("status_pegawai", "ASN").order("nama_lengkap").order("user_id").range(a, b),
+          )
+        : Promise.resolve([]),
+      bisaUbah ? defaultPejabat() : Promise.resolve(null),
+    ]);
+    const tugas = lihatSemua ? semuaTugas : semuaTugas.filter((t) => t.user_id === s.userId || t.pengawas_id === s.userId);
+    const orang = await bacaOrang(semuaTugas.map((t) => t.user_id));
+    const namaDari = (uid: string) => orang.get(uid)?.nama_lengkap ?? "-";
+    const jenisOrang = (uid: string) => orang.get(uid)?.status_pegawai ?? null;
+    const stMap = new Map(semuaSt.map((x) => [x.st_id, x]));
+    const berkasSt = (st: StRow) => ({
+      st_id: st.st_id,
+      no_surat: st.no_surat,
+      tgl_surat: st.tgl_surat,
+      mode_cetak: st.mode_cetak,
+      pdf_url: tautanBerkas(s.userId, st.drive_pdf_id),
+      docx_url: tautanBerkas(s.userId, st.drive_docx_id),
+    });
 
     const items = tugas
       .map((t) => {
@@ -248,41 +275,31 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
         return {
           tugas_id: t.tugas_id,
           user_id: t.user_id,
-          nama: nama.get(t.user_id) ?? "-",
+          nama: namaDari(t.user_id),
           status_tugas: t.status_tugas,
-          status_pegawai: statusPegawai.get(t.user_id) ?? null,
-          st: st
-            ? {
-                st_id: st.st_id,
-                no_surat: st.no_surat,
-                tgl_surat: st.tgl_surat,
-                mode_cetak: st.mode_cetak,
-                pdf_url: tautanBerkas(s.userId, st.drive_pdf_id),
-                docx_url: tautanBerkas(s.userId, st.drive_docx_id),
-              }
-            : null,
+          status_pegawai: jenisOrang(t.user_id),
+          tgl_mulai: String(t.tgl_mulai_tugas ?? "").slice(0, 10),
+          st: st ? berkasSt(st) : null,
         };
       })
       .sort(bandingUrut);
 
-    let users: { user_id: string; nama_lengkap: string; jabatan: string }[] = [];
-    let pejabatDefault: { user_id: string; nama: string } | null = null;
-    if (bisaUbah) {
-      users = await ambilSemua((a, b) =>
-        sb.from("users").select("user_id, nama_lengkap, jabatan").eq("is_aktif", true).eq("status_pegawai", "ASN").order("nama_lengkap").order("user_id").range(a, b),
-      );
-      pejabatDefault = await defaultPejabat();
+    const users = [...usersAsn];
+    if (pejabatDefault && !users.some((u) => u.user_id === pejabatDefault.user_id)) {
+      users.push({ user_id: pejabatDefault.user_id, nama_lengkap: pejabatDefault.nama, jabatan: "" });
     }
+    const dipakai = new Set(semuaTugas.map((t) => t.st_id));
+    const yatim = bisaUbah ? semuaSt.filter((x) => !dipakai.has(x.st_id)).map(berkasSt) : [];
 
     // Kelompok LAMPIRAN (T1a): default per status tugas x jenis (Mitra/ASN); gabung = per status tugas saja.
-    const jenisPerSt = hitungJenisSt(tugas.map((t) => ({ st_id: t.st_id, status_pegawai: statusPegawai.get(t.user_id) })));
+    const cocokSt = penentuJenis(semuaSt, hitungJenisSt(semuaTugas.map((t) => ({ st_id: t.st_id, status_pegawai: jenisOrang(t.user_id) }))));
     const bangunKelompok = (gabung: boolean) =>
       STATUS_TUGAS.flatMap((status) =>
         (gabung ? (["SEMUA"] as const) : (["MITRA", "ASN"] as const)).flatMap((jenis) => {
-          const anggota = tugas.filter((t) => t.status_tugas === status && cocokJenis(jenis, statusPegawai.get(t.user_id)));
+          const anggota = tugas.filter((t) => t.status_tugas === status && cocokJenis(jenis, jenisOrang(t.user_id)));
           if (anggota.length === 0) return [];
           const stIds = Array.from(new Set(anggota.map((t) => t.st_id).filter((x): x is string => !!x)));
-          const st = stIds.map((x) => stMap.get(x)).find((x) => x && x.mode_cetak === "LAMPIRAN" && x.status_tugas_group === status && jenisPerSt.get(x.st_id) === jenis) ?? null;
+          const st = stIds.map((x) => stMap.get(x)).find((x) => x && x.mode_cetak === "LAMPIRAN" && x.status_tugas_group === status && cocokSt(x, jenis)) ?? null;
           return [
             {
               kunci: `${status}:${jenis}`,
@@ -291,7 +308,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
               nama_kelompok: namaKelompok(status, jenis),
               jumlah: anggota.length,
               nama: anggota
-                .map((t) => ({ status_tugas: t.status_tugas, status_pegawai: statusPegawai.get(t.user_id), nama: nama.get(t.user_id) ?? "-" }))
+                .map((t) => ({ status_tugas: t.status_tugas, status_pegawai: jenisOrang(t.user_id), nama: namaDari(t.user_id) }))
                 .sort(bandingUrut)
                 .map((x) => x.nama),
               // petugas yang belum tercantum di lampiran terbitan (ditambah sesudah ST dibuat, atau masih ber-ST lain)
@@ -300,18 +317,9 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
               // petugas yang masih di surat Lampiran berpola lain (pisah <-> gabung): surat lama harus dihapus dulu
               konflik: anggota.filter((t) => {
                 const x = t.st_id ? stMap.get(t.st_id) : null;
-                return !!x && x.mode_cetak === "LAMPIRAN" && jenisPerSt.get(x.st_id) !== jenis;
+                return !!x && x.mode_cetak === "LAMPIRAN" && !cocokSt(x, jenis);
               }).length,
-              st: st
-                ? {
-                    st_id: st.st_id,
-                    no_surat: st.no_surat,
-                    tgl_surat: st.tgl_surat,
-                    mode_cetak: st.mode_cetak,
-                    pdf_url: tautanBerkas(s.userId, st.drive_pdf_id),
-                    docx_url: tautanBerkas(s.userId, st.drive_docx_id),
-                  }
-                : null,
+              st: st ? berkasSt(st) : null,
             },
           ];
         }),
@@ -319,8 +327,6 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const kelompok = bangunKelompok(false);
     const kelompokGabung = bangunKelompok(true);
 
-    const templ = await bacaTemplate();
-    const templLampiran = await bacaTemplate(KODE_TEMPLATE_LAMPIRAN);
     return NextResponse.json({
       kegiatan: { kegiatan_id: keg.kegiatan_id, kode_kegiatan: keg.kode_kegiatan, nama_kegiatan: keg.nama_kegiatan, status_kegiatan: keg.status_kegiatan },
       hak: { bisaUbah, lihat_semua: lihatSemua },
@@ -330,6 +336,8 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       kelompok_gabung: kelompokGabung,
       pejabat_default: pejabatDefault,
       maks_sekali: MAKS_ST_SEKALI,
+      dasar_lengkap: dasarLengkap(keg),
+      yatim,
       users,
       items,
     });
@@ -339,17 +347,117 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   }
 }
 
+const galatJson = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+
+class GalatSimpan extends Error {}
+const GALAT_SIMPAN: Record<string, string> = {
+  ST_NOMOR: "Nomor surat baru saja dipakai surat lain. Muat ulang lalu ganti nomornya.",
+  ST_BERUBAH: "Data penugasan berubah saat surat dibuat (mungkin oleh pengguna lain). Muat ulang lalu coba lagi.",
+  ST_HILANG: "Surat lama sudah dihapus pengguna lain. Muat ulang lalu coba lagi.",
+};
+
+/** Simpan baris surat_tugas + tautan penugasan sekaligus (fungsi database p8-21). */
+async function simpanSt(kolom: Record<string, unknown>, stLama: string | null, anggota: TugasRow[], abaikan: string[]): Promise<string> {
+  const { data, error } = await getSupabaseAdmin().rpc("simpan_surat_tugas", {
+    p_data: kolom,
+    p_st_lama: stLama,
+    p_tugas: anggota.map((t) => ({ tugas_id: t.tugas_id, st_id: t.st_id })),
+    p_abaikan: abaikan,
+  });
+  if (error) {
+    if (GALAT_SIMPAN[error.message]) throw new GalatSimpan(GALAT_SIMPAN[error.message]);
+    throw new Error(error.message);
+  }
+  return String(data);
+}
+
+/** st_id yang akan diganti di permintaan-permintaan berikutnya: nomornya boleh diambil alih. */
+function idDigantiKlien(raw: unknown): string[] {
+  const a = (raw as { diganti_st?: unknown } | null)?.diganti_st;
+  return Array.isArray(a) ? a.filter((x): x is string => typeof x === "string" && RE_UUID.test(x)).slice(0, 1000) : [];
+}
+
+/** Pemeriksaan bersama kedua mode: hak, kegiatan, dasar surat, template, pejabat. */
+async function siapkan(userId: string, id: string, kode: string, pejabatDipilih: string | null) {
+  const akses = await getKegiatanHak(userId, id);
+  if (!akses) return galatJson("Kegiatan tidak ditemukan.", 404);
+  const keg = akses.kegiatan as unknown as KegRow;
+  if (keg.status_kegiatan === "ARSIP") return galatJson("Kegiatan sudah diarsipkan (hanya-lihat).", 409);
+  if (!akses.hak.bisaUbah) return galatJson("Anda tidak berhak membuat surat tugas kegiatan ini.", 403);
+  if (keg.tipe_kegiatan !== "LAPANGAN") return galatJson("Surat tugas hanya untuk kegiatan Lapangan.", 409);
+  if (!dasarLengkap(keg)) return galatJson(PESAN_DASAR_KOSONG, 409);
+  const templ = await bacaTemplate(kode);
+  if (!templ) return galatJson(`Template ${kode} belum diisi Admin (menu Template & Upload).`, 409);
+
+  const pejabatId = pejabatDipilih || (await defaultPejabat())?.user_id;
+  if (!pejabatId) return galatJson("Pejabat penandatangan belum dipilih dan belum ada default di Pengaturan Instansi.", 409);
+  const { data, error } = await getSupabaseAdmin().from("users").select("user_id, nama_lengkap").eq("user_id", pejabatId).eq("is_aktif", true).maybeSingle();
+  if (error) throw new Error(error.message);
+  const pejabat = data as { user_id: string; nama_lengkap: string } | null;
+  if (!pejabat) return galatJson("Pejabat penandatangan tidak ditemukan atau nonaktif.", 422);
+  return { keg, templ, pejabat };
+}
+
+/** Sub-folder Drive "2 - Persiapan"; null bila gagal. */
+async function folderPersiapan(keg: KegRow): Promise<string | null> {
+  try {
+    const peta = await ensureDriveFolderTree({
+      tahunAnggaran: keg.tahun_anggaran,
+      kodeKegiatan: keg.kode_kegiatan,
+      namaKegiatan: keg.nama_kegiatan,
+      kegiatanFolderId: keg.folder_drive_id ?? undefined,
+    });
+    if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
+      await getSupabaseAdmin().from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", keg.kegiatan_id);
+    }
+    return peta.subfolders.persiapan;
+  } catch (e) {
+    console.error("[surat-tugas] drive", e);
+    return null;
+  }
+}
+
+async function petaWilayah(tugas: TugasRow[]) {
+  const sb = getSupabaseAdmin();
+  const unik = (x: (string | null)[]) => potong(Array.from(new Set(x.filter((v): v is string => !!v))), 100);
+  const kecNama = new Map<string, string>();
+  const desaNama = new Map<string, string>();
+  for (const bagian of unik(tugas.map((t) => t.kec_id))) {
+    const { data, error } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const k of (data ?? []) as { kec_id: string; nama_kec: string }[]) kecNama.set(k.kec_id, k.nama_kec);
+  }
+  for (const bagian of unik(tugas.map((t) => t.desa_id))) {
+    const { data, error } = await sb.from("master_desa").select("desa_id, nama_desa").in("desa_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const d of (data ?? []) as { desa_id: string; nama_desa: string }[]) desaNama.set(d.desa_id, d.nama_desa);
+  }
+  return { kecNama, desaNama };
+}
+
+async function buang(ids: (string | null)[]) {
+  for (const fid of ids) if (fid) await trashDriveFile(fid).catch((e) => console.error("[surat-tugas] trash", e));
+}
+
+/** Peringatan lunak: nomor yang sama sudah ada di kegiatan lain. */
+async function peringatanNomorLain(id: string, nomor: string[]): Promise<string[]> {
+  if (!nomor.length) return [];
+  const { data } = await getSupabaseAdmin().from("surat_tugas").select("no_surat").neq("kegiatan_id", id).in("no_surat", nomor).limit(20);
+  const ada = Array.from(new Set(((data ?? []) as { no_surat: string }[]).map((x) => x.no_surat)));
+  return ada.length ? [`Nomor ${ada.join(", ")} juga dipakai di kegiatan lain. Pastikan memang benar.`] : [];
+}
+
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const s = await sesiAtauGalat();
   if (s instanceof NextResponse) return s;
-  if (!RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+  if (!RE_UUID.test(id)) return galatJson("Kegiatan tidak ditemukan.", 404);
 
   let raw: unknown = null;
   try {
     raw = await req.json();
   } catch {
-    return NextResponse.json({ ok: false, error: "Body harus berupa JSON." }, { status: 422 });
+    return galatJson("Body harus berupa JSON.", 422);
   }
   if (raw && typeof raw === "object" && String((raw as Record<string, unknown>).mode ?? "").toUpperCase() === "LAMPIRAN") {
     return postLampiran(s.userId, id, raw, ipDari(req));
@@ -359,104 +467,42 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const input = v.data;
 
   try {
-    const akses = await getKegiatanHak(s.userId, id);
-    if (!akses) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
-    const keg = await bacaKegiatan(id);
-    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
-    if (keg.status_kegiatan === "ARSIP") return NextResponse.json({ ok: false, error: "Kegiatan sudah diarsipkan (hanya-lihat)." }, { status: 409 });
-    if (!akses.hak.bisaUbah) return NextResponse.json({ ok: false, error: "Anda tidak berhak membuat surat tugas kegiatan ini." }, { status: 403 });
-    if (keg.tipe_kegiatan !== "LAPANGAN") return NextResponse.json({ ok: false, error: "Surat tugas hanya untuk kegiatan Lapangan." }, { status: 409 });
-
-    if (!dasarLengkap(keg)) return NextResponse.json({ ok: false, error: PESAN_DASAR_KOSONG }, { status: 409 });
-    const templ = await bacaTemplate();
-    if (!templ) {
-      return NextResponse.json({ ok: false, error: `Template ${KODE_TEMPLATE} belum diisi Admin (menu Template & Upload).` }, { status: 409 });
-    }
-
+    const siapan = await siapkan(s.userId, id, KODE_TEMPLATE, input.pejabat_ttd_id);
+    if (siapan instanceof NextResponse) return siapan;
+    const { keg, templ, pejabat } = siapan;
     const sb = getSupabaseAdmin();
-
-    // Pejabat penandatangan: pilihan form, atau default Pengaturan Instansi.
-    let pejabatId = input.pejabat_ttd_id;
-    if (!pejabatId) pejabatId = (await defaultPejabat())?.user_id ?? null;
-    if (!pejabatId) {
-      return NextResponse.json({ ok: false, error: "Pejabat penandatangan belum dipilih dan belum ada default di Pengaturan Instansi." }, { status: 409 });
-    }
-    const { data: pj } = await sb.from("users").select("user_id, nama_lengkap").eq("user_id", pejabatId).eq("is_aktif", true).maybeSingle();
-    const pejabat = pj as { user_id: string; nama_lengkap: string } | null;
-    if (!pejabat) return NextResponse.json({ ok: false, error: "Pejabat penandatangan tidak ditemukan atau nonaktif." }, { status: 422 });
 
     // Penugasan harus milik kegiatan ini.
     const ids = input.items.map((i) => i.tugas_id);
-    const { data: tdata, error: terr } = await sb
-      .from("penugasan_petugas")
-      .select("tugas_id, st_id, user_id, pengawas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id")
-      .eq("kegiatan_id", id)
-      .in("tugas_id", ids);
+    const [{ data: tdata, error: terr }, semuaSt] = await Promise.all([
+      sb.from("penugasan_petugas").select(KOLOM_TUGAS).eq("kegiatan_id", id).in("tugas_id", ids),
+      bacaSemuaSt(id),
+    ]);
     if (terr) throw new Error(terr.message);
     const tugasMap = new Map(((tdata ?? []) as TugasRow[]).map((t) => [t.tugas_id, t]));
-    if (tugasMap.size !== ids.length) {
-      return NextResponse.json({ ok: false, error: "Sebagian penugasan tidak ditemukan. Muat ulang halaman lalu coba lagi." }, { status: 422 });
-    }
+    if (tugasMap.size !== ids.length) return galatJson("Sebagian penugasan tidak ditemukan. Muat ulang halaman lalu coba lagi.", 422);
+    const dipilih = Array.from(tugasMap.values());
 
     // ST lama (bila dibuat ulang) harus PER_ORANG.
-    const stLama = await bacaStByIds(Array.from(tugasMap.values()).map((t) => t.st_id).filter((x): x is string => !!x));
-    for (const t of tugasMap.values()) {
-      const lama = t.st_id ? stLama.get(t.st_id) : null;
-      if (lama && lama.mode_cetak !== "PER_ORANG") {
-        return NextResponse.json({ ok: false, error: "Ada petugas yang sudah masuk surat tugas mode Lampiran; tidak bisa dibuat ulang per orang." }, { status: 409 });
-      }
+    const stMap = new Map(semuaSt.map((x) => [x.st_id, x]));
+    const lamaDari = (t: TugasRow) => (t.st_id ? stMap.get(t.st_id) ?? null : null);
+    if (dipilih.some((t) => lamaDari(t) && lamaDari(t)!.mode_cetak !== "PER_ORANG")) {
+      return galatJson("Ada petugas yang sudah masuk surat tugas mode Lampiran; tidak bisa dibuat ulang per orang.", 409);
     }
 
-    // Nomor tidak boleh bentrok dengan ST lain di kegiatan ini (selain yang sedang dibuat ulang).
-    const idStDiganti = new Set(Array.from(stLama.keys()));
-    const semuaSt = await ambilSemua<{ st_id: string; no_surat: string }>((a, b) =>
-      sb.from("surat_tugas").select("st_id, no_surat").eq("kegiatan_id", id).order("st_id").range(a, b),
-    );
-    const terpakai = new Set(semuaSt.filter((x) => !idStDiganti.has(x.st_id)).map((x) => x.no_surat.trim().toLowerCase()));
+    // Nomor tidak boleh bentrok dengan ST lain di kegiatan ini (selain yang sedang/akan dibuat ulang).
+    const abaikan = [...idDigantiKlien(raw), ...dipilih.flatMap((t) => (t.st_id ? [t.st_id] : []))];
+    const diganti = new Set(abaikan);
+    const terpakai = new Set(semuaSt.filter((x) => !diganti.has(x.st_id)).map((x) => x.no_surat.trim().toLowerCase()));
     const bentrok = input.items.find((i) => terpakai.has(i.no_surat.toLowerCase()));
-    if (bentrok) {
-      return NextResponse.json({ ok: false, error: `Nomor surat "${bentrok.no_surat}" sudah dipakai surat tugas lain di kegiatan ini.` }, { status: 422 });
-    }
+    if (bentrok) return galatJson(`Nomor surat "${bentrok.no_surat}" sudah dipakai surat tugas lain di kegiatan ini.`, 422);
 
-    // Data petugas + wilayah.
-    const uidList = Array.from(new Set(Array.from(tugasMap.values()).map((t) => t.user_id)));
-    const { data: udata, error: uerr } = await sb.from("users").select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan, status_pegawai").in("user_id", uidList);
-    if (uerr) throw new Error(uerr.message);
-    const userMap = new Map(((udata ?? []) as { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string }[]).map((u) => [u.user_id, u]));
-    const kecIds = Array.from(new Set(Array.from(tugasMap.values()).map((t) => t.kec_id).filter((x): x is string => !!x)));
-    const desaIds = Array.from(new Set(Array.from(tugasMap.values()).map((t) => t.desa_id).filter((x): x is string => !!x)));
-    const kecNama = new Map<string, string>();
-    const desaNama = new Map<string, string>();
-    if (kecIds.length) {
-      const { data } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", kecIds);
-      for (const k of (data ?? []) as { kec_id: string; nama_kec: string }[]) kecNama.set(k.kec_id, k.nama_kec);
-    }
-    if (desaIds.length) {
-      const { data } = await sb.from("master_desa").select("desa_id, nama_desa").in("desa_id", desaIds);
-      for (const d of (data ?? []) as { desa_id: string; nama_desa: string }[]) desaNama.set(d.desa_id, d.nama_desa);
-    }
-
-    // Folder Drive: sub-folder "2 - Persiapan".
-    let folderId: string;
-    try {
-      const peta = await ensureDriveFolderTree({
-        tahunAnggaran: keg.tahun_anggaran,
-        kodeKegiatan: keg.kode_kegiatan,
-        namaKegiatan: keg.nama_kegiatan,
-        kegiatanFolderId: keg.folder_drive_id ?? undefined,
-      });
-      folderId = peta.subfolders.persiapan;
-      if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
-        await sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
-      }
-    } catch (e) {
-      console.error("[surat-tugas] drive", e);
-      return NextResponse.json({ ok: false, error: "Gagal menyiapkan folder Google Drive." }, { status: 502 });
-    }
+    const [userMap, wilayah, folderId] = await Promise.all([bacaOrang(dipilih.map((t) => t.user_id)), petaWilayah(dipilih), folderPersiapan(keg)]);
+    if (!folderId) return galatJson("Gagal menyiapkan folder Google Drive.", 502);
 
     const berhasil: { tugas_id: string; nama: string; no_surat: string; pdf_url: string; docx_url: string }[] = [];
     const gagal: { tugas_id: string; nama: string; error: string }[] = [];
-    const peringatan = new Set<string>();
+    const peringatan = new Set<string>(await peringatanNomorLain(id, input.items.map((i) => i.no_surat)));
 
     const fieldUntuk = pengambilField(sb, id);
 
@@ -469,7 +515,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         continue;
       }
 
-      const baris = kolomPetugas(u, t, { kecNama, desaNama });
+      const baris = kolomPetugas(u, t, wilayah);
 
       let rendered: Awaited<ReturnType<typeof renderDocFromTemplate>> | null = null;
       try {
@@ -488,37 +534,27 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           } }),
         });
 
-        const kolom = {
-          no_surat: it.no_surat,
-          tgl_surat: input.tgl_surat,
-          mode_cetak: "PER_ORANG",
-          status_tugas_group: null,
-          pejabat_ttd_id: pejabat.user_id,
-          template_id: templ.template_id,
-          drive_pdf_id: rendered.pdfId,
-          drive_docx_id: rendered.docxId,
-          status_st: "TERBIT",
-        };
-        const lama = t.st_id ? stLama.get(t.st_id) : null;
-        if (lama) {
-          const { error } = await sb.from("surat_tugas").update(kolom).eq("st_id", lama.st_id);
-          if (error) throw new Error(error.message);
-        } else {
-          const { data: baru, error } = await sb.from("surat_tugas").insert({ kegiatan_id: id, ...kolom }).select("st_id").single();
-          if (error || !baru) throw new Error(error?.message ?? "Gagal menyimpan surat tugas.");
-          const { error: e2 } = await sb.from("penugasan_petugas").update({ st_id: (baru as { st_id: string }).st_id }).eq("tugas_id", t.tugas_id);
-          if (e2) {
-            await sb.from("surat_tugas").delete().eq("st_id", (baru as { st_id: string }).st_id);
-            throw new Error(e2.message);
-          }
-        }
-
+        const lama = lamaDari(t);
+        await simpanSt(
+          {
+            kegiatan_id: id,
+            no_surat: it.no_surat,
+            tgl_surat: input.tgl_surat,
+            mode_cetak: "PER_ORANG",
+            status_tugas_group: null,
+            jenis_lampiran: null,
+            pejabat_ttd_id: pejabat.user_id,
+            template_id: templ.template_id,
+            drive_pdf_id: rendered.pdfId,
+            drive_docx_id: rendered.docxId,
+            status_st: "TERBIT",
+          },
+          lama?.st_id ?? null,
+          [t],
+          abaikan,
+        );
         // ST lama diganti: file Drive lama ke Sampah (galat diabaikan, file baru sudah aman).
-        if (lama) {
-          for (const fid of [lama.drive_pdf_id, lama.drive_docx_id]) {
-            if (fid) await trashDriveFile(fid).catch((e) => console.error("[surat-tugas] trash lama", e));
-          }
-        }
+        if (lama) await buang([lama.drive_pdf_id, lama.drive_docx_id]);
 
         if (rendered.placeholderTidakDitemukan?.some((k) => ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan", "nama_pejabat_ttd"].includes(k))) {
           peringatan.add("Sebagian placeholder utama (no_surat_tugas, tgl_surat_tugas, nama_kegiatan, nama_pejabat_ttd) tidak ditemukan di template ST_INDIVIDU. Periksa template.");
@@ -532,18 +568,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       } catch (e) {
         console.error("[surat-tugas] item", t.tugas_id, e);
         // File baru yatim (render sukses tapi DB gagal): bersihkan.
-        if (rendered) {
-          for (const fid of [rendered.pdfId, rendered.docxId]) await trashDriveFile(fid).catch(() => undefined);
-        }
-        gagal.push({ tugas_id: t.tugas_id, nama: namaOrang, error: "Gagal membuat surat tugas. Pastikan template ST_INDIVIDU benar dan dapat diakses akun Drive penyimpan." });
+        if (rendered) await buang([rendered.pdfId, rendered.docxId]);
+        gagal.push({ tugas_id: t.tugas_id, nama: namaOrang, error: e instanceof GalatSimpan ? e.message : "Gagal membuat surat tugas. Pastikan template ST_INDIVIDU benar dan dapat diakses akun Drive penyimpan." });
       }
     }
 
-    catatAudit(req, { userId: s.userId, aksi: "ST_TERBIT", entitas: "surat_tugas", entitasId: null, kegiatanId: id, ringkasan: `Terbitkan surat tugas: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length } });
+    catatAudit(req, { userId: s.userId, aksi: "ST_TERBIT", entitas: "surat_tugas", entitasId: null, kegiatanId: id, ringkasan: `Terbitkan surat tugas: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length, nomor: berhasil.map((b) => b.no_surat) } });
     return NextResponse.json({ ok: berhasil.length > 0 || gagal.length === 0, berhasil, gagal, peringatan: Array.from(peringatan) });
   } catch (e) {
     console.error("[surat-tugas POST]", e);
-    return NextResponse.json({ ok: false, error: "Gagal membuat surat tugas." }, { status: 500 });
+    return galatJson("Gagal membuat surat tugas.", 500);
   }
 }
 
@@ -556,49 +590,21 @@ async function postLampiran(userId: string, id: string, raw: unknown, ip: string
   if (!v.ok) return NextResponse.json({ ok: false, error: v.errors[0], errors: v.errors }, { status: 422 });
   const input = v.data;
 
+  // Satu dokumen per permintaan agar tidak melewati batas 60 detik.
+  if (input.items.length > 1) return galatJson("Kirim satu kelompok per permintaan. Muat ulang halaman.", 422);
+
   try {
-    const akses = await getKegiatanHak(userId, id);
-    if (!akses) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
-    const keg = await bacaKegiatan(id);
-    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
-    if (keg.status_kegiatan === "ARSIP") return NextResponse.json({ ok: false, error: "Kegiatan sudah diarsipkan (hanya-lihat)." }, { status: 409 });
-    if (!akses.hak.bisaUbah) return NextResponse.json({ ok: false, error: "Anda tidak berhak membuat surat tugas kegiatan ini." }, { status: 403 });
-    if (keg.tipe_kegiatan !== "LAPANGAN") return NextResponse.json({ ok: false, error: "Surat tugas hanya untuk kegiatan Lapangan." }, { status: 409 });
-
-    if (!dasarLengkap(keg)) return NextResponse.json({ ok: false, error: PESAN_DASAR_KOSONG }, { status: 409 });
-    const templ = await bacaTemplate(KODE_TEMPLATE_LAMPIRAN);
-    if (!templ) {
-      return NextResponse.json({ ok: false, error: `Template ${KODE_TEMPLATE_LAMPIRAN} belum diisi Admin (menu Template & Upload).` }, { status: 409 });
-    }
-
+    const siapan = await siapkan(userId, id, KODE_TEMPLATE_LAMPIRAN, input.pejabat_ttd_id);
+    if (siapan instanceof NextResponse) return siapan;
+    const { keg, templ, pejabat } = siapan;
     const sb = getSupabaseAdmin();
 
-    let pejabatId = input.pejabat_ttd_id;
-    if (!pejabatId) pejabatId = (await defaultPejabat())?.user_id ?? null;
-    if (!pejabatId) {
-      return NextResponse.json({ ok: false, error: "Pejabat penandatangan belum dipilih dan belum ada default di Pengaturan Instansi." }, { status: 409 });
-    }
-    const { data: pj } = await sb.from("users").select("user_id, nama_lengkap").eq("user_id", pejabatId).eq("is_aktif", true).maybeSingle();
-    const pejabat = pj as { user_id: string; nama_lengkap: string } | null;
-    if (!pejabat) return NextResponse.json({ ok: false, error: "Pejabat penandatangan tidak ditemukan atau nonaktif." }, { status: 422 });
-
     // Seluruh penugasan kegiatan (lampiran memuat SEMUA petugas pada status tugas itu, bukan hanya yang terlihat pemanggil).
-    const semuaTugas = await ambilSemua<TugasRow>((a, b) =>
-      sb.from("penugasan_petugas").select(KOLOM_TUGAS).eq("kegiatan_id", id).order("created_at").order("tugas_id").range(a, b),
-    );
-    const stTugas = await bacaStByIds(semuaTugas.map((t) => t.st_id).filter((x): x is string => !!x));
-    const stLampiran = await ambilSemua<StRow>((a, b) =>
-      sb.from("surat_tugas").select(KOLOM_ST).eq("kegiatan_id", id).eq("mode_cetak", "LAMPIRAN").order("st_id").range(a, b),
-    );
-
+    const [semuaTugas, semuaSt] = await Promise.all([bacaSemuaTugas(id), bacaSemuaSt(id)]);
+    const stTugas = new Map(semuaSt.map((x) => [x.st_id, x]));
     // Status pegawai SEMUA penugasan kegiatan (menentukan jenis kelompok & jenis surat lama).
-    const userMap = new Map<string, { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string; status_pegawai: string | null }>();
-    for (const bagian of potong(Array.from(new Set(semuaTugas.map((t) => t.user_id))), 100)) {
-      const { data, error } = await sb.from("users").select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan, status_pegawai").in("user_id", bagian);
-      if (error) throw new Error(error.message);
-      for (const u of (data ?? []) as { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string; status_pegawai: string | null }[]) userMap.set(u.user_id, u);
-    }
-    const jenisPerSt = hitungJenisSt(semuaTugas.map((t) => ({ st_id: t.st_id, status_pegawai: userMap.get(t.user_id)?.status_pegawai })));
+    const userMap = await bacaOrang(semuaTugas.map((t) => t.user_id));
+    const cocokSt = penentuJenis(semuaSt, hitungJenisSt(semuaTugas.map((t) => ({ st_id: t.st_id, status_pegawai: userMap.get(t.user_id)?.status_pegawai }))));
 
     type Kelompok = { status: StatusTugas; jenis: JenisLampiran; kunci: string; nama: string; no_surat: string; anggota: TugasRow[]; lama: StRow | null };
     const siap: Kelompok[] = [];
@@ -619,21 +625,19 @@ async function postLampiran(userId: string, id: string, raw: unknown, ip: string
       // Surat Lampiran lama berpola lain (pisah <-> gabung): ditolak, pengguna hapus dulu.
       const berpolaLain = anggota.some((t) => {
         const x = t.st_id ? stTugas.get(t.st_id) : null;
-        return !!x && x.mode_cetak === "LAMPIRAN" && jenisPerSt.get(x.st_id) !== it.jenis;
+        return !!x && x.mode_cetak === "LAMPIRAN" && !cocokSt(x, it.jenis);
       });
       if (berpolaLain) {
         gagal.push({ kunci, nama: nm, error: `Surat Lampiran ${label} yang sudah ada memakai pembagian berbeda (${it.jenis === "SEMUA" ? "dipisah Mitra/ASN" : "digabung Mitra+ASN"}). Hapus dulu surat lama tersebut, lalu buat ulang.` });
         continue;
       }
-      const lama = stLampiran.find((x) => x.status_tugas_group === it.status_tugas && jenisPerSt.get(x.st_id) === it.jenis) ?? null;
+      const lama = semuaSt.find((x) => x.mode_cetak === "LAMPIRAN" && x.status_tugas_group === it.status_tugas && cocokSt(x, it.jenis)) ?? null;
       siap.push({ status: it.status_tugas, jenis: it.jenis, kunci, nama: nm, no_surat: it.no_surat, anggota, lama });
     }
 
     // Nomor tidak boleh bentrok dengan ST lain (selain yang sedang dibuat ulang).
-    const idDiganti = new Set(siap.map((k) => k.lama?.st_id).filter((x): x is string => !!x));
-    const semuaSt = await ambilSemua<{ st_id: string; no_surat: string }>((a, b) =>
-      sb.from("surat_tugas").select("st_id, no_surat").eq("kegiatan_id", id).order("st_id").range(a, b),
-    );
+    const abaikan = [...idDigantiKlien(raw), ...siap.flatMap((k) => (k.lama ? [k.lama.st_id] : []))];
+    const idDiganti = new Set(abaikan);
     const terpakai = new Set(semuaSt.filter((x) => !idDiganti.has(x.st_id)).map((x) => x.no_surat.trim().toLowerCase()));
     const bentrok = siap.find((k) => terpakai.has(k.no_surat.toLowerCase()));
     if (bentrok) {
@@ -644,38 +648,11 @@ async function postLampiran(userId: string, id: string, raw: unknown, ip: string
       return NextResponse.json({ ok: false, berhasil: [], gagal, peringatan: [] });
     }
 
-    // Data petugas + wilayah untuk semua anggota kelompok yang akan dibuat.
-    const semuaAnggota = siap.flatMap((k) => k.anggota);
-    const kecNama = new Map<string, string>();
-    const desaNama = new Map<string, string>();
-    for (const bagian of potong(Array.from(new Set(semuaAnggota.map((t) => t.kec_id).filter((x): x is string => !!x))), 100)) {
-      const { data } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", bagian);
-      for (const k of (data ?? []) as { kec_id: string; nama_kec: string }[]) kecNama.set(k.kec_id, k.nama_kec);
-    }
-    for (const bagian of potong(Array.from(new Set(semuaAnggota.map((t) => t.desa_id).filter((x): x is string => !!x))), 100)) {
-      const { data } = await sb.from("master_desa").select("desa_id, nama_desa").in("desa_id", bagian);
-      for (const d of (data ?? []) as { desa_id: string; nama_desa: string }[]) desaNama.set(d.desa_id, d.nama_desa);
-    }
-
-    let folderId: string;
-    try {
-      const peta = await ensureDriveFolderTree({
-        tahunAnggaran: keg.tahun_anggaran,
-        kodeKegiatan: keg.kode_kegiatan,
-        namaKegiatan: keg.nama_kegiatan,
-        kegiatanFolderId: keg.folder_drive_id ?? undefined,
-      });
-      folderId = peta.subfolders.persiapan;
-      if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
-        await sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
-      }
-    } catch (e) {
-      console.error("[surat-tugas lampiran] drive", e);
-      return NextResponse.json({ ok: false, error: "Gagal menyiapkan folder Google Drive." }, { status: 502 });
-    }
+    const [wilayah, folderId] = await Promise.all([petaWilayah(siap.flatMap((k) => k.anggota)), folderPersiapan(keg)]);
+    if (!folderId) return galatJson("Gagal menyiapkan folder Google Drive.", 502);
 
     const berhasil: { kunci: string; nama: string; jumlah: number; no_surat: string; pdf_url: string; docx_url: string }[] = [];
-    const peringatan = new Set<string>();
+    const peringatan = new Set<string>(await peringatanNomorLain(id, siap.map((k) => k.no_surat)));
 
     const fieldUntuk = pengambilField(sb, id);
 
@@ -692,7 +669,7 @@ async function postLampiran(userId: string, id: string, raw: unknown, ip: string
         .map((t) => {
           const u = userMap.get(t.user_id);
           if (!u) return null;
-          return kolomPetugas(u, t, { kecNama, desaNama });
+          return kolomPetugas(u, t, wilayah);
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
@@ -724,48 +701,25 @@ async function postLampiran(userId: string, id: string, raw: unknown, ip: string
           } }),
         });
 
-        const kolom = {
-          no_surat: k.no_surat,
-          tgl_surat: input.tgl_surat,
-          mode_cetak: "LAMPIRAN",
-          status_tugas_group: k.status,
-          pejabat_ttd_id: pejabat.user_id,
-          template_id: templ.template_id,
-          drive_pdf_id: rendered.pdfId,
-          drive_docx_id: rendered.docxId,
-          status_st: "TERBIT",
-        };
-        const tugasIds = k.anggota.map((t) => t.tugas_id);
-
-        if (k.lama) {
-          // Arahkan dulu semua anggota ke st_id lama (idempoten), baru ganti isi baris ST.
-          for (const bagian of potong(tugasIds, 100)) {
-            const { error } = await sb.from("penugasan_petugas").update({ st_id: k.lama.st_id }).in("tugas_id", bagian);
-            if (error) throw new Error(error.message);
-          }
-          const { error } = await sb.from("surat_tugas").update(kolom).eq("st_id", k.lama.st_id);
-          if (error) throw new Error(error.message);
-        } else {
-          const { data: baru, error } = await sb.from("surat_tugas").insert({ kegiatan_id: id, ...kolom }).select("st_id").single();
-          if (error || !baru) throw new Error(error?.message ?? "Gagal menyimpan surat tugas.");
-          const stBaru = (baru as { st_id: string }).st_id;
-          try {
-            for (const bagian of potong(tugasIds, 100)) {
-              const { error: e2 } = await sb.from("penugasan_petugas").update({ st_id: stBaru }).in("tugas_id", bagian);
-              if (e2) throw new Error(e2.message);
-            }
-          } catch (e2) {
-            await sb.from("penugasan_petugas").update({ st_id: null }).eq("st_id", stBaru);
-            await sb.from("surat_tugas").delete().eq("st_id", stBaru);
-            throw e2;
-          }
-        }
-
-        if (k.lama) {
-          for (const fid of [k.lama.drive_pdf_id, k.lama.drive_docx_id]) {
-            if (fid) await trashDriveFile(fid).catch((e) => console.error("[surat-tugas lampiran] trash lama", e));
-          }
-        }
+        await simpanSt(
+          {
+            kegiatan_id: id,
+            no_surat: k.no_surat,
+            tgl_surat: input.tgl_surat,
+            mode_cetak: "LAMPIRAN",
+            status_tugas_group: k.status,
+            jenis_lampiran: k.jenis,
+            pejabat_ttd_id: pejabat.user_id,
+            template_id: templ.template_id,
+            drive_pdf_id: rendered.pdfId,
+            drive_docx_id: rendered.docxId,
+            status_st: "TERBIT",
+          },
+          k.lama?.st_id ?? null,
+          k.anggota,
+          abaikan,
+        );
+        if (k.lama) await buang([k.lama.drive_pdf_id, k.lama.drive_docx_id]);
 
         if (rendered.placeholderTidakDitemukan?.some((x) => ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan", "nama_pejabat_ttd"].includes(x))) {
           peringatan.add("Sebagian placeholder utama (no_surat_tugas, tgl_surat_tugas, nama_kegiatan, nama_pejabat_ttd) tidak ditemukan di template ST_LAMPIRAN. Periksa template.");
@@ -778,14 +732,12 @@ async function postLampiran(userId: string, id: string, raw: unknown, ip: string
         berhasil.push({ kunci: k.kunci, nama: k.nama, jumlah: barisList.length, no_surat: k.no_surat, pdf_url: tautanBerkas(userId, rendered.pdfId), docx_url: tautanBerkas(userId, rendered.docxId) });
       } catch (e) {
         console.error("[surat-tugas lampiran] kelompok", k.kunci, e);
-        if (rendered) {
-          for (const fid of [rendered.pdfId, rendered.docxId]) await trashDriveFile(fid).catch(() => undefined);
-        }
-        gagal.push({ kunci: k.kunci, nama: k.nama, error: "Gagal membuat surat tugas. Pastikan template ST_LAMPIRAN benar dan dapat diakses akun Drive penyimpan." });
+        if (rendered) await buang([rendered.pdfId, rendered.docxId]);
+        gagal.push({ kunci: k.kunci, nama: k.nama, error: e instanceof GalatSimpan ? e.message : "Gagal membuat surat tugas. Pastikan template ST_LAMPIRAN benar dan dapat diakses akun Drive penyimpan." });
       }
     }
 
-    catatAudit(ip, { userId, aksi: "ST_TERBIT", entitas: "surat_tugas", entitasId: null, kegiatanId: id, ringkasan: `Terbitkan surat tugas: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length } });
+    catatAudit(ip, { userId, aksi: "ST_TERBIT", entitas: "surat_tugas", entitasId: null, kegiatanId: id, ringkasan: `Terbitkan surat tugas: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length, nomor: berhasil.map((b) => b.no_surat) } });
     return NextResponse.json({ ok: berhasil.length > 0 || gagal.length === 0, berhasil, gagal, peringatan: Array.from(peringatan) });
   } catch (e) {
     console.error("[surat-tugas POST lampiran]", e);
@@ -833,7 +785,7 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     for (const fid of [st.drive_pdf_id, st.drive_docx_id]) {
       if (fid) await trashDriveFile(fid).catch((e) => console.error("[surat-tugas] trash hapus", e));
     }
-    catatAudit(req, { userId: s.userId, aksi: "ST_HAPUS", entitas: "surat_tugas", entitasId: stId, kegiatanId: id, ringkasan: "Hapus surat tugas", metadata: null });
+    catatAudit(req, { userId: s.userId, aksi: "ST_HAPUS", entitas: "surat_tugas", entitasId: stId, kegiatanId: id, ringkasan: `Hapus surat tugas ${st.no_surat}`, metadata: { no_surat: st.no_surat } });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("[surat-tugas DELETE]", e);

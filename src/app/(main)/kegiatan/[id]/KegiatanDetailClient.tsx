@@ -68,6 +68,8 @@ interface Props {
   bisaUbah: boolean;
   /** PL.3 — sakelar pulsa hidup dan user boleh memantau. */
   adaPulsa: boolean;
+  /** false = tahap 1 (Pelatihan) tidak aktif. */
+  adaPelatihan: boolean;
   /** 10.3 — tanpa translok, Tahap 4 (perjadin & SPJ) hilang. */
   adaTranslok: boolean;
   /** 12.2 — dengan updating, Tahap 2 memuat pembagian & monitoring SLS. */
@@ -113,12 +115,16 @@ async function siapkanFile(file: File): Promise<File> {
   }
 }
 
-export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah, adaPulsa, adaTranslok, adaUpdating }: Props) {
+export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah, adaPulsa, adaPelatihan, adaTranslok, adaUpdating }: Props) {
   const [versiVerifikasi, setVersiVerifikasi] = useState(0); // P6.5b: muat ulang panel SPD & Rekap
   const [versiTugas, setVersiTugas] = useState(0);
   const [versiSt, setVersiSt] = useState(0);
-  const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5].filter((t) => t !== 4 || adaTranslok || adaPulsa) : [1];
-  const [tahap, setTahap] = useState(1);
+  const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5].filter((t) => (t !== 1 || adaPelatihan) && (t !== 4 || adaTranslok || adaPulsa)) : [1];
+  const [tahap, setTahap] = useState(daftarTahap[0]);
+  /** Tahap yang berisi isian/unggahan: tetap terpasang agar tidak hilang saat pindah. */
+  const [terisi, setTerisi] = useState<number[]>([]);
+  /** "tahap:bagian" yang pernah dibuka: bagian baru dipasang saat pertama dibuka. */
+  const [dibuka, setDibuka] = useState<string[]>([]);
   const [versiSesi, setVersiSesi] = useState(0); // 11.3: sesi/peserta berubah -> Daftar Hadir dimuat ulang
   const [progres, setProgres] = useState<ProgresKegiatan | null>(null);
 
@@ -191,7 +197,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
   const lapangan = tipeKegiatan === "LAPANGAN";
   const diTahap = tahap <= 5;
   const tanpaTranslok = tahap === 4 && !adaTranslok; // Tahap 4 hanya berisi Pulsa
-  const kurang = tanpaTranslok ? [] : (aktifProgres?.items.filter((i) => i.tersedia && i.selesai < i.total) ?? []);
+  const kurang = tanpaTranslok ? [] : (aktifProgres?.items.filter((i) => i.selesai < i.total) ?? []);
   const penugasan = tahapProgres(2)?.items.find((i) => i.kode === "T2_PENUGASAN");
 
   // Urutan bagian per tahap = urutan kerja; bagian yang tidak boleh diakses tidak dibuat.
@@ -224,9 +230,12 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
     daftarBagian.find((b) => b.id === bagian)?.id ??
     daftarBagian.find((b) => kurang.some((i) => bagianDari(i.kode) === b.id))?.id ??
     daftarBagian[0]?.id;
+  if (diTahap && siap && aktifBagian && !dibuka.includes(`${tahap}:${aktifBagian}`)) setDibuka([...dibuka, `${tahap}:${aktifBagian}`]);
 
   function pilihTahap(t: number) {
     sudahPilih.current = true;
+    // Tahap tanpa isian dilepas (datanya dimuat ulang saat dibuka lagi).
+    setDibuka((d) => d.filter((x) => terisi.includes(Number(x.split(":")[0]))));
     setTahap(t);
     setBagian(null);
   }
@@ -238,10 +247,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
     requestAnimationFrame(() => areaBagian.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
 
-  /** Bagian tetap terpasang (hanya disembunyikan) agar isian tidak hilang saat pindah bagian. */
-  const isi = (id: string, anak: React.ReactNode) => (
+  /** Bagian dipasang saat pertama dibuka, lalu hanya disembunyikan agar isian tidak hilang. */
+  const isi = (n: number, id: string, anak: React.ReactNode) => (
     <div hidden={aktifBagian !== id} className="space-y-4">
-      {anak}
+      {(aktifBagian === id && n === tahap) || dibuka.includes(`${n}:${id}`) ? anak : null}
     </div>
   );
 
@@ -296,7 +305,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   return (
                     <button key={n} type="button" disabled={!berlaku} onClick={() => pilihTahap(n)} className="rounded-lg border border-gray-200 bg-gray-50 p-2 text-left text-xs text-gray-600">
                       {n}. {NAMA_TAHAP[n]}
-                      <span className="block">{!berlaku ? "Tidak berlaku (tanpa translok)" : n === 4 && !adaTranslok ? "Pulsa" : ""}</span>
+                      <span className="block">{!berlaku ? "Tidak aktif" : n === 4 && !adaTranslok ? "Pulsa" : ""}</span>
                     </button>
                   );
                 }
@@ -367,7 +376,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
       {diTahap && (daftarBagian.length > 1 || tanpaTranslok) && (
         <div ref={areaBagian} className="flex scroll-mt-2 gap-2 overflow-x-auto p-0.5">
           {daftarBagian.map((b) => {
-            const item = aktifProgres?.items.filter((i) => i.tersedia && bagianDari(i.kode) === b.id) ?? [];
+            const item = aktifProgres?.items.filter((i) => bagianDari(i.kode) === b.id) ?? [];
             const belum = item.some((i) => i.selesai < i.total);
             return (
               <button
@@ -391,11 +400,13 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         </div>
       )}
 
-      {diTahap && (
-        <div key={tahap}>
-          {tahap === 1 &&
+      {siap &&
+        [...new Set([...terisi, tahap])].map((n) => (
+          <div key={n} hidden={n !== tahap} className="space-y-4" onChange={() => !terisi.includes(n) && setTerisi((v) => [...v, n])}>
+          {n === 1 &&
             bisaUbah &&
             isi(
+              n,
               "sesi",
               <>
                 {lapangan && (
@@ -412,9 +423,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                 <DaftarHadir kegiatanId={kegiatanId} kategori="PELATIHAN" versi={versiSesi} />
               </>,
             )}
-          {tahap === 2 && (
+          {n === 2 && (
             <>
               {isi(
+                n,
                 "st",
                 <SuratTugasPanel
                   kegiatanId={kegiatanId}
@@ -426,13 +438,14 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   }}
                 />,
               )}
-              {isi("sampel", <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} adaUpdating={adaUpdating} onUbah={() => void muatProgres()} />)}
-              {adaUpdating && isi("updating", <UpdatingPanel mode="pantau" kegiatanId={kegiatanId} bisaUbah={bisaUbah} />)}
+              {isi(n, "sampel", <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} adaUpdating={adaUpdating} onUbah={() => void muatProgres()} />)}
+              {adaUpdating && isi(n, "updating", <UpdatingPanel mode="pantau" kegiatanId={kegiatanId} bisaUbah={bisaUbah} />)}
             </>
           )}
-          {tahap === 3 && (
+          {n === 3 && (
             <>
               {isi(
+                n,
                 "sampel",
                 <>
                   <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
@@ -441,6 +454,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               )}
               {bisaUbah &&
                 isi(
+                  n,
                   "sesi",
                   <SesiPanel
                     kegiatanId={kegiatanId}
@@ -453,9 +467,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                 )}
             </>
           )}
-          {tahap === 4 && adaTranslok && (
+          {n === 4 && adaTranslok && (
             <>
               {isi(
+                n,
                 "verifikasi",
                 <VerifikasiPanel
                   key={`ver-${adaBaru}`}
@@ -467,24 +482,21 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   }}
                 />,
               )}
-              {isi("spd", <SpdPanel key={`spd-${versiVerifikasi}`} kegiatanId={kegiatanId} bisaUbah={bisaUbah} onHapus={() => {
+              {isi(n, "spd", <SpdPanel key={`spd-${versiVerifikasi}`} kegiatanId={kegiatanId} bisaUbah={bisaUbah} onHapus={() => {
                 setVersiVerifikasi((v) => v + 1);
                 setAdaBaru((v) => v + 1);
                 void muatProgres();
               }} />)}
-              {isi("rekap", <RekapTranslokPanel key={`rekap-${versiVerifikasi}`} kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
-              {bisaUbah && isi("cetak", <CetakPanel kegiatanId={kegiatanId} />)}
+              {isi(n, "rekap", <RekapTranslokPanel key={`rekap-${versiVerifikasi}`} kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
+              {bisaUbah && isi(n, "cetak", <CetakPanel key={`cetak-${versiVerifikasi}-${versiSt}`} kegiatanId={kegiatanId} />)}
             </>
           )}
-          {tahap === 4 && adaPulsa && isi("pulsa", <PulsaPanel kegiatanId={kegiatanId} />)}
-          {tahap === 5 && isi("nilai", <PenilaianPanel ringkas kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
-          {!tanpaTranslok && isi("dokumen", <DokumenPanel versiSesi={versiSesi} kegiatanId={kegiatanId} tahap={tahap} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />)}
-        </div>
-      )}
-
-      {tahap === TAB_PULSA && <PulsaPanel kegiatanId={kegiatanId} />}
-      {tahap === TAB_ALOKASI && (
-        <div className="space-y-4">
+          {n === 4 && adaPulsa && isi(n, "pulsa", <PulsaPanel kegiatanId={kegiatanId} />)}
+          {n === 5 && isi(n, "nilai", <PenilaianPanel ringkas kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />)}
+          {!(n === 4 && !adaTranslok) && n <= 5 && isi(n, "dokumen", <DokumenPanel versiSesi={versiSesi} kegiatanId={kegiatanId} tahap={n} bisaUbah={bisaUbah} onUbah={() => void muatProgres()} />)}
+          {n === TAB_PULSA && <PulsaPanel kegiatanId={kegiatanId} />}
+          {n === TAB_ALOKASI && (
+            <>
           <PenugasanPanel
             kegiatanId={kegiatanId}
             bisaUbah={bisaUbah}
@@ -496,8 +508,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
             }}
           />
           {adaUpdating && <UpdatingPanel mode="bagi" versi={versiTugas} kegiatanId={kegiatanId} bisaUbah={bisaUbah} />}
-        </div>
-      )}
+            </>
+          )}
+          </div>
+        ))}
     </section>
   );
 }

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hariIniWib, INTERVAL_REFRESH_MS, ringkasKpi, statusTempo } from "@/lib/monitoring";
 import type { HasilTempo, KegiatanMonItem, KelompokKetuaTim } from "@/lib/monitoring";
 import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
-import { BadgeTempo, BarPersen, BarTumpukSeratus, DonutSampel, LegendaDonut } from "./MonitoringChart";
+import { BadgeTempo, BarPersen, BarTumpukSeratus, DonutSampel } from "./MonitoringChart";
 import { IkonKeluarPenuh, IkonLayarPenuh, IkonSegarkan } from "@/components/ikon";
 import PilihCari from "@/components/PilihCari";
 import type { ItemTumpukSeratus } from "./MonitoringChart";

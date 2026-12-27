@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProgresKegiatan } from "@/lib/progres";
 import { BarTahap, ChecklistTahap } from "./ProgresKomponen";
 
@@ -48,23 +49,32 @@ function rentang(a: string, b: string): string {
 }
 
 async function panggil(url: string) {
-  const r = await fetch(url, { cache: "no-store" });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let j: any = null;
   try {
-    j = await r.json();
+    const r = await fetch(url, { cache: "no-store" });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let j: any = null;
+    try {
+      j = await r.json();
+    } catch {
+      /* body kosong */
+    }
+    if (r.status === 401) window.location.href = "/login";
+    return { ok: r.ok && !!j, j };
   } catch {
-    /* body kosong */
+    return { ok: false, j: { error: "Koneksi bermasalah. Periksa internet Anda." } };
   }
-  if (r.status === 401) window.location.href = "/login";
-  return { ok: r.ok, j };
 }
 
-function DaftarKegiatan() {
-  const [tab, setTab] = useState<"aktif" | "arsip">("aktif");
-  const [qInput, setQInput] = useState("");
-  const [q, setQ] = useState("");
-  const [page, setPage] = useState(1);
+export default function KegiatanProgresClient() {
+  const awal = useSearchParams();
+  const [tab, setTab] = useState<"aktif" | "arsip">(awal.get("tab") === "arsip" ? "arsip" : "aktif");
+  const [qInput, setQInput] = useState(awal.get("q") ?? "");
+  const [q, setQ] = useState((awal.get("q") ?? "").trim());
+  const [page, setPage] = useState(Math.max(1, Number(awal.get("page")) || 1));
+  const [tahun, setTahun] = useState(awal.get("tahun") ?? "");
+  /** Nomor urut permintaan: respons lama diabaikan. */
+  const urutDaftar = useRef(0);
+  const urutProgres = useRef(0);
   const [items, setItems] = useState<Item[]>([]);
   const [total, setTotal] = useState(0);
   const [pageSize, setPageSize] = useState(20);
@@ -82,30 +92,54 @@ function DaftarKegiatan() {
   const [terbuka, setTerbuka] = useState<Record<string, number | null>>({});
 
   useEffect(() => {
+    const baru = qInput.trim();
+    if (baru === q) return;
     const t = setTimeout(() => {
-      setQ(qInput.trim());
+      setQ(baru);
       setPage(1);
     }, 350);
     return () => clearTimeout(t);
-  }, [qInput]);
+  }, [qInput, q]);
+
+  // Tab, pencarian, halaman, dan tahun disimpan di URL agar tidak hilang saat kembali dari detail.
+  useEffect(() => {
+    const p = new URLSearchParams();
+    if (tab === "arsip") p.set("tab", tab);
+    if (q) p.set("q", q);
+    if (page > 1) p.set("page", String(page));
+    if (tab === "arsip" && tahun) p.set("tahun", tahun);
+    const s = p.toString();
+    window.history.replaceState(null, "", s ? `?${s}` : window.location.pathname);
+    try {
+      sessionStorage.setItem("asal-kegiatan", s ? `/kegiatan?${s}` : "/kegiatan");
+    } catch {
+      /* tidak penting */
+    }
+  }, [tab, q, page, tahun]);
 
   const muatProgres = useCallback(async (daftar: Item[]) => {
+    const urut = ++urutProgres.current;
     setGalatProgres("");
     setProgres({});
+    setMemuatProgres(daftar.length > 0);
     if (daftar.length === 0) return;
-    setMemuatProgres(true);
     const r = await panggil(`/api/kegiatan/progres?ids=${daftar.map((x) => x.kegiatan_id).join(",")}`);
+    if (urut !== urutProgres.current) return;
     if (!r.ok) setGalatProgres(r.j?.error ?? "Gagal memuat progres.");
     else setProgres(r.j.items ?? {});
     setMemuatProgres(false);
   }, []);
 
   const muat = useCallback(async () => {
+    const urut = ++urutDaftar.current;
+    urutProgres.current++; // progres milik daftar lama tidak dipakai lagi
     setMemuat(true);
     setGalat("");
     const p = new URLSearchParams({ tab, page: String(page) });
     if (q) p.set("q", q);
+    if (tab === "arsip" && tahun) p.set("tahun", tahun);
     const r = await panggil(`/api/kegiatan?${p.toString()}`);
+    if (urut !== urutDaftar.current) return;
     if (!r.ok) {
       setGalat(r.j?.error ?? "Gagal memuat daftar kegiatan.");
       setItems([]);
@@ -114,6 +148,10 @@ function DaftarKegiatan() {
       return;
     }
     const daftar: Item[] = r.j.items ?? [];
+    if (daftar.length === 0 && page > 1) {
+      setPage(1);
+      return;
+    }
     setItems(daftar);
     if (daftar.some((x) => x.peran_saya.includes("Viewer") && !x.hak?.bisaUbah)) setViewer(true);
     setTotal(r.j.total ?? 0);
@@ -121,7 +159,7 @@ function DaftarKegiatan() {
     setTahunAktif(r.j.tahun_aktif ?? null);
     setMemuat(false);
     void muatProgres(daftar);
-  }, [tab, page, q, muatProgres]);
+  }, [tab, page, q, tahun, muatProgres]);
 
   useEffect(() => {
     void muat();
@@ -185,13 +223,36 @@ function DaftarKegiatan() {
             </button>
           )}
         </div>
+        {tab === "arsip" && tahunAktif && (
+          <select
+            aria-label="Tahun arsip"
+            value={tahun}
+            onChange={(e) => {
+              setTahun(e.target.value);
+              setPage(1);
+            }}
+            className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900"
+          >
+            <option value="">Semua tahun</option>
+            {[0, 1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={tahunAktif - n}>
+                {tahunAktif - n}
+              </option>
+            ))}
+          </select>
+        )}
         <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={belumLengkap} onChange={(e) => setBelumLengkap(e.target.checked)} />
           Hanya yang belum lengkap (halaman ini)
         </label>
       </div>
 
-      {galat && <div className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{galat}</div>}
+      {galat && <div className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {galat}{" "}
+          <button type="button" onClick={() => void muat()} className="font-medium underline">
+            Coba lagi
+          </button>
+        </div>}
       {galatProgres && (
         <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           <span>{galatProgres}</span>
@@ -266,7 +327,7 @@ function DaftarKegiatan() {
                           onKlik={() => setTerbuka((p) => ({ ...p, [it.kegiatan_id]: p[it.kegiatan_id] === t.tahap ? null : t.tahap }))}
                         />
                       ))
-                    : (it.tipe_kegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5] : [1]).map((n) => (
+                    : memuatProgres && (it.tipe_kegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5] : [1]).map((n) => (
                         <div key={n} className="h-[3.75rem] animate-pulse rounded-lg border border-gray-100 bg-gray-50" />
                       ))}
                 </div>
@@ -276,7 +337,7 @@ function DaftarKegiatan() {
                     {pr.tahap
                       .filter((t) => t.status === "BELUM" || t.status === "SEBAGIAN")
                       .map((t) => {
-                        const kurang = t.items.filter((i) => i.tersedia && i.selesai < i.total);
+                        const kurang = t.items.filter((i) => i.selesai < i.total);
                         return (
                           <li key={t.tahap}>
                             <span className="font-semibold text-amber-800">
@@ -337,8 +398,4 @@ function DaftarKegiatan() {
       )}
     </section>
   );
-}
-
-export default function KegiatanProgresClient() {
-  return <DaftarKegiatan />;
 }

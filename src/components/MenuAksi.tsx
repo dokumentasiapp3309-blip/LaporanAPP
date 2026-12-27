@@ -72,6 +72,11 @@ export default function MenuAksi({ label, aksi, sibuk }: { label: string; aksi: 
 export function klikBaris(buka: () => void) {
   return {
     "data-klik": true,
+    tabIndex: 0,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      // Hanya saat baris itu sendiri yang fokus, bukan tombol/isian di dalamnya.
+      if (e.key === "Enter" && e.target === e.currentTarget) buka();
+    },
     onClick: (e: React.MouseEvent) => {
       if (!(e.target as HTMLElement).closest("button,a,input,select,label,summary,details,[data-menu]")) buka();
     },

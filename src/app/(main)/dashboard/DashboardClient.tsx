@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { konfirmasi, Sibuk, toast, MemuatPanel } from "@/components/umpan-balik";
 import type { RekapNilai } from "@/lib/rekap-nilai";
 import RekapNilaiPanel from "./RekapNilaiPanel";
@@ -164,7 +164,13 @@ function rentang(a: string, b: string): string {
 }
 
 async function panggil(url: string, init?: RequestInit) {
-  const r = await fetch(url, init);
+  let r: Response;
+  try {
+    r = await fetch(url, init);
+  } catch {
+    const pesan = init?.method ? "Koneksi gagal. Cek dulu apakah perubahan sudah tersimpan, lalu coba lagi." : "Koneksi gagal. Coba lagi.";
+    return { ok: false, status: 0, j: { error: pesan } };
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let j: any = null;
   try {
@@ -188,10 +194,6 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
   const [kegiatanAktif, setKegiatanAktif] = useState<number | null>(null);
   const [memuat, setMemuat] = useState(true);
   const [galat, setGalat] = useState("");
-  const setPesan = (teks: string | null) => {
-    if (teks) toast(teks);
-  };
-
   const [opsi, setOpsi] = useState<Opsi | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
   const [formAwal, setFormAwal] = useState<FormState | null>(null);
@@ -199,6 +201,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
   const [step, setStep] = useState(1);
   const [itemEdit, setItemEdit] = useState<Item | null>(null);
   const [errForm, setErrForm] = useState("");
+  const [galatOpsi, setGalatOpsi] = useState("");
   const [menyimpan, setMenyimpan] = useState(false);
   const [cariOperator, setCariOperator] = useState("");
   const [konfAksi, setKonfAksi] = useState<{ jenis: "arsip" | "hapus"; item: Item } | null>(null);
@@ -231,6 +234,15 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
     }
     tutupFormPaksa();
   }, [menyimpan, adaPerubahanForm, tutupFormPaksa]);
+
+  // Tautan "Kembali" di detail kegiatan menuju Dashboard bila datang dari sini.
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("asal-kegiatan", "/dashboard");
+    } catch {
+      /* tidak penting */
+    }
+  }, []);
 
   useEffect(() => {
     if (!menuAksiId) return;
@@ -273,15 +285,6 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
   }, [konfAksi, prosesKonf]);
 
   useEffect(() => {
-    if (!dup) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !prosesDup) setDup(null);
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [dup, prosesDup]);
-
-  useEffect(() => {
     const t = setTimeout(() => {
       setQ(qInput.trim());
       setPage(1);
@@ -289,13 +292,21 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
     return () => clearTimeout(t);
   }, [qInput]);
 
+  const urutMuat = useRef(0);
   const muat = useCallback(async () => {
+    const urut = ++urutMuat.current;
     setMemuat(true);
     setGalat("");
     const p = new URLSearchParams({ tab, page: String(page) });
     if (q) p.set("q", q);
     if (tab === "arsip" && tahun) p.set("tahun", tahun);
     const r = await panggil(`/api/kegiatan?${p.toString()}`);
+    if (urut !== urutMuat.current) return; // respons lama: abaikan
+    // Item terakhir di halaman ini sudah diarsipkan/dihapus: mundur satu halaman.
+    if (r.ok && page > 1 && !r.j?.items?.length) {
+      setPage(page - 1);
+      return;
+    }
     if (!r.ok) {
       setGalat(r.j?.error ?? "Gagal memuat daftar kegiatan.");
       setItems([]);
@@ -312,6 +323,24 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
   useEffect(() => {
     muat();
   }, [muat]);
+
+  /** Tutup modal duplikasi; bila sudah berhasil, segarkan daftar agar kegiatan baru terlihat. */
+  const tutupDup = useCallback(() => {
+    if (dup?.hasil) {
+      muat();
+      setVersiNilai((v) => v + 1);
+    }
+    setDup(null);
+  }, [dup, muat]);
+
+  useEffect(() => {
+    if (!dup) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !prosesDup) tutupDup();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dup, prosesDup, tutupDup]);
 
   // P7.2 — null + tanpa galat = belum dimuat atau bukan pengelola (403).
   const [nilai, setNilai] = useState<RekapNilai | null>(null);
@@ -342,9 +371,10 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
 
   async function pastikanOpsi(): Promise<Opsi | null> {
     if (opsi) return opsi;
+    setGalatOpsi("");
     const r = await panggil("/api/kegiatan/opsi");
     if (!r.ok) {
-      setErrForm(r.j?.error ?? "Gagal memuat pilihan form.");
+      setGalatOpsi(r.j?.error ?? "Gagal memuat pilihan form.");
       return null;
     }
     setOpsi(r.j as Opsi);
@@ -353,7 +383,6 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
 
   async function bukaTambah() {
     setErrForm("");
-    setPesan("");
     setItemEdit(null);
     setCariOperator("");
     setKonfTutupForm(false);
@@ -366,7 +395,6 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
 
   async function bukaUbah(it: Item) {
     setErrForm("");
-    setPesan("");
     setItemEdit(it);
     setCariOperator("");
     setKonfTutupForm(false);
@@ -424,39 +452,35 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
     return (perluPelatihan && f.pulsa.pulsa_pelatihan === null) || (lapangan && (f.pulsa.pulsa_lapangan === null || f.wajib_foto_sampel === null));
   }
 
+  /** Pesan galat untuk satu bagian form, atau "" bila lengkap. */
+  function periksaBagian(f: FormState, no: number): string {
+    const lapangan = f.tipe_kegiatan === "LAPANGAN";
+    if (no === 1) {
+      if (!f.nama_kegiatan.trim()) return "Nama kegiatan wajib diisi.";
+      if (!f.tgl_mulai || !f.tgl_selesai) return "Tanggal mulai dan tanggal selesai wajib diisi.";
+      if (f.tgl_selesai < f.tgl_mulai) return "Tanggal selesai tidak boleh sebelum tanggal mulai.";
+      if (!lapangan && !f.lokasi_pelatihan.trim()) return "Lokasi pelatihan / rapat wajib diisi.";
+    }
+    // Pertanyaan pulsa ada di bagian tahap (Lapangan) atau bagian tim (Rapat Rutin).
+    if (no !== (lapangan ? 4 : 2)) return "";
+    if (lapangan && OPSI_TAHAP.some((o) => f[o.kunci] === null)) return "Jawab semua pertanyaan tahap kegiatan.";
+    if (lapangan && f.ada_pelatihan && !f.lokasi_pelatihan.trim()) return "Lokasi pelatihan wajib diisi.";
+    if (aturanBelumDijawab(f)) return lapangan ? "Jawab pertanyaan pulsa dan foto sampel." : "Jawab pertanyaan pulsa pelatihan.";
+    const termin = [
+      ...(!lapangan || f.ada_pelatihan !== false ? (["pulsa_pelatihan"] as const) : []),
+      ...(lapangan ? (["pulsa_lapangan"] as const) : []),
+    ];
+    if (termin.some((t) => f.pulsa[t] && (!f.pulsa[`${t}_tugas`].length || !f.pulsa[`${t}_pegawai`].length))) {
+      return "Pilih minimal satu Tugas dan satu Pegawai penerima pulsa.";
+    }
+    return "";
+  }
+
   function lanjutStep() {
     if (!form) return;
-    setErrForm("");
-    if (stepAktif === 1) {
-      if (!form.nama_kegiatan.trim()) {
-        setErrForm("Nama kegiatan wajib diisi.");
-        return;
-      }
-      if (!form.tgl_mulai || !form.tgl_selesai) {
-        setErrForm("Tanggal mulai dan tanggal selesai wajib diisi.");
-        return;
-      }
-      if (form.tgl_selesai < form.tgl_mulai) {
-        setErrForm("Tanggal selesai tidak boleh sebelum tanggal mulai.");
-        return;
-      }
-      if (form.tipe_kegiatan === "RAPAT_RUTIN" && !form.lokasi_pelatihan.trim()) {
-        setErrForm("Lokasi pelatihan / rapat wajib diisi.");
-        return;
-      }
-    }
-    if (bagian === 4 && OPSI_TAHAP.some((o) => form[o.kunci] === null)) {
-      setErrForm("Jawab semua pertanyaan tahap kegiatan.");
-      return;
-    }
-    if (bagian === 4 && form.ada_pelatihan && !form.lokasi_pelatihan.trim()) {
-      setErrForm("Lokasi pelatihan wajib diisi.");
-      return;
-    }
-    if (bagian === 4 && aturanBelumDijawab(form)) {
-      setErrForm("Jawab pertanyaan pulsa dan foto sampel.");
-      return;
-    }
+    const galatBagian = periksaBagian(form, bagian);
+    setErrForm(galatBagian);
+    if (galatBagian) return;
     setStep(Math.min(totalStep, stepAktif + 1));
   }
 
@@ -467,9 +491,13 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
 
   async function simpan() {
     if (!form) return;
-    if (aturanBelumDijawab(form)) {
-      setErrForm(form.tipe_kegiatan === "LAPANGAN" ? "Jawab pertanyaan pulsa dan foto sampel di langkah Tahap Kegiatan." : "Jawab pertanyaan pulsa pelatihan.");
-      return;
+    for (const [no, bag] of form.tipe_kegiatan === "LAPANGAN" ? [[1, 1], [2, 4]] : [[1, 1], [2, 2]]) {
+      const galatBagian = periksaBagian(form, bag);
+      if (galatBagian) {
+        setStep(no);
+        setErrForm(galatBagian);
+        return;
+      }
     }
     setMenyimpan(true);
     setErrForm("");
@@ -512,14 +540,14 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       return;
     }
     tutupFormPaksa();
-    setPesan(edit ? `Kegiatan "${form.nama_kegiatan}" diperbarui.` : `Kegiatan "${form.nama_kegiatan}" dibuat${r.j?.item?.kode_kegiatan ? ` (kode ${r.j.item.kode_kegiatan})` : ""}.`);
+    toast(edit ? `Kegiatan "${form.nama_kegiatan}" diperbarui.` : `Kegiatan "${form.nama_kegiatan}" dibuat${r.j?.item?.kode_kegiatan ? ` (kode ${r.j.item.kode_kegiatan})` : ""}.`);
+    setVersiNilai((v) => v + 1);
     if (tab !== "aktif") setTab("aktif");
     else await muat();
   }
 
   function bukaDuplikasi(it: Item) {
     setErrDup("");
-    setPesan("");
     // Nama sumber hanya diprefill (tidak diubah otomatis); pengguna yang mengganti bulan/tahun.
     setDup({ item: it, nama: it.nama_kegiatan, tgl_mulai: "", tgl_selesai: "", kode: "", salin: it.tipe_kegiatan === "LAPANGAN", salinSampel: false });
   }
@@ -578,7 +606,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       return;
     }
     setKonfAksi(null);
-    setPesan(jenis === "arsip" ? `Kegiatan "${item.nama_kegiatan}" dipindahkan ke tab Arsip.` : `Kegiatan "${item.nama_kegiatan}" dihapus permanen.`);
+    toast(jenis === "arsip" ? `Kegiatan "${item.nama_kegiatan}" dipindahkan ke tab Arsip.` : `Kegiatan "${item.nama_kegiatan}" dihapus permanen.`);
     setVersiNilai((v) => v + 1);
     await muat();
   }
@@ -644,7 +672,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
         <span>
           Rata-rata nilai petugas <strong className="tabular-nums text-gray-900">{nilai?.rata_petugas?.toLocaleString("id-ID") ?? "—"}</strong>
           <span className="ml-1 text-xs text-gray-500">
-            {nilaiDitolak ? "(khusus pengelola kegiatan)" : nilai?.petugas.length ? `(${nilai.petugas.length} petugas, skala 1–10)` : "(belum ada nilai)"}
+            {nilaiDitolak ? "(khusus pengelola kegiatan)" : galatNilai ? "(gagal dimuat)" : !nilai ? "(memuat…)" : nilai.petugas.length ? `(${nilai.petugas.length} petugas, skala 1–10)` : "(belum ada nilai)"}
           </span>
         </span>
       </p>
@@ -999,7 +1027,14 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
 
             {/* Body scrollable */}
             <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
-              {errForm && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{errForm}</div>}
+              {galatOpsi && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                  <span>{galatOpsi}</span>
+                  <button type="button" onClick={() => pastikanOpsi()} className="min-h-8 font-medium underline">
+                    Coba lagi
+                  </button>
+                </div>
+              )}
 
               {/* Langkah 1: Informasi Utama */}
               {bagian === 1 && (
@@ -1083,7 +1118,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                 </section>
               )}
 
-              {/* Langkah 2: Tim & Anggaran */}
+              {/* Tahap Kegiatan (bagian 4) */}
               {bagian === 4 && (
                 <section className="space-y-3">
                   {OPSI_TAHAP.map((o) => (
@@ -1138,7 +1173,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                           ))}
                         </select>
                       ) : (
-                        <input value={edit ? itemEdit?.ketua_tim_nama ?? "-" : "Anda (pembuat kegiatan)"} disabled className={input} />
+                        <input value={edit ? itemEdit?.ketua_tim_nama ?? "-" : opsi ? "Anda (pembuat kegiatan)" : "Memuat…"} disabled className={input} />
                       )}
                     </div>
 
@@ -1181,7 +1216,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                         <>
                           <input value={cariOperator} onChange={(e) => setCariOperator(e.target.value)} placeholder="Cari nama petugas…" className={`${input} mb-2`} />
                           <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200">
-                            {!opsi && <MemuatPanel nama="daftar petugas" />}
+                            {!opsi && !galatOpsi && <MemuatPanel nama="daftar petugas" />}
                             {operatorTersaring.map((u) => {
                               const on = form.operator_ids.includes(u.user_id);
                               return (
@@ -1232,8 +1267,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                 </section>
               )}
 
-              {/* Langkah 3: Pengaturan Lapangan */}
-
+              {/* Pengaturan Lapangan (bagian 3) */}
               {bagian === 3 && form.tipe_kegiatan === "LAPANGAN" && (
                 <section className="space-y-3">
                   <details className="rounded-lg border border-gray-200 p-3" open={[formAwal?.dasar_surat_pengirim, formAwal?.dasar_surat_nomor, formAwal?.dasar_surat_tanggal, formAwal?.dasar_surat_perihal].some(Boolean) || !!errForm || undefined}>
@@ -1342,6 +1376,12 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               )}
             </div>
 
+            {errForm && (
+              <div role="alert" className="shrink-0 border-t border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 sm:px-5">
+                {errForm}
+              </div>
+            )}
+
             {/* Footer sticky */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-t border-gray-200 bg-white px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
               <div>
@@ -1367,6 +1407,16 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               </div>
 
               <div className="flex items-center gap-2">
+                {edit && stepAktif < totalStep && (
+                  <button
+                    type="button"
+                    onClick={simpan}
+                    disabled={menyimpan}
+                    className="rounded-lg border border-blue-600 px-4 py-2 text-sm font-medium text-blue-700 transition-colors hover:bg-blue-50 disabled:opacity-50"
+                  >
+                    {menyimpan ? <Sibuk>Menyimpan…</Sibuk> : "Simpan"}
+                  </button>
+                )}
                 {stepAktif < totalStep ? (
                   <button
                     type="button"
@@ -1458,7 +1508,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       {/* P3.4 — Duplikasi kegiatan */}
       {dup && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40" onClick={() => !prosesDup && setDup(null)} aria-hidden="true" />
+          <div className="absolute inset-0 bg-black/40" onClick={() => !prosesDup && tutupDup()} aria-hidden="true" />
           <div role="dialog" aria-modal="true" className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
             <h2 className="text-base font-semibold">{dup.hasil ? "Kegiatan berhasil diduplikasi" : "Duplikasi kegiatan"}</h2>
             {dup.hasil && (
@@ -1470,7 +1520,11 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                   ))}
                 </ul>
                 <div className="mt-5 flex justify-end">
-                  <button type="button" onClick={() => router.push(`/kegiatan/${dup.hasil!.id}`)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700">
+                  <button type="button" onClick={() => {
+                      const id = dup.hasil!.id;
+                      tutupDup();
+                      router.push(`/kegiatan/${id}`);
+                    }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700">
                     Buka kegiatan baru
                   </button>
                 </div>
@@ -1489,7 +1543,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className={label}>Tanggal mulai</label>
-                  <input type="date" className={input} value={dup.tgl_mulai} onChange={(e) => setDup({ ...dup, tgl_mulai: e.target.value, tgl_selesai: dup.tgl_selesai || e.target.value })} />
+                  <input type="date" className={input} value={dup.tgl_mulai} onChange={(e) => setDup({ ...dup, tgl_mulai: e.target.value })} onBlur={() => !dup.tgl_selesai && setDup({ ...dup, tgl_selesai: dup.tgl_mulai })} />
                 </div>
                 <div>
                   <label className={label}>Tanggal selesai</label>

@@ -23,6 +23,8 @@ interface Props {
   keAtas?: boolean;
 }
 
+const MAKS_TAMPIL = 100;
+
 export default function PilihCari({ id, value, opsi, onChange, required, kosong, className = "", label, disabled, keAtas }: Props) {
   const idDaftar = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -34,7 +36,8 @@ export default function PilihCari({ id, value, opsi, onChange, required, kosong,
   const terpilih = opsi.find((o) => o.value === value)?.label ?? "";
   const semua = kosong ? [{ value: "", label: kosong }, ...opsi] : opsi;
   const kata = cari.toLowerCase().split(/\s+/).filter(Boolean);
-  const cocok = semua.filter((o) => kata.every((k) => o.label.toLowerCase().includes(k)));
+  const semuaCocok = semua.filter((o) => kata.every((k) => o.label.toLowerCase().includes(k)));
+  const cocok = semuaCocok.slice(0, MAKS_TAMPIL);
 
   useEffect(() => {
     input.current?.setCustomValidity(required && !value ? "Pilih salah satu dari daftar." : "");
@@ -47,7 +50,7 @@ export default function PilihCari({ id, value, opsi, onChange, required, kosong,
   function mulai() {
     if (buka) return;
     setCari("");
-    setAktif(Math.max(0, semua.findIndex((o) => o.value === value)));
+    setAktif(Math.max(0, semua.slice(0, MAKS_TAMPIL).findIndex((o) => o.value === value)));
     setBuka(true);
   }
 
@@ -121,6 +124,7 @@ export default function PilihCari({ id, value, opsi, onChange, required, kosong,
               {o.label}
             </li>
           ))}
+          {semuaCocok.length > cocok.length && <li className="px-3 py-2 text-gray-500">Ketik untuk mempersempit ({semuaCocok.length - cocok.length} lainnya).</li>}
           {cocok.length === 0 && <li className="px-3 py-2 text-gray-500">Tidak ditemukan.</li>}
         </ul>
       )}

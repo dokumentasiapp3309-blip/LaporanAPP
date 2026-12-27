@@ -11,6 +11,25 @@ export interface ItemPulsa {
 }
 export const PERISTIWA_PULSA = "pulsa-berubah";
 
+// Pemakai yang berjalan bersamaan berbagi satu permintaan.
+let berjalan: Promise<{ items: ItemPulsa[]; perlu: number }> | null = null;
+// Didaftarkan lebih dulu daripada pendengar di hook, sehingga data lama tidak dipakai ulang.
+if (typeof window !== "undefined") window.addEventListener(PERISTIWA_PULSA, () => (berjalan = null));
+
+function ambil() {
+  if (berjalan) return berjalan;
+  const p = fetch("/api/petugas/pulsa", { cache: "no-store" })
+    .then(async (r) => {
+      if (!r.ok) throw new Error();
+      return (await r.json()) as { items: ItemPulsa[]; perlu: number };
+    })
+    .finally(() => {
+      if (berjalan === p) berjalan = null;
+    });
+  berjalan = p;
+  return p;
+}
+
 export function usePulsa() {
   const pathname = usePathname();
   const [data, setData] = useState<{ items: ItemPulsa[]; perlu: number } | null>(null);
@@ -18,10 +37,9 @@ export function usePulsa() {
 
   useEffect(() => {
     const muat = () =>
-      fetch("/api/petugas/pulsa", { cache: "no-store" })
-        .then(async (r) => {
-          if (!r.ok) throw new Error();
-          setData(await r.json());
+      ambil()
+        .then((x) => {
+          setData(x);
           setGalat(false);
         })
         .catch(() => setGalat(true));

@@ -13,6 +13,9 @@ export interface ItemRevisi {
 // Menu dan beranda memakai satu permintaan yang sama bila berjalan bersamaan.
 let berjalan: Promise<ItemRevisi[]> | null = null;
 
+// Sekali di tingkat modul: bila tiap pemakai mereset sendiri, permintaannya jadi ganda.
+if (typeof window !== "undefined") window.addEventListener(PERISTIWA_RINGKASAN, () => (berjalan = null));
+
 function ambil(): Promise<ItemRevisi[]> {
   if (berjalan) return berjalan;
   const p = fetch("/api/petugas/ringkasan", { cache: "no-store" })
@@ -45,19 +48,15 @@ export function useRevisiSaya(aktif = true) {
         .catch(() => {
           if (!batal) setGalat(true);
         });
-    const berubah = () => {
-      berjalan = null;
-      void muat();
-    };
     const terlihat = () => {
       if (!document.hidden) void muat();
     };
     void muat();
-    window.addEventListener(PERISTIWA_RINGKASAN, berubah);
+    window.addEventListener(PERISTIWA_RINGKASAN, muat);
     document.addEventListener("visibilitychange", terlihat);
     return () => {
       batal = true;
-      window.removeEventListener(PERISTIWA_RINGKASAN, berubah);
+      window.removeEventListener(PERISTIWA_RINGKASAN, muat);
       document.removeEventListener("visibilitychange", terlihat);
     };
   }, [aktif, pathname]);

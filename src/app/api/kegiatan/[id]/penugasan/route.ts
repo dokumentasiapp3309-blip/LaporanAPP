@@ -15,7 +15,8 @@ import { catatAudit, ipDari } from "@/lib/audit";
 
 /**
  * P4.1 — Penugasan petugas (tabel penugasan_petugas), hanya kegiatan LAPANGAN.
- *  GET    -> { kegiatan, hak{bisaUbah, lihat_semua}, items[], opsi | null, ... }
+ *  GET    -> { kegiatan, hak{bisaUbah, lihat_semua}, items[], ... }
+ *  GET    ?opsi=1 -> { opsi: { users[] } }  (hanya yang boleh mengubah; dipanggil saat form dibuka)
  *  POST   -> { user_ids[], status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id?, desa_id?, pengawas_id?, max_perjadin? }
  *  PUT    -> { tugas_id, ...bidang yang sama tanpa user_ids }  (ubah satu penugasan)
  *  PATCH  -> { tugas_ids[], pengawas_id | null }               (set pengawas massal)
@@ -77,11 +78,13 @@ async function bacaDomisili(users: { user_id: string; status_pegawai?: string | 
   const sb = getSupabaseAdmin();
   const ids = Array.from(new Set(users.filter((u) => u.status_pegawai === "MITRA").map((u) => u.user_id)));
   const profil = new Map<string, ProfilDomisili>();
-  for (const bagian of potong(ids, 100)) {
-    const { data, error } = await sb.from("mitra_profil").select("user_id, domisili_dalam, kab_nama, kec_nama, desa_nama").in("user_id", bagian);
-    if (error) throw new Error(error.message);
-    for (const p of (data ?? []) as (ProfilDomisili & { user_id: string })[]) profil.set(p.user_id, p);
-  }
+  await Promise.all(
+    potong(ids, 100).map(async (bagian) => {
+      const { data, error } = await sb.from("mitra_profil").select("user_id, domisili_dalam, kab_nama, kec_nama, desa_nama").in("user_id", bagian);
+      if (error) throw new Error(error.message);
+      for (const p of (data ?? []) as (ProfilDomisili & { user_id: string })[]) profil.set(p.user_id, p);
+    }),
+  );
   return new Map(ids.map((id) => [id, teksDomisili(profil.get(id))]));
 }
 
@@ -94,6 +97,27 @@ async function bacaUsers(ids: string[]): Promise<Map<string, UserRow & { is_akti
     for (const u of (data ?? []) as (UserRow & { is_aktif: boolean })[]) peta.set(u.user_id, u);
   }
   return peta;
+}
+
+/** id -> nama wilayah, hanya untuk id yang dipakai. */
+async function bacaNamaWilayah(tabel: "master_kecamatan" | "master_desa", kunci: string, kolom: string, nilai: (string | null)[]): Promise<Map<string, string>> {
+  const peta = new Map<string, string>();
+  for (const bagian of potong(Array.from(new Set(nilai.filter((x): x is string => !!x))), 100)) {
+    const { data, error } = await getSupabaseAdmin().from(tabel).select(`${kunci}, ${kolom}`).in(kunci, bagian);
+    if (error) throw new Error(error.message);
+    for (const w of (data ?? []) as unknown as Record<string, string>[]) peta.set(w[kunci], w[kolom]);
+  }
+  return peta;
+}
+
+/** Pilihan petugas untuk form (tanpa id_pegawai). */
+async function bacaOpsiPetugas() {
+  const users = await ambilSemua<UserRow>((a, b) =>
+    getSupabaseAdmin().from("users").select("user_id, nama_lengkap, jabatan, status_pegawai").eq("is_aktif", true).order("nama_lengkap").order("user_id").range(a, b),
+  );
+  const dipakai = users.slice(0, USERS_MAKS);
+  const domisili = await bacaDomisili(dipakai);
+  return dipakai.map((u) => ({ ...u, domisili: domisili.get(u.user_id) ?? null }));
 }
 
 /** Galat rujukan wilayah (kecamatan aktif; desa milik kecamatan itu), atau null. */
@@ -160,6 +184,8 @@ function barisPml(kegiatanId: string, pmlId: string, d: { uraian_kegiatan: strin
 /** AL.4 — isian penugasan Pengawas yang dibuat otomatis (blok "pengawas" pada body). */
 const isianPml = (raw: unknown) =>
   validatePenugasanInput({ ...(raw && typeof raw === "object" ? raw : {}), status_tugas: "PENGAWASAN", kec_id: null, desa_id: null, pengawas_id: null });
+// Indeks unik uq_penugasan_kegiatan_user (p8-20): satu orang satu penugasan per kegiatan.
+const GALAT_GANDA = "Ada petugas yang baru saja ditugaskan di kegiatan ini (mungkin oleh pengguna lain atau tombol tertekan dua kali), jadi penyimpanan ditolak. Muat ulang halaman, lalu periksa daftar penugasan.";
 const galatPml = (errors: string[]) => galat(`Isian Pengawas: ${errors.join(" ")}`, 422);
 
 /** AL.7 — maks. perjadin yang diturunkan tidak boleh di bawah jumlah laporan yang sudah dibuat. */
@@ -254,6 +280,7 @@ async function simpanAlokasi(userId: string, id: string, body: Record<string, un
   ];
   if (baris.length) {
     const { error } = await sb.from("penugasan_petugas").insert(baris);
+    if (error?.code === "23505") return galat(GALAT_GANDA, 409);
     if (error) throw new Error(error.message);
   }
 
@@ -294,9 +321,13 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
     const sb = getSupabaseAdmin();
     const bisaUbah = !!k.hak.bisaUbah;
-    const lihatSemua = k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p));
+    if (req.nextUrl.searchParams.get("opsi") !== null) {
+      if (!bisaUbah) return galat("Anda tidak berhak mengubah penugasan kegiatan ini.", 403);
+      return NextResponse.json({ opsi: { users: await bacaOpsiPetugas() } });
+    }
+    const lihatSemua = k.isAdmin || k.isViewer || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p));
 
-    let rows = await ambilSemua<TugasRow>((a, b) =>
+    const janjiTugas = ambilSemua<TugasRow>((a, b) =>
       sb
         .from("penugasan_petugas")
         .select("tugas_id, user_id, pengawas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id, max_perjadin, st_id")
@@ -304,19 +335,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         .order("tugas_id")
         .range(a, b),
     );
+    const semuaTugas = await janjiTugas;
     // Pengawas hanya melihat binaannya (+ tugasnya sendiri); Petugas hanya miliknya.
-    if (!lihatSemua) rows = rows.filter((r) => r.user_id === s.userId || r.pengawas_id === s.userId);
-
-    const kecamatan = await ambilSemua<{ kec_id: string; nama_kec: string; is_aktif: boolean }>((a, b) =>
-      sb.from("master_kecamatan").select("kec_id, nama_kec, is_aktif").order("nama_kec").order("kec_id").range(a, b),
-    );
-    const desa = await ambilSemua<{ desa_id: string; kec_id: string; nama_desa: string }>((a, b) =>
-      sb.from("master_desa").select("desa_id, kec_id, nama_desa").order("nama_desa").order("desa_id").range(a, b),
-    );
-    const namaKec = new Map(kecamatan.map((x) => [x.kec_id, x.nama_kec]));
-    const namaDesa = new Map(desa.map((x) => [x.desa_id, x.nama_desa]));
-
-    const pengguna = await bacaUsers(rows.flatMap((r) => [r.user_id, ...(r.pengawas_id ? [r.pengawas_id] : [])]));
+    const rows = lihatSemua ? semuaTugas : semuaTugas.filter((r) => r.user_id === s.userId || r.pengawas_id === s.userId);
+    const [kecamatan, desa, pengguna] = await Promise.all([
+      bacaNamaWilayah("master_kecamatan", "kec_id", "nama_kec", rows.map((r) => r.kec_id)),
+      bacaNamaWilayah("master_desa", "desa_id", "nama_desa", rows.map((r) => r.desa_id)),
+      bacaUsers(rows.flatMap((r) => [r.user_id, ...(r.pengawas_id ? [r.pengawas_id] : [])])),
+    ]);
     const domisili = await bacaDomisili([...pengguna.values()]);
     const items = rows
       .map((r) => ({
@@ -332,28 +358,13 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         tgl_mulai_tugas: String(r.tgl_mulai_tugas).slice(0, 10),
         tgl_selesai_tugas: String(r.tgl_selesai_tugas).slice(0, 10),
         kec_id: r.kec_id,
-        nama_kec: r.kec_id ? (namaKec.get(r.kec_id) ?? null) : null,
+        nama_kec: r.kec_id ? (kecamatan.get(r.kec_id) ?? null) : null,
         desa_id: r.desa_id,
-        nama_desa: r.desa_id ? (namaDesa.get(r.desa_id) ?? null) : null,
+        nama_desa: r.desa_id ? (desa.get(r.desa_id) ?? null) : null,
         max_perjadin: r.max_perjadin,
         sudah_st: !!r.st_id,
       }))
       .sort((a, b) => a.nama_petugas.localeCompare(b.nama_petugas, "id"));
-
-    // Opsi form hanya untuk yang boleh menulis (tanpa id_pegawai).
-    let opsi: unknown = null;
-    if (bisaUbah) {
-      const users = await ambilSemua<UserRow>((a, b) =>
-        sb.from("users").select("user_id, nama_lengkap, jabatan, status_pegawai").eq("is_aktif", true).order("nama_lengkap").order("user_id").range(a, b),
-      );
-      const dipakai = users.slice(0, USERS_MAKS);
-      const domisiliOpsi = await bacaDomisili(dipakai);
-      opsi = {
-        users: dipakai.map((u) => ({ ...u, domisili: domisiliOpsi.get(u.user_id) ?? null })),
-        kecamatan: kecamatan.filter((x) => x.is_aktif !== false).map((x) => ({ kec_id: x.kec_id, nama_kec: x.nama_kec })),
-        desa,
-      };
-    }
 
     return NextResponse.json({
       kegiatan: {
@@ -368,7 +379,6 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       maks_perjadin: MAKS_PERJADIN,
       maks_sekali: MAKS_PETUGAS_SEKALI,
       items,
-      opsi,
     });
   } catch (e) {
     console.error("[penugasan GET]", e);
@@ -450,6 +460,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
     const baris = daftar.data.map((u) => ({ kegiatan_id: id, user_id: u, ...d }));
     const { error } = await sb.from("penugasan_petugas").insert([...pmlBaru, ...baris]);
+    if (error?.code === "23505") return galat(GALAT_GANDA, 409);
     if (error) throw new Error(error.message);
     catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_TAMBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: `Tambah ${baris.length} penugasan`, metadata: null });
     return NextResponse.json({ ok: true, dibuat: baris.length, pml_dibuat: pmlBaru.length }, { status: 201 });
@@ -484,7 +495,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     const sb = getSupabaseAdmin();
     const { data: lama, error: eBaca } = await sb
       .from("penugasan_petugas")
-      .select("tugas_id, user_id, st_id, status_tugas, pengawas_id, max_perjadin")
+      .select("tugas_id, user_id, st_id, status_tugas, pengawas_id, max_perjadin, kec_id, desa_id")
       .eq("tugas_id", tugasId)
       .eq("kegiatan_id", id)
       .maybeSingle();
@@ -510,11 +521,23 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
 
     if (d.pengawas_id) {
       if (d.pengawas_id === lama.user_id) return galat("Pengawas tidak boleh sama dengan petugasnya.", 422);
-      const e = await periksaPengawas(d.pengawas_id);
+      // Pengawas lama yang sudah nonaktif tidak menghalangi perubahan bidang lain.
+      const e = d.pengawas_id !== lama.pengawas_id ? await periksaPengawas(d.pengawas_id) : null;
       if (e) return galat(e, 422);
     }
-    const eWil = await periksaWilayah(d.kec_id, d.desa_id);
-    if (eWil) return galat(eWil, 422);
+    if (d.kec_id !== lama.kec_id || d.desa_id !== lama.desa_id) {
+      const eWil = await periksaWilayah(d.kec_id, d.desa_id);
+      if (eWil) return galat(eWil, 422);
+    }
+
+    // Pencacah yang sudah punya data lapangan tidak boleh berganti status (datanya akan tertinggal).
+    if (lama.status_tugas === "PENDATAAN" && d.status_tugas !== "PENDATAAN") {
+      for (const [tabel, nama] of [["sampel_lapangan", "sampel lapangan"], ["laporan_perjadin", "laporan perjadin"], ["updating_sls", "pembagian SLS"]] as const) {
+        const { count, error } = await sb.from(tabel).select("tugas_id", { count: "exact", head: true }).eq("tugas_id", tugasId);
+        if (error) throw new Error(error.message);
+        if (count) return galat(`Status tidak bisa diganti: Pencacah ini sudah memiliki ${nama}.`, 409);
+      }
+    }
 
     // Hanya perubahan yang diperiksa, agar data lama yang melanggar masih bisa diperbaiki.
     const tim = await bacaTim(id);
@@ -556,6 +579,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
         const vp = isianPml(body.pengawas);
         if (!vp.ok) return galatPml(vp.errors);
         const { error: ePml } = await sb.from("penugasan_petugas").insert(barisPml(id, d.pengawas_id, vp.data));
+        if (ePml?.code === "23505") return galat(GALAT_GANDA, 409);
         if (ePml) throw new Error(ePml.message);
       }
     }
@@ -601,9 +625,9 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     if (tolak) return tolak;
 
     const sb = getSupabaseAdmin();
-    const rows: { tugas_id: string; user_id: string; status_tugas: string }[] = [];
+    const rows: { tugas_id: string; user_id: string; status_tugas: string; st_id: string | null }[] = [];
     for (const bagian of potong(daftar.data, 100)) {
-      const { data, error } = await sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", id).in("tugas_id", bagian);
+      const { data, error } = await sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas, st_id").eq("kegiatan_id", id).in("tugas_id", bagian);
       if (error) throw new Error(error.message);
       rows.push(...((data ?? []) as typeof rows));
     }
@@ -620,6 +644,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       const vp = isianPml(body.pengawas);
       if (!vp.ok) return galatPml(vp.errors);
       const { error } = await sb.from("penugasan_petugas").insert(barisPml(id, pengawasId, vp.data));
+      if (error?.code === "23505") return galat(GALAT_GANDA, 409);
       if (error) throw new Error(error.message);
     }
 
@@ -628,7 +653,11 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       if (error) throw new Error(error.message);
     }
     catatAudit(req, { userId: s.userId, aksi: "PENUGASAN_UBAH", entitas: "penugasan_petugas", entitasId: null, kegiatanId: id, ringkasan: `Ubah ${rows.length} penugasan`, metadata: null });
-    return NextResponse.json({ ok: true, diubah: rows.length });
+    return NextResponse.json({
+      ok: true,
+      diubah: rows.length,
+      peringatan: rows.some((r) => r.st_id) ? ["Ada surat tugas yang sudah dibuat; buat ulang agar sesuai perubahan."] : [],
+    });
   } catch (e) {
     console.error("[penugasan PATCH]", e);
     return galat("Gagal mengatur pengawas.", 500);

@@ -5,15 +5,16 @@ import { cookies, headers } from "next/headers";
 import { cache } from "react";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { catatAudit } from "@/lib/audit";
+import { ambilSemua } from "@/lib/supabase-util";
 
 /**
  * AUTH & SESI PERSISTEN (P1.2)
  * - Login dengan id_pegawai (NIP / ID Sobat) + password (bcryptjs).
  * - Cookie sesi jose (JWT HS256) HTTP-only, berlaku 90 hari sampai Logout.
- * - Isolasi akses data: checkKegiatanAccess().
+ * - Isolasi akses data per kegiatan: getKegiatanHak().
  *
- * CATATAN: middleware.ts (Edge runtime) TIDAK boleh import file ini
- * (bcryptjs/supabase/server-only). Middleware memverifikasi cookie sendiri
+ * CATATAN: proxy.ts TIDAK mengimpor file ini
+ * (bcryptjs/supabase/server-only). Proxy memverifikasi cookie sendiri
  * memakai jose + konstanta yang sama (SESSION_COOKIE_NAME).
  */
 
@@ -21,13 +22,15 @@ export const SESSION_COOKIE_NAME = "app_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 90; // 90 hari
 export const DEFAULT_PASSWORD = "123456";
 
+/** Hash bcrypt asli (60 karakter) dari teks acak: akun tak dikenal dibandingkan selama akun asli. */
+const HASH_TIRUAN = "$2b$10$jU/dOTGebDFY.XL494wH0OIhvQRKYYKaKp7N16Jl/fOW7Epyw8krS";
+
 export type RoleGlobal = "ADMIN" | "KETUA_TIM" | "USER" | "VIEWER";
 
 /** P5.3b: nilai role_global tak dikenal dianggap USER (paling rendah hak). */
 export function normalisasiRole(v: unknown): RoleGlobal {
   return v === "ADMIN" || v === "KETUA_TIM" || v === "VIEWER" ? v : "USER";
 }
-export type PeranKegiatan = "KETUA_TIM" | "OPERATOR" | "PENGAWAS" | "PETUGAS";
 
 export interface SessionPayload {
   userId: string;
@@ -39,7 +42,10 @@ export interface SessionPayload {
   sv?: number;
 }
 
-export interface SessionUser extends SessionPayload {}
+export interface SessionUser extends SessionPayload {
+  /** true bila database gagal dibaca: sesi hanya boleh dipakai membaca. */
+  belumDiverifikasi?: boolean;
+}
 
 export interface LoginResult {
   cookie: { name: string; value: string; options: CookieOptions };
@@ -110,25 +116,16 @@ export async function verifySession(): Promise<SessionUser | null> {
     // B3: sesi dicabut bila password diganti/direset atau akun dinonaktifkan.
     const { data, error } = await bacaAkun(s.userId);
     if (error) {
+      // Jangan logout semua orang saat database gangguan, tetapi tolak tulis & admin (requireSession/requireAdmin).
       console.error("[verifySession] gagal memeriksa versi sesi:", error);
-      return s;
+      return { ...s, belumDiverifikasi: true };
     }
     if (!data || !data.is_aktif || Number(data.sesi_versi) !== s.sv) return null;
-    return s;
+    // Peran dari database, bukan cookie, sehingga pemanggil tidak perlu membaca users lagi.
+    return { ...s, role: normalisasiRole(data.role_global) };
   } catch {
     return null;
   }
-}
-
-/** Pasang cookie sesi di response (Route Handler). */
-export async function setSessionCookie(token: string, maxAge: number = SESSION_MAX_AGE_SECONDS): Promise<void> {
-  const store = await cookies();
-  store.set(SESSION_COOKIE_NAME, token, cookieOptions(maxAge));
-}
-
-export async function clearSessionCookie(): Promise<void> {
-  const store = await cookies();
-  store.set(SESSION_COOKIE_NAME, "", { ...cookieOptions(0), maxAge: 0 });
 }
 
 export class LoginTerkunci extends Error {
@@ -145,6 +142,18 @@ export async function loginById(idPegawai: string, password: string, ip = "-"): 
   const id = (idPegawai ?? "").trim();
   if (!id || !password) throw new Error("ID dan password wajib diisi.");
 
+  // Batas per IP (p8-16): mencegah satu komputer mencoba password awal ke banyak ID.
+  const ipBatas = ip !== "-" ? ip.slice(0, 64) : null;
+  if (ipBatas) {
+    const { data: tungguIp, error: eIp } = await getSupabaseAdmin().rpc("login_coba_ip", { p_ip: ipBatas });
+    if (eIp) {
+      console.error("[loginById] login_coba_ip:", eIp);
+      throw new Error("Gagal memeriksa akun. Coba lagi.");
+    }
+    if (Number(tungguIp) < 0) throw new Error("Jaringan ini diblokir. Hubungi Admin.");
+    if (Number(tungguIp) > 0) throw new LoginTerkunci(Math.ceil(Number(tungguIp) / 60));
+  }
+
   // B3: jatah dipakai SEBELUM password diperiksa (atomik, tidak bisa dibalap permintaan paralel).
   const kunci = `${id.slice(0, 64).toLowerCase()}|${ip.slice(0, 64)}`;
   const { data: tunggu, error: eBatas } = await getSupabaseAdmin().rpc("login_coba", { p_kunci: kunci });
@@ -160,7 +169,7 @@ export async function loginById(idPegawai: string, password: string, ip = "-"): 
 
   const { data: user, error } = await getSupabaseAdmin()
     .from("users")
-    .select("user_id, id_pegawai, nama_lengkap, password_hash, must_change_password, role_global, is_aktif, sesi_versi")
+    .select("user_id, id_pegawai, nama_lengkap, password_hash, must_change_password, role_global, is_aktif, sesi_versi, dikunci_at")
     .eq("id_pegawai", id)
     .maybeSingle();
 
@@ -174,7 +183,7 @@ export async function loginById(idPegawai: string, password: string, ip = "-"): 
     catatAudit(ip, { userId: uid, aksi: "LOGIN_GAGAL", entitas: "users", entitasId: uid, ringkasan });
   if (!user || !user.is_aktif) {
     if (user) catatGagal(user.user_id, "Login gagal: akun nonaktif");
-    await bcrypt.compare(password, "$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali");
+    await bcrypt.compare(password, HASH_TIRUAN);
     throw invalid;
   }
 
@@ -183,9 +192,15 @@ export async function loginById(idPegawai: string, password: string, ip = "-"): 
     catatGagal(user.user_id, "Login gagal: password salah");
     throw invalid;
   }
+  // Diperiksa SESUDAH password benar agar status akun tidak bisa ditebak orang lain.
+  if (user.dikunci_at) {
+    catatGagal(user.user_id, "Login ditolak: akun dikunci Admin");
+    throw new Error("Akun Anda dikunci. Hubungi Admin.");
+  }
   catatAudit(ip, { userId: user.user_id, aksi: "LOGIN_BERHASIL", entitas: "users", entitasId: user.user_id, ringkasan: "Login berhasil" });
 
   await getSupabaseAdmin().from("login_percobaan").delete().eq("kunci", kunci);
+  if (ipBatas) await getSupabaseAdmin().rpc("login_kembalikan_ip", { p_ip: ipBatas }); // berhasil tidak dihitung
 
   const mustChange = user.must_change_password === true;
   const token = await createSession({
@@ -222,6 +237,9 @@ export async function changePassword(
 
   const ok = await bcrypt.compare(passwordLama, user.password_hash);
   if (!ok) throw new Error("Password lama salah.");
+  if (passwordBaru.toLowerCase() === String(user.id_pegawai).toLowerCase()) {
+    throw new Error("Password baru tidak boleh sama dengan NIP / ID Sobat.");
+  }
 
   const hash = await bcrypt.hash(passwordBaru, 10);
   // sesi_versi dinaikkan trigger database (p8-11); dipakai untuk token perangkat ini.
@@ -266,54 +284,18 @@ export async function resetPasswordByAdmin(adminUserId: string, targetUserId: st
     .from("users")
     .update({ password_hash: hash, must_change_password: true, updated_at: new Date().toISOString() })
     .eq("user_id", targetUserId)
-    .select("user_id");
+    .select("user_id, id_pegawai");
   if (error) throw new Error("Gagal mereset password.");
-  return (data?.length ?? 0) > 0;
+  if (!data?.length) return false;
+  await bukaKunciLogin(String(data[0].id_pegawai)).catch((e) => console.error("[resetPassword] buka kunci:", e));
+  return true;
 }
 
-/**
- * Isolasi akses kegiatan.
- * - ADMIN: selalu true.
- * - Pemilik (created_by / ketua_tim_id) atau terdaftar di kegiatan_role: true.
- * - Petugas/Pengawas yang punya penugasan di kegiatan itu: true
- *   (pembatasan data per baris petugas/binaan dilakukan di handler masing-masing modul).
- * - Selain itu: false.
- */
-export async function checkKegiatanAccess(userId: string, kegiatanId: string): Promise<boolean> {
-  const db = getSupabaseAdmin();
-
-  const { data: user } = await db
-    .from("users")
-    .select("role_global, is_aktif")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (!user || !user.is_aktif) return false;
-  if (user.role_global === "ADMIN") return true;
-  if (user.role_global === "VIEWER") return true; // P5.3b: Viewer melihat semua kegiatan (hanya-lihat; tulis ditolak requireSession)
-
-  const { data: kg } = await db
-    .from("kegiatan")
-    .select("kegiatan_id, created_by, ketua_tim_id")
-    .eq("kegiatan_id", kegiatanId)
-    .maybeSingle();
-  if (!kg) return false;
-  if (kg.created_by === userId || kg.ketua_tim_id === userId) return true;
-
-  const { data: role } = await db
-    .from("kegiatan_role")
-    .select("id")
-    .eq("kegiatan_id", kegiatanId)
-    .eq("user_id", userId)
-    .limit(1);
-  if (role && role.length > 0) return true;
-
-  const { data: tugas } = await db
-    .from("penugasan_petugas")
-    .select("tugas_id")
-    .eq("kegiatan_id", kegiatanId)
-    .or(`user_id.eq.${userId},pengawas_id.eq.${userId}`)
-    .limit(1);
-  return !!tugas && tugas.length > 0;
+/** Hapus kunci sementara (batas percobaan) satu ID dari semua alamat IP. */
+export async function bukaKunciLogin(idPegawai: string): Promise<void> {
+  const id = idPegawai.trim().slice(0, 64).toLowerCase().replace(/[\\%_]/g, "\\$&");
+  const { error } = await getSupabaseAdmin().from("login_percobaan").delete().like("kunci", `${id}|%`);
+  if (error) throw new Error("Gagal membuka kunci login.");
 }
 
 /** Helper untuk Route Handler: wajib login & sudah ganti password. */
@@ -321,42 +303,35 @@ export async function requireSession(): Promise<SessionUser> {
   const s = await verifySession();
   if (!s) throw new Error("UNAUTHORIZED");
   if (s.mustChange) throw new Error("MUST_CHANGE_PASSWORD");
-  await tolakViewerBilaTulis(s.userId);
+  if (await permintaanTulis()) {
+    if (s.belumDiverifikasi) throw new Error("UNAUTHORIZED");
+    if (s.role === "VIEWER") throw new Error("FORBIDDEN");
+  }
   return s;
 }
 
 /**
  * P5.3b — Penjaga pusat peran VIEWER (Aturan 18): permintaan tulis (non-GET/HEAD/OPTIONS) dari Viewer
  * ditolak "FORBIDDEN" (403) di SEMUA route yang memakai requireSession/requireAdmin.
- * middleware.ts menandai permintaan tulis lewat header `x-app-tulis: 1` (selalu ditimpa di middleware,
- * jadi tidak bisa dipalsukan untuk melonggarkan). Peran dibaca dari DB (bukan cookie) agar perubahan role langsung berlaku.
- * Tanpa header (GET, atau di luar request) -> tidak ada query tambahan.
+ * proxy.ts menandai permintaan tulis lewat header `x-app-tulis: 1` (selalu ditimpa di sana,
+ * jadi tidak bisa dipalsukan untuk melonggarkan).
  */
-async function tolakViewerBilaTulis(userId: string): Promise<void> {
+async function permintaanTulis(): Promise<boolean> {
   try {
-    const h = await headers();
-    if (h.get("x-app-tulis") !== "1") return;
+    return (await headers()).get("x-app-tulis") === "1";
   } catch {
-    return;
+    return false;
   }
-  const { data } = await getSupabaseAdmin().from("users").select("role_global").eq("user_id", userId).maybeSingle();
-  if (data?.role_global === "VIEWER") throw new Error("FORBIDDEN");
 }
 
 /**
- * Helper untuk Route Handler khusus ADMIN (P2.1): wajib login, sudah ganti
- * password, dan role ADMIN yang diverifikasi ulang ke DB (bukan hanya dari
- * cookie), sehingga admin yang dinonaktifkan/diturunkan langsung kehilangan akses.
+ * Helper untuk Route Handler khusus ADMIN (P2.1): wajib login, sudah ganti password, dan role ADMIN.
+ * Role & status aktif sudah diverifikasi ke DB oleh verifySession.
  * Melempar "UNAUTHORIZED" | "MUST_CHANGE_PASSWORD" | "FORBIDDEN".
  */
 export async function requireAdmin(): Promise<SessionUser> {
   const s = await requireSession();
-  const { data: user } = await getSupabaseAdmin()
-    .from("users")
-    .select("role_global, is_aktif")
-    .eq("user_id", s.userId)
-    .maybeSingle();
-  if (!user || !user.is_aktif || user.role_global !== "ADMIN") throw new Error("FORBIDDEN");
+  if (s.belumDiverifikasi || s.role !== "ADMIN") throw new Error("FORBIDDEN");
   return s;
 }
 
@@ -459,7 +434,6 @@ export async function requireBuatKegiatan(): Promise<SessionUser> {
 
 /* ======================================================================
  * P3.1 — Hak akses per kegiatan (dipakai api/kegiatan, api/kegiatan/[id])
- * checkKegiatanAccess() di atas TIDAK diubah.
  * ====================================================================== */
 
 export interface HakKegiatan {
@@ -529,6 +503,30 @@ export async function getAkunAktif(userId: string): Promise<{ isAdmin: boolean; 
   return { isAdmin: user.role_global === "ADMIN", isViewer: user.role_global === "VIEWER" };
 }
 
+/** Aturan hak dari baris mentah: dipakai getKegiatanHak (satu) dan getKegiatanHakBanyak (massal). */
+function susunHak(
+  userId: string,
+  akun: { isAdmin: boolean; isViewer: boolean },
+  k: Record<string, unknown>,
+  peranRole: string[],
+  adaTugasSebagaiPetugas: boolean,
+  adaTugasSebagaiPengawas: boolean
+): HakKegiatan {
+  return hitungHakKegiatan({
+    isAdmin: akun.isAdmin,
+    isViewer: akun.isViewer,
+    userId,
+    kegiatan: {
+      created_by: (k.created_by as string | null) ?? null,
+      ketua_tim_id: (k.ketua_tim_id as string | null) ?? null,
+      status_kegiatan: String(k.status_kegiatan ?? ""),
+    },
+    peranRole,
+    adaTugasSebagaiPetugas,
+    adaTugasSebagaiPengawas,
+  });
+}
+
 /**
  * Ambil baris kegiatan + hak user. null bila kegiatan tidak ada, akun nonaktif,
  * ATAU user tidak berhak melihat (route memetakan ke 404 agar keberadaan kegiatan tidak bocor).
@@ -550,19 +548,8 @@ export async function getKegiatanHak(
   ]);
   if (!akun || !kg) return null;
 
-  const hak = hitungHakKegiatan({
-    isAdmin: akun.isAdmin,
-    isViewer: akun.isViewer,
-    userId,
-    kegiatan: {
-      created_by: (kg.created_by as string | null) ?? null,
-      ketua_tim_id: (kg.ketua_tim_id as string | null) ?? null,
-      status_kegiatan: String(kg.status_kegiatan ?? ""),
-    },
-    peranRole: (roles ?? []).map((r) => String(r.peran)),
-    adaTugasSebagaiPetugas: (tugasPetugas?.length ?? 0) > 0,
-    adaTugasSebagaiPengawas: (tugasPengawas?.length ?? 0) > 0,
-  });
+  const hak = susunHak(userId, akun, kg as Record<string, unknown>, (roles ?? []).map((r) => String(r.peran)),
+    (tugasPetugas?.length ?? 0) > 0, (tugasPengawas?.length ?? 0) > 0);
   if (!hak.bisaLihat) return null;
   return { kegiatan: kg as Record<string, unknown>, hak, isAdmin: akun.isAdmin, isViewer: akun.isViewer };
 }
@@ -617,4 +604,29 @@ export async function periksaRujukanKegiatan(i: {
     else if (!data.is_aktif && !boleh.has(i.anggaranId)) errors.push("Anggaran berstatus nonaktif.");
   }
   return errors;
+}
+
+/**
+ * Versi massal getKegiatanHak (aturan sama): 4 query untuk berapa pun id.
+ * Kegiatan yang tidak ada / tidak boleh dilihat tidak masuk hasil.
+ */
+export async function getKegiatanHakBanyak(userId: string, ids: string[]) {
+  const db = getSupabaseAdmin();
+  const hasil = new Map<string, { kegiatan: Record<string, unknown>; hak: HakKegiatan }>();
+  type Baris = Record<string, unknown>;
+  const [akun, kg, roles, petugas, pengawas] = await Promise.all([
+    getAkunAktif(userId),
+    ambilSemua<Baris>((a, b) => db.from("kegiatan").select("*").in("kegiatan_id", ids).order("kegiatan_id").range(a, b)),
+    ambilSemua<Baris>((a, b) => db.from("kegiatan_role").select("kegiatan_id, peran").in("kegiatan_id", ids).eq("user_id", userId).order("kegiatan_id").order("peran").range(a, b)),
+    ambilSemua<Baris>((a, b) => db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", ids).eq("user_id", userId).order("tugas_id").range(a, b)),
+    ambilSemua<Baris>((a, b) => db.from("penugasan_petugas").select("kegiatan_id").in("kegiatan_id", ids).eq("pengawas_id", userId).order("tugas_id").range(a, b)),
+  ]);
+  if (!akun) return hasil;
+  for (const k of kg) {
+    const id = String(k.kegiatan_id);
+    const hak = susunHak(userId, akun, k, roles.filter((r) => r.kegiatan_id === id).map((r) => String(r.peran)),
+      petugas.some((r) => r.kegiatan_id === id), pengawas.some((r) => r.kegiatan_id === id));
+    if (hak.bisaLihat) hasil.set(id, { kegiatan: k, hak });
+  }
+  return hasil;
 }

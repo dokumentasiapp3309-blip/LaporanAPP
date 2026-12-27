@@ -10,6 +10,7 @@ interface Item {
   perjadin_id: string;
   perjadin_ke: number;
   petugas_nama: string;
+  user_id: string;
   status_laporan: string;
   tgl_berangkat: string | null;
   bisa_cetak: boolean;
@@ -75,7 +76,7 @@ export default function CetakPanel({ kegiatanId }: { kegiatanId: string }) {
   const q = cari.trim().toLowerCase();
   const grup = new Map<string, Item[]>();
   for (const it of items ?? []) {
-    if ((semua || it.bisa_cetak) && it.petugas_nama.toLowerCase().includes(q)) grup.set(it.petugas_nama, [...(grup.get(it.petugas_nama) ?? []), it]);
+    if ((semua || it.bisa_cetak) && it.petugas_nama.toLowerCase().includes(q)) grup.set(it.user_id, [...(grup.get(it.user_id) ?? []), it]);
   }
   const itModal = items?.find((x) => x.perjadin_id === modal);
   const itAntre = items?.find((x) => x.perjadin_id === antre?.id);
@@ -93,14 +94,19 @@ export default function CetakPanel({ kegiatanId }: { kegiatanId: string }) {
           </label>
         </details>
       </div>
-      {galat && <p role="alert" className="mt-2 text-sm text-red-700">{galat}</p>}
+      {galat && (
+        <p role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-red-700">
+          {galat}
+          <button type="button" onClick={() => void muat()} className={tombol}>Coba lagi</button>
+        </p>
+      )}
       {!items && !galat && <Skeleton baris={4} />}
       {items && grup.size === 0 && <p className="mt-3 text-sm text-gray-600">Tidak ada laporan yang cocok.</p>}
       <div className="mt-3 space-y-2">
-        {[...grup].sort((a, b) => a[0].localeCompare(b[0], "id")).map(([nama, daftar]) => (
-          <details key={nama} open={!!q || grup.size <= 5} className="rounded-lg border border-gray-200">
+        {[...grup].sort((a, b) => a[1][0].petugas_nama.localeCompare(b[1][0].petugas_nama, "id")).map(([uid, daftar]) => (
+          <details key={uid} open={!!q || grup.size <= 5} className="rounded-lg border border-gray-200">
             <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-semibold text-gray-900">
-              {nama} <span className="font-normal text-gray-500">({daftar.length} laporan)</span>
+              {daftar[0].petugas_nama} <span className="font-normal text-gray-500">({daftar.length} laporan)</span>
             </summary>
             <ul className="divide-y divide-gray-100 border-t border-gray-100">
               {daftar.sort((a, b) => a.perjadin_ke - b.perjadin_ke).map((it) => {

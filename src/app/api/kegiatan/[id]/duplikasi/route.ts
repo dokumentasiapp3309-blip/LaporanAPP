@@ -172,6 +172,12 @@ export async function POST(req: Request, ctx: Ctx) {
       dasar_surat_perihal: k.dasar_surat_perihal,
       sebutan_tugas: k.sebutan_tugas,
       mode_cadangan: k.mode_cadangan, // P5.4a: ikut disalin
+      pulsa_pelatihan: k.pulsa_pelatihan,
+      pulsa_pelatihan_tugas: k.pulsa_pelatihan_tugas,
+      pulsa_pelatihan_pegawai: k.pulsa_pelatihan_pegawai,
+      pulsa_lapangan: k.pulsa_lapangan,
+      pulsa_lapangan_tugas: k.pulsa_lapangan_tugas,
+      pulsa_lapangan_pegawai: k.pulsa_lapangan_pegawai,
     });
     if (!v.ok) return NextResponse.json({ error: v.errors[0], errors: v.errors }, { status: 422 });
     const d = v.data;
@@ -236,6 +242,12 @@ export async function POST(req: Request, ctx: Ctx) {
           dasar_surat_perihal: d.dasar_surat_perihal,
           sebutan_tugas: d.sebutan_tugas,
           mode_cadangan: d.mode_cadangan,
+          pulsa_pelatihan: d.pulsa_pelatihan,
+          pulsa_pelatihan_tugas: d.pulsa_pelatihan_tugas,
+          pulsa_pelatihan_pegawai: d.pulsa_pelatihan_pegawai,
+          pulsa_lapangan: d.pulsa_lapangan,
+          pulsa_lapangan_tugas: d.pulsa_lapangan_tugas,
+          pulsa_lapangan_pegawai: d.pulsa_lapangan_pegawai,
           seri_id: seriId,
         })
         .select("kegiatan_id, kode_kegiatan")
@@ -352,7 +364,7 @@ export async function POST(req: Request, ctx: Ctx) {
       peringatan.push("Kegiatan sumber belum punya sampel.");
     }
 
-    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_DUPLIKASI", entitas: "kegiatan", entitasId: null, kegiatanId: (baru as { kegiatan_id?: string } | null)?.kegiatan_id, ringkasan: "Duplikasi kegiatan", metadata: { sumber: id, penugasan: jumlahPenugasan, sampel: jumlahSampel } });
+    catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_DUPLIKASI", entitas: "kegiatan", entitasId: baru.kegiatan_id, kegiatanId: baru.kegiatan_id, ringkasan: "Duplikasi kegiatan", metadata: { sumber: id, penugasan: jumlahPenugasan, sampel: jumlahSampel } });
     return NextResponse.json(
       { ok: true, item: baru, disalin: { penugasan: jumlahPenugasan, sampel: jumlahSampel }, peringatan },
       { status: 201 },

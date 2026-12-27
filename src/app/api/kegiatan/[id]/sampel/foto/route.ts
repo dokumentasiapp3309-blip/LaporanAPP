@@ -13,7 +13,7 @@ import {
   periksaUnggahFoto,
 } from "@/lib/sampel-foto";
 import { bolehUbahSampel } from "@/lib/sampel-status";
-import { RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/lib/validators";
+import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/lib/validators";
 
 /**
  * P5.2 — Foto sampel (tabel sampel_foto). File di Google Drive pada sub-folder "3 - Lapangan" kegiatan
@@ -185,6 +185,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const namaAsli = bersihkanNamaFile(berkas.name);
     const pesanFile = periksaFileFoto(namaAsli, berkas.size);
     if (pesanFile) return galat(pesanFile, 422);
+  if (!(await isiBerkasCocok(berkas, namaAsli))) return galat(PESAN_ISI_TIDAK_COCOK, 422);
     const ext = ekstensiFile(namaAsli);
     const namaFile = bersihkanNamaFile(namaFileFoto(c.sampel, Date.now(), ext), "foto.jpg");
     const mime = mimeDariEkstensi(ekstensiFile(namaFile));

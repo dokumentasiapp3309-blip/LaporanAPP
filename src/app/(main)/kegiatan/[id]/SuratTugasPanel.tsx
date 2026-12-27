@@ -27,6 +27,7 @@ interface Item {
   nama: string;
   status_tugas: StatusTugas;
   status_pegawai: string | null;
+  tgl_mulai: string;
   st: StInfo | null;
 }
 interface Kelompok {
@@ -44,6 +45,8 @@ interface Kelompok {
 interface Data {
   hak: { bisaUbah: boolean };
   template_siap: boolean;
+  dasar_lengkap: boolean;
+  yatim: StInfo[];
   template_lampiran_siap: boolean;
   pejabat_default: { user_id: string; nama: string } | null;
   maks_sekali: number;
@@ -113,6 +116,9 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   const [saringTugas, setSaringTugas] = useState("");
   const [saringPegawai, setSaringPegawai] = useState("");
   const [cari, setCari] = useState("");
+  // Isian nomor yang disunting pengguna tidak ditimpa data server.
+  const disunting = useRef(new Set<string>());
+  const areaPesan = useRef<HTMLDivElement>(null);
 
   const muat = useCallback(async () => {
     try {
@@ -127,12 +133,12 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
       setGalatMuat(null);
       setNomor((n) => {
         const baru = { ...n };
-        for (const i of json.items) if (i.st && i.st.mode_cetak === "PER_ORANG" && baru[i.tugas_id] === undefined) baru[i.tugas_id] = i.st.no_surat;
+        for (const i of json.items) if (i.st && i.st.mode_cetak === "PER_ORANG" && !disunting.current.has(i.tugas_id)) baru[i.tugas_id] = i.st.no_surat;
         return baru;
       });
       setNomorLamp((n) => {
         const baru = { ...n };
-        for (const k of semua) if (k.st && baru[k.kunci] === undefined) baru[k.kunci] = k.st.no_surat;
+        for (const k of semua) if (k.st && !disunting.current.has(k.kunci)) baru[k.kunci] = k.st.no_surat;
         return baru;
       });
       setPejabat((p) => p || json.pejabat_default?.user_id || "");
@@ -151,9 +157,26 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
     void muat();
   }, [muat, versi]);
 
-  if (galatMuat) return <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galatMuat}</p>;
+  useEffect(() => {
+    if (!proses) return;
+    const tahan = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", tahan);
+    return () => window.removeEventListener("beforeunload", tahan);
+  }, [proses]);
+
+  useEffect(() => {
+    if (galat || hasil?.gagal.length || hasil?.peringatan.length) areaPesan.current?.scrollIntoView({ block: "center" });
+  }, [galat, hasil]);
+
+  const pesanMuat = galatMuat && (
+    <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+      <span>{galatMuat}</span>
+      <button type="button" onClick={() => void muat()} className="ui-btn ui-btn-sekunder">Coba lagi</button>
+    </div>
+  );
+  if (!data) return pesanMuat || <Skeleton />;
   if (!data) return <Skeleton />;
-  if (data.items.length === 0) {
+  if (data.items.length === 0 && data.yatim.length === 0) {
     return bisaUbahInduk && data.hak.bisaUbah ? (
       <div className={CARD}>
         <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
@@ -192,8 +215,6 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
     setHasil(null);
     setPilih(bawaanOrang(data!.items));
     setPilihLamp(bawaanLamp(aktifDari(data!, gabung)));
-    sudahAwal.current = false;
-    void muat();
   }
 
   /** Ganti pola Lampiran (pisah Mitra/ASN <-> gabung): daftar & centang bawaan mengikuti pola baru. */
@@ -244,37 +265,44 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   }
 
   function isiOtomatis() {
-    if (!pola.includes("{n}")) return setGalat("Pola nomor harus memuat {n}, mis. B-{n}/33090/KP.01/12/2026.");
+    if (!/\{n+\}/.test(pola)) return setGalat("Pola nomor harus memuat {n}, mis. B-{n}/33090/KP.01/12/2026 ({nnn} untuk 001).");
     setGalat(null);
     let n = Math.max(0, Math.floor(Number(mulai) || 1));
+    const nomorKe = (x: number) => pola.replace(/\{(n+)\}/g, (_, z: string) => String(x).padStart(z.length, "0"));
     if (lampiran) {
       const baru = { ...nomorLamp };
       for (const k of aktifLamp) {
         if (!terpilihLamp.has(k.kunci)) continue;
-        baru[k.kunci] = pola.replace("{n}", String(n++));
+        baru[k.kunci] = nomorKe(n++);
+        disunting.current.add(k.kunci);
       }
       setNomorLamp(baru);
       return;
     }
     const baru = { ...nomor };
     for (const i of terpilihTampil) {
-      baru[i.tugas_id] = pola.replace("{n}", String(n++));
+      baru[i.tugas_id] = nomorKe(n++);
+      disunting.current.add(i.tugas_id);
     }
     setNomor(baru);
   }
 
-  async function selesai(gabung: Hasil) {
+  async function selesai(total: Hasil) {
     setProses(false);
     setInfo(null);
-    setHasil(gabung);
-    if (gabung.berhasil.length) toast(`${gabung.berhasil.length} surat tugas dibuat`, { daftar: gabung.berhasil.map((b) => b.nama) });
+    setHasil(total);
+    if (total.berhasil.length) toast(`${total.berhasil.length} surat tugas dibuat`, { daftar: total.berhasil.map((b) => b.nama) });
     // Yang berhasil dibuat dilepas centangnya; yang gagal tetap tercentang untuk dicoba lagi.
-    const jadi = new Set(gabung.berhasil.map((b) => b.tugas_id ?? b.kunci));
+    const jadi = new Set(total.berhasil.map((b) => b.tugas_id ?? b.kunci));
+    for (const k of jadi) if (k) disunting.current.delete(k);
     setPilih((p) => p.filter((id) => !jadi.has(id)));
     setPilihLamp((p) => p.filter((s) => !jadi.has(s)));
     await muat();
-    if (gabung.berhasil.length) onUbah?.();
+    if (total.berhasil.length) onUbah?.();
   }
+
+  const pesanGanti = "File lama dipindah ke Sampah Drive. SPD/SPJ yang sudah dicetak dengan nomor lama tidak ikut berubah.";
+  const PERIKSA_NOMOR = "Proses tidak selesai seluruhnya. Periksa nomor surat: bisa ada nomor yang sementara ganda. Buat ulang yang belum berhasil.";
 
   async function buat() {
     if (!data) return;
@@ -282,12 +310,13 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
     const kosong = daftar.find((i) => !(nomor[i.tugas_id] ?? "").trim());
     if (kosong) return setGalat(`Nomor surat ${kosong.nama} belum diisi.`);
     if (!pejabat) return setGalat("Pilih pejabat penandatangan.");
-    if (dibuatUlang > 0 && !(await konfirmasi({ judul: `Ganti ${dibuatUlang} surat tugas lama?`, pesan: "File lama dipindah ke Sampah Drive.", bahaya: true }))) return;
+    if (dibuatUlang > 0 && !(await konfirmasi({ judul: `Ganti ${dibuatUlang} surat tugas lama?`, pesan: pesanGanti, bahaya: true }))) return;
 
     setProses(true);
     setGalat(null);
     setHasil(null);
-    const gabung: Hasil = { berhasil: [], gagal: [], peringatan: [] };
+    const digantiSt = daftar.flatMap((i) => (i.st ? [i.st.st_id] : []));
+    const total: Hasil = { berhasil: [], gagal: [], peringatan: [] };
     try {
       for (let a = 0; a < daftar.length; a += data.maks_sekali) {
         const bagian = daftar.slice(a, a + data.maks_sekali);
@@ -297,6 +326,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             tgl_surat: tgl,
+            diganti_st: digantiSt,
             pejabat_ttd_id: pejabat,
             items: bagian.map((i) => ({ tugas_id: i.tugas_id, no_surat: nomor[i.tugas_id] })),
           }),
@@ -306,14 +336,15 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           setGalat(json?.error ?? "Gagal membuat surat tugas.");
           break;
         }
-        gabung.berhasil.push(...(json.berhasil ?? []));
-        gabung.gagal.push(...(json.gagal ?? []));
-        for (const p of json.peringatan ?? []) if (!gabung.peringatan.includes(p)) gabung.peringatan.push(p);
+        total.berhasil.push(...(json.berhasil ?? []));
+        total.gagal.push(...(json.gagal ?? []));
+        for (const p of json.peringatan ?? []) if (!total.peringatan.includes(p)) total.peringatan.push(p);
       }
     } catch {
       setGalat("Gagal terhubung ke server.");
     } finally {
-      await selesai(gabung);
+      if (digantiSt.length && total.berhasil.length < daftar.length) total.peringatan.push(PERIKSA_NOMOR);
+      await selesai(total);
     }
   }
 
@@ -323,42 +354,49 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
     const kosong = daftar.find((k) => !(nomorLamp[k.kunci] ?? "").trim());
     if (kosong) return setGalat(`Nomor surat ${kosong.nama_kelompok} belum diisi.`);
     if (!pejabat) return setGalat("Pilih pejabat penandatangan.");
-    if (dibuatUlangLamp > 0 && !(await konfirmasi({ judul: `Ganti ${dibuatUlangLamp} surat lampiran lama?`, pesan: "File lama dipindah ke Sampah Drive.", bahaya: true }))) return;
+    if (dibuatUlangLamp > 0 && !(await konfirmasi({ judul: `Ganti ${dibuatUlangLamp} surat lampiran lama?`, pesan: pesanGanti, bahaya: true }))) return;
 
     setProses(true);
     setGalat(null);
     setHasil(null);
     const total: Hasil = { berhasil: [], gagal: [], peringatan: [] };
+    const digantiSt = daftar.flatMap((k) => (k.st ? [k.st.st_id] : []));
     try {
-      setInfo(`Membuat ${daftar.length} surat tugas lampiran…`);
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "LAMPIRAN",
-          gabung,
-          tgl_surat: tgl,
-          pejabat_ttd_id: pejabat,
-          items: daftar.map((k) => ({ status_tugas: k.status_tugas, jenis: k.jenis, no_surat: nomorLamp[k.kunci] })),
-        }),
-      });
-      const json = (await res.json().catch(() => null)) as (Partial<Hasil> & { ok?: boolean; error?: string }) | null;
-      if (!res.ok || !json || json.error) {
-        setGalat(json?.error ?? "Gagal membuat surat tugas.");
-      } else {
+      for (let a = 0; a < daftar.length; a++) {
+        const k = daftar[a];
+        setInfo(`Membuat surat lampiran ${a + 1} dari ${daftar.length}…`);
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "LAMPIRAN",
+            gabung,
+            tgl_surat: tgl,
+            pejabat_ttd_id: pejabat,
+            diganti_st: digantiSt,
+            items: [{ status_tugas: k.status_tugas, jenis: k.jenis, no_surat: nomorLamp[k.kunci] }],
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as (Partial<Hasil> & { ok?: boolean; error?: string }) | null;
+        if (!res.ok || !json || json.error) {
+          setGalat(json?.error ?? "Gagal membuat surat tugas.");
+          break;
+        }
         total.berhasil.push(...(json.berhasil ?? []));
         total.gagal.push(...(json.gagal ?? []));
-        total.peringatan.push(...(json.peringatan ?? []));
+        for (const p of json.peringatan ?? []) if (!total.peringatan.includes(p)) total.peringatan.push(p);
       }
     } catch {
       setGalat("Gagal terhubung ke server.");
     } finally {
+      if (digantiSt.length && total.berhasil.length < daftar.length) total.peringatan.push(PERIKSA_NOMOR);
       await selesai(total);
     }
   }
 
   const templateSiap = lampiran ? data.template_lampiran_siap : data.template_siap;
   const kodeTemplate = lampiran ? "ST_LAMPIRAN" : "ST_INDIVIDU";
+  const mulaiAwal = (lampiran ? [] : terpilihTampil.map((i) => i.tgl_mulai)).filter(Boolean).sort()[0] ?? (lampiran ? data.items.map((i) => i.tgl_mulai).filter(Boolean).sort()[0] : undefined);
 
   return (
     <div className={CARD}>
@@ -411,6 +449,24 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
         Hasil disimpan di folder Drive kegiatan, sub-folder Persiapan.
       </details>
 
+      {pesanMuat}
+      {bisaUbah && !data.dasar_lengkap && (
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          Dasar Surat Tugas belum lengkap. Isi di menu Kegiatan &gt; Ubah (pengirim, nomor, tanggal, perihal).
+        </p>
+      )}
+      {data.yatim.length > 0 && bisaUbah && (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <p className="font-medium">Surat tanpa petugas (nomornya masih terpakai):</p>
+          {data.yatim.map((st) => (
+            <div key={st.st_id} className="mt-1 flex flex-wrap items-center gap-2">
+              <span>{st.no_surat}</span>
+              <TautanBerkas st={st} />
+              {tombolHapus(st, "surat tanpa petugas")}
+            </div>
+          ))}
+        </div>
+      )}
       {bisaUbah && !templateSiap && (
         <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           Template {kodeTemplate} belum diisi Admin (menu Template &amp; Upload).
@@ -422,6 +478,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           <div>
             <label className="mb-1 block text-xs font-medium text-gray-700">Tanggal surat</label>
             <input type="date" value={tgl} onChange={(e) => setTgl(e.target.value)} className={`${inp} w-full`} />
+            {mulaiAwal && tgl > mulaiAwal && <p className="mt-1 text-xs text-amber-800">Tanggal surat sesudah tanggal mulai tugas ({mulaiAwal}).</p>}
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-gray-700">Pejabat penandatangan</label>
@@ -484,10 +541,10 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
             <span className="font-medium text-gray-700">{bisaUbah ? `${terpilihTampil.length} petugas dipilih` : `${tampil.length} petugas`}</span>
             {bisaUbah && (
               <>
-                <button type="button" onClick={() => setPilih(bawaanOrang(tampil))} className="font-medium text-blue-700 hover:underline">
+                <button type="button" onClick={() => setPilih(bawaanOrang(terlihat))} className="font-medium text-blue-700 hover:underline">
                   Pilih yang belum punya surat
                 </button>
-                <button type="button" onClick={() => setPilih(tampil.filter(dapatDipilih).map((i) => i.tugas_id))} className="font-medium text-blue-700 hover:underline">
+                <button type="button" onClick={() => setPilih(terlihat.filter(dapatDipilih).map((i) => i.tugas_id))} className="font-medium text-blue-700 hover:underline">
                   Pilih semua
                 </button>
                 <button type="button" onClick={() => setPilih([])} className="text-gray-600 hover:underline">
@@ -529,7 +586,10 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                       {bisaUbah && dapatDipilih(i) ? (
                         <input
                           value={nomor[i.tugas_id] ?? ""}
-                          onChange={(e) => setNomor((n) => ({ ...n, [i.tugas_id]: e.target.value }))}
+                          onChange={(e) => {
+                            disunting.current.add(i.tugas_id);
+                            setNomor((n) => ({ ...n, [i.tugas_id]: e.target.value }));
+                          }}
                           aria-label={`Nomor surat ${i.nama}`}
                           placeholder="Nomor surat"
                           maxLength={100}
@@ -565,7 +625,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                 sibuk={proses}
                 teksSibuk="Memproses…"
                 onClick={() => void buat()}
-                disabled={!data.template_siap || terpilihTampil.length === 0}
+                disabled={!data.template_siap || !data.dasar_lengkap || terpilihTampil.length === 0}
               >
                 Buat {terpilihTampil.length} surat tugas
               </TombolProses>
@@ -606,16 +666,19 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
             {aktifLamp.map((k) => (
               <div key={k.kunci} {...(bisaUbah && dapatDipilihLamp(k) ? klikBaris(() => gantiLamp(k.kunci)) : {})} className={`flex flex-wrap items-center gap-2.5 px-3 py-2.5 text-sm ${bisaUbah && dapatDipilihLamp(k) ? "cursor-pointer hover:bg-blue-50" : ""}`}>
                 {bisaUbah && (
-                  <input type="checkbox" checked={terpilihLamp.has(k.kunci)} disabled={!dapatDipilihLamp(k)} onChange={() => gantiLamp(k.kunci)} />
+                  <input type="checkbox" aria-label={`Pilih ${k.nama_kelompok}`} className="h-5 w-5" checked={terpilihLamp.has(k.kunci)} disabled={!dapatDipilihLamp(k)} onChange={() => gantiLamp(k.kunci)} />
                 )}
                 <div className="min-w-0 flex-1 basis-48">
                   <div className="font-medium text-gray-900">
                     {k.nama_kelompok} <span className="font-normal text-gray-500">· {k.jumlah} petugas</span>
                   </div>
-                  <div className="truncate text-xs text-gray-500" title={k.nama.join(", ")}>
-                    {k.nama.slice(0, 4).join(", ")}
-                    {k.nama.length > 4 ? `, +${k.nama.length - 4} lainnya` : ""}
-                  </div>
+                  <details className="text-xs text-gray-500">
+                    <summary className="cursor-pointer py-1">
+                      {k.nama.slice(0, 4).join(", ")}
+                      {k.nama.length > 4 ? `, +${k.nama.length - 4} lainnya` : ""}
+                    </summary>
+                    <p>{k.nama.join(", ")}</p>
+                  </details>
                   {k.per_orang > 0 && (
                     <div className="mt-0.5 text-xs text-amber-700">{k.per_orang} petugas sudah punya surat per orang; tidak bisa dicampur dengan Lampiran.</div>
                   )}
@@ -632,7 +695,11 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                 {bisaUbah && dapatDipilihLamp(k) && (
                   <input
                     value={nomorLamp[k.kunci] ?? ""}
-                    onChange={(e) => setNomorLamp((n) => ({ ...n, [k.kunci]: e.target.value }))}
+                    onChange={(e) => {
+                      disunting.current.add(k.kunci);
+                      setNomorLamp((n) => ({ ...n, [k.kunci]: e.target.value }));
+                    }}
+                    aria-label={`Nomor surat ${k.nama_kelompok}`}
                     placeholder="Nomor surat"
                     maxLength={100}
                     className={`${inp} w-56 py-1.5`}
@@ -660,7 +727,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                 sibuk={proses}
                 teksSibuk="Memproses…"
                 onClick={() => void buatLampiran()}
-                disabled={!data.template_lampiran_siap || pilihLamp.length === 0}
+                disabled={!data.template_lampiran_siap || !data.dasar_lengkap || pilihLamp.length === 0}
               >
                 Buat {pilihLamp.length} surat tugas lampiran
               </TombolProses>
@@ -670,7 +737,8 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
         </>
       )}
 
-      {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+      <div ref={areaPesan}>
+      {galat && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
       {hasil && (
         <div className="mt-3 space-y-1.5 text-xs">
           {hasil.gagal.map((g, idx) => (
@@ -685,6 +753,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           ))}
         </div>
       )}
+      </div>
     </div>
   );
 }

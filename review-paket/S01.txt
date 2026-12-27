@@ -1,0 +1,1440 @@
+# S01 Fondasi: login, sesi, hak akses
+
+===== src/lib/auth.ts =====
+import "server-only";
+import bcrypt from "bcryptjs";
+import { SignJWT, jwtVerify } from "jose";
+import { cookies, headers } from "next/headers";
+import { cache } from "react";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { catatAudit } from "@/lib/audit";
+
+/**
+ * AUTH & SESI PERSISTEN (P1.2)
+ * - Login dengan id_pegawai (NIP / ID Sobat) + password (bcryptjs).
+ * - Cookie sesi jose (JWT HS256) HTTP-only, berlaku 90 hari sampai Logout.
+ * - Isolasi akses data: checkKegiatanAccess().
+ *
+ * CATATAN: middleware.ts (Edge runtime) TIDAK boleh import file ini
+ * (bcryptjs/supabase/server-only). Middleware memverifikasi cookie sendiri
+ * memakai jose + konstanta yang sama (SESSION_COOKIE_NAME).
+ */
+
+export const SESSION_COOKIE_NAME = "app_session";
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 90; // 90 hari
+export const DEFAULT_PASSWORD = "123456";
+
+export type RoleGlobal = "ADMIN" | "KETUA_TIM" | "USER" | "VIEWER";
+
+/** P5.3b: nilai role_global tak dikenal dianggap USER (paling rendah hak). */
+export function normalisasiRole(v: unknown): RoleGlobal {
+  return v === "ADMIN" || v === "KETUA_TIM" || v === "VIEWER" ? v : "USER";
+}
+export type PeranKegiatan = "KETUA_TIM" | "OPERATOR" | "PENGAWAS" | "PETUGAS";
+
+export interface SessionPayload {
+  userId: string;
+  idPegawai: string;
+  nama: string;
+  role: RoleGlobal;
+  mustChange: boolean;
+  /** B3: versi sesi; token lama tanpa isian dianggap 0. */
+  sv?: number;
+}
+
+export interface SessionUser extends SessionPayload {}
+
+export interface LoginResult {
+  cookie: { name: string; value: string; options: CookieOptions };
+  mustChange: boolean;
+}
+
+interface CookieOptions {
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: "lax";
+  path: string;
+  maxAge: number;
+}
+
+function getSecretKey(): Uint8Array {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("Env SESSION_SECRET belum diisi atau kurang dari 32 karakter.");
+  }
+  return new TextEncoder().encode(secret);
+}
+
+function cookieOptions(maxAge: number = SESSION_MAX_AGE_SECONDS): CookieOptions {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge,
+  };
+}
+
+/** Buat token JWT sesi (90 hari). */
+export async function createSession(payload: SessionPayload): Promise<string> {
+  return new SignJWT({ ...payload })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)
+    .sign(getSecretKey());
+}
+
+/** Verifikasi token; null jika tidak valid / kedaluwarsa. */
+export async function verifySessionToken(token: string | undefined | null): Promise<SessionPayload | null> {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, getSecretKey(), { algorithms: ["HS256"] });
+    if (typeof payload.userId !== "string" || typeof payload.idPegawai !== "string") return null;
+    return {
+      userId: payload.userId,
+      idPegawai: payload.idPegawai,
+      nama: String(payload.nama ?? ""),
+      role: normalisasiRole(payload.role),
+      mustChange: payload.mustChange === true,
+      sv: Number(payload.sv ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Baca sesi dari cookie request saat ini (Server Component / Route Handler). */
+export async function verifySession(): Promise<SessionUser | null> {
+  try {
+    const store = await cookies();
+    const token = store.get(SESSION_COOKIE_NAME)?.value;
+    const s = await verifySessionToken(token);
+    if (!s) return null;
+    // B3: sesi dicabut bila password diganti/direset atau akun dinonaktifkan.
+    const { data, error } = await bacaAkun(s.userId);
+    if (error) {
+      console.error("[verifySession] gagal memeriksa versi sesi:", error);
+      return s;
+    }
+    if (!data || !data.is_aktif || Number(data.sesi_versi) !== s.sv) return null;
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+/** Pasang cookie sesi di response (Route Handler). */
+export async function setSessionCookie(token: string, maxAge: number = SESSION_MAX_AGE_SECONDS): Promise<void> {
+  const store = await cookies();
+  store.set(SESSION_COOKIE_NAME, token, cookieOptions(maxAge));
+}
+
+export async function clearSessionCookie(): Promise<void> {
+  const store = await cookies();
+  store.set(SESSION_COOKIE_NAME, "", { ...cookieOptions(0), maxAge: 0 });
+}
+
+export class LoginTerkunci extends Error {
+  constructor(menit: number) {
+    super(`Terlalu banyak percobaan. Coba lagi dalam ${menit} menit.`);
+  }
+}
+
+/**
+ * Login: id_pegawai + password -> { cookie, mustChange }.
+ * Pesan error sengaja generik agar tidak membocorkan keberadaan akun.
+ */
+export async function loginById(idPegawai: string, password: string, ip = "-"): Promise<LoginResult> {
+  const id = (idPegawai ?? "").trim();
+  if (!id || !password) throw new Error("ID dan password wajib diisi.");
+
+  // B3: jatah dipakai SEBELUM password diperiksa (atomik, tidak bisa dibalap permintaan paralel).
+  const kunci = `${id.slice(0, 64).toLowerCase()}|${ip.slice(0, 64)}`;
+  const { data: tunggu, error: eBatas } = await getSupabaseAdmin().rpc("login_coba", { p_kunci: kunci });
+  if (eBatas) {
+    console.error("[loginById] login_coba:", eBatas);
+    throw new Error("Gagal memeriksa akun. Coba lagi.");
+  }
+  if (Number(tunggu) > 0) {
+    const { data: akun } = await getSupabaseAdmin().from("users").select("user_id").eq("id_pegawai", id).maybeSingle();
+    if (akun) catatAudit(ip, { userId: akun.user_id, aksi: "LOGIN_TERKUNCI", entitas: "users", entitasId: akun.user_id, ringkasan: "Login ditolak: terlalu banyak percobaan", sekaliDalamMenit: 15 });
+    throw new LoginTerkunci(Math.ceil(Number(tunggu) / 60));
+  }
+
+  const { data: user, error } = await getSupabaseAdmin()
+    .from("users")
+    .select("user_id, id_pegawai, nama_lengkap, password_hash, must_change_password, role_global, is_aktif, sesi_versi")
+    .eq("id_pegawai", id)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[loginById] Supabase error:", error);
+    throw new Error("Gagal memeriksa akun. Coba lagi.");
+  }
+
+  const invalid = new Error("ID atau password salah.");
+  const catatGagal = (uid: string, ringkasan: string) =>
+    catatAudit(ip, { userId: uid, aksi: "LOGIN_GAGAL", entitas: "users", entitasId: uid, ringkasan });
+  if (!user || !user.is_aktif) {
+    if (user) catatGagal(user.user_id, "Login gagal: akun nonaktif");
+    await bcrypt.compare(password, "$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali");
+    throw invalid;
+  }
+
+  const ok = await bcrypt.compare(password, user.password_hash);
+  if (!ok) {
+    catatGagal(user.user_id, "Login gagal: password salah");
+    throw invalid;
+  }
+  catatAudit(ip, { userId: user.user_id, aksi: "LOGIN_BERHASIL", entitas: "users", entitasId: user.user_id, ringkasan: "Login berhasil" });
+
+  await getSupabaseAdmin().from("login_percobaan").delete().eq("kunci", kunci);
+
+  const mustChange = user.must_change_password === true;
+  const token = await createSession({
+    userId: user.user_id,
+    idPegawai: user.id_pegawai,
+    nama: user.nama_lengkap,
+    role: normalisasiRole(user.role_global),
+    mustChange,
+    sv: Number(user.sesi_versi),
+  });
+
+  return {
+    cookie: { name: SESSION_COOKIE_NAME, value: token, options: cookieOptions() },
+    mustChange,
+  };
+}
+
+/** Ganti password sendiri. Mengembalikan token sesi baru (mustChange=false). */
+export async function changePassword(
+  userId: string,
+  passwordLama: string,
+  passwordBaru: string
+): Promise<{ token: string }> {
+  validatePasswordBaru(passwordBaru);
+
+  const db = getSupabaseAdmin();
+  const { data: user, error } = await db
+    .from("users")
+    .select("user_id, id_pegawai, nama_lengkap, password_hash, role_global, is_aktif")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error || !user || !user.is_aktif) throw new Error("Akun tidak ditemukan.");
+
+  const ok = await bcrypt.compare(passwordLama, user.password_hash);
+  if (!ok) throw new Error("Password lama salah.");
+
+  const hash = await bcrypt.hash(passwordBaru, 10);
+  // sesi_versi dinaikkan trigger database (p8-11); dipakai untuk token perangkat ini.
+  const { data: baru, error: updErr } = await db
+    .from("users")
+    .update({ password_hash: hash, must_change_password: false, updated_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .select("sesi_versi")
+    .single();
+  if (updErr) throw new Error("Gagal menyimpan password baru.");
+
+  const token = await createSession({
+    userId: user.user_id,
+    idPegawai: user.id_pegawai,
+    nama: user.nama_lengkap,
+    role: normalisasiRole(user.role_global),
+    mustChange: false,
+    sv: Number(baru.sesi_versi),
+  });
+  return { token };
+}
+
+export function validatePasswordBaru(pw: string): void {
+  if (!pw || pw.length < 6) throw new Error("Password baru minimal 6 karakter.");
+  if (pw === DEFAULT_PASSWORD) throw new Error("Password baru tidak boleh sama dengan password awal.");
+}
+
+/** Khusus ADMIN: reset password user ke 123456 + wajib ganti saat login berikutnya. */
+export async function resetPasswordByAdmin(adminUserId: string, targetUserId: string): Promise<boolean> {
+  const db = getSupabaseAdmin();
+  const { data: admin } = await db
+    .from("users")
+    .select("role_global, is_aktif")
+    .eq("user_id", adminUserId)
+    .maybeSingle();
+  if (!admin || !admin.is_aktif || admin.role_global !== "ADMIN") {
+    throw new Error("Hanya Admin yang dapat mereset password.");
+  }
+
+  const hash = await bcrypt.hash(DEFAULT_PASSWORD, 10);
+  const { data, error } = await db
+    .from("users")
+    .update({ password_hash: hash, must_change_password: true, updated_at: new Date().toISOString() })
+    .eq("user_id", targetUserId)
+    .select("user_id");
+  if (error) throw new Error("Gagal mereset password.");
+  return (data?.length ?? 0) > 0;
+}
+
+/**
+ * Isolasi akses kegiatan.
+ * - ADMIN: selalu true.
+ * - Pemilik (created_by / ketua_tim_id) atau terdaftar di kegiatan_role: true.
+ * - Petugas/Pengawas yang punya penugasan di kegiatan itu: true
+ *   (pembatasan data per baris petugas/binaan dilakukan di handler masing-masing modul).
+ * - Selain itu: false.
+ */
+export async function checkKegiatanAccess(userId: string, kegiatanId: string): Promise<boolean> {
+  const db = getSupabaseAdmin();
+
+  const { data: user } = await db
+    .from("users")
+    .select("role_global, is_aktif")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!user || !user.is_aktif) return false;
+  if (user.role_global === "ADMIN") return true;
+  if (user.role_global === "VIEWER") return true; // P5.3b: Viewer melihat semua kegiatan (hanya-lihat; tulis ditolak requireSession)
+
+  const { data: kg } = await db
+    .from("kegiatan")
+    .select("kegiatan_id, created_by, ketua_tim_id")
+    .eq("kegiatan_id", kegiatanId)
+    .maybeSingle();
+  if (!kg) return false;
+  if (kg.created_by === userId || kg.ketua_tim_id === userId) return true;
+
+  const { data: role } = await db
+    .from("kegiatan_role")
+    .select("id")
+    .eq("kegiatan_id", kegiatanId)
+    .eq("user_id", userId)
+    .limit(1);
+  if (role && role.length > 0) return true;
+
+  const { data: tugas } = await db
+    .from("penugasan_petugas")
+    .select("tugas_id")
+    .eq("kegiatan_id", kegiatanId)
+    .or(`user_id.eq.${userId},pengawas_id.eq.${userId}`)
+    .limit(1);
+  return !!tugas && tugas.length > 0;
+}
+
+/** Helper untuk Route Handler: wajib login & sudah ganti password. */
+export async function requireSession(): Promise<SessionUser> {
+  const s = await verifySession();
+  if (!s) throw new Error("UNAUTHORIZED");
+  if (s.mustChange) throw new Error("MUST_CHANGE_PASSWORD");
+  await tolakViewerBilaTulis(s.userId);
+  return s;
+}
+
+/**
+ * P5.3b — Penjaga pusat peran VIEWER (Aturan 18): permintaan tulis (non-GET/HEAD/OPTIONS) dari Viewer
+ * ditolak "FORBIDDEN" (403) di SEMUA route yang memakai requireSession/requireAdmin.
+ * middleware.ts menandai permintaan tulis lewat header `x-app-tulis: 1` (selalu ditimpa di middleware,
+ * jadi tidak bisa dipalsukan untuk melonggarkan). Peran dibaca dari DB (bukan cookie) agar perubahan role langsung berlaku.
+ * Tanpa header (GET, atau di luar request) -> tidak ada query tambahan.
+ */
+async function tolakViewerBilaTulis(userId: string): Promise<void> {
+  try {
+    const h = await headers();
+    if (h.get("x-app-tulis") !== "1") return;
+  } catch {
+    return;
+  }
+  const { data } = await getSupabaseAdmin().from("users").select("role_global").eq("user_id", userId).maybeSingle();
+  if (data?.role_global === "VIEWER") throw new Error("FORBIDDEN");
+}
+
+/**
+ * Helper untuk Route Handler khusus ADMIN (P2.1): wajib login, sudah ganti
+ * password, dan role ADMIN yang diverifikasi ulang ke DB (bukan hanya dari
+ * cookie), sehingga admin yang dinonaktifkan/diturunkan langsung kehilangan akses.
+ * Melempar "UNAUTHORIZED" | "MUST_CHANGE_PASSWORD" | "FORBIDDEN".
+ */
+export async function requireAdmin(): Promise<SessionUser> {
+  const s = await requireSession();
+  const { data: user } = await getSupabaseAdmin()
+    .from("users")
+    .select("role_global, is_aktif")
+    .eq("user_id", s.userId)
+    .maybeSingle();
+  if (!user || !user.is_aktif || user.role_global !== "ADMIN") throw new Error("FORBIDDEN");
+  return s;
+}
+
+/* ======================================================================
+ * RL.1 — Hak global: buat kegiatan & akses desktop.
+ * Peran SELALU dibaca dari DB, bukan cookie: sesi berlaku 90 hari, jadi
+ * `session.role` bisa usang setelah role diubah (mis. migrasi p8-1).
+ * ====================================================================== */
+
+/**
+ * A2: satu pembacaan role & status akun. Di Server Component hasilnya dipakai ulang selama
+ * satu render (React cache); di Route Handler tetap membaca DB setiap kali dipanggil.
+ */
+const bacaAkun = cache(async (userId: string) =>
+  getSupabaseAdmin().from("users").select("role_global, is_aktif, sesi_versi").eq("user_id", userId).maybeSingle()
+);
+
+/** Role menurut DB untuk akun aktif; null bila tidak ada / nonaktif. Melempar bila query gagal. */
+async function getRoleAktif(userId: string): Promise<RoleGlobal | null> {
+  const { data, error } = await bacaAkun(userId);
+  if (error) throw new Error("Gagal memeriksa hak akses.");
+  if (!data || !data.is_aktif) return null;
+  return normalisasiRole(data.role_global);
+}
+
+function roleBolehBuatKegiatan(role: RoleGlobal | null): boolean {
+  return role === "ADMIN" || role === "KETUA_TIM";
+}
+
+/** Boleh membuat kegiatan: ADMIN atau KETUA_TIM (VIEWER & USER tidak). */
+export async function bolehBuatKegiatan(userId: string): Promise<boolean> {
+  return roleBolehBuatKegiatan(await getRoleAktif(userId));
+}
+
+/**
+ * Boleh memakai tampilan desktop: ADMIN, KETUA_TIM, VIEWER, atau Operator di
+ * minimal satu kegiatan (opsi A). Hanya gerbang masuk; hak per kegiatan tetap
+ * ditentukan getKegiatanHak().
+ */
+export async function bolehDesktop(userId: string): Promise<boolean> {
+  const role = await getRoleAktif(userId);
+  if (!role) return false;
+  if (role !== "USER") return true;
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan_role")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("peran", "OPERATOR")
+    .limit(1);
+  if (error) throw new Error("Gagal memeriksa hak akses.");
+  return (data?.length ?? 0) > 0;
+}
+
+/**
+ * RL.2 — Cakupan kegiatan di desktop, berupa filter `.or()` untuk tabel `kegiatan`.
+ * null = semua (ADMIN, VIEWER). KETUA_TIM: miliknya + tempat ia terdaftar KETUA_TIM/OPERATOR.
+ * USER: hanya tempat ia Operator (opsi A). Penugasan petugas/pengawas tidak dihitung (itu tampilan mobile).
+ */
+export async function filterCakupanDesktop(userId: string): Promise<string | null> {
+  const kosong = "kegiatan_id.eq.00000000-0000-0000-0000-000000000000";
+  const role = await getRoleAktif(userId);
+  if (role === "ADMIN" || role === "VIEWER") return null;
+  if (!role) return kosong;
+  const ketua = role === "KETUA_TIM";
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan_role")
+    .select("kegiatan_id")
+    .eq("user_id", userId)
+    .in("peran", ketua ? ["KETUA_TIM", "OPERATOR"] : ["OPERATOR"]);
+  if (error) throw new Error("Gagal memeriksa hak akses.");
+  const ids = Array.from(new Set((data ?? []).map((r) => String(r.kegiatan_id))));
+  const syarat = ketua ? [`ketua_tim_id.eq.${userId}`, `created_by.eq.${userId}`] : [];
+  if (ids.length) syarat.push(`kegiatan_id.in.(${ids.join(",")})`);
+  return syarat.join(",") || kosong;
+}
+
+/** RL.2 — Boleh membuka satu kegiatan di halaman desktop. */
+export async function bolehKegiatanDesktop(userId: string, kegiatanId: string): Promise<boolean> {
+  const filter = await filterCakupanDesktop(userId);
+  if (filter === null) return true;
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan")
+    .select("kegiatan_id")
+    .eq("kegiatan_id", kegiatanId)
+    .or(filter)
+    .limit(1);
+  if (error) throw new Error("Gagal memeriksa hak akses.");
+  return (data?.length ?? 0) > 0;
+}
+
+/**
+ * Guard Route Handler untuk membuat kegiatan.
+ * Melempar "UNAUTHORIZED" | "MUST_CHANGE_PASSWORD" | "FORBIDDEN".
+ */
+export async function requireBuatKegiatan(): Promise<SessionUser> {
+  const s = await requireSession();
+  if (!(await bolehBuatKegiatan(s.userId))) throw new Error("FORBIDDEN");
+  return s;
+}
+
+/* ======================================================================
+ * P3.1 — Hak akses per kegiatan (dipakai api/kegiatan, api/kegiatan/[id])
+ * checkKegiatanAccess() di atas TIDAK diubah.
+ * ====================================================================== */
+
+export interface HakKegiatan {
+  bisaLihat: boolean;
+  /** Ubah data kegiatan: Admin, pembuat, Ketua Tim, Operator (tidak bila ARSIP). */
+  bisaUbah: boolean;
+  /** Ubah Ketua Tim / Operator / status: Admin, pembuat, Ketua Tim (tidak bila ARSIP). */
+  bisaKelolaTim: boolean;
+  /** Arsipkan: sama dengan bisaKelolaTim. */
+  bisaArsip: boolean;
+  /** Hapus permanen: hanya ADMIN. */
+  bisaHapus: boolean;
+  /** Label peran pengguna di kegiatan ini: Admin, Ketua Tim, Pembuat, Operator, Pengawas, Petugas. */
+  peranSaya: string[];
+}
+
+export interface HitungHakInput {
+  isAdmin: boolean;
+  /** P5.3b: role_global = VIEWER -> lihat semua kegiatan, semua hak tulis false. */
+  isViewer?: boolean;
+  userId: string;
+  kegiatan: { created_by: string | null; ketua_tim_id: string | null; status_kegiatan: string };
+  /** Peran user di tabel kegiatan_role untuk kegiatan ini. */
+  peranRole: string[];
+  adaTugasSebagaiPetugas: boolean;
+  adaTugasSebagaiPengawas: boolean;
+}
+
+/** Murni (tanpa DB): aturan hak akses kegiatan, satu sumber kebenaran untuk daftar & detail. */
+export function hitungHakKegiatan(i: HitungHakInput): HakKegiatan {
+  const arsip = i.kegiatan.status_kegiatan === "ARSIP";
+  const ketuaLevel =
+    i.kegiatan.created_by === i.userId ||
+    i.kegiatan.ketua_tim_id === i.userId ||
+    i.peranRole.includes("KETUA_TIM");
+  const operator = i.peranRole.includes("OPERATOR");
+
+  const viewer = i.isViewer === true && !i.isAdmin;
+
+  const bisaLihat =
+    i.isAdmin || viewer || ketuaLevel || operator || i.peranRole.length > 0 || i.adaTugasSebagaiPetugas || i.adaTugasSebagaiPengawas;
+  const bisaKelolaTim = !viewer && !arsip && (i.isAdmin || ketuaLevel);
+  const bisaUbah = !viewer && !arsip && (i.isAdmin || ketuaLevel || operator);
+
+  const peranSaya: string[] = [];
+  if (i.isAdmin) peranSaya.push("Admin");
+  if (i.kegiatan.ketua_tim_id === i.userId || i.peranRole.includes("KETUA_TIM")) peranSaya.push("Ketua Tim");
+  else if (i.kegiatan.created_by === i.userId) peranSaya.push("Pembuat");
+  if (operator) peranSaya.push("Operator");
+  if (i.adaTugasSebagaiPengawas || i.peranRole.includes("PENGAWAS")) peranSaya.push("Pengawas");
+  if (i.adaTugasSebagaiPetugas || i.peranRole.includes("PETUGAS")) peranSaya.push("Petugas");
+
+  return {
+    bisaLihat,
+    bisaUbah,
+    bisaKelolaTim,
+    bisaArsip: bisaKelolaTim,
+    bisaHapus: i.isAdmin,
+    peranSaya: viewer ? ["Viewer"] : peranSaya,
+  };
+}
+
+/** Akun aktif menurut DB (bukan cookie): `{isAdmin}` atau null bila tidak ada / nonaktif. */
+export async function getAkunAktif(userId: string): Promise<{ isAdmin: boolean; isViewer: boolean } | null> {
+  const { data: user } = await bacaAkun(userId);
+  if (!user || !user.is_aktif) return null;
+  return { isAdmin: user.role_global === "ADMIN", isViewer: user.role_global === "VIEWER" };
+}
+
+/**
+ * Ambil baris kegiatan + hak user. null bila kegiatan tidak ada, akun nonaktif,
+ * ATAU user tidak berhak melihat (route memetakan ke 404 agar keberadaan kegiatan tidak bocor).
+ */
+export async function getKegiatanHak(
+  userId: string,
+  kegiatanId: string,
+  /** A2: isi bila akun sudah/sedang dibaca pemanggil, agar tidak dibaca ulang per kegiatan. */
+  akunDibaca: ReturnType<typeof getAkunAktif> = getAkunAktif(userId)
+): Promise<{ kegiatan: Record<string, unknown>; hak: HakKegiatan; isAdmin: boolean; isViewer: boolean } | null> {
+  const db = getSupabaseAdmin();
+  // A2: kelima pembacaan tidak saling bergantung, jadi dijalankan bersamaan.
+  const [akun, { data: kg }, { data: roles }, { data: tugasPetugas }, { data: tugasPengawas }] = await Promise.all([
+    akunDibaca,
+    db.from("kegiatan").select("*").eq("kegiatan_id", kegiatanId).maybeSingle(),
+    db.from("kegiatan_role").select("peran").eq("kegiatan_id", kegiatanId).eq("user_id", userId),
+    db.from("penugasan_petugas").select("tugas_id").eq("kegiatan_id", kegiatanId).eq("user_id", userId).limit(1),
+    db.from("penugasan_petugas").select("tugas_id").eq("kegiatan_id", kegiatanId).eq("pengawas_id", userId).limit(1),
+  ]);
+  if (!akun || !kg) return null;
+
+  const hak = hitungHakKegiatan({
+    isAdmin: akun.isAdmin,
+    isViewer: akun.isViewer,
+    userId,
+    kegiatan: {
+      created_by: (kg.created_by as string | null) ?? null,
+      ketua_tim_id: (kg.ketua_tim_id as string | null) ?? null,
+      status_kegiatan: String(kg.status_kegiatan ?? ""),
+    },
+    peranRole: (roles ?? []).map((r) => String(r.peran)),
+    adaTugasSebagaiPetugas: (tugasPetugas?.length ?? 0) > 0,
+    adaTugasSebagaiPengawas: (tugasPengawas?.length ?? 0) > 0,
+  });
+  if (!hak.bisaLihat) return null;
+  return { kegiatan: kg as Record<string, unknown>, hak, isAdmin: akun.isAdmin, isViewer: akun.isViewer };
+}
+
+/**
+ * RL.2: Ketua Tim harus berperan KETUA_TIM, kecuali `ketuaLama` (sudah tercatat di kegiatan).
+ * Periksa rujukan form kegiatan: Ketua Tim & Operator harus petugas yang ada dan aktif,
+ * anggaran harus ada dan aktif. Id yang SUDAH tercatat di kegiatan (daftar `tetapBoleh`)
+ * tetap diterima walau kini nonaktif agar kegiatan lama masih bisa disimpan.
+ * Mengembalikan daftar pesan galat (kosong = lolos).
+ */
+export async function periksaRujukanKegiatan(i: {
+  ketuaId: string | null;
+  operatorIds: string[];
+  anggaranId: string | null;
+  tetapBoleh?: string[];
+  ketuaLama?: string | null;
+}): Promise<string[]> {
+  const db = getSupabaseAdmin();
+  const errors: string[] = [];
+  const boleh = new Set(i.tetapBoleh ?? []);
+
+  const userIds = Array.from(new Set([...(i.ketuaId ? [i.ketuaId] : []), ...i.operatorIds]));
+  if (userIds.length) {
+    const { data, error } = await db.from("users").select("user_id, is_aktif, role_global").in("user_id", userIds);
+    if (error) throw new Error("Gagal memeriksa data petugas.");
+    const peta = new Map((data ?? []).map((u) => [String(u.user_id), u.is_aktif === true]));
+    const viewerIds = new Set((data ?? []).filter((u) => u.role_global === "VIEWER").map((u) => String(u.user_id)));
+    const cek = (id: string, label: string) => {
+      if (!peta.has(id)) errors.push(`${label} tidak ditemukan.`);
+      else if (!peta.get(id) && !boleh.has(id)) errors.push(`${label} berstatus nonaktif.`);
+      else if (viewerIds.has(id) && !boleh.has(id)) errors.push(`${label} berperan Viewer (hanya-lihat) dan tidak dapat dipilih.`);
+    };
+    if (i.ketuaId) {
+      cek(i.ketuaId, "Ketua Tim");
+      const ketua = (data ?? []).find((u) => String(u.user_id) === i.ketuaId);
+      if (ketua && ketua.role_global !== "KETUA_TIM" && ketua.role_global !== "VIEWER" && i.ketuaId !== i.ketuaLama) {
+        errors.push("Ketua Tim harus pengguna berperan Ketua Tim.");
+      }
+    }
+    for (const o of i.operatorIds) cek(o, "Operator");
+  }
+
+  if (i.anggaranId) {
+    const { data, error } = await db
+      .from("master_anggaran")
+      .select("anggaran_id, is_aktif")
+      .eq("anggaran_id", i.anggaranId)
+      .maybeSingle();
+    if (error) throw new Error("Gagal memeriksa data anggaran.");
+    if (!data) errors.push("Anggaran tidak ditemukan.");
+    else if (!data.is_aktif && !boleh.has(i.anggaranId)) errors.push("Anggaran berstatus nonaktif.");
+  }
+  return errors;
+}
+
+===== src/middleware.ts =====
+import { NextResponse, type NextRequest } from "next/server";
+import { jwtVerify } from "jose";
+
+/**
+ * Middleware (Edge): cek cookie sesi, redirect ke /login atau /ganti-password.
+ * Tidak import src/lib/auth.ts (server-only + bcryptjs tidak jalan di Edge).
+ * Nama cookie HARUS sama dengan SESSION_COOKIE_NAME di lib/auth.ts.
+ */
+const SESSION_COOKIE_NAME = "app_session";
+/** P5.1b: harus sama dengan TAMPILAN_COOKIE di lib/tampilan.ts ("petugas" | "pengawas" | "lengkap"). */
+const TAMPILAN_COOKIE = "app_tampilan";
+
+const PUBLIC_API = ["/api/auth/login", "/api/auth/logout", "/api/auth/sesi-habis"];
+/** P5.3b: satu-satunya API tulis yang boleh dipakai Viewer (ganti password sendiri). */
+const API_TULIS_VIEWER = ["/api/auth/change-password"];
+const METODE_AMAN = ["GET", "HEAD", "OPTIONS"];
+
+async function readSession(token: string | undefined) {
+  if (!token) return null;
+  const secret = process.env.SESSION_SECRET;
+  if (!secret) return null;
+  try {
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), {
+      algorithms: ["HS256"],
+    });
+    return { mustChange: payload.mustChange === true, role: String(payload.role ?? "USER") };
+  } catch {
+    return null;
+  }
+}
+
+export async function middleware(req: NextRequest) {
+  const { pathname } = req.nextUrl;
+  const isApi = pathname.startsWith("/api/");
+
+  if (PUBLIC_API.includes(pathname)) return NextResponse.next();
+
+  const session = await readSession(req.cookies.get(SESSION_COOKIE_NAME)?.value);
+  const isLogin = pathname === "/login";
+  const isGanti = pathname === "/ganti-password";
+
+  // Belum login
+  if (!session) {
+    if (isLogin) return NextResponse.next();
+    if (isApi) return NextResponse.json({ error: "Belum login." }, { status: 401 });
+    const url = req.nextUrl.clone();
+    url.pathname = "/login";
+    url.search = "";
+    const res = NextResponse.redirect(url);
+    // Bersihkan cookie rusak/kedaluwarsa
+    if (req.cookies.get(SESSION_COOKIE_NAME)) res.cookies.delete(SESSION_COOKIE_NAME);
+    return res;
+  }
+
+  // Sudah login tapi wajib ganti password
+  if (session.mustChange) {
+    if (isGanti || pathname === "/api/auth/change-password") return NextResponse.next();
+    if (isApi) {
+      return NextResponse.json({ error: "Wajib ganti password terlebih dahulu." }, { status: 403 });
+    }
+    const url = req.nextUrl.clone();
+    url.pathname = "/ganti-password";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
+  // P5.3b: Viewer hanya-lihat (Aturan 18) -> API tulis ditolak di sini (cepat); penjaga akurat per-DB ada di requireSession.
+  const viewer = session.role === "VIEWER";
+  const tulis = isApi && !METODE_AMAN.includes(req.method) && !API_TULIS_VIEWER.includes(pathname);
+  if (viewer && tulis) {
+    return NextResponse.json({ error: "Akses ditolak. Viewer hanya dapat melihat." }, { status: 403 });
+  }
+
+  // Sudah login normal: jangan boleh ke /login atau /ganti-password.
+  // P5.1b: pengguna bertampilan "petugas" (cookie app_tampilan) diarahkan ke /petugas sebagai halaman awal.
+  // P5.3c: cookie "pengawas" -> /pengawas. Viewer tidak pernah ke tampilan mobile.
+  const cTampilan = req.cookies.get(TAMPILAN_COOKIE)?.value;
+  const rumahMobile = viewer ? null : cTampilan === "petugas" ? "/petugas" : cTampilan === "pengawas" ? "/pengawas" : null;
+  if (isLogin || isGanti || pathname === "/" || (rumahMobile && pathname === "/dashboard")) {
+    const url = req.nextUrl.clone();
+    url.pathname = rumahMobile ?? "/dashboard";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
+  // Tandai permintaan tulis untuk requireSession (header selalu ditimpa, tidak bisa dipalsukan).
+  const h = new Headers(req.headers);
+  h.delete("x-app-tulis");
+  if (tulis) h.set("x-app-tulis", "1");
+  return NextResponse.next({ request: { headers: h } });
+}
+
+export const config = {
+  matcher: ["/((?!_next/|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
+};
+
+===== src/lib/supabase.ts =====
+import "server-only";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+
+/**
+ * Client Supabase SERVER-SIDE (service_role).
+ * Hanya boleh dipakai di Route Handler / Server Action / Server Component,
+ * dan hanya SETELAH lolos checkKegiatanAccess() untuk data kegiatan.
+ * JANGAN pernah import file ini dari Client Component.
+ */
+
+let cached: SupabaseClient | null = null;
+
+export function getSupabaseAdmin(): SupabaseClient {
+  if (cached) return cached;
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!url) {
+    throw new Error("Env NEXT_PUBLIC_SUPABASE_URL belum diisi.");
+  }
+  if (!serviceRoleKey) {
+    throw new Error("Env SUPABASE_SERVICE_ROLE_KEY belum diisi.");
+  }
+
+  cached = createClient(url, serviceRoleKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+
+  return cached;
+}
+
+/** Alias singkat: `const { data } = await supabase().from("users")...` */
+export const supabase = getSupabaseAdmin;
+===== src/lib/supabase-util.ts =====
+import "server-only";
+
+/**
+ * P3.3 — Pembantu kecil untuk route/server code. Hanya server (jangan di-import dari Client Component).
+ */
+
+const HALAMAN = 1000; // batas baris bawaan PostgREST per permintaan
+const MAKS_BARIS = 20000;
+
+type HasilQuery = { data: unknown[] | null; error: { message: string } | null };
+
+/**
+ * Membaca SEMUA baris dengan paging `.range()` (PostgREST memotong di 1000 baris).
+ * `buat(dari, sampai)` harus mengembalikan query yang sudah ber-`.order(...)` agar paging stabil.
+ */
+export async function ambilSemua<T>(buat: (dari: number, sampai: number) => PromiseLike<HasilQuery>): Promise<T[]> {
+  const semua: T[] = [];
+  for (let dari = 0; dari < MAKS_BARIS; dari += HALAMAN) {
+    const { data, error } = await buat(dari, dari + HALAMAN - 1);
+    if (error) throw new Error(error.message);
+    const baris = (data ?? []) as T[];
+    semua.push(...baris);
+    if (baris.length < HALAMAN) break;
+    if (dari + HALAMAN >= MAKS_BARIS) console.warn(`[ambilSemua] batas ${MAKS_BARIS} baris tercapai; data mungkin terpotong.`);
+  }
+  return semua;
+}
+
+/** Pecah array menjadi potongan berukuran `n`. */
+export function potong<T>(arr: T[], n: number): T[][] {
+  const hasil: T[][] = [];
+  for (let i = 0; i < arr.length; i += n) hasil.push(arr.slice(i, i + n));
+  return hasil;
+}
+
+/** ID pengguna dari objek sesi (SessionUser). Toleran terhadap nama properti `userId` / `user_id`. */
+export function idPengguna(sesi: unknown): string | null {
+  const s = (sesi ?? {}) as Record<string, unknown>;
+  const v = s.userId ?? s.user_id;
+  return typeof v === "string" && v ? v : null;
+}
+
+===== src/app/api/auth/change-password/route.ts =====
+import { NextResponse } from "next/server";
+import { changePassword, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, verifySession } from "@/lib/auth";
+import { catatAudit } from "@/lib/audit";
+
+export async function POST(req: Request) {
+  const session = await verifySession();
+  if (!session) return NextResponse.json({ error: "Belum login." }, { status: 401 });
+
+  let body: { passwordLama?: string; passwordBaru?: string; konfirmasi?: string };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Permintaan tidak valid." }, { status: 400 });
+  }
+
+  if (!body.passwordLama || !body.passwordBaru) {
+    return NextResponse.json({ error: "Semua kolom wajib diisi." }, { status: 400 });
+  }
+  if (body.passwordBaru !== body.konfirmasi) {
+    return NextResponse.json({ error: "Konfirmasi password tidak sama." }, { status: 400 });
+  }
+
+  try {
+    const { token } = await changePassword(session.userId, body.passwordLama, body.passwordBaru);
+    catatAudit(req, { userId: session.userId, aksi: "GANTI_PASSWORD", entitas: "users", entitasId: session.userId, ringkasan: "Ganti password sendiri", metadata: null });
+    const res = NextResponse.json({ ok: true, redirectTo: "/dashboard" });
+    res.cookies.set(SESSION_COOKIE_NAME, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: SESSION_MAX_AGE_SECONDS,
+    });
+    return res;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Gagal mengganti password.";
+    return NextResponse.json({ error: msg }, { status: 400 });
+  }
+}
+
+===== src/app/api/auth/login/route.ts =====
+import { NextResponse } from "next/server";
+import { loginById, LoginTerkunci } from "@/lib/auth";
+
+export async function POST(req: Request) {
+  let body: { idPegawai?: string; password?: string };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Permintaan tidak valid." }, { status: 400 });
+  }
+
+  try {
+    // Diisi Vercel; bukan nilai kiriman browser.
+    const ip = req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "-";
+    const { cookie, mustChange } = await loginById(body.idPegawai ?? "", body.password ?? "", ip);
+    const res = NextResponse.json({
+      ok: true,
+      mustChange,
+      redirectTo: mustChange ? "/ganti-password" : "/dashboard",
+    });
+    res.cookies.set(cookie.name, cookie.value, cookie.options);
+    return res;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Login gagal.";
+    return NextResponse.json({ error: msg }, { status: e instanceof LoginTerkunci ? 429 : 401 });
+  }
+}
+
+===== src/app/api/auth/logout/route.ts =====
+import { NextResponse } from "next/server";
+import { SESSION_COOKIE_NAME } from "@/lib/auth";
+
+export async function POST() {
+  const res = NextResponse.json({ ok: true, redirectTo: "/login" });
+  res.cookies.set(SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+  return res;
+}
+
+===== src/app/api/auth/reset-password/route.ts =====
+import { NextResponse } from "next/server";
+import { requireAdmin, resetPasswordByAdmin, DEFAULT_PASSWORD } from "@/lib/auth";
+import { RE_UUID } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+
+/** POST { user_id }: Admin mereset password petugas ke 123456 + wajib ganti saat login berikutnya. */
+export async function POST(req: Request) {
+  try {
+    const admin = await requireAdmin();
+    let body: { user_id?: unknown };
+    try {
+      body = (await req.json()) as { user_id?: unknown };
+    } catch {
+      return NextResponse.json({ error: "Body bukan JSON yang valid." }, { status: 400 });
+    }
+    const targetId = typeof body?.user_id === "string" ? body.user_id : "";
+    if (!RE_UUID.test(targetId)) return NextResponse.json({ error: "user_id wajib diisi dan harus valid." }, { status: 400 });
+
+    const ok = await resetPasswordByAdmin(admin.userId, targetId);
+    if (!ok) return NextResponse.json({ error: "Petugas tidak ditemukan." }, { status: 404 });
+    catatAudit(req, { userId: admin.userId, aksi: "RESET_PASSWORD", entitas: "users", entitasId: targetId, ringkasan: "Reset password pengguna", metadata: null });
+    return NextResponse.json({ ok: true, passwordBaru: DEFAULT_PASSWORD });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "";
+    if (msg === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+    if (msg === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Ganti password terlebih dahulu." }, { status: 403 });
+    if (msg === "FORBIDDEN") return NextResponse.json({ error: "Hanya Admin yang dapat mereset password." }, { status: 403 });
+    console.error("[auth/reset-password]", e);
+    return NextResponse.json(
+      { error: "Gagal mereset password. Pastikan kolom users.updated_at ada (jalankan migrations/p2-2-users-updated-at.sql)." },
+      { status: 500 }
+    );
+  }
+}
+
+===== src/app/api/auth/sesi-habis/route.ts =====
+import { NextResponse } from "next/server";
+import { SESSION_COOKIE_NAME, verifySession } from "@/lib/auth";
+
+/** B3: buang cookie sesi yang sudah dicabut, lalu ke /login (mencegah putaran /login <-> /dashboard). */
+export async function GET(req: Request) {
+  if (await verifySession()) return NextResponse.redirect(new URL("/dashboard", req.url));
+  const res = NextResponse.redirect(new URL("/login", req.url));
+  res.cookies.delete(SESSION_COOKIE_NAME);
+  return res;
+}
+
+===== src/app/(auth)/ganti-password/page.tsx =====
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import KolomPassword from "@/components/KolomPassword";
+import { Spinner } from "@/components/umpan-balik";
+
+export default function GantiPasswordPage() {
+  const router = useRouter();
+  const [passwordLama, setPasswordLama] = useState("");
+  const [passwordBaru, setPasswordBaru] = useState("");
+  const [konfirmasi, setKonfirmasi] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+
+    if (passwordBaru.length < 6) {
+      setError("Password baru minimal 6 karakter.");
+      return;
+    }
+    if (passwordBaru !== konfirmasi) {
+      setError("Konfirmasi password tidak sama.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passwordLama, passwordBaru, konfirmasi }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Gagal mengganti password.");
+        return;
+      }
+      router.replace(data.redirectTo ?? "/dashboard");
+      router.refresh();
+    } catch {
+      setError("Tidak dapat terhubung ke server.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function onLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.replace("/login");
+    router.refresh();
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+      <form
+        onSubmit={onSubmit}
+        className="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 shadow-md"
+      >
+        <div className="text-center">
+          <h1 className="text-xl font-bold text-gray-900">Ganti Password</h1>
+          <p className="mt-1 text-sm text-gray-500">
+            Demi keamanan, Anda wajib mengganti password awal sebelum melanjutkan.
+          </p>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="lama" className="block text-sm font-medium text-gray-700">
+            Password lama
+          </label>
+          <KolomPassword
+            id="lama"
+            autoComplete="current-password"
+            required
+            value={passwordLama}
+            onChange={(e) => setPasswordLama(e.target.value)}
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="baru" className="block text-sm font-medium text-gray-700">
+            Password baru
+          </label>
+          <KolomPassword
+            id="baru"
+            autoComplete="new-password"
+            required
+            minLength={6}
+            value={passwordBaru}
+            onChange={(e) => setPasswordBaru(e.target.value)}
+          />
+        </div>
+
+        <p className={`text-xs ${passwordBaru.length >= 6 ? "text-green-700" : "text-gray-600"}`}>
+          {passwordBaru.length >= 6 ? "✓ " : ""}Password baru minimal 6 karakter.
+        </p>
+
+        <div className="space-y-1">
+          <label htmlFor="konfirmasi" className="block text-sm font-medium text-gray-700">
+            Ulangi password baru
+          </label>
+          <KolomPassword
+            id="konfirmasi"
+            autoComplete="new-password"
+            required
+            value={konfirmasi}
+            onChange={(e) => setKonfirmasi(e.target.value)}
+          />
+        </div>
+
+        {konfirmasi && (
+          <p aria-live="polite" className={`text-xs ${passwordBaru === konfirmasi ? "text-green-700" : "text-amber-800"}`}>
+            {passwordBaru === konfirmasi ? "✓ Ulangan password cocok." : "Ulangan password belum sama."}
+          </p>
+        )}
+
+        {error && (
+          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="min-h-11 w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+        >
+          {loading ? <span className="inline-flex items-center gap-2"><Spinner /> Menyimpan…</span> : "Simpan Password Baru"}
+        </button>
+
+        <button
+          type="button"
+          onClick={onLogout}
+          className="ui-btn ui-btn-sekunder w-full"
+        >
+          Keluar
+        </button>
+      </form>
+    </main>
+  );
+}
+
+===== src/app/(auth)/login/page.tsx =====
+"use client";
+
+import Logo, { KEPANJANGAN, NAMA_APLIKASI } from "@/components/Logo";
+import { useState, type FormEvent } from "react";
+import KolomPassword from "@/components/KolomPassword";
+import { Spinner } from "@/components/umpan-balik";
+
+export default function LoginPage() {
+  const [idPegawai, setIdPegawai] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idPegawai, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Login gagal.");
+        return;
+      }
+      // P5.1b/P5.3c: pasang cookie tampilan awal; bila pengguna punya >1 pilihan (Aturan 19c) arahkan ke pemilih /tampilan.
+      let keTampilan = false;
+      try {
+        const rt = await fetch("/api/petugas/tampilan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const jt = await rt.json().catch(() => null);
+        keTampilan = !!jt?.perluPilih;
+      } catch {
+        /* abaikan */
+      }
+      const tujuan = data.redirectTo ?? "/dashboard";
+      // Muat halaman penuh agar cookie sesi baru dipakai dan cache navigasi sebelum login terbuang.
+      window.location.replace(keTampilan && tujuan === "/dashboard" ? "/tampilan" : tujuan);
+    } catch {
+      setError("Tidak dapat terhubung ke server. Periksa koneksi internet, lalu tekan Masuk lagi.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+      <form
+        onSubmit={onSubmit}
+        className="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 shadow-md"
+      >
+        <div className="text-center">
+          <Logo className="mx-auto mb-3 h-16 w-16" />
+          <h1 className="text-2xl font-bold tracking-wide text-gray-900">{NAMA_APLIKASI}</h1>
+          <p className="mt-1 text-xs text-gray-600">{KEPANJANGAN}</p>
+          <p className="mt-1 text-sm text-gray-500">Gunakan NIP / ID Sobat Anda</p>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="idPegawai" className="block text-sm font-medium text-gray-700">
+            NIP / ID Sobat
+          </label>
+          <input
+            id="idPegawai"
+            type="text"
+            inputMode="text"
+            autoComplete="username"
+            required
+            value={idPegawai}
+            onChange={(e) => setIdPegawai(e.target.value)}
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="password" className="block text-sm font-medium text-gray-700">
+            Password
+          </label>
+          <KolomPassword
+            id="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+
+        {error && (
+          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="min-h-11 w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+        >
+          {loading ? <span className="inline-flex items-center gap-2"><Spinner /> Sedang masuk…</span> : "Masuk"}
+        </button>
+
+        <p className="rounded-lg bg-gray-50 px-3 py-2 text-center text-xs text-gray-600">
+          Lupa password? Minta Admin mereset password Anda.
+        </p>
+      </form>
+    </main>
+  );
+}
+
+===== src/app/layout.tsx =====
+import type { Metadata } from "next";
+import "./globals.css";
+import { KEPANJANGAN, NAMA_APLIKASI } from "@/components/Logo";
+
+export const metadata: Metadata = {
+  title: NAMA_APLIKASI,
+  description: `${NAMA_APLIKASI}: ${KEPANJANGAN}`,
+  applicationName: NAMA_APLIKASI,
+  appleWebApp: { title: NAMA_APLIKASI },
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="id">
+      <body>{children}</body>
+    </html>
+  );
+}
+===== src/app/page.tsx =====
+import { redirect } from "next/navigation";
+
+// middleware.ts sudah mengarahkan "/" sesuai sesi; ini hanya cadangan.
+export default function Beranda() {
+  redirect("/login");
+}
+
+===== src/lib/audit.ts =====
+import "server-only";
+import { createHmac } from "node:crypto";
+import { after } from "next/server";
+import { getSupabaseAdmin } from "@/lib/supabase";
+
+/** C2 (18.1): catatan aktivitas. Best-effort: tidak pernah menggagalkan atau menunda aksi utama. */
+export interface Audit {
+  userId?: string | null;
+  aksi: string;
+  entitas: string;
+  entitasId?: string | null;
+  kegiatanId?: string | null;
+  ringkasan: string;
+  metadata?: unknown;
+  /** Lewati bila aksi yang sama (user + IP) sudah tercatat dalam N menit terakhir. */
+  sekaliDalamMenit?: number;
+}
+
+const MAKS_METADATA = 2000;
+const RETENSI_HARI = 180;
+const RAHASIA = /password|hash|token|cookie|secret|nik|id_pegawai/i;
+
+/** IP diisi Vercel; bukan nilai kiriman browser. */
+export function ipDari(req: Request): string {
+  return req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "-";
+}
+
+function bersihkan(metadata: unknown): unknown {
+  if (metadata === undefined || metadata === null) return null;
+  const teks = JSON.stringify(metadata, (k, v) => (RAHASIA.test(k) ? undefined : v));
+  if (!teks) return null;
+  return teks.length > MAKS_METADATA ? { terpotong: true } : JSON.parse(teks);
+}
+
+async function simpan(ip: string, a: Audit): Promise<void> {
+  const db = getSupabaseAdmin();
+  const rahasia = process.env.SESSION_SECRET;
+  const ipHash = rahasia && ip !== "-" ? createHmac("sha256", rahasia).update(`audit:${ip}`).digest("hex").slice(0, 16) : null;
+
+  if (a.sekaliDalamMenit && a.userId) {
+    let q = db.from("audit_log").select("audit_id").eq("aksi", a.aksi).eq("user_id", a.userId)
+      .gte("created_at", new Date(Date.now() - a.sekaliDalamMenit * 60_000).toISOString());
+    if (ipHash) q = q.eq("ip_hash", ipHash);
+    const { data } = await q.limit(1);
+    if (data?.length) return;
+  }
+
+  let nama = "";
+  if (a.userId) {
+    const { data } = await db.from("users").select("nama_lengkap").eq("user_id", a.userId).maybeSingle();
+    nama = data?.nama_lengkap ?? "";
+  }
+
+  const { error } = await db.from("audit_log").insert({
+    user_id: a.userId ?? null,
+    nama_user: nama,
+    aksi: a.aksi,
+    entitas: a.entitas,
+    entitas_id: a.entitasId ?? null,
+    kegiatan_id: a.kegiatanId ?? null,
+    ringkasan: a.ringkasan.slice(0, 300),
+    metadata: bersihkan(a.metadata),
+    ip_hash: ipHash,
+  });
+  if (error) throw new Error(error.message);
+
+  // Retensi: sesekali saja, agar tidak menambah query di tiap aksi.
+  if (Math.random() < 0.02) {
+    await db.from("audit_log").delete().lt("created_at", new Date(Date.now() - RETENSI_HARI * 86_400_000).toISOString());
+  }
+}
+
+/** `sumber` = Request, atau alamat IP. Ditulis sesudah respons terkirim. */
+export function catatAudit(sumber: Request | string, a: Audit): void {
+  try {
+    const ip = typeof sumber === "string" ? sumber : ipDari(sumber);
+    const tulis = () => simpan(ip, a).catch((e) => console.error("[audit]", a.aksi, e));
+    try {
+      after(tulis);
+    } catch {
+      void tulis(); // di luar konteks permintaan
+    }
+  } catch (e) {
+    console.error("[audit]", a.aksi, e);
+  }
+}
+
+===== src/lib/audit-aksi.ts =====
+/** Daftar kode aksi log (dipakai filter di halaman Log Aktivitas). Aman diimpor Client Component. */
+export const DAFTAR_AKSI = [
+  "LOGIN_BERHASIL", "LOGIN_GAGAL", "LOGIN_TERKUNCI", "GANTI_PASSWORD", "RESET_PASSWORD",
+  "USER_TAMBAH", "USER_UBAH", "USER_IMPOR", "MITRA_UBAH", "MITRA_IMPOR",
+  "INSTANSI_UBAH", "ARSIP_TAHUN", "TARIF_BUAT", "TARIF_UBAH", "TARIF_UBAH_MASSAL", "TARIF_DEFAULT_ASAL",
+  "ANGGARAN_TAMBAH", "ANGGARAN_UBAH", "ANGGARAN_IMPOR", "SUB_SLS_UBAH", "SUB_SLS_IMPOR",
+  "TEMPLATE_TAMBAH", "TEMPLATE_UBAH", "INDIKATOR_TAMBAH", "INDIKATOR_UBAH",
+  "JENIS_UPLOAD_TAMBAH", "JENIS_UPLOAD_UBAH", "JENIS_UPLOAD_HAPUS", "JENIS_PERTEMUAN_TAMBAH", "JENIS_PERTEMUAN_UBAH",
+  "KEGIATAN_BUAT", "KEGIATAN_UBAH", "KEGIATAN_ARSIP", "KEGIATAN_HAPUS", "KEGIATAN_DUPLIKASI",
+  "PENUGASAN_TAMBAH", "PENUGASAN_UBAH", "PENUGASAN_HAPUS",
+  "SAMPEL_ALOKASI", "SAMPEL_IMPOR", "SAMPEL_ALIHKAN", "SAMPEL_GANTI", "SAMPEL_BATAL_GANTI", "SAMPEL_HABIS_CADANGAN",
+  "ST_TERBIT", "ST_HAPUS", "DAFTAR_HADIR_BUAT", "PENILAIAN_SIMPAN",
+  "PERJADIN_AJUKAN", "PERJADIN_VERIFIKASI", "PERJADIN_HAPUS", "PERJADIN_TUTUP_SISA", "PERJADIN_BATAL_TUTUP", "SPD_NOMOR",
+  "SPJ_CETAK", "REKAP_TRANSLOK_CETAK", "PULSA_PESERTA", "PULSA_DIKIRIM", "PULSA_BUKTI_HAPUS",
+  "DOKUMEN_UNGGAH", "DOKUMEN_HAPUS", "SESI_SIMPAN", "SESI_PESERTA", "SESI_HAPUS",
+  "UPDATING_BAGI", "UPDATING_HAPUS", "UPDATING_MASSAL", "AUDIT_BERSIHKAN",
+  "KATEGORI_DOK_TAMBAH", "KATEGORI_DOK_UBAH", "KATEGORI_DOK_HAPUS", "DOKUMENTASI_HAPUS",
+] as const;
+
+export const MIN_HARI_PANGKAS = 90;
+export const MAKS_EKSPOR = 5000;
+
+===== src/lib/audit-akses.ts =====
+import "server-only";
+import { NextResponse } from "next/server";
+
+/** Galat bersama untuk API log (khusus Admin). */
+export function galatAudit(e: unknown): NextResponse {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Ganti password terlebih dahulu." }, { status: 403 });
+  if (m === "FORBIDDEN") return NextResponse.json({ error: "Hanya Admin yang dapat mengakses." }, { status: 403 });
+  console.error("[admin/audit]", e);
+  return NextResponse.json({ error: "Terjadi kesalahan server. Pastikan migrasi p8-12-audit-log.sql sudah dijalankan." }, { status: 500 });
+}
+
+===== src/app/api/berkas/route.ts =====
+import { Readable } from "node:stream";
+import { NextRequest } from "next/server";
+import { requireSession } from "@/lib/auth";
+import { periksaTautan } from "@/lib/berkas";
+import { getDriveClient } from "@/lib/drive";
+import { idPengguna } from "@/lib/supabase-util";
+
+/**
+ * B1 — GET ?f=<fileId>&e=<kedaluwarsa>&s=<tanda tangan>[&unduh=1] -> isi file Drive.
+ * Hak akses diperiksa saat tautan dibuat (lib/berkas.ts).
+ */
+
+/** Hanya tipe ini yang boleh tampil di browser; lainnya diunduh (cegah HTML/SVG berjalan di domain aplikasi). */
+const BOLEH_TAMPIL = ["application/pdf", "image/jpeg", "image/png", "image/gif", "image/webp"];
+
+const pesan = (teks: string, status: number) => new Response(teks, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+
+export async function GET(req: NextRequest) {
+  let userId: string | null;
+  try {
+    userId = idPengguna(await requireSession());
+  } catch {
+    userId = null;
+  }
+  if (!userId) return pesan("Sesi berakhir. Silakan login ulang.", 401);
+
+  const q = req.nextUrl.searchParams;
+  const fileId = q.get("f") ?? "";
+  if (!periksaTautan(userId, fileId, Number(q.get("e")), q.get("s") ?? "")) {
+    return pesan("Tautan tidak berlaku atau sudah kedaluwarsa. Muat ulang halaman lalu coba lagi.", 403);
+  }
+
+  try {
+    const drive = getDriveClient();
+    const { data: meta } = await drive.files.get({ fileId, fields: "name, mimeType, trashed", supportsAllDrives: true });
+    if (meta.trashed) return pesan("File tidak ditemukan.", 404);
+    const res = await drive.files.get({ fileId, alt: "media", supportsAllDrives: true }, { responseType: "stream" });
+    const tipe = meta.mimeType ?? "application/octet-stream";
+    const cara = q.get("unduh") !== "1" && BOLEH_TAMPIL.includes(tipe) ? "inline" : "attachment";
+    return new Response(Readable.toWeb(res.data as Readable) as ReadableStream, {
+      headers: {
+        "Content-Type": tipe,
+        "Content-Disposition": `${cara}; filename*=UTF-8''${encodeURIComponent(meta.name ?? "berkas")}`,
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } catch (e) {
+    if (Number((e as { code?: number | string }).code) === 404) return pesan("File tidak ditemukan.", 404);
+    console.error("[berkas]", e);
+    return pesan("Gagal mengambil file. Coba lagi.", 502);
+  }
+}
+
+===== src/lib/berkas.ts =====
+/**
+ * B1 — Tautan file Drive lewat aplikasi. File di Drive privat; hanya `api/berkas` yang membacanya.
+ * Tautan ditandatangani untuk satu pengguna, jadi HANYA boleh dibuat sesudah hak aksesnya diperiksa.
+ * Masa berlaku 6-12 jam (dibulatkan agar URL tidak berubah di tiap permintaan).
+ */
+import "server-only";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { idDariUrlDrive } from "@/lib/sampel-foto";
+
+const JENDELA_DETIK = 6 * 60 * 60;
+
+/** Kunci turunan: tanda tangan ini tidak bisa dipakai sebagai cookie sesi. */
+function tanda(fileId: string, userId: string, exp: number): Buffer {
+  const rahasia = process.env.SESSION_SECRET;
+  if (!rahasia) throw new Error("Env SESSION_SECRET belum diisi.");
+  const kunci = createHmac("sha256", rahasia).update("berkas-v1").digest();
+  return createHmac("sha256", kunci).update(`${fileId}.${userId}.${exp}`).digest();
+}
+
+export function tautanBerkas(userId: string, fileId: string): string;
+export function tautanBerkas(userId: string, fileId: string | null): string | null;
+export function tautanBerkas(userId: string, fileId: string | null): string | null {
+  if (!fileId) return null;
+  const exp = (Math.floor(Date.now() / 1000 / JENDELA_DETIK) + 2) * JENDELA_DETIK;
+  return `/api/berkas?f=${encodeURIComponent(fileId)}&e=${exp}&s=${tanda(fileId, userId, exp).toString("base64url")}`;
+}
+
+/** Untuk baris database yang menyimpan tautan Drive (kolom drive_url). */
+export function tautanDariUrlDrive(userId: string, url: string | null): string | null {
+  return tautanBerkas(userId, idDariUrlDrive(url));
+}
+
+export function periksaTautan(userId: string, fileId: string, exp: number, s: string): boolean {
+  if (!fileId || !Number.isInteger(exp) || exp < Date.now() / 1000) return false;
+  const a = Buffer.from(s, "base64url");
+  const b = tanda(fileId, userId, exp);
+  return a.length === b.length && timingSafeEqual(a, b);
+}

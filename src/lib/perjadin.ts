@@ -17,7 +17,6 @@ export const MAKS_FOTO_PERJADIN = 5;
 export const MAKS_BUTIR_PERJADIN = 30;
 export const MAKS_LAMA_HARI = 31;
 export const MAKS_TEKS_PENDEK = 200;
-export const MAKS_NO_SPD = 100;
 export const MAKS_URAIAN_BUTIR = 300;
 
 export interface ButirKegiatan {
@@ -179,11 +178,6 @@ export function normJam(v: unknown): string | null {
   const mn = Number(m[2]);
   if (h > 23 || mn > 59) return null;
   return `${m[1]}:${m[2]}`;
-}
-
-/** "08:00","09:30" -> "08.00-09.30" (format placeholder {{jam}}, dipakai P6.2). */
-export function labelJam(mulai: string, selesai: string): string {
-  return `${mulai.replace(":", ".")}-${selesai.replace(":", ".")}`;
 }
 
 function teks(v: unknown, maks: number): string {

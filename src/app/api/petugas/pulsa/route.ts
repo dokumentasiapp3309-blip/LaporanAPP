@@ -15,10 +15,12 @@ export async function GET() {
   }
   try {
     const db = getSupabaseAdmin();
-    const tugas = await ambilSemua<{ kegiatan_id: string; user_id: string; status_tugas: string | null }>((a, b) =>
-      db.from("penugasan_petugas").select("tugas_id, kegiatan_id, user_id, status_tugas").eq("user_id", userId).order("tugas_id").range(a, b),
-    );
-    const { data: saya, error: eSaya } = await db.from("users").select("status_pegawai").eq("user_id", userId).single();
+    const [tugas, { data: saya, error: eSaya }] = await Promise.all([
+      ambilSemua<{ kegiatan_id: string; user_id: string; status_tugas: string | null }>((a, b) =>
+        db.from("penugasan_petugas").select("tugas_id, kegiatan_id, user_id, status_tugas").eq("user_id", userId).order("tugas_id").range(a, b),
+      ),
+      db.from("users").select("status_pegawai").eq("user_id", userId).single(),
+    ]);
     if (eSaya) throw eSaya;
     const pegawai = new Map([[userId, String(saya.status_pegawai)]]);
 

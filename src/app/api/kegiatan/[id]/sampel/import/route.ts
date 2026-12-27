@@ -215,7 +215,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // 5) Mode GANTI: hapus yang lama setelah yang baru aman.
     let diganti = 0;
     if (mode === "GANTI" && ada.length > 0) {
-      const err = await hapusSampelId(ada.map((s) => s.sampel_id));
+      // Satu transaksi di database: semua terhapus, atau tidak sama sekali.
+      const { error: eGanti } = await sb.rpc("ganti_sampel_hapus_lama", { p_kegiatan: id, p_ids: ada.map((s) => s.sampel_id) });
+      const err = eGanti?.message;
       if (err) {
         console.error("[sampel import hapus lama]", err);
         await hapusSampelId(idBaru);

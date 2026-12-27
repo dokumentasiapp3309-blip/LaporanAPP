@@ -138,20 +138,14 @@
   }
 }
 
-/* Tabel menjadi kartu di layar HP (kelas ui-kartu; label mengikuti urutan kolom Laporan) */
+/* Tabel menjadi kartu di layar HP (kelas ui-kartu; label dari atribut data-label) */
 @media (max-width: 639px) {
   .ui-kartu, .ui-kartu tbody, .ui-kartu td { display: block; }
   .ui-kartu thead { display: none; }
   .ui-kartu tr { display: block; padding-block: 0.5rem; }
   .ui-kartu td { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); column-gap: 0.75rem; padding: 0.25rem 1rem; overflow-wrap: anywhere; }
-  .ui-kartu td::before { content: ""; grid-column: 1; grid-row: 1 / span 20; font-size: 0.75rem; font-weight: 600; color: var(--color-slate-500); }
+  .ui-kartu td::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 20; font-size: 0.75rem; font-weight: 600; color: var(--color-slate-500); }
   .ui-kartu td > * { grid-column: 2; justify-self: start; }
-  .ui-kartu td:nth-child(1)::before { content: "Ke"; }
-  .ui-kartu td:nth-child(2)::before { content: "Tanggal"; }
-  .ui-kartu td:nth-child(3)::before { content: "Tujuan"; }
-  .ui-kartu td:nth-child(4)::before { content: "Status"; }
-  .ui-kartu td:nth-child(5)::before { content: "Dokumen"; }
-  .ui-kartu td:nth-child(6)::before { content: "Aksi"; }
   .ui-kartu td:empty { display: none; }
   .ui-kartu td[colspan] { display: block; }
   .ui-kartu td[colspan]::before { content: none; }

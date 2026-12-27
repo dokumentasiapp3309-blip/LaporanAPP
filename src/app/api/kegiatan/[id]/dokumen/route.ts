@@ -4,7 +4,7 @@ import { ensureDriveFolderTree, subfolderKeyByTahap, trashDriveFile, uploadFileT
 import { labelSesi } from "@/lib/progres";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { tautanBerkas, tautanDariUrlDrive } from "@/lib/berkas";
-import {
+import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK,
   DOKUMEN_MAX_BYTES,
   DOKUMEN_MAX_PER_JENIS,
   RE_UUID,
@@ -284,6 +284,7 @@ export async function POST(request: Request, ctx: Ctx) {
     formatIzin: String(jRow.format_izin ?? ""),
   });
   if (pesanFile) return galat(422, pesanFile);
+  if (!(await isiBerkasCocok(berkas, namaFile))) return galat(422, PESAN_ISI_TIDAK_COCOK);
 
   // 11.4: sesi tujuan unggahan.
   const sesiId = String(form.get("sesi_id") ?? "").trim();

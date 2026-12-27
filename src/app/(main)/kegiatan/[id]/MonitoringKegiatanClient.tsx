@@ -15,9 +15,6 @@ const KUNCI_TANPA = "__tanpa__";
 const MAKS_PER_HALAMAN = 25;
 const MENIT_REFRESH = Math.round(INTERVAL_REFRESH_MS / 60000);
 
-const input =
-  "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
-
 interface RingkasGlobal {
   utama: number;
   ditangani: number;

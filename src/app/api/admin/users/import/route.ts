@@ -64,6 +64,10 @@ export async function POST(req: Request) {
           pesan: `ID "${id}" tidak valid: harus 3-30 karakter tanpa spasi.`,
         });
       }
+      // Batas panjang sama dengan form petugas (validateUserInput).
+      for (const [kolom, maks] of [["nama_lengkap", 150], ["pangkat", 100], ["golongan", 100], ["jabatan", 100]] as const) {
+        if ((r[kolom] ?? "").length > maks) errors.push({ baris: Number(r.baris) || 0, kolom, pesan: `${kolom} maksimal ${maks} karakter.` });
+      }
     }
 
     if (errors.length > 0) {
@@ -159,7 +163,9 @@ export async function POST(req: Request) {
       for (let i = 0; i < lama.length; i += PARALEL_UPDATE) {
         const hasilBatch = await Promise.all(
           lama.slice(i, i + PARALEL_UPDATE).map(async (r) => {
-            const { id_pegawai, ...profil } = toProfile(r);
+            const { id_pegawai, ...semua } = toProfile(r);
+            // "-" = sel kosong / kolom tidak ada: jangan timpa data lama.
+            const profil = Object.fromEntries(Object.entries(semua).filter(([, v]) => v !== "-"));
             const isi = r.role_global ? { ...profil, role_global: r.role_global } : profil;
             const { error } = await db.from("users").update(isi).eq("id_pegawai", id_pegawai);
             return error;

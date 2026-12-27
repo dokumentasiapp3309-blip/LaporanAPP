@@ -23,7 +23,7 @@ import * as XLSX from "xlsx";
 export const EXCEL_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-/** Batas pengaman untuk file upload (xlsx@0.18.x rentan pada file berbahaya; batasi ukuran & jumlah baris). */
+/** Batas pengaman untuk file upload: ukuran & jumlah baris. */
 export const EXCEL_MAX_FILE_BYTES = 4 * 1024 * 1024;
 export const EXCEL_MAX_ROWS = 20000;
 
@@ -32,6 +32,8 @@ const SHEET_PETUNJUK = "Petunjuk";
 const DEFAULT_ROWS_FORMAT_TEKS = 1000;
 /** Angka >= nilai ini (>= 16 digit) sudah pasti rusak presisinya bila disimpan sebagai angka di Excel. */
 const BATAS_ANGKA_PANJANG = 1e15;
+/** Baris sheet (termasuk yang hanya berformat) yang paling banyak dibaca ke memori. */
+const BATAS_BARIS_DIBACA = 100_000;
 
 export type ExcelTemplateType =
   | "USERS"
@@ -495,7 +497,7 @@ export function parseExcelFile(
 
   let wb: XLSX.WorkBook;
   try {
-    wb = XLSX.read(buf, { type: "buffer", cellDates: false });
+    wb = XLSX.read(buf, { type: "buffer", cellDates: false, sheetRows: BATAS_BARIS_DIBACA });
   } catch {
     return errFile("File tidak dapat dibaca. Pastikan file berformat .xlsx yang valid.");
   }
@@ -507,10 +509,9 @@ export function parseExcelFile(
   const ws = wb.Sheets[namaSheet];
   if (!ws || !ws["!ref"]) return errFile(`Sheet "${namaSheet}" kosong.`);
 
+  // !fullref hanya ada bila sheet terpotong: tolak, jangan sampai baris bawah hilang diam-diam.
+  if (ws["!fullref"]) return errFile(`Sheet terlalu panjang. Hapus baris kosong di bawah data (batas ${EXCEL_MAX_ROWS} baris data).`);
   const range = XLSX.utils.decode_range(ws["!ref"]);
-  if (range.e.r - range.s.r + 1 > EXCEL_MAX_ROWS + 1) {
-    return errFile(`Jumlah baris melebihi batas ${EXCEL_MAX_ROWS} baris data.`);
-  }
 
   const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, {
     header: 1,
@@ -519,6 +520,11 @@ export function parseExcelFile(
     blankrows: true,
   });
   if (aoa.length === 0) return errFile(`Sheet "${namaSheet}" kosong.`);
+
+  // Baris yang hanya berformat (kosong) tidak dihitung.
+  let akhir = aoa.length - 1;
+  while (akhir > 0 && !(aoa[akhir] ?? []).some((v) => v !== null && String(v).trim() !== "")) akhir--;
+  if (akhir > EXCEL_MAX_ROWS) return errFile(`Jumlah baris melebihi batas ${EXCEL_MAX_ROWS} baris data.`);
 
   // Peta header -> indeks kolom.
   const header = (aoa[0] ?? []).map(normalisasiHeader);
@@ -533,6 +539,13 @@ export function parseExcelFile(
     return errFile(
       `Kolom wajib tidak ditemukan di baris 1: ${fatal.join(", ")}. Gunakan template terbaru dan jangan ubah judul kolom.`
     );
+  }
+
+  // Judul asing + kolom template hilang = kemungkinan salah ketik: jangan diabaikan diam-diam.
+  const asing = header.filter((h) => h && !spec.columns.some((c) => c.key === h));
+  const hilang = spec.columns.filter((c) => !idx.has(c.key)).map((c) => c.key);
+  if (asing.length && hilang.length) {
+    return errFile(`Kolom tidak dikenal: ${asing.join(", ")}. Kolom template yang tidak ada: ${hilang.join(", ")}. Perbaiki judul kolom, atau hapus kolom tambahan.`);
   }
 
   const kunciTerlihat = new Map<string, number>();

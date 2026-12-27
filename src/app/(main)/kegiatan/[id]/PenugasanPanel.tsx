@@ -49,7 +49,6 @@ interface Data {
   maks_perjadin: number;
   maks_sekali: number;
   items: Item[];
-  opsi: { users: UserOpsi[]; kecamatan: { kec_id: string; nama_kec: string }[]; desa: { desa_id: string; kec_id: string; nama_desa: string }[] } | null;
 }
 interface Form {
   status_tugas: StatusTugas;
@@ -73,7 +72,6 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   const [editId, setEditId] = useState<string | null>(null); // null = tambah
   const [pilihPetugas, setPilihPetugas] = useState<string[]>([]);
   const [cariPetugas, setCariPetugas] = useState("");
-  const [cariPengawas, setCariPengawas] = useState("");
   const [centang, setCentang] = useState<string[]>([]);
   const [pengawasMassal, setPengawasMassal] = useState("");
   const [proses, setProses] = useState(false);
@@ -89,6 +87,31 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   const [tutup, setTutup] = useState<string[]>([]);
   const akar = useRef<HTMLDivElement>(null);
   const terbuka = alokasi || !!form;
+  // Daftar petugas diambil saat form/bilah pindah PML dibuka, dan dibuang saat ditutup (selalu segar).
+  const [opsi, setOpsi] = useState<{ users: UserOpsi[] } | null>(null);
+  const [galatOpsi, setGalatOpsi] = useState<string | null>(null);
+  const [ulangOpsi, setUlangOpsi] = useState(0);
+  const perluOpsi = terbuka || centang.length > 0;
+  useEffect(() => {
+    if (!perluOpsi) return;
+    let batal = false;
+    void (async () => {
+      try {
+        const res = await fetch(`${url}?opsi=1`, { cache: "no-store" });
+        const json = (await res.json().catch(() => null)) as { opsi?: { users: UserOpsi[] }; error?: string } | null;
+        if (batal) return;
+        if (res.ok && json?.opsi) setOpsi(json.opsi);
+        else setGalatOpsi(json?.error ?? "Gagal memuat daftar petugas.");
+      } catch {
+        if (!batal) setGalatOpsi("Gagal terhubung ke server.");
+      }
+    })();
+    return () => {
+      batal = true;
+      setOpsi(null);
+      setGalatOpsi(null);
+    };
+  }, [perluOpsi, url, ulangOpsi]);
   // Form menggantikan daftar; pastikan terlihat.
   useEffect(() => {
     if (terbuka) akar.current?.scrollIntoView({ block: "start" });
@@ -142,7 +165,6 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   if (galatMuat) return <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galatMuat}</p>;
   if (!data) return <Skeleton />;
 
-  const { opsi } = data;
   const bisaUbah = bisaUbahInduk && data.hak.bisaUbah;
   const sudahDitugaskan = new Set(data.items.map((i) => i.user_id));
 
@@ -150,7 +172,6 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
     setEditId(null);
     setPilihPetugas([]);
     setCariPetugas("");
-    setCariPengawas("");
     setGalat(null);
     setDisentuh([]);
     setUbahPml({});
@@ -167,7 +188,6 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
     setEditId(i.tugas_id);
     setUbahPml({});
     setTerapkan(false);
-    setCariPengawas("");
     setGalat(null);
     setForm({
       status_tugas: (STATUS_TUGAS as readonly string[]).includes(i.status_tugas) ? (i.status_tugas as StatusTugas) : "PENDATAAN",
@@ -184,7 +204,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
   async function simpan() {
     if (!form) return;
     const bidang = { ...form, pengawas: pmlIsian };
-    const namaDari = (id: string) => data!.opsi?.users.find((u) => u.user_id === id)?.nama_lengkap ?? "-";
+    const namaDari = (id: string) => opsi?.users.find((u) => u.user_id === id)?.nama_lengkap ?? "-";
     const dipilihNama = pilihPetugas.map(namaDari);
     const lamaEdit = data!.items.find((i) => i.tugas_id === editId);
     const berubah =
@@ -214,19 +234,20 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
 
   async function terapkanPengawas() {
     const orang = data!.items.filter((i) => centang.includes(i.tugas_id)).map((i) => i.nama_petugas);
-    const pml = data!.opsi?.users.find((u) => u.user_id === pengawasMassal)?.nama_lengkap ?? "-";
+    const pml = opsi?.users.find((u) => u.user_id === pengawasMassal)?.nama_lengkap ?? "-";
     const r = await kirim("PATCH", { tugas_ids: centang, pengawas_id: pengawasMassal || null, pengawas: pmlIsian });
     if (r.ok) {
-      toast(`Pengawas dipindah ke ${pml}`, { daftar: orang });
+      const w = Array.isArray(r.json?.peringatan) ? (r.json.peringatan as string[]) : [];
+      toast(`Pengawas dipindah ke ${pml}`, { daftar: [...orang, ...w] });
       setCentang([]);
     }
   }
 
   const kata = cariPetugas.trim().toLowerCase();
-  const petugasTersaring = urutPegawai(opsi?.users ?? [])
-    .filter((u) => !kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata) || (u.domisili ?? "").toLowerCase().includes(kata))
-    .slice(0, 150);
-  const kembar = namaKembar(opsi?.users ?? []);
+  const petugasCocok = urutPegawai(opsi?.users ?? [])
+    .filter((u) => !kata || u.nama_lengkap.toLowerCase().includes(kata) || u.jabatan.toLowerCase().includes(kata) || (u.domisili ?? "").toLowerCase().includes(kata));
+  const petugasTersaring = petugasCocok.slice(0, 150);
+  const kembar = namaKembar(opsi?.users ?? data.items.map((i) => ({ user_id: i.user_id, nama_lengkap: i.nama_petugas })));
   const itemEdit = editId ? data.items.find((i) => i.tugas_id === editId) : null;
 
   // AL.3/AL.6 — satu orang satu peran; server memeriksa ulang.
@@ -304,6 +325,8 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
     const items = !q || g.nama.toLowerCase().includes(q) ? g.items : g.items.filter((i) => i.user_id === g.kunci || cocok(i));
     return !q || g.nama.toLowerCase().includes(q) || items.some(cocok) ? [{ ...g, items }] : [];
   });
+  // "Semua" hanya Pencacah yang sedang tampil (hanya mereka yang bisa dipasangi PML).
+  const bisaDicentang = grupTampil.flatMap((g) => g.items).filter((i) => i.status_tugas === "PENDATAAN").map((i) => i.tugas_id);
   const centangi = (id: string) => setCentang((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
 
   /** Hanya yang berbeda dari kebanyakan; tanpa hak lihat semua, tanggal selalu ditampilkan. */
@@ -382,13 +405,25 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
       </div>
 
 
+      {bisaUbah && perluOpsi && !opsi && (
+        <div role="status" className="sticky bottom-0 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-gray-300 bg-white p-2 text-xs text-gray-600">
+          <span>{galatOpsi ?? "Memuat daftar petugas…"}</span>
+          {galatOpsi && (
+            <button type="button" onClick={() => { setGalatOpsi(null); setUlangOpsi((n) => n + 1); }} className="ui-btn ui-btn-sekunder">
+              Coba lagi
+            </button>
+          )}
+          <button type="button" onClick={() => { setAlokasi(false); setForm(null); setEditId(null); setCentang([]); }} className="ui-btn ui-btn-sekunder">
+            Batal
+          </button>
+        </div>
+      )}
+
       {bisaUbah && alokasi && opsi && (
         <AlokasiForm
           kegiatanId={kegiatanId}
           users={opsi.users}
           items={data.items}
-          kecamatan={opsi.kecamatan}
-          desa={opsi.desa}
           tglMulai={data.kegiatan.tgl_mulai}
           tglSelesai={data.kegiatan.tgl_selesai}
           maksPerjadin={data.maks_perjadin}
@@ -447,6 +482,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                     </label></Fragment>
                   );
                 })}
+                {petugasCocok.length > petugasTersaring.length && <p className="px-3 py-2 text-xs text-gray-600">{petugasCocok.length - petugasTersaring.length} lainnya: ketik untuk mempersempit.</p>}
                 {petugasTersaring.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
               </div>
             </div>
@@ -504,8 +540,8 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {bisaUbah && (
               <label className="flex min-h-11 items-center gap-1.5 px-2 text-xs text-gray-600">
-                <input type="checkbox" checked={centang.length === data.items.length} onChange={(e) => setCentang(e.target.checked ? data.items.map((i) => i.tugas_id) : [])} />
-                Semua
+                <input type="checkbox" checked={bisaDicentang.length > 0 && centang.length === bisaDicentang.length && bisaDicentang.every((id) => centang.includes(id))} disabled={bisaDicentang.length === 0} onChange={(e) => setCentang(e.target.checked ? bisaDicentang : [])} />
+                Semua Pencacah
               </label>
             )}
             <input value={cariTim} onChange={(e) => setCariTim(e.target.value)} aria-label="Cari petugas" placeholder="Cari nama atau desa…" className={`${INPUT} min-w-0 flex-1 sm:max-w-xs`} />

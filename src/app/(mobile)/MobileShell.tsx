@@ -3,12 +3,13 @@
 import Logo, { NAMA_APLIKASI } from "@/components/Logo";
 import Link from "next/link";
 import { hapusSemuaDraf } from "@/lib/draf";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { usePulsa } from "./usePulsa";
 import { useRevisiSaya } from "./useRevisiSaya";
 import { bersihkanRingkasan, useRingkasanPengawas } from "./usePerluAlih";
-import { UmpanBalikHost } from "@/components/umpan-balik";
+import { toast, UmpanBalikHost } from "@/components/umpan-balik";
+import { useKunciFokus } from "@/components/kunciFokus";
 
 /**
  * P5.1b/P5.3c — Kerangka tampilan mobile.
@@ -75,17 +76,18 @@ export default function MobileShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const [akun, setAkun] = useState(false);
+  const lembar = useKunciFokus(akun);
   const pulsa = usePulsa();
   const adaPulsa = pulsa.items.length > 0;
   const aktifPulsa = pathname === "/petugas/pulsa";
   const [proses, setProses] = useState<null | "keluar" | TampilanMobile>(null);
   const inisial = (nama || "?").trim().charAt(0).toUpperCase();
 
-  // Halaman Pulsa dipakai bersama; yang bukan pencacah tetap mendapat menu Pengawasan.
-  const pulsaPengawas = pathname === "/petugas/pulsa" && !pilihan.includes("petugas") && pilihan.includes("pengawas");
-  const modePengawas = pulsaPengawas || pathname === "/pengawas" || pathname.startsWith("/pengawas/");
+  // Halaman Pulsa dan Profil dipakai bersama; yang bukan pencacah tetap mendapat menu Pengawasan.
+  const halamanBersama = pathname === "/petugas/pulsa" || pathname === "/profil";
+  const bersamaPengawas = halamanBersama && !pilihan.includes("petugas") && pilihan.includes("pengawas");
+  const modePengawas = bersamaPengawas || pathname === "/pengawas" || pathname.startsWith("/pengawas/");
   const modePemilih = pathname === "/tampilan";
   const { items: ringkasan } = useRingkasanPengawas(modePengawas);
   const jumlah = (f: "perlu_alih" | "perlu_nilai") => (ringkasan ?? []).reduce((a, k) => a + k[f], 0);
@@ -100,7 +102,7 @@ export default function MobileShell({
   const aktifKegiatan = aktifUtama && !aktifLaporan && !aktifPulsa;
   const aktifVerifikasi = pathname.startsWith("/pengawas/laporan");
   const aktifPenilaian = pathname.startsWith("/pengawas/penilaian");
-  const aktifMonitoring = modePengawas && !aktifVerifikasi && !aktifPenilaian && !aktifPulsa;
+  const aktifMonitoring = modePengawas && !aktifVerifikasi && !aktifPenilaian && !aktifPulsa && !modeProfil;
   // Di /profil semua tampilan ditawarkan, supaya pengguna bisa kembali ke mana pun.
   const lainnya = modeProfil ? pilihan : pilihan.filter((p) => p !== saatIni);
   // Termasuk saat cookie lama membuka tampilan yang sudah bukan haknya: tombol pindah tetap ada.
@@ -131,14 +133,18 @@ export default function MobileShell({
 
   async function logout() {
     setProses("keluar");
+    try {
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) throw new Error();
+    } catch {
+      setProses(null);
+      toast("Gagal keluar, Anda masih login. Periksa koneksi lalu coba lagi.", { gagal: true });
+      return;
+    }
     bersihkanRingkasan();
     hapusSemuaDraf();
-    try {
-      await fetch("/api/auth/logout", { method: "POST" });
-    } finally {
-      router.replace("/login");
-      router.refresh();
-    }
+    // Muat penuh agar data akun ini tidak tersisa di memori.
+    window.location.replace("/login");
   }
 
   async function pindah(t: TampilanMobile) {
@@ -241,7 +247,7 @@ export default function MobileShell({
       )}
 
       {akun && (
-        <div className="fixed inset-0 z-40">
+        <div ref={lembar} className="fixed inset-0 z-40">
           <div
             className="absolute inset-0 bg-black/40 transition-opacity"
             onClick={() => proses === null && setAkun(false)}

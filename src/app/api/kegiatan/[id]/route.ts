@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
-import { getKegiatanHak, periksaRujukanKegiatan, requireAdmin, requireSession } from "@/lib/auth";
+import { bolehKegiatanDesktop, getKegiatanHak, periksaRujukanKegiatan, requireAdmin, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, validateKegiatanInput } from "@/lib/validators";
 import { catatAudit } from "@/lib/audit";
 
 /**
  * P3.1 — Detail, ubah, arsipkan, hapus kegiatan.
- * GET    -> {item, hak}                       (pemakai yang berhak melihat; selain itu 404)
+ * GET    -> {item, hak}                       (yang boleh membuka detail desktop; selain itu 404)
  * PUT    body form kegiatan -> {item}         (Admin / pembuat / Ketua Tim / Operator; ARSIP = hanya-lihat)
  * PATCH  {aksi:"ARSIPKAN"} -> {ok}            (Admin / pembuat / Ketua Tim)
+ * PATCH  {aksi:"BATAL_ARSIP"} -> {ok}       (khusus ADMIN; status menjadi SELESAI)
  * DELETE -> {ok}                              (khusus ADMIN, hapus permanen; 409 bila sudah punya data turunan)
  */
 
@@ -25,21 +26,13 @@ function galatAuth(e: unknown): NextResponse | null {
 const tgl = (v: unknown) => String(v ?? "").slice(0, 10);
 const tidakAda = () => NextResponse.json({ error: "Kegiatan tidak ditemukan." }, { status: 404 });
 
-// P5.4a: mode_cadangan ikut dibaca di sini (dibaca terpisah, tidak bergantung pada kolom getKegiatanHak).
-const KOLOM_DASAR = "dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas, mode_cadangan, ada_pelatihan, ada_translok, ada_updating";
-
-/** P4.3b: dibaca terpisah agar tidak bergantung pada kolom yang dipilih getKegiatanHak. */
-async function bacaDasarSurat(kegiatanId: string): Promise<Record<string, unknown>> {
-  const { data } = await getSupabaseAdmin().from("kegiatan").select(KOLOM_DASAR).eq("kegiatan_id", kegiatanId).maybeSingle();
-  return (data as Record<string, unknown> | null) ?? {};
-}
-
 async function operatorIdsLama(kegiatanId: string): Promise<string[]> {
-  const { data } = await getSupabaseAdmin()
+  const { data, error } = await getSupabaseAdmin()
     .from("kegiatan_role")
     .select("user_id")
     .eq("kegiatan_id", kegiatanId)
     .eq("peran", "OPERATOR");
+  if (error) throw new Error(`kegiatan_role: ${error.message}`);
   return (data ?? []).map((r) => String(r.user_id));
 }
 
@@ -68,6 +61,7 @@ async function isiTahap(kegiatanId: string, tahap: "ada_pelatihan" | "ada_transl
   if (jenisIds.length && (await hitung("dokumen_kegiatan", { kolom: "jenis_id", nilai: jenisIds }))) return "dokumen unggahan";
 
   if (tahap === "ada_pelatihan") {
+    if (await hitung("sesi", { kolom: "kategori", nilai: ["PELATIHAN"] })) return "sesi pelatihan";
     return (await hitung("pulsa_bukti", { kolom: "termin", nilai: ["PELATIHAN"] })) ? "bukti pulsa pelatihan" : null;
   }
   if (await hitung("laporan_perjadin")) return "laporan perjalanan dinas";
@@ -80,10 +74,12 @@ export async function GET(_req: Request, ctx: Ctx) {
     if (!RE_UUID.test(id)) return tidakAda();
     const s = await requireSession();
     const h = await getKegiatanHak(s.userId, id);
-    if (!h) return tidakAda();
+    // RL.2: sama dengan halaman detail; Petugas/Pengawas saja tidak berhak.
+    if (!h || !(await bolehKegiatanDesktop(s.userId, id))) return tidakAda();
 
     const db = getSupabaseAdmin();
-    const [opIds, dasar] = await Promise.all([operatorIdsLama(id), bacaDasarSurat(id)]);
+    const opIds = await operatorIdsLama(id);
+    const dasar = h.kegiatan; // getKegiatanHak memakai select("*")
     const userIds = Array.from(new Set([...(h.kegiatan.ketua_tim_id ? [String(h.kegiatan.ketua_tim_id)] : []), ...opIds]));
     const nama = new Map<string, string>();
     let anggaran: { anggaran_id: string; label_ringkas: string } | null = null;
@@ -106,7 +102,7 @@ export async function GET(_req: Request, ctx: Ctx) {
     return NextResponse.json({
       item: {
         ...h.kegiatan,
-        ...dasar,
+        folder_drive_id: undefined, // tidak dikirim ke browser
         dasar_surat_tanggal: dasar.dasar_surat_tanggal ? tgl(dasar.dasar_surat_tanggal) : null,
         ketua_tim_nama: h.kegiatan.ketua_tim_id ? nama.get(String(h.kegiatan.ketua_tim_id)) ?? "-" : null,
         operators: opIds.map((u) => ({ user_id: u, nama: nama.get(u) ?? "-" })),
@@ -145,7 +141,7 @@ export async function PUT(req: Request, ctx: Ctx) {
     // Pola PUT (P2.5): data lama digabung dengan perubahan, lalu divalidasi penuh.
     const k = h.kegiatan;
     const opLama = await operatorIdsLama(id);
-    const dasarLama = await bacaDasarSurat(id);
+    const dasarLama = k;
     const ketuaLama = (k.ketua_tim_id as string | null) ?? null;
     const anggaranLama = (k.anggaran_id as string | null) ?? null;
     const gabung = {
@@ -311,12 +307,29 @@ export async function PATCH(req: Request, ctx: Ctx) {
     } catch {
       return NextResponse.json({ error: "Body harus JSON." }, { status: 400 });
     }
-    if (String(body.aksi ?? "").toUpperCase() !== "ARSIPKAN") {
-      return NextResponse.json({ error: "Aksi tidak dikenal. Gunakan { aksi: \"ARSIPKAN\" }." }, { status: 422 });
+    const aksi = String(body.aksi ?? "").toUpperCase();
+    if (aksi !== "ARSIPKAN" && aksi !== "BATAL_ARSIP") {
+      return NextResponse.json({ error: "Aksi tidak dikenal. Gunakan ARSIPKAN atau BATAL_ARSIP." }, { status: 422 });
     }
 
     const h = await getKegiatanHak(s.userId, id);
     if (!h) return tidakAda();
+    if (aksi === "BATAL_ARSIP") {
+      if (!h.isAdmin) return NextResponse.json({ error: "Hanya Admin yang dapat membatalkan arsip." }, { status: 403 });
+      const { data, error } = await getSupabaseAdmin()
+        .from("kegiatan")
+        .update({ status_kegiatan: "SELESAI", archived_at: null })
+        .eq("kegiatan_id", id)
+        .eq("status_kegiatan", "ARSIP")
+        .select("kegiatan_id");
+      if (error) {
+        console.error("[PATCH /api/kegiatan/[id]] batal arsip", error);
+        return NextResponse.json({ error: "Gagal membatalkan arsip." }, { status: 500 });
+      }
+      if (!data?.length) return NextResponse.json({ error: "Kegiatan tidak sedang diarsipkan." }, { status: 409 });
+      catatAudit(req, { userId: s.userId, aksi: "KEGIATAN_BATAL_ARSIP", entitas: "kegiatan", entitasId: id, kegiatanId: id, ringkasan: "Batalkan arsip kegiatan", metadata: null });
+      return NextResponse.json({ ok: true });
+    }
     if (String(h.kegiatan.status_kegiatan) === "ARSIP") {
       return NextResponse.json({ error: "Kegiatan sudah diarsipkan." }, { status: 409 });
     }
@@ -357,6 +370,8 @@ const TABEL_TURUNAN = [
   "penilaian_header",
   "pulsa_bukti",
   "updating_sls",
+  "sesi",
+  "pulsa_peserta",
 ] as const;
 
 export async function DELETE(_req: Request, ctx: Ctx) {
@@ -377,17 +392,13 @@ export async function DELETE(_req: Request, ctx: Ctx) {
       }
       if ((count ?? 0) > 0) {
         return NextResponse.json(
-          { error: "Kegiatan sudah memiliki data turunan (dokumen, penugasan, sampel, SPJ, pembagian SLS, dll). Arsipkan saja." },
+          { error: "Kegiatan sudah memiliki data turunan (dokumen, sesi, penugasan, sampel, SPJ, pembagian SLS, dll). Arsipkan saja." },
           { status: 409 }
         );
       }
     }
 
-    const { error: eRole } = await db.from("kegiatan_role").delete().eq("kegiatan_id", id);
-    if (eRole) {
-      console.error("[DELETE /api/kegiatan/[id]] role", eRole);
-      return NextResponse.json({ error: "Gagal menghapus kegiatan." }, { status: 500 });
-    }
+    // kegiatan_role ikut terhapus (ON DELETE CASCADE), jadi Operator tidak hilang bila penghapusan ditolak.
     const { error } = await db.from("kegiatan").delete().eq("kegiatan_id", id);
     if (error) {
       if (error.code === "23503") {

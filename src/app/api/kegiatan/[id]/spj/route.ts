@@ -254,6 +254,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         perjadin_id: l.perjadin_id,
         perjadin_ke: l.perjadin_ke,
         petugas_nama: nama.get(l.user_id) ?? "-",
+        user_id: l.user_id,
         status_laporan: l.status_laporan,
         tgl_berangkat: tgl10(l.tgl_berangkat),
         tgl_kembali: tgl10(l.tgl_kembali),

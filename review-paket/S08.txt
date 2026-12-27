@@ -1,0 +1,1843 @@
+# S08 Surat tugas
+
+===== src/app/api/kegiatan/[id]/surat-tugas/route.ts =====
+import { NextRequest, NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
+import { renderDocFromTemplate } from "@/lib/docgen";
+import { pengambilField } from "@/lib/data-field-dokumen";
+import { rakitDokumen } from "@/lib/field-dokumen";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
+import {
+  NAMA_STATUS_TUGAS,
+  MAKS_ST_SEKALI,
+  RE_UUID,
+  STATUS_TUGAS,
+  bersihkanNamaFile,
+  validateSuratTugasLampiran,
+  validateSuratTugasPerOrang,
+  type JenisLampiran,
+  type StatusTugas,
+} from "@/lib/validators";
+import { kolomPetugas } from "@/lib/kolom-petugas";
+import { catatAudit, ipDari } from "@/lib/audit";
+
+/**
+ * P4.2 — Surat Tugas mode PER_ORANG (template Google Docs kode ST_INDIVIDU). Nomor ST beda per orang.
+ * P4.3 — Surat Tugas mode LAMPIRAN (template ST_LAMPIRAN). Satu ST per status tugas (PENDATAAN / PENGAWASAN / SUPERVISI),
+ *        nomor beda per kategori; semua petugas berstatus itu masuk tabel lampiran satu dokumen.
+ *  GET  -> { kegiatan, hak{bisaUbah, lihat_semua}, template_siap, template_lampiran_siap, pejabat_default, users[], maks_sekali, items[], kelompok[] }
+ *  POST (PER_ORANG) -> { tgl_surat, pejabat_ttd_id?, items:[{tugas_id, no_surat}] } (maks MAKS_ST_SEKALI)
+ *          => { ok, berhasil[], gagal[], peringatan[] }. Penugasan yang sudah ber-ST PER_ORANG dibuat ulang
+ *          (baris surat_tugas yang sama diperbarui, file Drive lama dipindah ke Sampah).
+ *  POST (LAMPIRAN) -> { mode:"LAMPIRAN", tgl_surat, pejabat_ttd_id?, gabung?:false, items:[{status_tugas, jenis:"MITRA"|"ASN", no_surat}] } (maks 6)
+ *          T1a: default satu surat per status tugas per jenis (Mitra/ASN, dari users.status_pegawai). gabung:true -> satu surat per status tugas (jenis dibaca "SEMUA", maks 3).
+ *          Surat Lampiran lama berpola lain (pisah <-> gabung) ditolak; pengguna menghapusnya dulu (DELETE).
+ *          => { ok, berhasil[{kunci, nama, jumlah, no_surat, pdf_url, docx_url}], gagal[{kunci, nama, error}], peringatan[] }.
+ *          Membuat ulang = baris surat_tugas kelompok itu diperbarui (st_id tetap), semua petugas kelompok diarahkan ke st_id itu.
+ * P4.3b — Dasar Surat Tugas (Menimbang) dari kolom kegiatan.dasar_surat_* + sebutan_tugas, dikirim sebagai placeholder
+ *        {{dasar_surat_pengirim}}, {{dasar_surat_nomor}}, {{dasar_surat_tanggal}}, {{dasar_surat_perihal}}, {{sebutan_tugas}}.
+ *        Belum lengkap -> 409 (kedua mode POST).
+ * Hasil disimpan di sub-folder Drive "2 - Persiapan" + baris surat_tugas + penugasan_petugas.st_id.
+ */
+
+export const maxDuration = 60;
+
+const KODE_TEMPLATE = "ST_INDIVIDU";
+const KODE_TEMPLATE_LAMPIRAN = "ST_LAMPIRAN";
+const KOLOM_TUGAS = "tugas_id, st_id, user_id, pengawas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id";
+const KOLOM_ST = "st_id, no_surat, tgl_surat, mode_cetak, status_tugas_group, drive_pdf_id, drive_docx_id";
+const PERAN_LIHAT_SEMUA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
+const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+interface KegRow {
+  kegiatan_id: string;
+  kode_kegiatan: string;
+  nama_kegiatan: string;
+  tahun_anggaran: number;
+  tipe_kegiatan: string;
+  status_kegiatan: string;
+  folder_drive_id: string | null;
+  dasar_surat_pengirim: string | null;
+  dasar_surat_nomor: string | null;
+  dasar_surat_tanggal: string | null;
+  dasar_surat_perihal: string | null;
+  sebutan_tugas: string | null;
+}
+interface TugasRow {
+  tugas_id: string;
+  st_id: string | null;
+  user_id: string;
+  pengawas_id: string | null;
+  status_tugas: StatusTugas;
+  uraian_kegiatan: string;
+  tgl_mulai_tugas: string;
+  tgl_selesai_tugas: string;
+  kec_id: string | null;
+  desa_id: string | null;
+}
+interface StRow {
+  st_id: string;
+  no_surat: string;
+  tgl_surat: string;
+  mode_cetak: string;
+  status_tugas_group: string | null;
+  drive_pdf_id: string | null;
+  drive_docx_id: string | null;
+}
+
+/** Urutan surat tugas: status tugas (Pendataan, Pengawasan, Supervisi), lalu Mitra sebelum ASN, lalu nama. */
+const urutPegawai = (s: string | null | undefined) => (s === "MITRA" ? 0 : s === "ASN" ? 1 : 2);
+type KunciUrut = { status_tugas: StatusTugas; status_pegawai: string | null | undefined; nama: string };
+const bandingUrut = (a: KunciUrut, b: KunciUrut) =>
+  STATUS_TUGAS.indexOf(a.status_tugas) - STATUS_TUGAS.indexOf(b.status_tugas) ||
+  urutPegawai(a.status_pegawai) - urutPegawai(b.status_pegawai) ||
+  a.nama.localeCompare(b.nama, "id");
+
+/** T1a — jenis pegawai: bukan MITRA dianggap ASN. SEMUA = Mitra+ASN satu surat. */
+const jenisDari = (sp: string | null | undefined): "MITRA" | "ASN" => (sp === "MITRA" ? "MITRA" : "ASN");
+const cocokJenis = (j: JenisLampiran, sp: string | null | undefined) => j === "SEMUA" || jenisDari(sp) === j;
+const LABEL_JENIS: Record<JenisLampiran, string> = { MITRA: "Mitra", ASN: "ASN", SEMUA: "ASN & Mitra" };
+const namaKelompok = (status: StatusTugas, j: JenisLampiran) =>
+  j === "SEMUA" ? NAMA_STATUS_TUGAS[status] : `${NAMA_STATUS_TUGAS[status]} (${LABEL_JENIS[j]})`;
+/** Jenis tiap surat Lampiran = komposisi status_pegawai anggotanya saat ini. */
+function hitungJenisSt(rows: { st_id: string | null; status_pegawai: string | null | undefined }[]): Map<string, JenisLampiran> {
+  const m = new Map<string, Set<"MITRA" | "ASN">>();
+  for (const r of rows) {
+    if (!r.st_id) continue;
+    if (!m.has(r.st_id)) m.set(r.st_id, new Set());
+    m.get(r.st_id)!.add(jenisDari(r.status_pegawai));
+  }
+  const hasil = new Map<string, JenisLampiran>();
+  for (const [k, set] of m) hasil.set(k, set.size > 1 ? "SEMUA" : (Array.from(set)[0] as JenisLampiran));
+  return hasil;
+}
+
+
+function tglIndo(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${BULAN[m - 1]} ${y}`;
+}
+
+const PESAN_DASAR_KOSONG = "Lengkapi Dasar Surat Tugas di data kegiatan (menu Kegiatan > Ubah: pengirim, nomor, tanggal, dan perihal surat) sebelum membuat surat tugas.";
+const KUNCI_DASAR = ["dasar_surat_pengirim", "dasar_surat_nomor", "dasar_surat_tanggal", "dasar_surat_perihal", "sebutan_tugas"];
+
+function dasarLengkap(k: KegRow): boolean {
+  return !!(k.dasar_surat_pengirim && k.dasar_surat_nomor && k.dasar_surat_tanggal && k.dasar_surat_perihal);
+}
+
+function dataDasar(k: KegRow): Record<string, string> {
+  return {
+    dasar_surat_pengirim: k.dasar_surat_pengirim ?? "",
+    dasar_surat_nomor: k.dasar_surat_nomor ?? "",
+    dasar_surat_tanggal: k.dasar_surat_tanggal ? tglIndo(String(k.dasar_surat_tanggal).slice(0, 10)) : "",
+    dasar_surat_perihal: k.dasar_surat_perihal ?? "",
+    sebutan_tugas: k.sebutan_tugas || "Petugas",
+  };
+}
+
+function peringatanDasar(r: { placeholderTidakDitemukan?: string[] }, kode: string): string | null {
+  return r.placeholderTidakDitemukan?.some((x) => KUNCI_DASAR.includes(x))
+    ? `Template ${kode} belum memuat sebagian placeholder Dasar Surat Tugas (${KUNCI_DASAR.map((x) => `{{${x}}}`).join(", ")}). Sunting kalimat "Menimbang" di template.`
+    : null;
+}
+
+async function sesiAtauGalat(): Promise<{ userId: string } | NextResponse> {
+  try {
+    const sesi = await requireSession();
+    const userId = idPengguna(sesi);
+    if (!userId) return NextResponse.json({ ok: false, error: "Sesi tidak valid." }, { status: 401 });
+    return { userId };
+  } catch (e) {
+    const pesan = e instanceof Error ? e.message : "";
+    if (pesan === "MUST_CHANGE_PASSWORD") {
+      return NextResponse.json({ ok: false, error: "Anda harus mengganti password terlebih dahulu." }, { status: 403 });
+    }
+    return NextResponse.json({ ok: false, error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  }
+}
+
+async function bacaKegiatan(id: string): Promise<KegRow | null> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan")
+    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id, dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, sebutan_tugas")
+    .eq("kegiatan_id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as KegRow | null) ?? null;
+}
+
+async function bacaTemplate(kode: string = KODE_TEMPLATE): Promise<{ template_id: string; google_doc_id: string } | null> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("master_template_doc")
+    .select("template_id, google_doc_id")
+    .eq("kode_template", kode)
+    .eq("is_aktif", true)
+    .limit(1);
+  if (error) throw new Error(error.message);
+  const r = (data as { template_id: string; google_doc_id: string }[] | null)?.[0];
+  return r?.google_doc_id ? { template_id: String(r.template_id), google_doc_id: String(r.google_doc_id) } : null;
+}
+
+async function bacaStByIds(ids: string[]): Promise<Map<string, StRow>> {
+  const peta = new Map<string, StRow>();
+  const sb = getSupabaseAdmin();
+  for (const bagian of potong(Array.from(new Set(ids)), 100)) {
+    const { data, error } = await sb
+      .from("surat_tugas")
+      .select(KOLOM_ST)
+      .in("st_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const r of (data ?? []) as StRow[]) peta.set(r.st_id, r);
+  }
+  return peta;
+}
+
+async function defaultPejabat(): Promise<{ user_id: string; nama: string } | null> {
+  const sb = getSupabaseAdmin();
+  const { data: ins } = await sb.from("pengaturan_instansi").select("default_pejabat_ttd_st_id").eq("id", 1).maybeSingle();
+  const uid = (ins as { default_pejabat_ttd_st_id: string | null } | null)?.default_pejabat_ttd_st_id;
+  if (!uid) return null;
+  const { data: u } = await sb.from("users").select("user_id, nama_lengkap").eq("user_id", uid).maybeSingle();
+  const r = u as { user_id: string; nama_lengkap: string } | null;
+  return r ? { user_id: r.user_id, nama: r.nama_lengkap } : null;
+}
+
+export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+
+  try {
+    const akses = await getKegiatanHak(s.userId, id);
+    if (!akses) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    const keg = await bacaKegiatan(id);
+    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+
+    const sb = getSupabaseAdmin();
+    const bisaUbah = !!akses.hak.bisaUbah && keg.status_kegiatan !== "ARSIP";
+    const lihatSemua = akses.isAdmin || akses.hak.peranSaya.some((p) => PERAN_LIHAT_SEMUA.includes(p));
+
+    let tugas = await ambilSemua<TugasRow>((a, b) =>
+      sb
+        .from("penugasan_petugas")
+        .select("tugas_id, st_id, user_id, pengawas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id")
+        .eq("kegiatan_id", id)
+        .order("created_at")
+        .order("tugas_id")
+        .range(a, b),
+    );
+    if (!lihatSemua) tugas = tugas.filter((t) => t.user_id === s.userId || t.pengawas_id === s.userId);
+
+    const nama = new Map<string, string>();
+    const statusPegawai = new Map<string, string | null>();
+    for (const bagian of potong(Array.from(new Set(tugas.map((t) => t.user_id))), 100)) {
+      const { data, error } = await sb.from("users").select("user_id, nama_lengkap, status_pegawai").in("user_id", bagian);
+      if (error) throw new Error(error.message);
+      for (const u of (data ?? []) as { user_id: string; nama_lengkap: string; status_pegawai: string | null }[]) {
+        nama.set(u.user_id, u.nama_lengkap);
+        statusPegawai.set(u.user_id, u.status_pegawai);
+      }
+    }
+    const stMap = await bacaStByIds(tugas.map((t) => t.st_id).filter((x): x is string => !!x));
+
+    const items = tugas
+      .map((t) => {
+        const st = t.st_id ? stMap.get(t.st_id) : null;
+        return {
+          tugas_id: t.tugas_id,
+          user_id: t.user_id,
+          nama: nama.get(t.user_id) ?? "-",
+          status_tugas: t.status_tugas,
+          status_pegawai: statusPegawai.get(t.user_id) ?? null,
+          st: st
+            ? {
+                st_id: st.st_id,
+                no_surat: st.no_surat,
+                tgl_surat: st.tgl_surat,
+                mode_cetak: st.mode_cetak,
+                pdf_url: tautanBerkas(s.userId, st.drive_pdf_id),
+                docx_url: tautanBerkas(s.userId, st.drive_docx_id),
+              }
+            : null,
+        };
+      })
+      .sort(bandingUrut);
+
+    let users: { user_id: string; nama_lengkap: string; jabatan: string }[] = [];
+    let pejabatDefault: { user_id: string; nama: string } | null = null;
+    if (bisaUbah) {
+      users = await ambilSemua((a, b) =>
+        sb.from("users").select("user_id, nama_lengkap, jabatan").eq("is_aktif", true).eq("status_pegawai", "ASN").order("nama_lengkap").order("user_id").range(a, b),
+      );
+      pejabatDefault = await defaultPejabat();
+    }
+
+    // Kelompok LAMPIRAN (T1a): default per status tugas x jenis (Mitra/ASN); gabung = per status tugas saja.
+    const jenisPerSt = hitungJenisSt(tugas.map((t) => ({ st_id: t.st_id, status_pegawai: statusPegawai.get(t.user_id) })));
+    const bangunKelompok = (gabung: boolean) =>
+      STATUS_TUGAS.flatMap((status) =>
+        (gabung ? (["SEMUA"] as const) : (["MITRA", "ASN"] as const)).flatMap((jenis) => {
+          const anggota = tugas.filter((t) => t.status_tugas === status && cocokJenis(jenis, statusPegawai.get(t.user_id)));
+          if (anggota.length === 0) return [];
+          const stIds = Array.from(new Set(anggota.map((t) => t.st_id).filter((x): x is string => !!x)));
+          const st = stIds.map((x) => stMap.get(x)).find((x) => x && x.mode_cetak === "LAMPIRAN" && x.status_tugas_group === status && jenisPerSt.get(x.st_id) === jenis) ?? null;
+          return [
+            {
+              kunci: `${status}:${jenis}`,
+              status_tugas: status,
+              jenis,
+              nama_kelompok: namaKelompok(status, jenis),
+              jumlah: anggota.length,
+              nama: anggota
+                .map((t) => ({ status_tugas: t.status_tugas, status_pegawai: statusPegawai.get(t.user_id), nama: nama.get(t.user_id) ?? "-" }))
+                .sort(bandingUrut)
+                .map((x) => x.nama),
+              // petugas yang belum tercantum di lampiran terbitan (ditambah sesudah ST dibuat, atau masih ber-ST lain)
+              belum_masuk: st ? anggota.filter((t) => t.st_id !== st.st_id).length : anggota.length,
+              per_orang: anggota.filter((t) => t.st_id && stMap.get(t.st_id)?.mode_cetak === "PER_ORANG").length,
+              // petugas yang masih di surat Lampiran berpola lain (pisah <-> gabung): surat lama harus dihapus dulu
+              konflik: anggota.filter((t) => {
+                const x = t.st_id ? stMap.get(t.st_id) : null;
+                return !!x && x.mode_cetak === "LAMPIRAN" && jenisPerSt.get(x.st_id) !== jenis;
+              }).length,
+              st: st
+                ? {
+                    st_id: st.st_id,
+                    no_surat: st.no_surat,
+                    tgl_surat: st.tgl_surat,
+                    mode_cetak: st.mode_cetak,
+                    pdf_url: tautanBerkas(s.userId, st.drive_pdf_id),
+                    docx_url: tautanBerkas(s.userId, st.drive_docx_id),
+                  }
+                : null,
+            },
+          ];
+        }),
+      );
+    const kelompok = bangunKelompok(false);
+    const kelompokGabung = bangunKelompok(true);
+
+    const templ = await bacaTemplate();
+    const templLampiran = await bacaTemplate(KODE_TEMPLATE_LAMPIRAN);
+    return NextResponse.json({
+      kegiatan: { kegiatan_id: keg.kegiatan_id, kode_kegiatan: keg.kode_kegiatan, nama_kegiatan: keg.nama_kegiatan, status_kegiatan: keg.status_kegiatan },
+      hak: { bisaUbah, lihat_semua: lihatSemua },
+      template_siap: !!templ,
+      template_lampiran_siap: !!templLampiran,
+      kelompok,
+      kelompok_gabung: kelompokGabung,
+      pejabat_default: pejabatDefault,
+      maks_sekali: MAKS_ST_SEKALI,
+      users,
+      items,
+    });
+  } catch (e) {
+    console.error("[surat-tugas GET]", e);
+    return NextResponse.json({ ok: false, error: "Gagal memuat data surat tugas." }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+
+  let raw: unknown = null;
+  try {
+    raw = await req.json();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Body harus berupa JSON." }, { status: 422 });
+  }
+  if (raw && typeof raw === "object" && String((raw as Record<string, unknown>).mode ?? "").toUpperCase() === "LAMPIRAN") {
+    return postLampiran(s.userId, id, raw, ipDari(req));
+  }
+  const v = validateSuratTugasPerOrang(raw);
+  if (!v.ok) return NextResponse.json({ ok: false, error: v.errors[0], errors: v.errors }, { status: 422 });
+  const input = v.data;
+
+  try {
+    const akses = await getKegiatanHak(s.userId, id);
+    if (!akses) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    const keg = await bacaKegiatan(id);
+    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    if (keg.status_kegiatan === "ARSIP") return NextResponse.json({ ok: false, error: "Kegiatan sudah diarsipkan (hanya-lihat)." }, { status: 409 });
+    if (!akses.hak.bisaUbah) return NextResponse.json({ ok: false, error: "Anda tidak berhak membuat surat tugas kegiatan ini." }, { status: 403 });
+    if (keg.tipe_kegiatan !== "LAPANGAN") return NextResponse.json({ ok: false, error: "Surat tugas hanya untuk kegiatan Lapangan." }, { status: 409 });
+
+    if (!dasarLengkap(keg)) return NextResponse.json({ ok: false, error: PESAN_DASAR_KOSONG }, { status: 409 });
+    const templ = await bacaTemplate();
+    if (!templ) {
+      return NextResponse.json({ ok: false, error: `Template ${KODE_TEMPLATE} belum diisi Admin (menu Template & Upload).` }, { status: 409 });
+    }
+
+    const sb = getSupabaseAdmin();
+
+    // Pejabat penandatangan: pilihan form, atau default Pengaturan Instansi.
+    let pejabatId = input.pejabat_ttd_id;
+    if (!pejabatId) pejabatId = (await defaultPejabat())?.user_id ?? null;
+    if (!pejabatId) {
+      return NextResponse.json({ ok: false, error: "Pejabat penandatangan belum dipilih dan belum ada default di Pengaturan Instansi." }, { status: 409 });
+    }
+    const { data: pj } = await sb.from("users").select("user_id, nama_lengkap").eq("user_id", pejabatId).eq("is_aktif", true).maybeSingle();
+    const pejabat = pj as { user_id: string; nama_lengkap: string } | null;
+    if (!pejabat) return NextResponse.json({ ok: false, error: "Pejabat penandatangan tidak ditemukan atau nonaktif." }, { status: 422 });
+
+    // Penugasan harus milik kegiatan ini.
+    const ids = input.items.map((i) => i.tugas_id);
+    const { data: tdata, error: terr } = await sb
+      .from("penugasan_petugas")
+      .select("tugas_id, st_id, user_id, pengawas_id, status_tugas, uraian_kegiatan, tgl_mulai_tugas, tgl_selesai_tugas, kec_id, desa_id")
+      .eq("kegiatan_id", id)
+      .in("tugas_id", ids);
+    if (terr) throw new Error(terr.message);
+    const tugasMap = new Map(((tdata ?? []) as TugasRow[]).map((t) => [t.tugas_id, t]));
+    if (tugasMap.size !== ids.length) {
+      return NextResponse.json({ ok: false, error: "Sebagian penugasan tidak ditemukan. Muat ulang halaman lalu coba lagi." }, { status: 422 });
+    }
+
+    // ST lama (bila dibuat ulang) harus PER_ORANG.
+    const stLama = await bacaStByIds(Array.from(tugasMap.values()).map((t) => t.st_id).filter((x): x is string => !!x));
+    for (const t of tugasMap.values()) {
+      const lama = t.st_id ? stLama.get(t.st_id) : null;
+      if (lama && lama.mode_cetak !== "PER_ORANG") {
+        return NextResponse.json({ ok: false, error: "Ada petugas yang sudah masuk surat tugas mode Lampiran; tidak bisa dibuat ulang per orang." }, { status: 409 });
+      }
+    }
+
+    // Nomor tidak boleh bentrok dengan ST lain di kegiatan ini (selain yang sedang dibuat ulang).
+    const idStDiganti = new Set(Array.from(stLama.keys()));
+    const semuaSt = await ambilSemua<{ st_id: string; no_surat: string }>((a, b) =>
+      sb.from("surat_tugas").select("st_id, no_surat").eq("kegiatan_id", id).order("st_id").range(a, b),
+    );
+    const terpakai = new Set(semuaSt.filter((x) => !idStDiganti.has(x.st_id)).map((x) => x.no_surat.trim().toLowerCase()));
+    const bentrok = input.items.find((i) => terpakai.has(i.no_surat.toLowerCase()));
+    if (bentrok) {
+      return NextResponse.json({ ok: false, error: `Nomor surat "${bentrok.no_surat}" sudah dipakai surat tugas lain di kegiatan ini.` }, { status: 422 });
+    }
+
+    // Data petugas + wilayah.
+    const uidList = Array.from(new Set(Array.from(tugasMap.values()).map((t) => t.user_id)));
+    const { data: udata, error: uerr } = await sb.from("users").select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan, status_pegawai").in("user_id", uidList);
+    if (uerr) throw new Error(uerr.message);
+    const userMap = new Map(((udata ?? []) as { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string }[]).map((u) => [u.user_id, u]));
+    const kecIds = Array.from(new Set(Array.from(tugasMap.values()).map((t) => t.kec_id).filter((x): x is string => !!x)));
+    const desaIds = Array.from(new Set(Array.from(tugasMap.values()).map((t) => t.desa_id).filter((x): x is string => !!x)));
+    const kecNama = new Map<string, string>();
+    const desaNama = new Map<string, string>();
+    if (kecIds.length) {
+      const { data } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", kecIds);
+      for (const k of (data ?? []) as { kec_id: string; nama_kec: string }[]) kecNama.set(k.kec_id, k.nama_kec);
+    }
+    if (desaIds.length) {
+      const { data } = await sb.from("master_desa").select("desa_id, nama_desa").in("desa_id", desaIds);
+      for (const d of (data ?? []) as { desa_id: string; nama_desa: string }[]) desaNama.set(d.desa_id, d.nama_desa);
+    }
+
+    // Folder Drive: sub-folder "2 - Persiapan".
+    let folderId: string;
+    try {
+      const peta = await ensureDriveFolderTree({
+        tahunAnggaran: keg.tahun_anggaran,
+        kodeKegiatan: keg.kode_kegiatan,
+        namaKegiatan: keg.nama_kegiatan,
+        kegiatanFolderId: keg.folder_drive_id ?? undefined,
+      });
+      folderId = peta.subfolders.persiapan;
+      if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
+        await sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
+      }
+    } catch (e) {
+      console.error("[surat-tugas] drive", e);
+      return NextResponse.json({ ok: false, error: "Gagal menyiapkan folder Google Drive." }, { status: 502 });
+    }
+
+    const berhasil: { tugas_id: string; nama: string; no_surat: string; pdf_url: string; docx_url: string }[] = [];
+    const gagal: { tugas_id: string; nama: string; error: string }[] = [];
+    const peringatan = new Set<string>();
+
+    const fieldUntuk = pengambilField(sb, id);
+
+    for (const it of input.items) {
+      const t = tugasMap.get(it.tugas_id)!;
+      const u = userMap.get(t.user_id);
+      const namaOrang = u?.nama_lengkap ?? "-";
+      if (!u) {
+        gagal.push({ tugas_id: t.tugas_id, nama: namaOrang, error: "Data petugas tidak ditemukan." });
+        continue;
+      }
+
+      const baris = kolomPetugas(u, t, { kecNama, desaNama });
+
+      let rendered: Awaited<ReturnType<typeof renderDocFromTemplate>> | null = null;
+      try {
+        rendered = await renderDocFromTemplate({
+          templateId: templ.google_doc_id,
+          outName: bersihkanNamaFile(`Surat Tugas - ${u.nama_lengkap} - ${keg.kode_kegiatan}`, "Surat Tugas"),
+          folderId,
+          // Kolom orang dikirim juga sebagai placeholder biasa (template tanpa tabel); yang tak ada di template diabaikan.
+          ...rakitDokumen({ ...(await fieldUntuk(templ.google_doc_id)), tables: [{ marker: "nama", rows: [baris] }], khusus: {
+            no_surat_tugas: it.no_surat,
+            tgl_surat_tugas: tglIndo(input.tgl_surat),
+            nama_kegiatan: keg.nama_kegiatan,
+            nama_pejabat_ttd: pejabat.nama_lengkap,
+            ...dataDasar(keg),
+            ...baris,
+          } }),
+        });
+
+        const kolom = {
+          no_surat: it.no_surat,
+          tgl_surat: input.tgl_surat,
+          mode_cetak: "PER_ORANG",
+          status_tugas_group: null,
+          pejabat_ttd_id: pejabat.user_id,
+          template_id: templ.template_id,
+          drive_pdf_id: rendered.pdfId,
+          drive_docx_id: rendered.docxId,
+          status_st: "TERBIT",
+        };
+        const lama = t.st_id ? stLama.get(t.st_id) : null;
+        if (lama) {
+          const { error } = await sb.from("surat_tugas").update(kolom).eq("st_id", lama.st_id);
+          if (error) throw new Error(error.message);
+        } else {
+          const { data: baru, error } = await sb.from("surat_tugas").insert({ kegiatan_id: id, ...kolom }).select("st_id").single();
+          if (error || !baru) throw new Error(error?.message ?? "Gagal menyimpan surat tugas.");
+          const { error: e2 } = await sb.from("penugasan_petugas").update({ st_id: (baru as { st_id: string }).st_id }).eq("tugas_id", t.tugas_id);
+          if (e2) {
+            await sb.from("surat_tugas").delete().eq("st_id", (baru as { st_id: string }).st_id);
+            throw new Error(e2.message);
+          }
+        }
+
+        // ST lama diganti: file Drive lama ke Sampah (galat diabaikan, file baru sudah aman).
+        if (lama) {
+          for (const fid of [lama.drive_pdf_id, lama.drive_docx_id]) {
+            if (fid) await trashDriveFile(fid).catch((e) => console.error("[surat-tugas] trash lama", e));
+          }
+        }
+
+        if (rendered.placeholderTidakDitemukan?.some((k) => ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan", "nama_pejabat_ttd"].includes(k))) {
+          peringatan.add("Sebagian placeholder utama (no_surat_tugas, tgl_surat_tugas, nama_kegiatan, nama_pejabat_ttd) tidak ditemukan di template ST_INDIVIDU. Periksa template.");
+        }
+        if (rendered.tabelTidakDitemukan?.length && rendered.placeholderTidakDitemukan?.includes("nama")) {
+          peringatan.add("Data petugas tidak ditemukan di template: sediakan baris tabel dengan {{nama}} atau placeholder {{nama}}, {{nip_id}}, dst. di ST_INDIVIDU.");
+        }
+        const pd = peringatanDasar(rendered, KODE_TEMPLATE);
+        if (pd) peringatan.add(pd);
+        berhasil.push({ tugas_id: t.tugas_id, nama: u.nama_lengkap, no_surat: it.no_surat, pdf_url: tautanBerkas(s.userId, rendered.pdfId), docx_url: tautanBerkas(s.userId, rendered.docxId) });
+      } catch (e) {
+        console.error("[surat-tugas] item", t.tugas_id, e);
+        // File baru yatim (render sukses tapi DB gagal): bersihkan.
+        if (rendered) {
+          for (const fid of [rendered.pdfId, rendered.docxId]) await trashDriveFile(fid).catch(() => undefined);
+        }
+        gagal.push({ tugas_id: t.tugas_id, nama: namaOrang, error: "Gagal membuat surat tugas. Pastikan template ST_INDIVIDU benar dan dapat diakses akun Drive penyimpan." });
+      }
+    }
+
+    catatAudit(req, { userId: s.userId, aksi: "ST_TERBIT", entitas: "surat_tugas", entitasId: null, kegiatanId: id, ringkasan: `Terbitkan surat tugas: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length } });
+    return NextResponse.json({ ok: berhasil.length > 0 || gagal.length === 0, berhasil, gagal, peringatan: Array.from(peringatan) });
+  } catch (e) {
+    console.error("[surat-tugas POST]", e);
+    return NextResponse.json({ ok: false, error: "Gagal membuat surat tugas." }, { status: 500 });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* P4.3 — POST mode LAMPIRAN                                           */
+/* ------------------------------------------------------------------ */
+
+async function postLampiran(userId: string, id: string, raw: unknown, ip: string): Promise<NextResponse> {
+  const v = validateSuratTugasLampiran(raw);
+  if (!v.ok) return NextResponse.json({ ok: false, error: v.errors[0], errors: v.errors }, { status: 422 });
+  const input = v.data;
+
+  try {
+    const akses = await getKegiatanHak(userId, id);
+    if (!akses) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    const keg = await bacaKegiatan(id);
+    if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
+    if (keg.status_kegiatan === "ARSIP") return NextResponse.json({ ok: false, error: "Kegiatan sudah diarsipkan (hanya-lihat)." }, { status: 409 });
+    if (!akses.hak.bisaUbah) return NextResponse.json({ ok: false, error: "Anda tidak berhak membuat surat tugas kegiatan ini." }, { status: 403 });
+    if (keg.tipe_kegiatan !== "LAPANGAN") return NextResponse.json({ ok: false, error: "Surat tugas hanya untuk kegiatan Lapangan." }, { status: 409 });
+
+    if (!dasarLengkap(keg)) return NextResponse.json({ ok: false, error: PESAN_DASAR_KOSONG }, { status: 409 });
+    const templ = await bacaTemplate(KODE_TEMPLATE_LAMPIRAN);
+    if (!templ) {
+      return NextResponse.json({ ok: false, error: `Template ${KODE_TEMPLATE_LAMPIRAN} belum diisi Admin (menu Template & Upload).` }, { status: 409 });
+    }
+
+    const sb = getSupabaseAdmin();
+
+    let pejabatId = input.pejabat_ttd_id;
+    if (!pejabatId) pejabatId = (await defaultPejabat())?.user_id ?? null;
+    if (!pejabatId) {
+      return NextResponse.json({ ok: false, error: "Pejabat penandatangan belum dipilih dan belum ada default di Pengaturan Instansi." }, { status: 409 });
+    }
+    const { data: pj } = await sb.from("users").select("user_id, nama_lengkap").eq("user_id", pejabatId).eq("is_aktif", true).maybeSingle();
+    const pejabat = pj as { user_id: string; nama_lengkap: string } | null;
+    if (!pejabat) return NextResponse.json({ ok: false, error: "Pejabat penandatangan tidak ditemukan atau nonaktif." }, { status: 422 });
+
+    // Seluruh penugasan kegiatan (lampiran memuat SEMUA petugas pada status tugas itu, bukan hanya yang terlihat pemanggil).
+    const semuaTugas = await ambilSemua<TugasRow>((a, b) =>
+      sb.from("penugasan_petugas").select(KOLOM_TUGAS).eq("kegiatan_id", id).order("created_at").order("tugas_id").range(a, b),
+    );
+    const stTugas = await bacaStByIds(semuaTugas.map((t) => t.st_id).filter((x): x is string => !!x));
+    const stLampiran = await ambilSemua<StRow>((a, b) =>
+      sb.from("surat_tugas").select(KOLOM_ST).eq("kegiatan_id", id).eq("mode_cetak", "LAMPIRAN").order("st_id").range(a, b),
+    );
+
+    // Status pegawai SEMUA penugasan kegiatan (menentukan jenis kelompok & jenis surat lama).
+    const userMap = new Map<string, { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string; status_pegawai: string | null }>();
+    for (const bagian of potong(Array.from(new Set(semuaTugas.map((t) => t.user_id))), 100)) {
+      const { data, error } = await sb.from("users").select("user_id, id_pegawai, nama_lengkap, pangkat, golongan, jabatan, status_pegawai").in("user_id", bagian);
+      if (error) throw new Error(error.message);
+      for (const u of (data ?? []) as { user_id: string; id_pegawai: string; nama_lengkap: string; pangkat: string; golongan: string; jabatan: string; status_pegawai: string | null }[]) userMap.set(u.user_id, u);
+    }
+    const jenisPerSt = hitungJenisSt(semuaTugas.map((t) => ({ st_id: t.st_id, status_pegawai: userMap.get(t.user_id)?.status_pegawai })));
+
+    type Kelompok = { status: StatusTugas; jenis: JenisLampiran; kunci: string; nama: string; no_surat: string; anggota: TugasRow[]; lama: StRow | null };
+    const siap: Kelompok[] = [];
+    const gagal: { kunci: string; nama: string; error: string }[] = [];
+    for (const it of input.items) {
+      const kunci = `${it.status_tugas}:${it.jenis}`;
+      const nm = namaKelompok(it.status_tugas, it.jenis);
+      const label = NAMA_STATUS_TUGAS[it.status_tugas];
+      const anggota = semuaTugas.filter((t) => t.status_tugas === it.status_tugas && cocokJenis(it.jenis, userMap.get(t.user_id)?.status_pegawai));
+      if (anggota.length === 0) {
+        gagal.push({ kunci, nama: nm, error: `Belum ada penugasan berstatus ${nm}.` });
+        continue;
+      }
+      if (anggota.some((t) => t.st_id && stTugas.get(t.st_id)?.mode_cetak === "PER_ORANG")) {
+        gagal.push({ kunci, nama: nm, error: `Ada petugas ${nm} yang sudah punya surat tugas per orang; mode Lampiran tidak bisa dicampur dengan mode per orang untuk kelompok yang sama.` });
+        continue;
+      }
+      // Surat Lampiran lama berpola lain (pisah <-> gabung): ditolak, pengguna hapus dulu.
+      const berpolaLain = anggota.some((t) => {
+        const x = t.st_id ? stTugas.get(t.st_id) : null;
+        return !!x && x.mode_cetak === "LAMPIRAN" && jenisPerSt.get(x.st_id) !== it.jenis;
+      });
+      if (berpolaLain) {
+        gagal.push({ kunci, nama: nm, error: `Surat Lampiran ${label} yang sudah ada memakai pembagian berbeda (${it.jenis === "SEMUA" ? "dipisah Mitra/ASN" : "digabung Mitra+ASN"}). Hapus dulu surat lama tersebut, lalu buat ulang.` });
+        continue;
+      }
+      const lama = stLampiran.find((x) => x.status_tugas_group === it.status_tugas && jenisPerSt.get(x.st_id) === it.jenis) ?? null;
+      siap.push({ status: it.status_tugas, jenis: it.jenis, kunci, nama: nm, no_surat: it.no_surat, anggota, lama });
+    }
+
+    // Nomor tidak boleh bentrok dengan ST lain (selain yang sedang dibuat ulang).
+    const idDiganti = new Set(siap.map((k) => k.lama?.st_id).filter((x): x is string => !!x));
+    const semuaSt = await ambilSemua<{ st_id: string; no_surat: string }>((a, b) =>
+      sb.from("surat_tugas").select("st_id, no_surat").eq("kegiatan_id", id).order("st_id").range(a, b),
+    );
+    const terpakai = new Set(semuaSt.filter((x) => !idDiganti.has(x.st_id)).map((x) => x.no_surat.trim().toLowerCase()));
+    const bentrok = siap.find((k) => terpakai.has(k.no_surat.toLowerCase()));
+    if (bentrok) {
+      return NextResponse.json({ ok: false, error: `Nomor surat "${bentrok.no_surat}" sudah dipakai surat tugas lain di kegiatan ini.` }, { status: 422 });
+    }
+
+    if (siap.length === 0) {
+      return NextResponse.json({ ok: false, berhasil: [], gagal, peringatan: [] });
+    }
+
+    // Data petugas + wilayah untuk semua anggota kelompok yang akan dibuat.
+    const semuaAnggota = siap.flatMap((k) => k.anggota);
+    const kecNama = new Map<string, string>();
+    const desaNama = new Map<string, string>();
+    for (const bagian of potong(Array.from(new Set(semuaAnggota.map((t) => t.kec_id).filter((x): x is string => !!x))), 100)) {
+      const { data } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", bagian);
+      for (const k of (data ?? []) as { kec_id: string; nama_kec: string }[]) kecNama.set(k.kec_id, k.nama_kec);
+    }
+    for (const bagian of potong(Array.from(new Set(semuaAnggota.map((t) => t.desa_id).filter((x): x is string => !!x))), 100)) {
+      const { data } = await sb.from("master_desa").select("desa_id, nama_desa").in("desa_id", bagian);
+      for (const d of (data ?? []) as { desa_id: string; nama_desa: string }[]) desaNama.set(d.desa_id, d.nama_desa);
+    }
+
+    let folderId: string;
+    try {
+      const peta = await ensureDriveFolderTree({
+        tahunAnggaran: keg.tahun_anggaran,
+        kodeKegiatan: keg.kode_kegiatan,
+        namaKegiatan: keg.nama_kegiatan,
+        kegiatanFolderId: keg.folder_drive_id ?? undefined,
+      });
+      folderId = peta.subfolders.persiapan;
+      if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
+        await sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
+      }
+    } catch (e) {
+      console.error("[surat-tugas lampiran] drive", e);
+      return NextResponse.json({ ok: false, error: "Gagal menyiapkan folder Google Drive." }, { status: 502 });
+    }
+
+    const berhasil: { kunci: string; nama: string; jumlah: number; no_surat: string; pdf_url: string; docx_url: string }[] = [];
+    const peringatan = new Set<string>();
+
+    const fieldUntuk = pengambilField(sb, id);
+
+    for (const k of siap) {
+      const label = NAMA_STATUS_TUGAS[k.status];
+      const barisList = k.anggota
+        .slice()
+        .sort((a, b) =>
+          bandingUrut(
+            { status_tugas: a.status_tugas, status_pegawai: userMap.get(a.user_id)?.status_pegawai, nama: userMap.get(a.user_id)?.nama_lengkap ?? "" },
+            { status_tugas: b.status_tugas, status_pegawai: userMap.get(b.user_id)?.status_pegawai, nama: userMap.get(b.user_id)?.nama_lengkap ?? "" },
+          ),
+        )
+        .map((t) => {
+          const u = userMap.get(t.user_id);
+          if (!u) return null;
+          return kolomPetugas(u, t, { kecNama, desaNama });
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      if (barisList.length !== k.anggota.length) {
+        gagal.push({ kunci: k.kunci, nama: k.nama, error: "Data sebagian petugas tidak ditemukan." });
+        continue;
+      }
+
+      let rendered: Awaited<ReturnType<typeof renderDocFromTemplate>> | null = null;
+      try {
+        rendered = await renderDocFromTemplate({
+          templateId: templ.google_doc_id,
+          outName: bersihkanNamaFile(`Surat Tugas Lampiran - ${k.nama} - ${keg.kode_kegiatan}`, "Surat Tugas Lampiran"),
+          folderId,
+          ...rakitDokumen({ ...(await fieldUntuk(templ.google_doc_id)), tables: [{ marker: "nama", rows: barisList }], khusus: {
+            no_surat_tugas: k.no_surat,
+            tgl_surat_tugas: tglIndo(input.tgl_surat),
+            nama_kegiatan: keg.nama_kegiatan,
+            nama_pejabat_ttd: pejabat.nama_lengkap,
+            status_tugas: label,
+            jenis_petugas: LABEL_JENIS[k.jenis],
+            ...dataDasar(keg),
+            // Placeholder di badan surat (di luar tabel): nilai gabungan seluruh anggota kelompok.
+            uraian_kegiatan: Array.from(new Set(k.anggota.map((t) => String(t.uraian_kegiatan ?? "").trim()).filter(Boolean))).join("; "),
+            periode: formatTanggalKegiatan(
+              k.anggota.map((t) => String(t.tgl_mulai_tugas).slice(0, 10)).sort()[0],
+              k.anggota.map((t) => String(t.tgl_selesai_tugas).slice(0, 10)).sort().slice(-1)[0],
+            ),
+          } }),
+        });
+
+        const kolom = {
+          no_surat: k.no_surat,
+          tgl_surat: input.tgl_surat,
+          mode_cetak: "LAMPIRAN",
+          status_tugas_group: k.status,
+          pejabat_ttd_id: pejabat.user_id,
+          template_id: templ.template_id,
+          drive_pdf_id: rendered.pdfId,
+          drive_docx_id: rendered.docxId,
+          status_st: "TERBIT",
+        };
+        const tugasIds = k.anggota.map((t) => t.tugas_id);
+
+        if (k.lama) {
+          // Arahkan dulu semua anggota ke st_id lama (idempoten), baru ganti isi baris ST.
+          for (const bagian of potong(tugasIds, 100)) {
+            const { error } = await sb.from("penugasan_petugas").update({ st_id: k.lama.st_id }).in("tugas_id", bagian);
+            if (error) throw new Error(error.message);
+          }
+          const { error } = await sb.from("surat_tugas").update(kolom).eq("st_id", k.lama.st_id);
+          if (error) throw new Error(error.message);
+        } else {
+          const { data: baru, error } = await sb.from("surat_tugas").insert({ kegiatan_id: id, ...kolom }).select("st_id").single();
+          if (error || !baru) throw new Error(error?.message ?? "Gagal menyimpan surat tugas.");
+          const stBaru = (baru as { st_id: string }).st_id;
+          try {
+            for (const bagian of potong(tugasIds, 100)) {
+              const { error: e2 } = await sb.from("penugasan_petugas").update({ st_id: stBaru }).in("tugas_id", bagian);
+              if (e2) throw new Error(e2.message);
+            }
+          } catch (e2) {
+            await sb.from("penugasan_petugas").update({ st_id: null }).eq("st_id", stBaru);
+            await sb.from("surat_tugas").delete().eq("st_id", stBaru);
+            throw e2;
+          }
+        }
+
+        if (k.lama) {
+          for (const fid of [k.lama.drive_pdf_id, k.lama.drive_docx_id]) {
+            if (fid) await trashDriveFile(fid).catch((e) => console.error("[surat-tugas lampiran] trash lama", e));
+          }
+        }
+
+        if (rendered.placeholderTidakDitemukan?.some((x) => ["no_surat_tugas", "tgl_surat_tugas", "nama_kegiatan", "nama_pejabat_ttd"].includes(x))) {
+          peringatan.add("Sebagian placeholder utama (no_surat_tugas, tgl_surat_tugas, nama_kegiatan, nama_pejabat_ttd) tidak ditemukan di template ST_LAMPIRAN. Periksa template.");
+        }
+        if (rendered.tabelTidakDitemukan?.length) {
+          peringatan.add("Tabel lampiran tidak ditemukan di template ST_LAMPIRAN: sediakan satu baris tabel yang sel-selnya berisi {{nama}}, {{nip_id}}, {{pangkat_gol}}, {{jabatan}}, dst.");
+        }
+        const pdl = peringatanDasar(rendered, KODE_TEMPLATE_LAMPIRAN);
+        if (pdl) peringatan.add(pdl);
+        berhasil.push({ kunci: k.kunci, nama: k.nama, jumlah: barisList.length, no_surat: k.no_surat, pdf_url: tautanBerkas(userId, rendered.pdfId), docx_url: tautanBerkas(userId, rendered.docxId) });
+      } catch (e) {
+        console.error("[surat-tugas lampiran] kelompok", k.kunci, e);
+        if (rendered) {
+          for (const fid of [rendered.pdfId, rendered.docxId]) await trashDriveFile(fid).catch(() => undefined);
+        }
+        gagal.push({ kunci: k.kunci, nama: k.nama, error: "Gagal membuat surat tugas. Pastikan template ST_LAMPIRAN benar dan dapat diakses akun Drive penyimpan." });
+      }
+    }
+
+    catatAudit(ip, { userId, aksi: "ST_TERBIT", entitas: "surat_tugas", entitasId: null, kegiatanId: id, ringkasan: `Terbitkan surat tugas: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length } });
+    return NextResponse.json({ ok: berhasil.length > 0 || gagal.length === 0, berhasil, gagal, peringatan: Array.from(peringatan) });
+  } catch (e) {
+    console.error("[surat-tugas POST lampiran]", e);
+    return NextResponse.json({ ok: false, error: "Gagal membuat surat tugas." }, { status: 500 });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* DELETE ?st_id= : hapus satu surat tugas (kedua mode)                */
+/* ------------------------------------------------------------------ */
+
+export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+  const stId = req.nextUrl.searchParams.get("st_id") ?? "";
+  if (!RE_UUID.test(id) || !RE_UUID.test(stId)) return galat("Surat tugas tidak ditemukan.", 404);
+
+  try {
+    const akses = await getKegiatanHak(s.userId, id);
+    if (!akses) return galat("Kegiatan tidak ditemukan.", 404);
+    const keg = await bacaKegiatan(id);
+    if (!keg) return galat("Kegiatan tidak ditemukan.", 404);
+    if (keg.status_kegiatan === "ARSIP") return galat("Kegiatan sudah diarsipkan (hanya-lihat).", 409);
+    if (!akses.hak.bisaUbah) return galat("Anda tidak berhak menghapus surat tugas kegiatan ini.", 403);
+
+    const sb = getSupabaseAdmin();
+    const { data, error } = await sb.from("surat_tugas").select(KOLOM_ST).eq("st_id", stId).eq("kegiatan_id", id).maybeSingle();
+    if (error) throw new Error(error.message);
+    const st = data as StRow | null;
+    if (!st) return galat("Surat tugas tidak ditemukan. Muat ulang halaman.", 404);
+
+    // Lepas tautan penugasan dulu; bila baris surat gagal dihapus, tautan dipulihkan.
+    const { data: lepas, error: e1 } = await sb.from("penugasan_petugas").update({ st_id: null }).eq("st_id", stId).select("tugas_id");
+    if (e1) throw new Error(e1.message);
+    const { error: e2 } = await sb.from("surat_tugas").delete().eq("st_id", stId);
+    if (e2) {
+      for (const bagian of potong(((lepas ?? []) as { tugas_id: string }[]).map((t) => t.tugas_id), 100)) {
+        await sb.from("penugasan_petugas").update({ st_id: stId }).in("tugas_id", bagian);
+      }
+      throw new Error(e2.message);
+    }
+
+    for (const fid of [st.drive_pdf_id, st.drive_docx_id]) {
+      if (fid) await trashDriveFile(fid).catch((e) => console.error("[surat-tugas] trash hapus", e));
+    }
+    catatAudit(req, { userId: s.userId, aksi: "ST_HAPUS", entitas: "surat_tugas", entitasId: stId, kegiatanId: id, ringkasan: "Hapus surat tugas", metadata: null });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    console.error("[surat-tugas DELETE]", e);
+    return galat("Gagal menghapus surat tugas.", 500);
+  }
+}
+
+===== src/app/(main)/kegiatan/[id]/SuratTugasPanel.tsx =====
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { NAMA_STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
+import MenuAksi, { klikBaris } from "@/components/MenuAksi";
+import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
+import PilihCari from "@/components/PilihCari";
+import { unduhDrive } from "@/lib/unduh-drive";
+import { hariIniWIB } from "@/lib/tanggal";
+
+/**
+ * P4.2 — Surat Tugas mode PER_ORANG (template ST_INDIVIDU): nomor beda per orang.
+ * P4.3 — Surat Tugas mode LAMPIRAN (template ST_LAMPIRAN): satu ST per status tugas, nomor beda per kategori.
+ * Di tab Tahap 2.
+ */
+
+interface StInfo {
+  st_id: string;
+  no_surat: string;
+  tgl_surat: string;
+  mode_cetak: string;
+  pdf_url: string | null;
+  docx_url: string | null;
+}
+interface Item {
+  tugas_id: string;
+  nama: string;
+  status_tugas: StatusTugas;
+  status_pegawai: string | null;
+  st: StInfo | null;
+}
+interface Kelompok {
+  kunci: string;
+  jenis: string;
+  nama_kelompok: string;
+  konflik: number;
+  status_tugas: StatusTugas;
+  jumlah: number;
+  nama: string[];
+  belum_masuk: number;
+  per_orang: number;
+  st: StInfo | null;
+}
+interface Data {
+  hak: { bisaUbah: boolean };
+  template_siap: boolean;
+  template_lampiran_siap: boolean;
+  pejabat_default: { user_id: string; nama: string } | null;
+  maks_sekali: number;
+  users: { user_id: string; nama_lengkap: string; jabatan: string }[];
+  items: Item[];
+  kelompok: Kelompok[];
+  kelompok_gabung: Kelompok[];
+}
+interface Hasil {
+  berhasil: { tugas_id?: string; kunci?: string; nama: string }[];
+  gagal: { tugas_id?: string; kunci?: string; nama: string; error: string }[];
+  peringatan: string[];
+}
+type Mode = "PER_ORANG" | "LAMPIRAN";
+
+const dapatDipilih = (i: Item) => !i.st || i.st.mode_cetak === "PER_ORANG";
+const dapatDipilihLamp = (k: Kelompok) => k.per_orang === 0 && k.konflik === 0;
+const bawaanOrang = (items: Item[]) => items.filter((i) => !i.st).map((i) => i.tugas_id);
+const bawaanLamp = (kel: Kelompok[]) =>
+  kel.filter((k) => dapatDipilihLamp(k) && (!k.st || k.belum_masuk > 0)).map((k) => k.kunci);
+const aktifDari = (d: Pick<Data, "kelompok" | "kelompok_gabung">, gabung: boolean) => (gabung ? d.kelompok_gabung : d.kelompok);
+
+const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
+const inp =
+  "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
+
+function TautanBerkas({ st }: { st: StInfo }) {
+  return (
+    <>
+      {st.pdf_url && (
+        <a href={st.pdf_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
+          PDF
+        </a>
+      )}
+      {st.docx_url && (
+        <a href={st.docx_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
+          DOCX
+        </a>
+      )}
+    </>
+  );
+}
+
+/** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
+export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, versi = 0 }: { kegiatanId: string; onUbah?: () => void; bisaUbah?: boolean; versi?: number }) {
+  const url = `/api/kegiatan/${kegiatanId}/surat-tugas`;
+  const [data, setData] = useState<Data | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>("PER_ORANG");
+  const [pilih, setPilih] = useState<string[]>([]);
+  const [nomor, setNomor] = useState<Record<string, string>>({});
+  const [pilihLamp, setPilihLamp] = useState<string[]>([]);
+  const [nomorLamp, setNomorLamp] = useState<Record<string, string>>({});
+  const [gabung, setGabung] = useState(false);
+  const gabungRef = useRef(false);
+  const [tgl, setTgl] = useState(() => hariIniWIB());
+  const [pejabat, setPejabat] = useState("");
+  const [pola, setPola] = useState("");
+  const [mulai, setMulai] = useState("1");
+  const [proses, setProses] = useState(false);
+  const [info, setInfo] = useState<string | null>(null);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [hasil, setHasil] = useState<Hasil | null>(null);
+
+  // false = muat berikutnya mengisi centang bawaan; true = hanya membuang centang yang tidak berlaku lagi.
+  const sudahAwal = useRef(false);
+  const [saringTugas, setSaringTugas] = useState("");
+  const [saringPegawai, setSaringPegawai] = useState("");
+  const [cari, setCari] = useState("");
+
+  const muat = useCallback(async () => {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as (Data & { error?: string }) | null;
+      if (!res.ok || !json) return setGalatMuat(json?.error ?? "Gagal memuat panel surat tugas.");
+      const kel = json.kelompok ?? [];
+      const kelG = json.kelompok_gabung ?? [];
+      setData({ ...json, kelompok: kel, kelompok_gabung: kelG });
+      const aktif = gabungRef.current ? kelG : kel;
+      const semua = [...kel, ...kelG];
+      setGalatMuat(null);
+      setNomor((n) => {
+        const baru = { ...n };
+        for (const i of json.items) if (i.st && i.st.mode_cetak === "PER_ORANG" && baru[i.tugas_id] === undefined) baru[i.tugas_id] = i.st.no_surat;
+        return baru;
+      });
+      setNomorLamp((n) => {
+        const baru = { ...n };
+        for (const k of semua) if (k.st && baru[k.kunci] === undefined) baru[k.kunci] = k.st.no_surat;
+        return baru;
+      });
+      setPejabat((p) => p || json.pejabat_default?.user_id || "");
+      const awal = !sudahAwal.current;
+      sudahAwal.current = true;
+      setPilih((p) => (awal ? bawaanOrang(json.items) : p.filter((id) => json.items.some((i) => i.tugas_id === id && dapatDipilih(i)))));
+      setPilihLamp((p) => (awal ? bawaanLamp(aktif) : p.filter((s) => aktif.some((k) => k.kunci === s && dapatDipilihLamp(k)))));
+    } catch {
+      setGalatMuat("Gagal terhubung ke server.");
+    }
+  }, [url]);
+
+  // `versi` naik saat penugasan berubah: muat ulang dan isi lagi centang bawaan.
+  useEffect(() => {
+    sudahAwal.current = false;
+    void muat();
+  }, [muat, versi]);
+
+  if (galatMuat) return <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galatMuat}</p>;
+  if (!data) return <Skeleton />;
+  if (data.items.length === 0) {
+    return bisaUbahInduk && data.hak.bisaUbah ? (
+      <div className={CARD}>
+        <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
+        <p className="mt-1 text-xs text-gray-600">Belum ada penugasan petugas. Buat penugasan dulu, lalu surat tugas bisa dibuat di sini.</p>
+      </div>
+    ) : null;
+  }
+
+  const bisaUbah = bisaUbahInduk && data.hak.bisaUbah;
+  const lampiran = mode === "LAMPIRAN";
+  const terpilih = new Set(pilih);
+  const terpilihLamp = new Set(pilihLamp);
+  // Saringan mode Per orang. Yang diproses hanya petugas tercentang DAN sedang tampil.
+  const tampil = data.items.filter((i) => (!saringTugas || i.status_tugas === saringTugas) && (!saringPegawai || i.status_pegawai === saringPegawai));
+  const terpilihTampil = tampil.filter((i) => terpilih.has(i.tugas_id));
+  const dibuatUlang = terpilihTampil.filter((i) => i.st).length;
+  // Cari nama hanya mengubah yang terlihat; centang tetap berlaku.
+  const terlihat = tampil.filter((i) => i.nama.toLowerCase().includes(cari.trim().toLowerCase()));
+  const tersembunyi = terpilihTampil.filter((i) => !terlihat.includes(i)).length;
+  const jumlahSaring = Number(!!saringTugas) + Number(!!saringPegawai);
+  const aktifLamp = aktifDari(data, gabung);
+  const dibuatUlangLamp = aktifLamp.filter((k) => terpilihLamp.has(k.kunci) && k.st).length;
+
+  function ganti(id: string) {
+    setPilih((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  }
+  function gantiLamp(s: string) {
+    setPilihLamp((p) => (p.includes(s) ? p.filter((x) => x !== s) : [...p, s]));
+  }
+
+  /** Ganti mode: centang kembali ke bawaan dan data dimuat ulang dari server. */
+  function gantiMode(m: Mode) {
+    if (m === mode) return;
+    setMode(m);
+    setGalat(null);
+    setHasil(null);
+    setPilih(bawaanOrang(data!.items));
+    setPilihLamp(bawaanLamp(aktifDari(data!, gabung)));
+    sudahAwal.current = false;
+    void muat();
+  }
+
+  /** Ganti pola Lampiran (pisah Mitra/ASN <-> gabung): daftar & centang bawaan mengikuti pola baru. */
+  function gantiGabung(g: boolean) {
+    if (g === gabung) return;
+    gabungRef.current = g;
+    setGabung(g);
+    setGalat(null);
+    setHasil(null);
+    setPilihLamp(bawaanLamp(aktifDari(data!, g)));
+  }
+
+  async function hapus(st: StInfo, label: string) {
+    if (!(await konfirmasi({ judul: `Hapus surat tugas ${st.no_surat}?`, pesan: `Untuk ${label}. File PDF/DOCX dipindah ke Sampah Drive. SPD/SPJ yang sudah dicetak dengan nomor ini tidak ikut berubah.`, labelYa: "Hapus", bahaya: true }))) return;
+    setProses(true);
+    setGalat(null);
+    setHasil(null);
+    try {
+      const res = await fetch(`${url}?st_id=${encodeURIComponent(st.st_id)}`, { method: "DELETE" });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !json?.ok) return setGalat(json?.error ?? "Gagal menghapus surat tugas.");
+      toast(`Surat tugas ${st.no_surat} dihapus`);
+      sudahAwal.current = false;
+      await muat();
+      onUbah?.();
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    } finally {
+      setProses(false);
+    }
+  }
+
+  const tombolHapus = (st: StInfo, label: string) => (
+    <MenuAksi label={`Aksi surat ${label}`} sibuk={proses} aksi={[{ teks: "Hapus surat tugas", nada: "bahaya", jalan: () => void hapus(st, label) }]} />
+  );
+
+  // Berkas diunduh lewat aplikasi. Pilihan yang sudah bersurat didahulukan; bila tidak ada, semua yang tampil.
+  const bersurat = (lampiran ? aktifLamp.map((k) => ({ st: k.st, pilih: terpilihLamp.has(k.kunci) })) : tampil.map((i) => ({ st: i.st, pilih: terpilih.has(i.tugas_id) })));
+  const dipilihAda = bersurat.some((x) => x.st && x.pilih);
+  const unik = [...new Map(bersurat.filter((x) => x.st && (!dipilihAda || x.pilih)).map((x) => [x.st!.st_id, x.st!])).values()];
+
+  async function unduh(jenis: "pdf_url" | "docx_url") {
+    const tautan = unik.map((st) => st[jenis]).filter(Boolean);
+    setProses(true);
+    toast(`Memulai unduhan ${tautan.length} berkas. Izinkan bila browser meminta.`);
+    await unduhDrive(tautan);
+    setProses(false);
+  }
+
+  function isiOtomatis() {
+    if (!pola.includes("{n}")) return setGalat("Pola nomor harus memuat {n}, mis. B-{n}/33090/KP.01/12/2026.");
+    setGalat(null);
+    let n = Math.max(0, Math.floor(Number(mulai) || 1));
+    if (lampiran) {
+      const baru = { ...nomorLamp };
+      for (const k of aktifLamp) {
+        if (!terpilihLamp.has(k.kunci)) continue;
+        baru[k.kunci] = pola.replace("{n}", String(n++));
+      }
+      setNomorLamp(baru);
+      return;
+    }
+    const baru = { ...nomor };
+    for (const i of terpilihTampil) {
+      baru[i.tugas_id] = pola.replace("{n}", String(n++));
+    }
+    setNomor(baru);
+  }
+
+  async function selesai(gabung: Hasil) {
+    setProses(false);
+    setInfo(null);
+    setHasil(gabung);
+    if (gabung.berhasil.length) toast(`${gabung.berhasil.length} surat tugas dibuat`, { daftar: gabung.berhasil.map((b) => b.nama) });
+    // Yang berhasil dibuat dilepas centangnya; yang gagal tetap tercentang untuk dicoba lagi.
+    const jadi = new Set(gabung.berhasil.map((b) => b.tugas_id ?? b.kunci));
+    setPilih((p) => p.filter((id) => !jadi.has(id)));
+    setPilihLamp((p) => p.filter((s) => !jadi.has(s)));
+    await muat();
+    if (gabung.berhasil.length) onUbah?.();
+  }
+
+  async function buat() {
+    if (!data) return;
+    const daftar = terpilihTampil;
+    const kosong = daftar.find((i) => !(nomor[i.tugas_id] ?? "").trim());
+    if (kosong) return setGalat(`Nomor surat ${kosong.nama} belum diisi.`);
+    if (!pejabat) return setGalat("Pilih pejabat penandatangan.");
+    if (dibuatUlang > 0 && !(await konfirmasi({ judul: `Ganti ${dibuatUlang} surat tugas lama?`, pesan: "File lama dipindah ke Sampah Drive.", bahaya: true }))) return;
+
+    setProses(true);
+    setGalat(null);
+    setHasil(null);
+    const gabung: Hasil = { berhasil: [], gagal: [], peringatan: [] };
+    try {
+      for (let a = 0; a < daftar.length; a += data.maks_sekali) {
+        const bagian = daftar.slice(a, a + data.maks_sekali);
+        setInfo(`Membuat surat tugas ${Math.min(a + bagian.length, daftar.length)} dari ${daftar.length}…`);
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tgl_surat: tgl,
+            pejabat_ttd_id: pejabat,
+            items: bagian.map((i) => ({ tugas_id: i.tugas_id, no_surat: nomor[i.tugas_id] })),
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as (Partial<Hasil> & { ok?: boolean; error?: string }) | null;
+        if (!res.ok || !json || json.error) {
+          setGalat(json?.error ?? "Gagal membuat surat tugas.");
+          break;
+        }
+        gabung.berhasil.push(...(json.berhasil ?? []));
+        gabung.gagal.push(...(json.gagal ?? []));
+        for (const p of json.peringatan ?? []) if (!gabung.peringatan.includes(p)) gabung.peringatan.push(p);
+      }
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    } finally {
+      await selesai(gabung);
+    }
+  }
+
+  async function buatLampiran() {
+    if (!data) return;
+    const daftar = aktifLamp.filter((k) => terpilihLamp.has(k.kunci));
+    const kosong = daftar.find((k) => !(nomorLamp[k.kunci] ?? "").trim());
+    if (kosong) return setGalat(`Nomor surat ${kosong.nama_kelompok} belum diisi.`);
+    if (!pejabat) return setGalat("Pilih pejabat penandatangan.");
+    if (dibuatUlangLamp > 0 && !(await konfirmasi({ judul: `Ganti ${dibuatUlangLamp} surat lampiran lama?`, pesan: "File lama dipindah ke Sampah Drive.", bahaya: true }))) return;
+
+    setProses(true);
+    setGalat(null);
+    setHasil(null);
+    const total: Hasil = { berhasil: [], gagal: [], peringatan: [] };
+    try {
+      setInfo(`Membuat ${daftar.length} surat tugas lampiran…`);
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "LAMPIRAN",
+          gabung,
+          tgl_surat: tgl,
+          pejabat_ttd_id: pejabat,
+          items: daftar.map((k) => ({ status_tugas: k.status_tugas, jenis: k.jenis, no_surat: nomorLamp[k.kunci] })),
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as (Partial<Hasil> & { ok?: boolean; error?: string }) | null;
+      if (!res.ok || !json || json.error) {
+        setGalat(json?.error ?? "Gagal membuat surat tugas.");
+      } else {
+        total.berhasil.push(...(json.berhasil ?? []));
+        total.gagal.push(...(json.gagal ?? []));
+        total.peringatan.push(...(json.peringatan ?? []));
+      }
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    } finally {
+      await selesai(total);
+    }
+  }
+
+  const templateSiap = lampiran ? data.template_lampiran_siap : data.template_siap;
+  const kodeTemplate = lampiran ? "ST_LAMPIRAN" : "ST_INDIVIDU";
+
+  return (
+    <div className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
+        {!bisaUbah && (
+          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+            Hanya-lihat
+          </span>
+        )}
+      </div>
+
+      <div className="mt-3 inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1 text-sm" role="tablist" aria-label="Mode surat tugas">
+        {(["PER_ORANG", "LAMPIRAN"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            role="tab"
+            aria-selected={mode === m}
+            onClick={() => gantiMode(m)}
+            disabled={proses}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              mode === m ? "bg-blue-600 text-white shadow-sm" : "text-gray-700 hover:bg-white hover:text-gray-900"
+            }`}
+          >
+            {m === "PER_ORANG" ? "Per orang" : "Lampiran"}
+          </button>
+        ))}
+      </div>
+
+      <p className="mt-2.5 text-sm font-medium text-gray-700">
+        {data.items.filter((i) => i.st).length} dari {data.items.length} petugas sudah punya surat
+      </p>
+      {unik.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-xs text-gray-600">Unduh {unik.length} surat {dipilihAda ? "terpilih" : "yang tampil"}:</span>
+          {(["pdf_url", "docx_url"] as const).map((j) => (
+            <button key={j} type="button" disabled={proses} onClick={() => void unduh(j)} className="ui-btn ui-btn-sekunder">
+              {j === "pdf_url" ? "PDF" : "DOCX"}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <details className="mt-2 text-xs leading-relaxed text-gray-500">
+        <summary className="min-h-11 cursor-pointer py-3 font-medium text-gray-700 sm:min-h-0 sm:py-1">Cara kerja</summary>
+        {lampiran
+          ? "Default: satu surat per status tugas (Pencacah / Pengawas / Supervisor) untuk Mitra dan ASN secara terpisah, masing-masing bernomor sendiri; centang \"Gabungkan\" untuk satu surat per status tugas. Petugas dicantumkan di tabel lampiran (PDF & DOCX). Memilih kelompok yang sudah punya surat membuatnya ulang dengan daftar petugas terbaru."
+          : "Satu surat tugas per petugas dengan nomor berbeda (PDF & DOCX). Memilih petugas yang sudah punya surat membuatnya ulang."}{" "}
+        Hasil disimpan di folder Drive kegiatan, sub-folder Persiapan.
+      </details>
+
+      {bisaUbah && !templateSiap && (
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          Template {kodeTemplate} belum diisi Admin (menu Template &amp; Upload).
+        </p>
+      )}
+
+      {bisaUbah && (
+        <div className="mt-3 grid gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-700">Tanggal surat</label>
+            <input type="date" value={tgl} onChange={(e) => setTgl(e.target.value)} className={`${inp} w-full`} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-700">Pejabat penandatangan</label>
+            <PilihCari
+              value={pejabat}
+              onChange={setPejabat}
+              label="Pejabat penandatangan"
+              className={`${inp} w-full`}
+              opsi={data.users.map((u) => ({ value: u.user_id, label: u.jabatan && u.jabatan !== "-" ? `${u.nama_lengkap} — ${u.jabatan}` : u.nama_lengkap }))}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-gray-700">
+              Isi nomor otomatis untuk {lampiran ? "kelompok" : "petugas"} terpilih (pakai {"{n}"} sebagai nomor urut)
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <input value={pola} onChange={(e) => setPola(e.target.value)} placeholder="B-{n}/33090/KP.01/12/2026" className={`${inp} min-w-0 flex-1`} />
+              <input type="number" min={0} value={mulai} onChange={(e) => setMulai(e.target.value)} className={`${inp} w-24`} aria-label="Nomor awal" />
+              <button
+                type="button"
+                onClick={isiOtomatis}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                Isi nomor
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!lampiran && (
+        <>
+          <div className="mt-3 flex flex-wrap items-start gap-2">
+            <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama" aria-label="Cari nama petugas" className={`${inp} min-h-11 w-full sm:min-h-9 sm:w-64`} />
+            <details className="text-sm">
+              <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-9">Filter{jumlahSaring ? ` (${jumlahSaring})` : ""}</summary>
+              <div className="flex flex-wrap gap-2">
+            <select value={saringTugas} onChange={(e) => setSaringTugas(e.target.value)} className={`${inp} py-1.5 text-xs`} aria-label="Saring status tugas">
+              <option value="">Semua status tugas</option>
+              {Object.entries(NAMA_STATUS_TUGAS).map(([kode, nama]) => (
+                <option key={kode} value={kode}>
+                  {nama}
+                </option>
+              ))}
+            </select>
+            <select value={saringPegawai} onChange={(e) => setSaringPegawai(e.target.value)} className={`${inp} py-1.5 text-xs`} aria-label="Saring ASN atau Mitra">
+              <option value="">ASN dan Mitra</option>
+              <option value="ASN">ASN</option>
+              <option value="MITRA">Mitra</option>
+            </select>
+              </div>
+            </details>
+            <span className="ml-auto self-center text-xs text-gray-500">
+              Tampil {terlihat.length} dari {data.items.length}
+            </span>
+          </div>
+          {bisaUbah && tersembunyi > 0 && <p className="mt-1 text-xs text-amber-800">{tersembunyi} petugas tercentang tidak terlihat karena pencarian, tetapi tetap ikut dibuat.</p>}
+
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-medium text-gray-700">{bisaUbah ? `${terpilihTampil.length} petugas dipilih` : `${tampil.length} petugas`}</span>
+            {bisaUbah && (
+              <>
+                <button type="button" onClick={() => setPilih(bawaanOrang(tampil))} className="font-medium text-blue-700 hover:underline">
+                  Pilih yang belum punya surat
+                </button>
+                <button type="button" onClick={() => setPilih(tampil.filter(dapatDipilih).map((i) => i.tugas_id))} className="font-medium text-blue-700 hover:underline">
+                  Pilih semua
+                </button>
+                <button type="button" onClick={() => setPilih([])} className="text-gray-600 hover:underline">
+                  Kosongkan
+                </button>
+              </>
+            )}
+          </div>
+
+          {terlihat.length === 0 ? (
+            <p className="mt-2 rounded-lg border border-gray-200 px-3 py-3 text-sm text-gray-500">Tidak ada petugas yang cocok.</p>
+          ) : (
+            <table className="ui-daftar mt-2 w-full rounded-lg border border-gray-200 text-left text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-600">
+                <tr>
+                  {bisaUbah && <th className="w-12 px-3 py-2"><span className="sr-only">Pilih</span></th>}
+                  <th className="px-3 py-2">Nama</th>
+                  <th className="px-3 py-2">Nomor surat</th>
+                  <th className="px-3 py-2">Berkas</th>
+                  <th className="w-16 px-3 py-2"><span className="sr-only">Aksi</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {terlihat.map((i) => (
+                  <tr key={i.tugas_id} {...(bisaUbah && dapatDipilih(i) ? klikBaris(() => ganti(i.tugas_id)) : {})}>
+                    {bisaUbah && (
+                      <td className="px-3 py-2">
+                        <input type="checkbox" aria-label={`Pilih ${i.nama}`} className="h-5 w-5" checked={terpilih.has(i.tugas_id)} disabled={!dapatDipilih(i)} onChange={() => ganti(i.tugas_id)} />
+                      </td>
+                    )}
+                    <td className="px-3 py-2">
+                      <div className="font-medium text-gray-900">{i.nama}</div>
+                      <div className="text-xs text-gray-500">
+                        {NAMA_STATUS_TUGAS[i.status_tugas] ?? i.status_tugas}
+                        {i.status_pegawai ? `, ${i.status_pegawai === "ASN" ? "ASN" : "Mitra"}` : ""}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2" data-label="Nomor surat">
+                      {bisaUbah && dapatDipilih(i) ? (
+                        <input
+                          value={nomor[i.tugas_id] ?? ""}
+                          onChange={(e) => setNomor((n) => ({ ...n, [i.tugas_id]: e.target.value }))}
+                          aria-label={`Nomor surat ${i.nama}`}
+                          placeholder="Nomor surat"
+                          maxLength={100}
+                          className={`${inp} min-h-11 w-full max-w-64 sm:min-h-9`}
+                        />
+                      ) : (
+                        <span className="text-gray-600">{i.st?.no_surat ?? "-"}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-xs" data-label="Berkas">
+                      {i.st ? (
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          {i.st.mode_cetak !== "PER_ORANG" && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">Mode Lampiran</span>}
+                          <TautanBerkas st={i.st} />
+                        </span>
+                      ) : (
+                        <span className="text-gray-500">Belum dibuat</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2" data-aksi>
+                      {bisaUbah && i.st?.mode_cetak === "PER_ORANG" && tombolHapus(i.st, i.nama)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          {bisaUbah && (
+            <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-gray-200 bg-white px-4 py-3 sm:-mx-5 sm:px-5">
+              <TombolProses
+                type="button"
+                sibuk={proses}
+                teksSibuk="Memproses…"
+                onClick={() => void buat()}
+                disabled={!data.template_siap || terpilihTampil.length === 0}
+              >
+                Buat {terpilihTampil.length} surat tugas
+              </TombolProses>
+              {info && <span className="text-xs text-gray-600">{info}</span>}
+            </div>
+          )}
+        </>
+      )}
+
+      {lampiran && (
+        <>
+          <label className="mt-3 flex items-center gap-2 text-xs text-gray-700">
+            <input type="checkbox" checked={gabung} disabled={proses} onChange={(e) => gantiGabung(e.target.checked)} />
+            Gabungkan ASN &amp; Mitra dalam satu surat per status tugas
+          </label>
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-medium text-gray-700">{bisaUbah ? `${pilihLamp.length} kelompok dipilih` : `${aktifLamp.length} kelompok`}</span>
+            {bisaUbah && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPilihLamp(bawaanLamp(aktifLamp))}
+                  className="font-medium text-blue-700 hover:underline"
+                >
+                  Pilih yang belum lengkap
+                </button>
+                <button type="button" onClick={() => setPilihLamp(aktifLamp.filter(dapatDipilihLamp).map((k) => k.kunci))} className="font-medium text-blue-700 hover:underline">
+                  Pilih semua
+                </button>
+                <button type="button" onClick={() => setPilihLamp([])} className="text-gray-600 hover:underline">
+                  Kosongkan
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="mt-2 rounded-lg border border-gray-200 divide-y divide-gray-100">
+            {aktifLamp.map((k) => (
+              <div key={k.kunci} {...(bisaUbah && dapatDipilihLamp(k) ? klikBaris(() => gantiLamp(k.kunci)) : {})} className={`flex flex-wrap items-center gap-2.5 px-3 py-2.5 text-sm ${bisaUbah && dapatDipilihLamp(k) ? "cursor-pointer hover:bg-blue-50" : ""}`}>
+                {bisaUbah && (
+                  <input type="checkbox" checked={terpilihLamp.has(k.kunci)} disabled={!dapatDipilihLamp(k)} onChange={() => gantiLamp(k.kunci)} />
+                )}
+                <div className="min-w-0 flex-1 basis-48">
+                  <div className="font-medium text-gray-900">
+                    {k.nama_kelompok} <span className="font-normal text-gray-500">· {k.jumlah} petugas</span>
+                  </div>
+                  <div className="truncate text-xs text-gray-500" title={k.nama.join(", ")}>
+                    {k.nama.slice(0, 4).join(", ")}
+                    {k.nama.length > 4 ? `, +${k.nama.length - 4} lainnya` : ""}
+                  </div>
+                  {k.per_orang > 0 && (
+                    <div className="mt-0.5 text-xs text-amber-700">{k.per_orang} petugas sudah punya surat per orang; tidak bisa dicampur dengan Lampiran.</div>
+                  )}
+                  {k.konflik > 0 && (
+                    <div className="mt-0.5 text-xs text-amber-700">
+                      Sudah ada {k.konflik} surat lampiran {gabung ? "terpisah (ASN/Mitra)" : "gabungan"} untuk status ini. Hapus dulu (pindah ke mode{" "}
+                      {gabung ? "pisah" : "gabung"} untuk melihat dan menghapusnya), baru buat surat di sini.
+                    </div>
+                  )}
+                  {k.st && k.belum_masuk > 0 && k.per_orang === 0 && k.konflik === 0 && (
+                    <div className="mt-0.5 text-xs text-amber-700">{k.belum_masuk} petugas belum tercantum di lampiran; buat ulang agar masuk.</div>
+                  )}
+                </div>
+                {bisaUbah && dapatDipilihLamp(k) && (
+                  <input
+                    value={nomorLamp[k.kunci] ?? ""}
+                    onChange={(e) => setNomorLamp((n) => ({ ...n, [k.kunci]: e.target.value }))}
+                    placeholder="Nomor surat"
+                    maxLength={100}
+                    className={`${inp} w-56 py-1.5`}
+                  />
+                )}
+                <div className="flex items-center gap-2 text-xs">
+                  {k.st ? (
+                    <>
+                      {!bisaUbah && <span className="text-gray-600">{k.st.no_surat}</span>}
+                      <TautanBerkas st={k.st} />
+                      {bisaUbah && tombolHapus(k.st, `lampiran ${k.nama_kelompok}, semua anggotanya`)}
+                    </>
+                  ) : (
+                    <span className="text-gray-400">Belum dibuat</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {bisaUbah && (
+            <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-gray-200 bg-white px-4 py-3 sm:-mx-5 sm:px-5">
+              <TombolProses
+                type="button"
+                sibuk={proses}
+                teksSibuk="Memproses…"
+                onClick={() => void buatLampiran()}
+                disabled={!data.template_lampiran_siap || pilihLamp.length === 0}
+              >
+                Buat {pilihLamp.length} surat tugas lampiran
+              </TombolProses>
+              {info && <span className="text-xs text-gray-600">{info}</span>}
+            </div>
+          )}
+        </>
+      )}
+
+      {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+      {hasil && (
+        <div className="mt-3 space-y-1.5 text-xs">
+          {hasil.gagal.map((g, idx) => (
+            <p key={g.kunci ?? g.tugas_id ?? idx} className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">
+              {g.nama}: {g.error}
+            </p>
+          ))}
+          {hasil.peringatan.map((p) => (
+            <p key={p} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+              {p}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+===== src/app/(main)/kegiatan/[id]/CetakPanel.tsx =====
+"use client";
+// FD.7 — menu cetak Operator: dikelompokkan per petugas; modal preview/cetak sama dengan sisi petugas (FD.6).
+import { useCallback, useEffect, useState } from "react";
+import DokumenLainModal, { type SuratTugas } from "@/app/(mobile)/petugas/laporan/DokumenLainModal";
+import PreviewCetakModal from "@/app/(mobile)/petugas/laporan/PreviewCetakModal";
+import { useDesktop } from "@/app/(mobile)/useDesktop";
+import { Skeleton, toast } from "@/components/umpan-balik";
+
+interface Item {
+  perjadin_id: string;
+  perjadin_ke: number;
+  petugas_nama: string;
+  status_laporan: string;
+  tgl_berangkat: string | null;
+  bisa_cetak: boolean;
+  terkunci: Record<string, string>;
+  surat_tugas: SuratTugas | null;
+  dokumen: { kode_template: string; pdf_url: string | null; docx_url: string | null; generated_at: string | null; usang?: boolean }[];
+}
+type Hasil = { berhasil: unknown[]; gagal: { kode: string; nama: string; error: string }[]; peringatan: string[]; galat?: string };
+
+const tombol = "ui-btn ui-btn-sekunder min-h-11 sm:min-h-9";
+
+export default function CetakPanel({ kegiatanId }: { kegiatanId: string }) {
+  const desktop = useDesktop();
+  const url = `/api/kegiatan/${kegiatanId}/spj`;
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [galat, setGalat] = useState("");
+  const [cari, setCari] = useState("");
+  const [semua, setSemua] = useState(false);
+  const [modal, setModal] = useState<string | null>(null);
+  const [antre, setAntre] = useState<{ id: string; kode: string[] } | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const [hasil, setHasil] = useState<Record<string, Hasil>>({});
+
+  const muat = useCallback(async () => {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.items) return setGalat(j?.error ?? "Gagal memuat daftar dokumen.");
+      setItems(j.items);
+      setGalat("");
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  async function buat(id: string, templates: string[]) {
+    setSibuk(true);
+    const kosong: Hasil = { berhasil: [], gagal: [], peringatan: [] };
+    setHasil((h) => ({ ...h, [id]: kosong }));
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ perjadin_id: id, templates }) });
+      const j = await r.json().catch(() => ({}));
+      setHasil((h) => ({
+        ...h,
+        [id]: r.ok ? { berhasil: j.berhasil ?? [], gagal: j.gagal ?? [], peringatan: j.peringatan ?? [] } : { ...kosong, galat: j?.error ?? "Gagal membuat dokumen." },
+      }));
+      const nama = items?.find((x) => x.perjadin_id === id)?.petugas_nama ?? "petugas";
+      if (!r.ok || j.gagal?.length) toast(`Dokumen ${nama} belum berhasil dibuat semua`, { gagal: true });
+      else toast(`${j.berhasil?.length ?? 0} dokumen dibuat untuk ${nama}`);
+      if (r.ok) await muat();
+    } catch {
+      setHasil((h) => ({ ...h, [id]: { ...kosong, galat: "Gagal membuat dokumen. Periksa koneksi." } }));
+      toast("Gagal membuat dokumen. Periksa koneksi.", { gagal: true });
+    } finally {
+      setSibuk(false);
+    }
+  }
+
+  const q = cari.trim().toLowerCase();
+  const grup = new Map<string, Item[]>();
+  for (const it of items ?? []) {
+    if ((semua || it.bisa_cetak) && it.petugas_nama.toLowerCase().includes(q)) grup.set(it.petugas_nama, [...(grup.get(it.petugas_nama) ?? []), it]);
+  }
+  const itModal = items?.find((x) => x.perjadin_id === modal);
+  const itAntre = items?.find((x) => x.perjadin_id === antre?.id);
+
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm sm:p-5">
+      <h2 className="text-base font-semibold text-gray-900">Cetak dokumen petugas</h2>
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+        <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama petugas" aria-label="Cari nama petugas" className="min-h-11 min-w-52 flex-1 rounded-lg border border-gray-300 px-3 sm:min-h-9" />
+        <details>
+          <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-9">Filter{semua ? " (1)" : ""}</summary>
+          <label className="flex min-h-11 items-center gap-2 text-gray-700 sm:min-h-8">
+            <input type="checkbox" checked={semua} onChange={(e) => setSemua(e.target.checked)} />
+            Tampilkan juga yang belum bisa dicetak
+          </label>
+        </details>
+      </div>
+      {galat && <p role="alert" className="mt-2 text-sm text-red-700">{galat}</p>}
+      {!items && !galat && <Skeleton baris={4} />}
+      {items && grup.size === 0 && <p className="mt-3 text-sm text-gray-600">Tidak ada laporan yang cocok.</p>}
+      <div className="mt-3 space-y-2">
+        {[...grup].sort((a, b) => a[0].localeCompare(b[0], "id")).map(([nama, daftar]) => (
+          <details key={nama} open={!!q || grup.size <= 5} className="rounded-lg border border-gray-200">
+            <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-semibold text-gray-900">
+              {nama} <span className="font-normal text-gray-500">({daftar.length} laporan)</span>
+            </summary>
+            <ul className="divide-y divide-gray-100 border-t border-gray-100">
+              {daftar.sort((a, b) => a.perjadin_ke - b.perjadin_ke).map((it) => {
+                const lap = it.dokumen.find((d) => d.kode_template === "LAP_PERJADIN");
+                const alasan = lap?.pdf_url ? undefined : it.terkunci.LAP_PERJADIN;
+                return (
+                  <li key={it.perjadin_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                    <div>
+                      <p className="text-gray-900">Laporan ke-{it.perjadin_ke} · {it.tgl_berangkat ?? "tanpa tanggal"}</p>
+                      <p className="text-xs text-gray-500">
+                        {it.status_laporan} · {it.dokumen.length} dokumen dibuat
+                        {it.dokumen.some((d) => d.usang) && <span className="text-amber-800"> · ada file lama</span>}
+                      </p>
+                    </div>
+                    {it.bisa_cetak && (
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" disabled={sibuk || !!alasan} title={alasan} onClick={() => setAntre({ id: it.perjadin_id, kode: ["LAP_PERJADIN"] })} className={tombol}>Cetak Laporan</button>
+                        <button type="button" onClick={() => setModal(it.perjadin_id)} className={tombol}>Dokumen lain</button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        ))}
+      </div>
+      {itModal && (
+        <DokumenLainModal
+          judul={`${itModal.petugas_nama}, laporan ke-${itModal.perjadin_ke}`}
+          dokumen={itModal.dokumen}
+          terkunci={itModal.terkunci}
+          surat_tugas={itModal.surat_tugas}
+          onCetak={(kode) => { setModal(null); setAntre({ id: itModal.perjadin_id, kode }); }}
+          onTutup={() => setModal(null)}
+        />
+      )}
+      {antre && itAntre && (
+        <PreviewCetakModal
+          url={`${url}?perjadin_id=${antre.id}&file=`}
+          kode={antre.kode}
+          dokumen={itAntre.dokumen}
+          terkunci={itAntre.terkunci}
+          surat_tugas={itAntre.surat_tugas}
+          desktop={!!desktop}
+          sibuk={sibuk}
+          hasil={hasil[antre.id]}
+          onBuat={(kode) => buat(antre.id, kode)}
+          onTutup={() => setAntre(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+===== src/app/api/petugas/surat-tugas/route.ts =====
+/**
+ * FD.4 — Surat Tugas milik pengguna login (hanya membaca: nomor, tanggal, dan anggota surat tidak berubah).
+ *  GET -> { items[{ st_id, nama_kegiatan, no_surat, tgl_surat, lampiran, pdf_url, docx_url }] }   (terbaru dulu)
+ * FD.6: hanya surat 3 bulan terakhir menurut tgl_surat (zona WIB).
+ * Hanya surat yang tertaut ke penugasan pengguna itu (penugasan_petugas.st_id).
+ */
+import { NextResponse } from "next/server";
+import { getAkunAktif, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+
+const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+
+interface BarisSt {
+  st_id: string;
+  kegiatan_id: string;
+  no_surat: string;
+  tgl_surat: string;
+  mode_cetak: string;
+  drive_pdf_id: string | null;
+  drive_docx_id: string | null;
+}
+
+export async function GET() {
+  let userId: string | null;
+  try {
+    userId = idPengguna(await requireSession());
+  } catch (e) {
+    if (e instanceof Error && e.message === "MUST_CHANGE_PASSWORD") return galat("Anda harus mengganti password terlebih dahulu.", 403);
+    return galat("Sesi berakhir. Silakan login ulang.", 401);
+  }
+  if (!userId) return galat("Sesi tidak valid.", 401);
+
+  try {
+    if (!(await getAkunAktif(userId))) return galat("Akun tidak aktif.", 403);
+    const sb = getSupabaseAdmin();
+
+    const tugas = await ambilSemua<{ st_id: string | null }>((a, b) =>
+      sb.from("penugasan_petugas").select("st_id").eq("user_id", userId).not("st_id", "is", null).order("tugas_id").range(a, b),
+    );
+    const idSt = Array.from(new Set(tugas.map((t) => t.st_id).filter((x): x is string => !!x)));
+
+    const surat: BarisSt[] = [];
+    for (const bagian of potong(idSt, 100)) {
+      const { data, error } = await sb.from("surat_tugas").select("st_id, kegiatan_id, no_surat, tgl_surat, mode_cetak, drive_pdf_id, drive_docx_id").in("st_id", bagian);
+      if (error) throw new Error(error.message);
+      surat.push(...((data ?? []) as BarisSt[]));
+    }
+
+    const nama = new Map<string, string>();
+    for (const bagian of potong(Array.from(new Set(surat.map((s) => s.kegiatan_id))), 100)) {
+      const { data, error } = await sb.from("kegiatan").select("kegiatan_id, nama_kegiatan").in("kegiatan_id", bagian);
+      if (error) throw new Error(error.message);
+      for (const k of (data ?? []) as { kegiatan_id: string; nama_kegiatan: string }[]) nama.set(k.kegiatan_id, k.nama_kegiatan);
+    }
+
+    // Tanggal hari ini (WIB) mundur 3 bulan; akhir bulan dijepit (31 Mei -> 28/29 Feb).
+    const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date()).split("-").map(Number);
+    const akhirBulan = new Date(Date.UTC(y, m - 3, 0)).getUTCDate();
+    const batas = new Date(Date.UTC(y, m - 4, Math.min(d, akhirBulan))).toISOString().slice(0, 10);
+
+    const items = surat
+      .filter((s) => String(s.tgl_surat ?? "").slice(0, 10) >= batas)
+      .filter((s) => s.drive_pdf_id || s.drive_docx_id)
+      .sort((a, b) => String(b.tgl_surat).localeCompare(String(a.tgl_surat)) || a.no_surat.localeCompare(b.no_surat, "id"))
+      .map((s) => ({
+        st_id: s.st_id,
+        nama_kegiatan: nama.get(s.kegiatan_id) ?? "-",
+        no_surat: s.no_surat,
+        tgl_surat: String(s.tgl_surat ?? "").slice(0, 10),
+        lampiran: s.mode_cetak === "LAMPIRAN",
+        pdf_url: tautanBerkas(userId, s.drive_pdf_id),
+        docx_url: tautanBerkas(userId, s.drive_docx_id),
+      }));
+    return NextResponse.json({ items });
+  } catch (e) {
+    console.error("[petugas/surat-tugas]", e);
+    return galat("Terjadi kesalahan pada server.", 500);
+  }
+}
+
+===== src/app/(mobile)/SuratTugasSaya.tsx =====
+"use client";
+// FD.4 — daftar Surat Tugas milik sendiri (buka PDF/DOCX yang sudah dibuat pengelola). Tidak tampil bila belum ada.
+import { useEffect, useState } from "react";
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
+
+interface Item {
+  st_id: string;
+  nama_kegiatan: string;
+  no_surat: string;
+  tgl_surat: string;
+  lampiran: boolean;
+  pdf_url: string | null;
+  docx_url: string | null;
+}
+
+export default function SuratTugasSaya() {
+  const [items, setItems] = useState<Item[]>([]);
+  const [galat, setGalat] = useState("");
+
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      try {
+        const r = await fetch("/api/petugas/surat-tugas", { cache: "no-store" });
+        const j = await r.json().catch(() => null);
+        if (batal) return;
+        if (!r.ok) setGalat(j?.error ?? "Gagal memuat Surat Tugas.");
+        else setItems((j?.items as Item[]) ?? []);
+      } catch {
+        if (!batal) setGalat("Gagal memuat Surat Tugas. Periksa koneksi Anda.");
+      }
+    })();
+    return () => {
+      batal = true;
+    };
+  }, []);
+
+  if (galat) return <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>;
+  if (items.length === 0) return null;
+
+  return (
+    <details className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-900">Surat Tugas Saya, 3 bulan terakhir ({items.length})</summary>
+      <ul className="mt-2 divide-y divide-slate-100">
+        {items.map((s) => (
+          <li key={s.st_id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-slate-900">{s.nama_kegiatan}</p>
+              <p className="break-words text-xs text-slate-500">
+                {s.no_surat} · {formatTanggalKegiatan(s.tgl_surat, s.tgl_surat)}
+                {s.lampiran ? " · Lampiran" : ""}
+              </p>
+            </div>
+            <div className="flex gap-2 text-sm font-medium">
+              {s.pdf_url && <a href={s.pdf_url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-lg bg-blue-600 px-4 text-white">PDF</a>}
+              {s.docx_url && <a href={s.docx_url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 text-slate-700">DOCX</a>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}

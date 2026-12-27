@@ -5,7 +5,7 @@
  * Hanya surat yang tertaut ke penugasan pengguna itu (penugasan_petugas.st_id).
  */
 import { NextResponse } from "next/server";
-import { getAkunAktif, requireSession } from "@/lib/auth";
+import { requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
@@ -33,7 +33,6 @@ export async function GET() {
   if (!userId) return galat("Sesi tidak valid.", 401);
 
   try {
-    if (!(await getAkunAktif(userId))) return galat("Akun tidak aktif.", 403);
     const sb = getSupabaseAdmin();
 
     const tugas = await ambilSemua<{ st_id: string | null }>((a, b) =>
@@ -41,9 +40,14 @@ export async function GET() {
     );
     const idSt = Array.from(new Set(tugas.map((t) => t.st_id).filter((x): x is string => !!x)));
 
+    // Tanggal hari ini (WIB) mundur 3 bulan; akhir bulan dijepit (31 Mei -> 28/29 Feb).
+    const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date()).split("-").map(Number);
+    const akhirBulan = new Date(Date.UTC(y, m - 3, 0)).getUTCDate();
+    const batas = new Date(Date.UTC(y, m - 4, Math.min(d, akhirBulan))).toISOString().slice(0, 10);
+
     const surat: BarisSt[] = [];
     for (const bagian of potong(idSt, 100)) {
-      const { data, error } = await sb.from("surat_tugas").select("st_id, kegiatan_id, no_surat, tgl_surat, mode_cetak, drive_pdf_id, drive_docx_id").in("st_id", bagian);
+      const { data, error } = await sb.from("surat_tugas").select("st_id, kegiatan_id, no_surat, tgl_surat, mode_cetak, drive_pdf_id, drive_docx_id").in("st_id", bagian).gte("tgl_surat", batas);
       if (error) throw new Error(error.message);
       surat.push(...((data ?? []) as BarisSt[]));
     }
@@ -55,13 +59,7 @@ export async function GET() {
       for (const k of (data ?? []) as { kegiatan_id: string; nama_kegiatan: string }[]) nama.set(k.kegiatan_id, k.nama_kegiatan);
     }
 
-    // Tanggal hari ini (WIB) mundur 3 bulan; akhir bulan dijepit (31 Mei -> 28/29 Feb).
-    const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date()).split("-").map(Number);
-    const akhirBulan = new Date(Date.UTC(y, m - 3, 0)).getUTCDate();
-    const batas = new Date(Date.UTC(y, m - 4, Math.min(d, akhirBulan))).toISOString().slice(0, 10);
-
     const items = surat
-      .filter((s) => String(s.tgl_surat ?? "").slice(0, 10) >= batas)
       .filter((s) => s.drive_pdf_id || s.drive_docx_id)
       .sort((a, b) => String(b.tgl_surat).localeCompare(String(a.tgl_surat)) || a.no_surat.localeCompare(b.no_surat, "id"))
       .map((s) => ({

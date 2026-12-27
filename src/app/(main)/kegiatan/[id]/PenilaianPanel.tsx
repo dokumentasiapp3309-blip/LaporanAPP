@@ -42,7 +42,6 @@ export default function PenilaianPanel({
 }) {
   const [cari, setCari] = useState("");
   const [pml, setPml] = useState("");
-  const [kec, setKec] = useState("");
   const [hanyaBelum, setHanyaBelum] = useState(false);
   const [tampilSudah, setTampilSudah] = useState(false);
   const [data, setData] = useState<DataPenilaian | null>(null);
@@ -132,12 +131,12 @@ export default function PenilaianPanel({
       {data &&
         (["PENILAIAN", "SUPERVISI"] as KategoriNilai[]).map((kategori) => {
           const q = cari.trim().toLowerCase();
-          const mencari = !!(q || pml || kec);
+          const mencari = !!(q || pml);
           const daftar = data.target.filter(
             (t) =>
               t.kategori === kategori &&
-              (buka === `${t.kategori}:${t.dinilai_id}` || (!ringkas || (t.nama.toLowerCase().includes(q) && (!pml || t.pml === pml) && (!kec || t.kec === kec))) &&
-              (!t.cari || (lipatSelesai && t.kategori === "SUPERVISI") || t.saya || buka === `${t.kategori}:${t.dinilai_id}` || (mencari && t.nama.toLowerCase().includes(q) && (!pml || t.pml === pml) && (!kec || t.kec === kec)))),
+              (buka === `${t.kategori}:${t.dinilai_id}` || (!ringkas || (t.nama.toLowerCase().includes(q) && (!pml || t.pml === pml))) &&
+              (!t.cari || (lipatSelesai && t.kategori === "SUPERVISI") || t.saya || buka === `${t.kategori}:${t.dinilai_id}` || (mencari && t.nama.toLowerCase().includes(q) && (!pml || t.pml === pml)))),
           );
           if (daftar.length === 0) return null;
           const indikator = data.indikator[kategori];
