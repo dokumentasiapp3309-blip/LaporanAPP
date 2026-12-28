@@ -8,11 +8,9 @@ import { ensureDriveFolderTree, uploadFileToDrive, trashDriveFile } from "@/lib/
 import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID } from "@/lib/validators";
 import { periksaFileFoto } from "@/lib/sampel-foto";
 import { ambilSesi, ambilKonteksPerjadin, galat, type KonteksPerjadin } from "@/lib/perjadin-akses";
-import { MAKS_FOTO_PERJADIN, bolehUbahLaporan } from "@/lib/perjadin";
+import { MAKS_FOTO_PERJADIN, bolehUbahLaporan, urlFotoPerjadin } from "@/lib/perjadin";
 
 type Params = { params: Promise<{ id: string }> };
-
-const urlLihat = (kegiatanId: string, perjadinId: string, fotoId: string) => `/api/kegiatan/${kegiatanId}/perjadin/foto?perjadin_id=${perjadinId}&lihat=${fotoId}`;
 
 async function siapLaporan(params: Params["params"], perjadinId: unknown, tulis: boolean) {
   const s = await ambilSesi();
@@ -23,12 +21,13 @@ async function siapLaporan(params: Params["params"], perjadinId: unknown, tulis:
   const k: KonteksPerjadin = c.k;
   if (typeof perjadinId !== "string" || !RE_UUID.test(perjadinId)) return { res: galat(422, "perjadin_id tidak valid.") };
   const sb = getSupabaseAdmin();
-  const { data: l } = await sb
+  const { data: l, error: eL } = await sb
     .from("laporan_perjadin")
     .select("perjadin_id, user_id, tugas_id, perjadin_ke, status_laporan")
     .eq("perjadin_id", perjadinId)
     .eq("kegiatan_id", k.kegiatanId)
     .maybeSingle();
+  if (eL) return { res: galat(500, "Gagal membaca laporan.") };
   if (!l) return { res: galat(404, "Laporan tidak ditemukan.") };
   const pemilik = l.user_id === k.uid;
   const lihat = pemilik || k.lihatSemua || k.tugasBinaan.includes(l.tugas_id);
@@ -60,7 +59,7 @@ export async function GET(req: Request, { params }: Params) {
     foto_id: f.foto_id,
     urutan: f.urutan,
     drive_url: tautanBerkas(a.k.uid, f.drive_file_id),
-    thumb_url: `${urlLihat(a.k.kegiatanId, a.l.perjadin_id, f.foto_id)}&ukuran=kecil`,
+    thumb_url: `${urlFotoPerjadin(a.k.kegiatanId, a.l.perjadin_id, f.foto_id)}&ukuran=kecil`,
   }));
   const bisaUbah = a.pemilik && !a.k.arsip && bolehUbahLaporan(a.l.status_laporan);
   return NextResponse.json({ items, maks: MAKS_FOTO_PERJADIN, bisa_ubah: bisaUbah });
@@ -81,7 +80,8 @@ export async function POST(req: Request, { params }: Params) {
   if (pesanFile) return galat(422, pesanFile);
   if (!(await isiBerkasCocok(file, file.name))) return galat(422, PESAN_ISI_TIDAK_COCOK);
 
-  const { data: ada } = await a.sb.from("perjadin_foto").select("urutan").eq("perjadin_id", a.l.perjadin_id);
+  const { data: ada, error: eAda } = await a.sb.from("perjadin_foto").select("urutan").eq("perjadin_id", a.l.perjadin_id);
+  if (eAda) return galat(500, "Gagal membaca foto.");
   const terpakai = (ada ?? []).map((f: { urutan: number }) => f.urutan);
   if (terpakai.length >= MAKS_FOTO_PERJADIN) return galat(409, `Foto maksimal ${MAKS_FOTO_PERJADIN} per laporan.`);
   let urutan = 0;
@@ -101,7 +101,8 @@ export async function POST(req: Request, { params }: Params) {
     if (tree.kegiatanFolderId && tree.kegiatanFolderId !== kg.folder_drive_id) {
       await sb.from("kegiatan").update({ folder_drive_id: tree.kegiatanFolderId }).eq("kegiatan_id", kg.kegiatan_id);
     }
-  } catch {
+  } catch (e) {
+    console.error("[perjadin foto] folder", e);
     return galat(502, "Gagal menyiapkan folder Google Drive.");
   }
   const ext = file.name.toLowerCase().endsWith(".png") ? "png" : "jpg";
@@ -114,7 +115,8 @@ export async function POST(req: Request, { params }: Params) {
       mimeType: mime,
       folderId: tree.subfolders.perjadin,
     });
-  } catch {
+  } catch (e) {
+    console.error("[perjadin foto] unggah", e);
     return galat(502, "Gagal mengunggah foto ke Google Drive.");
   }
   const { data: baru, error } = await sb
@@ -132,7 +134,7 @@ export async function POST(req: Request, { params }: Params) {
     return galat(500, "Gagal menyimpan foto.");
   }
   return NextResponse.json(
-    { ok: true, item: { foto_id: baru.foto_id, urutan: baru.urutan, drive_url: tautanBerkas(a.k.uid, up.fileId), thumb_url: `${urlLihat(a.k.kegiatanId, a.l.perjadin_id, baru.foto_id)}&ukuran=kecil` }, jumlah: terpakai.length + 1 },
+    { ok: true, item: { foto_id: baru.foto_id, urutan: baru.urutan, drive_url: tautanBerkas(a.k.uid, up.fileId), thumb_url: `${urlFotoPerjadin(a.k.kegiatanId, a.l.perjadin_id, baru.foto_id)}&ukuran=kecil` }, jumlah: terpakai.length + 1 },
     { status: 201 },
   );
 }
@@ -151,7 +153,8 @@ export async function DELETE(req: Request, { params }: Params) {
   let driveDihapus = true;
   try {
     await trashDriveFile(f.drive_file_id);
-  } catch {
+  } catch (e) {
+    console.error("[perjadin foto] hapus", e);
     driveDihapus = false;
   }
   const { count } = await a.sb.from("perjadin_foto").select("foto_id", { count: "exact", head: true }).eq("perjadin_id", a.l.perjadin_id);

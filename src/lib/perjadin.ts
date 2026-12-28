@@ -126,7 +126,7 @@ export function periksaTutupSisa(p: { maks: number; statusLaporan: string[]; dit
   if (!(p.maks > 0)) return "Penugasan Anda tidak memerlukan laporan perjalanan dinas.";
   if (p.ditutup) return "Sisa perjalanan sudah ditandai tidak terealisasi.";
   if (p.statusLaporan.length >= p.maks) return "Tidak ada sisa perjalanan.";
-  if (p.statusLaporan.some(bolehUbahLaporan)) return "Ajukan atau hapus dulu laporan yang masih Draf/Revisi.";
+  if (p.statusLaporan.some(bolehUbahLaporan)) return "Ajukan dulu laporan yang masih Draf/Revisi (laporan Draf juga bisa dihapus).";
   return null;
 }
 
@@ -153,6 +153,34 @@ export function hitungRekapPerjalanan(maks: number, statusLaporan: string[], dit
     draf: statusLaporan.filter((s) => s === "DRAFT").length,
     revisi: statusLaporan.filter((s) => s === "REVISI").length,
   };
+}
+
+export const urlFotoPerjadin = (kegiatanId: string, perjadinId: string, fotoId: string) =>
+  `/api/kegiatan/${kegiatanId}/perjadin/foto?perjadin_id=${perjadinId}&lihat=${fotoId}`;
+
+export interface MasaTugas {
+  mulai: string | null;
+  selesai: string | null;
+}
+
+/** Perjalanan harus di dalam masa tugas dan tidak di masa depan. Batas yang kosong dilewati. null = boleh. */
+export function periksaTanggalTugas(berangkat: string, kembali: string, masa: MasaTugas, hariIni: string): string | null {
+  if (kembali > hariIni) return "Tanggal perjalanan tidak boleh di masa depan.";
+  if ((masa.mulai && berangkat < masa.mulai) || (masa.selesai && kembali > masa.selesai)) {
+    const rentang = [masa.mulai && `mulai ${tglPendek(masa.mulai)}`, masa.selesai && `sampai ${tglPendek(masa.selesai)}`].filter(Boolean).join(" ");
+    return `Tanggal perjalanan harus di dalam masa tugas Anda (${rentang}).`;
+  }
+  return null;
+}
+
+/** Tarif yang berlaku pada tanggal berangkat; bila semua tarif dibuat sesudahnya, pakai yang paling awal. */
+export function tarifBerangkat(rows: TarifBaris[], asal: string, tujuan: string, berangkat: string): number | null {
+  const pas = pilihTarif(rows, asal, tujuan, berangkat);
+  if (pas !== null) return pas;
+  const awal = rows
+    .filter((r) => r.kec_asal_id === asal && r.kec_tujuan_id === tujuan)
+    .sort((a, b) => (a.berlaku_mulai ?? "").localeCompare(b.berlaku_mulai ?? ""))[0];
+  return awal ? pilihTarif([awal], asal, tujuan) : null;
 }
 
 export function bolehUbahLaporan(status: string): boolean {

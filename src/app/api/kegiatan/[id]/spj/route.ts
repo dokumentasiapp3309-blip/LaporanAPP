@@ -46,6 +46,8 @@ import { catatAudit } from "@/lib/audit";
 
 export const maxDuration = 60;
 
+/** Dokumen yang memuat nomor/tanggal surat tugas. */
+const KODE_PAKAI_ST = ["SPD_BELAKANG", "PERNYATAAN_KENDARAAN"];
 const PERAN_LIHAT_SEMUA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
 const KOLOM_LAP = "perjadin_id, kegiatan_id, tugas_id, user_id, perjadin_ke, tgl_berangkat, tgl_kembali, lama_hari, kec_asal_id, no_spd, tgl_spd, tgl_kwitansi, kec_tujuan_id, desa_tujuan_id, lokasi_spesifik, nama_dikunjungi, status_laporan";
 /** `total_biaya` tidak pernah dikirim balik ke klien (Aturan 20f), hanya masuk dokumen KWITANSI/DP_RIIL (GET: hanya untuk alasan terkunci). */
@@ -127,35 +129,40 @@ async function bacaTemplateId(kode: string): Promise<string | null> {
   return r?.google_doc_id ? String(r.google_doc_id) : null;
 }
 
-function cakupan(akses: NonNullable<Awaited<ReturnType<typeof getKegiatanHak>>>, arsip: boolean): { bisaUbah: boolean; lihatSemua: boolean } {
+function cakupan(akses: NonNullable<Awaited<ReturnType<typeof getKegiatanHak>>>, arsip: boolean): { bisaUbah: boolean; lihatSemua: boolean; lihatNominal: boolean } {
   const a = akses as unknown as { isAdmin?: boolean; isViewer?: boolean; hak: { bisaUbah?: boolean; isViewer?: boolean; peranSaya?: string[] } };
   const viewer = !!(a.isViewer || a.hak.isViewer);
   return {
     bisaUbah: !!a.hak.bisaUbah && !arsip && !viewer,
     lihatSemua: viewer || !!a.isAdmin || (a.hak.peranSaya ?? []).some((p) => PERAN_LIHAT_SEMUA.includes(p)),
+    // Sama dengan perjadin (temuan 143): peran pengelola, termasuk di kegiatan arsip; Viewer tidak.
+    lihatNominal: !viewer && (!!a.isAdmin || (a.hak.peranSaya ?? []).some((p) => PERAN_LIHAT_SEMUA.includes(p))),
   };
 }
 
 /** FD.6B: PDF untuk preview/cetak (?perjadin_id&file=KODE|SURAT_TUGAS). Hak sama seperti cetak; dialirkan agar tidak kena batas ukuran respons. */
-async function kirimPdf(kegiatanId: string, userId: string, perjadinId: string, kode: string, bisaUbah: boolean, arsip: boolean): Promise<Response> {
+async function kirimPdf(kegiatanId: string, userId: string, perjadinId: string, kode: string, bolehLihat: boolean): Promise<Response> {
   const tolak = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
   if (kode !== "SURAT_TUGAS" && !(KODE_SPJ_AKTIF as readonly string[]).includes(kode)) return tolak("Jenis dokumen tidak valid.", 422);
   const sb = getSupabaseAdmin();
   const { data: l, error } = await sb.from("laporan_perjadin").select("user_id, tugas_id, status_laporan").eq("perjadin_id", perjadinId).eq("kegiatan_id", kegiatanId).maybeSingle();
   if (error) throw new Error(error.message);
   if (!l) return tolak("Laporan tidak ditemukan.", 404);
-  if (!bisaUbah && l.user_id !== userId) return tolak("Anda tidak berhak mencetak dokumen laporan ini.", 403);
-  if (arsip || !bolehCetak(l.status_laporan)) return tolak("Dokumen laporan ini tidak dapat dicetak.", 409);
+  if (!bolehLihat && l.user_id !== userId) return tolak("Anda tidak berhak melihat dokumen laporan ini.", 403);
+  if (!bolehCetak(l.status_laporan)) return tolak("Dokumen laporan ini tidak dapat dicetak.", 409);
 
   let fileId: string | null = null;
   if (kode === "SURAT_TUGAS") {
-    const { data: t } = await sb.from("penugasan_petugas").select("st_id").eq("tugas_id", l.tugas_id).maybeSingle();
+    const { data: t, error: eT } = await sb.from("penugasan_petugas").select("st_id").eq("tugas_id", l.tugas_id).maybeSingle();
+    if (eT) throw new Error(eT.message);
     if (t?.st_id) {
-      const { data: st } = await sb.from("surat_tugas").select("drive_pdf_id").eq("st_id", t.st_id).maybeSingle();
+      const { data: st, error: eSt } = await sb.from("surat_tugas").select("drive_pdf_id").eq("st_id", t.st_id).maybeSingle();
+      if (eSt) throw new Error(eSt.message);
       fileId = st?.drive_pdf_id ?? null;
     }
   } else {
-    const { data: d } = await sb.from("dokumen_spj").select("drive_pdf_id").eq("perjadin_id", perjadinId).eq("kode_template", kode).limit(1);
+    const { data: d, error: eD } = await sb.from("dokumen_spj").select("drive_pdf_id").eq("perjadin_id", perjadinId).eq("kode_template", kode).limit(1);
+    if (eD) throw new Error(eD.message);
     fileId = d?.[0]?.drive_pdf_id ?? null;
   }
   if (!fileId) return tolak("File PDF belum ada.", 404);
@@ -181,39 +188,42 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
     const sb = getSupabaseAdmin();
     const arsip = keg.status_kegiatan === "ARSIP";
-    const { bisaUbah, lihatSemua } = cakupan(akses, arsip);
+    const { bisaUbah, lihatSemua, lihatNominal } = cakupan(akses, arsip);
     const file = req.nextUrl.searchParams.get("file");
     if (file) {
       if (!filterId) return NextResponse.json({ ok: false, error: "perjadin_id wajib diisi." }, { status: 422 });
-      return await kirimPdf(id, s.userId, filterId, file, bisaUbah, arsip);
+      return await kirimPdf(id, s.userId, filterId, file, bisaUbah || lihatNominal);
     }
 
-    let lap = await ambilSemua<LapRow>((a, b) =>
-      sb.from("laporan_perjadin").select(`${KOLOM_LAP_POST}, updated_at`).eq("kegiatan_id", id).order("created_at").order("perjadin_id").range(a, b),
-    );
-    if (!lihatSemua) lap = lap.filter((l) => l.user_id === s.userId);
-    if (filterId) lap = lap.filter((l) => l.perjadin_id === filterId);
+    const lap = await ambilSemua<LapRow>((a, b) => {
+      let q = sb.from("laporan_perjadin").select(`${KOLOM_LAP_POST}, updated_at`).eq("kegiatan_id", id);
+      if (!lihatSemua) q = q.eq("user_id", s.userId);
+      if (filterId) q = q.eq("perjadin_id", filterId);
+      return q.order("created_at").order("perjadin_id").range(a, b);
+    });
 
     const nama = new Map<string, string>();
-    for (const bagian of potong(Array.from(new Set(lap.map((l) => l.user_id))), 100)) {
-      const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
-      if (error) throw new Error(error.message);
-      for (const u of (data ?? []) as { user_id: string; nama_lengkap: string }[]) nama.set(u.user_id, u.nama_lengkap);
-    }
-
     const dok = new Map<string, SpjRow[]>();
-    for (const bagian of potong(lap.map((l) => l.perjadin_id), 100)) {
-      const { data, error } = await sb
-        .from("dokumen_spj")
-        .select("spj_id, perjadin_id, kode_template, drive_pdf_id, drive_docx_id, generated_at")
-        .in("perjadin_id", bagian)
-        .in("kode_template", [...KODE_SPJ_AKTIF]);
-      if (error) throw new Error(error.message);
-      for (const r of (data ?? []) as SpjRow[]) dok.set(r.perjadin_id, [...(dok.get(r.perjadin_id) ?? []), r]);
-    }
-
     const templateSiap: Record<string, boolean> = {};
-    for (const k of KODE_SPJ_AKTIF) templateSiap[k] = !!(await bacaTemplateId(k));
+    await Promise.all([
+      ...potong(Array.from(new Set(lap.map((l) => l.user_id))), 100).map(async (bagian) => {
+        const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
+        if (error) throw new Error(error.message);
+        for (const u of (data ?? []) as { user_id: string; nama_lengkap: string }[]) nama.set(u.user_id, u.nama_lengkap);
+      }),
+      ...potong(lap.map((l) => l.perjadin_id), 100).map(async (bagian) => {
+        const { data, error } = await sb
+          .from("dokumen_spj")
+          .select("spj_id, perjadin_id, kode_template, drive_pdf_id, drive_docx_id, generated_at")
+          .in("perjadin_id", bagian)
+          .in("kode_template", [...KODE_SPJ_AKTIF]);
+        if (error) throw new Error(error.message);
+        for (const r of (data ?? []) as SpjRow[]) dok.set(r.perjadin_id, [...(dok.get(r.perjadin_id) ?? []), r]);
+      }),
+      ...KODE_SPJ_AKTIF.map(async (k) => {
+        templateSiap[k] = !!(await bacaTemplateId(k));
+      }),
+    ]);
 
     // FD.6: bahan alasan terkunci per dokumen + Surat Tugas yang sudah dibuat.
     const { data: ins, error: insErr } = await sb.from("pengaturan_instansi").select("bendahara_id, ppk_id").eq("id", 1).maybeSingle();
@@ -226,12 +236,16 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       for (const t of (data ?? []) as { tugas_id: string; st_id: string | null }[]) if (t.st_id) stTugas.set(t.tugas_id, t.st_id);
     }
     const surat = new Map<string, { pdf_url: string | null; docx_url: string | null }>();
+    const stDiubah = new Map<string, string>();
     for (const bagian of potong(Array.from(new Set(stTugas.values())), 100)) {
-      const { data, error } = await sb.from("surat_tugas").select("st_id, drive_pdf_id, drive_docx_id").in("st_id", bagian);
+      const { data, error } = await sb.from("surat_tugas").select("st_id, drive_pdf_id, drive_docx_id, diubah_at").in("st_id", bagian);
       if (error) throw new Error(error.message);
-      for (const r of (data ?? []) as { st_id: string; drive_pdf_id: string | null; drive_docx_id: string | null }[])
+      for (const r of (data ?? []) as { st_id: string; drive_pdf_id: string | null; drive_docx_id: string | null; diubah_at: string | null }[]) {
+        if (r.diubah_at) stDiubah.set(r.st_id, r.diubah_at);
         surat.set(r.st_id, { pdf_url: tautanBerkas(s.userId, r.drive_pdf_id), docx_url: tautanBerkas(s.userId, r.drive_docx_id) });
+      }
     }
+    const lebihBaru = (a: string | null | undefined, b: string) => !!a && Date.parse(a) > Date.parse(b);
     const alasanTerkunci = (l: LapRow) => {
       const hasil: Partial<Record<KodeSpj, string>> = {};
       const stId = stTugas.get(l.tugas_id);
@@ -263,13 +277,17 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         surat_tugas: surat.get(stTugas.get(l.tugas_id) ?? "") ?? null,
         bisa_cetak: !arsip && bolehCetak(l.status_laporan) && (bisaUbah || milik),
         dokumen: (dok.get(l.perjadin_id) ?? [])
-          .filter((d) => bisaUbah || milik || !(KODE_BERNOMINAL as readonly string[]).includes(d.kode_template)) // nominal: hanya pengelola & pemilik laporan
+          .filter((d) => lihatNominal || milik || !(KODE_BERNOMINAL as readonly string[]).includes(d.kode_template)) // nominal: hanya pengelola & pemilik laporan
           .map((d) => ({
           kode_template: d.kode_template,
           pdf_url: tautanBerkas(s.userId, d.drive_pdf_id),
           docx_url: tautanBerkas(s.userId, d.drive_docx_id),
           generated_at: d.generated_at,
-          usang: !!l.updated_at && !!d.generated_at && Date.parse(l.updated_at) > Date.parse(d.generated_at),
+          // Usang: laporan diubah, atau (dokumen yang memuat nomor surat tugas) surat tugasnya dibuat ulang sesudah dicetak.
+          usang:
+            !!d.generated_at &&
+            (lebihBaru(l.updated_at, d.generated_at) ||
+              (KODE_PAKAI_ST.includes(d.kode_template) && lebihBaru(stDiubah.get(stTugas.get(l.tugas_id) ?? ""), d.generated_at))),
         })),
       };
     });
@@ -342,7 +360,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     for (const g of pesanNomor) peringatanAwal.push(g);
 
     // Data bersama.
-    const [{ data: uData }, { data: butirData }, { data: fotoData }, { data: kecData }, { data: desaData }, { data: tugasData }] = await Promise.all([
+    // Galat query TIDAK boleh menjadi isian kosong pada dokumen.
+    const hasilBaca = await Promise.all([
       sb.from("users").select("user_id, nama_lengkap, id_pegawai, nik, status_pegawai, pangkat, golongan, jabatan").eq("user_id", lap.user_id).maybeSingle(),
       sb.from("perjadin_kegiatan").select("urutan, jam_mulai, jam_selesai, uraian").eq("perjadin_id", perjadinId).order("urutan"),
       sb.from("perjadin_foto").select("urutan, drive_file_id").eq("perjadin_id", perjadinId).order("urutan"),
@@ -350,6 +369,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       lap.desa_tujuan_id ? sb.from("master_desa").select("nama_desa").eq("desa_id", lap.desa_tujuan_id).maybeSingle() : Promise.resolve({ data: null }),
       sb.from("penugasan_petugas").select("st_id").eq("tugas_id", lap.tugas_id).maybeSingle(),
     ]);
+    for (const r of hasilBaca) {
+      const e = (r as { error?: { message: string } | null }).error;
+      if (e) throw new Error(e.message);
+    }
+    const [{ data: uData }, { data: butirData }, { data: fotoData }, { data: kecData }, { data: desaData }, { data: tugasData }] = hasilBaca;
     const user = uData as { nama_lengkap: string; id_pegawai: string | null; nik: string | null; status_pegawai: string | null; pangkat: string | null; golongan: string | null; jabatan: string | null } | null;
     if (!user) return NextResponse.json({ ok: false, error: "Data pelaksana tidak ditemukan." }, { status: 409 });
 
@@ -357,7 +381,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     type AnggaranRow = { program: string | null; kegiatan_anggaran: string | null; komponen: string | null; akun: string | null };
     let anggaran: AnggaranRow | null = null;
     if (keg.anggaran_id) {
-      const { data: ang } = await sb.from("master_anggaran").select("program, kegiatan_anggaran, komponen, akun").eq("anggaran_id", keg.anggaran_id).maybeSingle();
+      const { data: ang, error: eAng } = await sb.from("master_anggaran").select("program, kegiatan_anggaran, komponen, akun").eq("anggaran_id", keg.anggaran_id).maybeSingle();
+      if (eAng) throw new Error(eAng.message);
       anggaran = (ang as AnggaranRow | null) ?? null;
       akun = anggaran?.akun ?? null;
     }
@@ -368,20 +393,23 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     let ppk: Pejabat | null = null;
     const perluKwitansi = kodeProses.includes("KWITANSI") || kodeProses.includes("DP_RIIL");
     if (kodeProses.includes("SPD_DEPAN") || perluKwitansi) {
-      const { data: ins } = await sb.from("pengaturan_instansi").select("nama_instansi, default_kec_asal_id, bendahara_id, ppk_id").eq("id", 1).maybeSingle();
+      const { data: ins, error: eIns } = await sb.from("pengaturan_instansi").select("nama_instansi, default_kec_asal_id, bendahara_id, ppk_id").eq("id", 1).maybeSingle();
+      if (eIns) throw new Error(eIns.message);
       const insR = ins as { nama_instansi: string | null; default_kec_asal_id: string | null; bendahara_id: string | null; ppk_id: string | null } | null;
       namaInstansi = insR?.nama_instansi ?? null;
       if (kodeProses.includes("SPD_DEPAN") || kodeProses.includes("KWITANSI")) {
         const kecAsalId = lap.kec_asal_id ?? insR?.default_kec_asal_id ?? null;
         if (kecAsalId) {
-          const { data: ka } = await sb.from("master_kecamatan").select("nama_kec").eq("kec_id", kecAsalId).maybeSingle();
+          const { data: ka, error: eKa } = await sb.from("master_kecamatan").select("nama_kec").eq("kec_id", kecAsalId).maybeSingle();
+          if (eKa) throw new Error(eKa.message);
           namaKecAsal = (ka as { nama_kec: string } | null)?.nama_kec ?? null;
         }
       }
       if (perluKwitansi) {
         const idPejabat = [insR?.bendahara_id, insR?.ppk_id].filter((x): x is string => !!x);
         if (idPejabat.length > 0) {
-          const { data: pj } = await sb.from("users").select("user_id, nama_lengkap, id_pegawai, nik, status_pegawai").in("user_id", idPejabat);
+          const { data: pj, error: ePj } = await sb.from("users").select("user_id, nama_lengkap, id_pegawai, nik, status_pegawai").in("user_id", idPejabat);
+          if (ePj) throw new Error(ePj.message);
           const peta = new Map(((pj ?? []) as (Pejabat & { user_id: string })[]).map((u) => [u.user_id, u]));
           bendahara = insR?.bendahara_id ? peta.get(insR.bendahara_id) ?? null : null;
           ppk = insR?.ppk_id ? peta.get(insR.ppk_id) ?? null : null;
@@ -392,7 +420,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     let st: { no_surat: string; tgl_surat: string } | null = null;
     const stId = (tugasData as { st_id: string | null } | null)?.st_id;
     if (stId) {
-      const { data: stData } = await sb.from("surat_tugas").select("no_surat, tgl_surat").eq("st_id", stId).maybeSingle();
+      const { data: stData, error: eStData } = await sb.from("surat_tugas").select("no_surat, tgl_surat").eq("st_id", stId).maybeSingle();
+      if (eStData) throw new Error(eStData.message);
       st = (stData as { no_surat: string; tgl_surat: string } | null) ?? null;
     }
 
@@ -545,26 +574,29 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           photos: hasil.photos,
         });
 
-        // Satu baris dokumen_spj per (perjadin_id, kode_template): ada -> diperbarui, file lama ke Sampah.
-        const { data: lamaData, error: lamaErr } = await sb
-          .from("dokumen_spj")
-          .select("spj_id, drive_pdf_id, drive_docx_id")
-          .eq("perjadin_id", perjadinId)
-          .eq("kode_template", kode);
-        if (lamaErr) throw new Error(lamaErr.message);
-        const lama = (lamaData ?? []) as { spj_id: string; drive_pdf_id: string | null; drive_docx_id: string | null }[];
+        // Satu baris dokumen_spj per (perjadin_id, kode_template): ada -> diperbarui, file lama baris ITU ke Sampah.
         const kolom = { drive_pdf_id: rendered.pdfId, drive_docx_id: rendered.docxId, generated_at: new Date().toISOString() };
-        if (lama.length > 0) {
-          const { error } = await sb.from("dokumen_spj").update(kolom).eq("spj_id", lama[0].spj_id);
-          if (error) throw new Error(error.message);
-          for (const baris of lama) {
-            for (const fid of [baris.drive_pdf_id, baris.drive_docx_id]) {
+        for (let coba = 0; ; coba++) {
+          const { data: lamaData, error: lamaErr } = await sb
+            .from("dokumen_spj")
+            .select("spj_id, drive_pdf_id, drive_docx_id")
+            .eq("perjadin_id", perjadinId)
+            .eq("kode_template", kode)
+            .limit(1);
+          if (lamaErr) throw new Error(lamaErr.message);
+          const lama = (lamaData as { spj_id: string; drive_pdf_id: string | null; drive_docx_id: string | null }[] | null)?.[0];
+          if (lama) {
+            const { error } = await sb.from("dokumen_spj").update(kolom).eq("spj_id", lama.spj_id);
+            if (error) throw new Error(error.message);
+            for (const fid of [lama.drive_pdf_id, lama.drive_docx_id]) {
               if (fid) await trashDriveFile(fid).catch((e) => console.error("[spj] trash lama", e));
             }
+            break;
           }
-        } else {
           const { error } = await sb.from("dokumen_spj").insert({ perjadin_id: perjadinId, kegiatan_id: id, kode_template: kode, pembuat_daftar_id: null, ...kolom });
-          if (error) throw new Error(error.message);
+          if (!error) break;
+          // Cetakan lain menyisipkan lebih dulu (indeks unik p8-23): ulangi sebagai pembaruan.
+          if (error.code !== "23505" || coba > 0) throw new Error(error.message);
         }
 
         const hilang = (rendered.placeholderTidakDitemukan ?? []).filter((k) => hasil.kunciWajib.includes(k));
@@ -582,7 +614,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       }
     }
 
-    catatAudit(req, { userId: s.userId, aksi: "SPJ_CETAK", entitas: "dokumen_spj", entitasId: perjadinId, kegiatanId: id, ringkasan: `Cetak SPJ: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.length, gagal: gagal.length } });
+    catatAudit(req, { userId: s.userId, aksi: "SPJ_CETAK", entitas: "dokumen_spj", entitasId: perjadinId, kegiatanId: id, ringkasan: `Cetak SPJ: ${berhasil.length} berhasil, ${gagal.length} gagal`, metadata: { berhasil: berhasil.map((x) => x.kode), gagal: gagal.map((x) => x.kode) } });
     return NextResponse.json({ ok: berhasil.length > 0 || gagal.length === 0, berhasil, gagal, peringatan: Array.from(peringatan) });
   } catch (e) {
     console.error("[spj POST]", e);

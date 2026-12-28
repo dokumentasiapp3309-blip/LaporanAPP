@@ -9,8 +9,6 @@ import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 
 export const KODE_SPJ_AKTIF = ["LAP_PERJADIN", "PERNYATAAN_KENDARAAN", "SPD_DEPAN", "SPD_BELAKANG", "KWITANSI", "DP_RIIL"] as const;
 export type KodeSpj = (typeof KODE_SPJ_AKTIF)[number];
-/** Kode lain di Bagian 5 yang dikerjakan task berikutnya (ditolak 422 dengan pesan jelas). Kosong sejak P6.5. */
-export const KODE_SPJ_MENYUSUL: Record<string, string> = {};
 /**
  * P6.5: kode yang TIDAK dibuat lewat `POST .../spj` karena bersifat kumulatif per kegiatan (bukan per perjadin_id);
  * ditolak 422 dengan pesan yang menunjuk route yang benar.
@@ -216,8 +214,6 @@ export function validasiKodeSpj(x: unknown): { kode: KodeSpj[]; galat: string | 
       if (!hasil.includes(k as KodeSpj)) hasil.push(k as KodeSpj);
     } else if (KODE_SPJ_TERPISAH[k]) {
       return { kode: [], galat: KODE_SPJ_TERPISAH[k] };
-    } else if (KODE_SPJ_MENYUSUL[k]) {
-      return { kode: [], galat: `Template ${k} belum tersedia (dikerjakan di ${KODE_SPJ_MENYUSUL[k]}).` };
     } else {
       return { kode: [], galat: `Kode template tidak dikenal: ${k || "(kosong)"}.` };
     }

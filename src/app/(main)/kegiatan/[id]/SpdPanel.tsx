@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { bolehCetak, tglIndo } from "@/lib/spj";
 import { konfirmasi, toast, MemuatPanel, TombolProses } from "@/components/umpan-balik";
 import { unduhDrive } from "@/lib/unduh-drive";
@@ -38,9 +38,10 @@ interface Dok {
   pdf_url: string | null;
   docx_url: string | null;
   generated_at: string | null;
+  usang?: boolean;
 }
 interface DataSpj {
-  items: { perjadin_id: string; dokumen: Dok[] }[];
+  items: { perjadin_id: string; dokumen: Dok[]; terkunci?: Record<string, string> }[];
 }
 interface Baris {
   no: string;
@@ -53,7 +54,7 @@ interface HasilCetak {
   peringatan: string[];
 }
 
-const MAKS_PER_PERMINTAAN = 20;
+const MAKS_PER_PERMINTAAN = 500;
 const PAKET = [
   ["LAP_PERJADIN", "PERNYATAAN_KENDARAAN"],
   ["SPD_DEPAN", "SPD_BELAKANG"],
@@ -85,7 +86,7 @@ function rentang(l: Laporan): string {
   return a && b && a !== b ? `${a} – ${b}` : a || "-";
 }
 
-export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, onHapus }: { kegiatanId: string; bisaUbah?: boolean; onHapus?: () => void }) {
+export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, versi = 0, onHapus }: { kegiatanId: string; bisaUbah?: boolean; versi?: number; onHapus?: () => void }) {
   const urlPerjadin = `/api/kegiatan/${kegiatanId}/perjadin`;
   const urlSpj = `/api/kegiatan/${kegiatanId}/spj`;
   const [data, setData] = useState<DataPerjadin | null>(null);
@@ -107,6 +108,10 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
   const [hapusId, setHapusId] = useState<string | null>(null);
   const [langkah, setLangkah] = useState(0);
   const [hasil, setHasil] = useState<Record<string, HasilCetak | string>>({});
+  const [terkunci, setTerkunci] = useState<Record<string, Record<string, string>>>({});
+  const [massal, setMassal] = useState<string | null>(null);
+  // Baris yang disunting dan belum tersimpan tidak ditimpa data server.
+  const disunting = useRef(new Set<string>());
 
   const muatDok = useCallback(async () => {
     try {
@@ -114,8 +119,13 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
       const json = (await res.json().catch(() => null)) as DataSpj | null;
       if (!res.ok || !json?.items) return; // tidak memblokir panel
       const peta: Record<string, Dok[]> = {};
-      for (const i of json.items) peta[i.perjadin_id] = i.dokumen ?? [];
+      const kunciDok: Record<string, Record<string, string>> = {};
+      for (const i of json.items) {
+        peta[i.perjadin_id] = i.dokumen ?? [];
+        kunciDok[i.perjadin_id] = i.terkunci ?? {};
+      }
       setDok(peta);
+      setTerkunci(kunciDok);
     } catch {
       /* abaikan: tautan cetakan terakhir hanya pelengkap */
     }
@@ -123,7 +133,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
 
   const muat = useCallback(async () => {
     try {
-      const res = await fetch(urlPerjadin, { cache: "no-store" });
+      const res = await fetch(`${urlPerjadin}?ringkas=1`, { cache: "no-store" });
       const json = (await res.json().catch(() => null)) as (DataPerjadin & { error?: string }) | null;
       if (res.status === 403 || res.status === 404) return setSembunyi(true); // tanpa akses ke laporan kegiatan ini
       if (!res.ok || !json) return setGalatMuat(json?.error ?? "Gagal memuat panel nomor SPD.");
@@ -135,7 +145,10 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
         if (i.status_laporan === "DRAFT") continue;
         baru[i.perjadin_id] = { no: i.no_spd ?? "", tglSpd: tgl10(i.tgl_spd), tglKw: tgl10(i.tgl_kwitansi) };
       }
-      setEdit(baru);
+      setEdit((lama) => {
+        for (const id of disunting.current) if (baru[id] && lama[id]) baru[id] = lama[id];
+        return baru;
+      });
       void muatDok();
     } catch {
       setGalatMuat("Gagal terhubung ke server.");
@@ -144,11 +157,16 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
 
   useEffect(() => {
     void muat();
-  }, [muat]);
+  }, [muat, versi]);
 
   if (sembunyi) return null;
-  if (galatMuat) return <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galatMuat}</p>;
-  if (!data) return <MemuatPanel nama="nomor SPD" />;
+  const pesanMuat = galatMuat && (
+    <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+      <span>{galatMuat}</span>
+      <button type="button" onClick={() => void muat()} className="ui-btn ui-btn-sekunder">Coba lagi</button>
+    </div>
+  );
+  if (!data) return pesanMuat || <MemuatPanel nama="nomor SPD" />;
   if (!data.peran.lihat_semua && !data.peran.pengelola) return null;
 
   const daftar = data.items
@@ -175,18 +193,25 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
   const berubah = daftar.filter(ubah);
 
   function setBaris(id: string, tambah: Partial<Baris>) {
+    disunting.current.add(id);
     setEdit((e) => ({ ...e, [id]: { ...(e[id] ?? { no: "", tglSpd: "", tglKw: "" }), ...tambah } }));
   }
 
   function isiNomor() {
-    if (!pola.includes("{n}")) return setGalat("Pola nomor harus memuat {n}, mis. SPD-{n}/33090/2026.");
+    if (!/\{n+\}/.test(pola)) return setGalat("Pola nomor harus memuat {n} ({nnn} untuk 001), mis. SPD-{n}/33090/2026.");
     setGalat(null);
-    let n = Math.max(0, Math.floor(Number(mulai) || 1));
+    const n = Math.max(0, Math.floor(Number(mulai) || 1));
     setEdit((e) => {
       const baru = { ...e };
+      const terpakai = new Set(daftar.map((l) => kunci(baru[l.perjadin_id]?.no ?? "")).filter(Boolean));
+      let x = n; // salinan lokal: updater bisa dijalankan dua kali
+      const nomorKe = (v: number) => pola.replace(/\{(n+)\}/g, (_, z: string) => String(v).padStart(z.length, "0"));
       for (const l of daftar) {
         const b = baru[l.perjadin_id];
-        if (b && rapikan(b.no) === "") baru[l.perjadin_id] = { ...b, no: pola.replace("{n}", String(n++)) };
+        if (!b || rapikan(b.no) !== "") continue;
+        while (terpakai.has(kunci(nomorKe(x)))) x++; // lewati nomor yang sudah dipakai
+        disunting.current.add(l.perjadin_id);
+        baru[l.perjadin_id] = { ...b, no: nomorKe(x++) };
       }
       return baru;
     });
@@ -200,6 +225,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
       for (const l of daftar) {
         const b = baru[l.perjadin_id];
         if (!b) continue;
+        disunting.current.add(l.perjadin_id);
         baru[l.perjadin_id] = { ...b, tglSpd: b.tglSpd || tglMassal, tglKw: b.tglKw || tglMassal };
       }
       return baru;
@@ -215,7 +241,9 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
       const baru = { ...e };
       for (const l of daftar) {
         const b = baru[l.perjadin_id];
-        if (b) baru[l.perjadin_id] = { ...b, no, tglSpd: tglSeragam };
+        if (!b) continue;
+        disunting.current.add(l.perjadin_id);
+        baru[l.perjadin_id] = { ...b, no, tglSpd: tglSeragam };
       }
       return baru;
     });
@@ -268,6 +296,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
           return;
         }
         tersimpan += json.diubah ?? bagian.length;
+        for (const l of bagian) disunting.current.delete(l.perjadin_id);
       }
       toast(`Nomor SPD ${tersimpan} laporan tersimpan`);
       setInfo(`Bila dokumen sudah pernah dicetak, cetak ulang agar nomornya ikut berubah.`);
@@ -311,6 +340,9 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
   }
 
   // P6.5b: satu POST per pasangan `templates` agar tidak terpotong batas 60 detik.
+  // Kode yang tidak terkunci menurut GET spj (nomor, surat tugas, PPK, template).
+  const siapCetak = (id: string) => PAKET.map((p) => p.filter((k) => !terkunci[id]?.[k])).filter((p) => p.length > 0);
+
   async function cetak(l: Laporan) {
     const id = l.perjadin_id;
     setCetakId(id);
@@ -321,24 +353,26 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
       return baru;
     });
     const total: HasilCetak = { berhasil: [], gagal: [], peringatan: [] };
-    for (let i = 0; i < PAKET.length; i++) {
+    const paket = siapCetak(id);
+    for (let i = 0; i < paket.length; i++) {
       setLangkah(i + 1);
       let pesan: string | null = null;
       try {
         const res = await fetch(urlSpj, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ perjadin_id: id, templates: PAKET[i] }),
+          body: JSON.stringify({ perjadin_id: id, templates: paket[i] }),
         });
         const json = (await res.json().catch(() => null)) as (Partial<HasilCetak> & { ok?: boolean; error?: string }) | null;
-        if (!res.ok || !json?.ok) pesan = json?.error ?? `Gagal mencetak ${PAKET[i].join(", ")}.`;
+        // ok:false tanpa `error` = semua dokumen paket ini gagal; alasannya ada di `gagal`.
+        if (!res.ok || !json || json.error || (!json.ok && !json.gagal?.length)) pesan = json?.error ?? `Gagal mencetak ${paket[i].join(", ")}.`;
         else {
           total.berhasil.push(...(json.berhasil ?? []));
           total.gagal.push(...(json.gagal ?? []));
           total.peringatan.push(...(json.peringatan ?? []));
         }
       } catch {
-        pesan = `Gagal terhubung ke server saat mencetak ${PAKET[i].join(", ")}.`;
+        pesan = `Gagal terhubung ke server saat mencetak ${paket[i].join(", ")}.`;
       }
       if (pesan) total.peringatan.push(pesan);
       const salin = { berhasil: [...total.berhasil], gagal: [...total.gagal], peringatan: Array.from(new Set(total.peringatan)) };
@@ -348,8 +382,28 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
     setCetakId(null);
   }
 
+  // Dokumen terkini saja: bukan usang dan bukan milik laporan yang sedang direvisi.
+  const terkini = (l: Laporan) => (bolehCetak(l.status_laporan) ? (dok[l.perjadin_id] ?? []).filter((d) => !d.usang) : []);
+  const adaDilewati = daftar.some((l) => (dok[l.perjadin_id] ?? []).length > terkini(l).length);
+  const perluCetak = daftar.filter((l) => {
+    if (!bolehCetak(l.status_laporan) || ubah(l)) return false;
+    const ada = dok[l.perjadin_id] ?? [];
+    return siapCetak(l.perjadin_id).flat().some((k) => !ada.some((d) => d.kode_template === k && !d.usang));
+  });
+
+  async function cetakSemua() {
+    if (!(await konfirmasi({ judul: `Cetak SPJ ${perluCetak.length} laporan?`, pesan: "Diproses satu per satu; jangan tutup halaman ini sampai selesai.", labelYa: "Cetak" }))) return;
+    for (const [i, l] of perluCetak.entries()) {
+      setMassal(`${i + 1}/${perluCetak.length}`);
+      await cetak(l);
+    }
+    setMassal(null);
+    toast("Cetak massal selesai. Periksa pesan di tiap baris.");
+  }
+
   return (
     <div className={CARD}>
+      {pesanMuat}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-gray-900">Nomor SPD</h2>
         {!bisaUbah && (
@@ -441,7 +495,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
         </details>
       )}
 
-      {(["pdf_url", "docx_url"] as const).some((j) => daftar.some((l) => (dok[l.perjadin_id] ?? []).some((d) => d[j]))) && (
+      {(["pdf_url", "docx_url"] as const).some((j) => daftar.some((l) => terkini(l).some((d) => d[j]))) && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <span className="text-xs text-gray-600">Unduh semua SPJ yang sudah dicetak:</span>
           {(["pdf_url", "docx_url"] as const).map((j) => (
@@ -451,7 +505,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
               disabled={mengunduh}
               className="ui-btn ui-btn-sekunder"
               onClick={() => {
-                const tautan = daftar.flatMap((l) => (dok[l.perjadin_id] ?? []).map((d) => d[j])).filter(Boolean);
+                const tautan = daftar.flatMap((l) => terkini(l).map((d) => d[j])).filter(Boolean);
                 setMengunduh(true);
                 toast(`Memulai unduhan ${tautan.length} berkas. Izinkan bila browser meminta.`);
                 void unduhDrive(tautan).finally(() => setMengunduh(false));
@@ -461,6 +515,12 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
             </button>
           ))}
         </div>
+      )}
+      {adaDilewati && <p className="mt-1.5 text-xs text-amber-700">Dokumen usang atau milik laporan berstatus Revisi tidak ikut diunduh.</p>}
+      {bisaUbah && perluCetak.length > 0 && (
+        <button type="button" onClick={() => void cetakSemua()} disabled={proses || cetakId !== null || massal !== null} className="ui-btn ui-btn-sekunder mt-3">
+          {massal ? `Mencetak ${massal}…` : `Cetak semua yang belum/usang (${perluCetak.length})`}
+        </button>
       )}
       <div className="mt-3 overflow-x-auto rounded-lg border border-gray-200">
         <table className="ui-daftar w-full text-left text-sm sm:min-w-[680px]">
@@ -548,13 +608,20 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
                       <button
                         type="button"
                         onClick={() => void cetak(l)}
-                        disabled={!dapatCetak || kotor || proses || cetakId !== null}
+                        disabled={!dapatCetak || kotor || proses || cetakId !== null || massal !== null || siapCetak(l.perjadin_id).length === 0}
                         title={!dapatCetak ? "Laporan berstatus Revisi belum bisa dicetak." : kotor ? "Simpan perubahan nomor dulu." : undefined}
                         className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {cetakId === l.perjadin_id ? `Mencetak ${langkah}/${PAKET.length}…` : terakhir.length ? "Cetak ulang" : "Cetak"}
+                        {cetakId === l.perjadin_id ? `Mencetak ${langkah}/${siapCetak(l.perjadin_id).length}…` : terakhir.length ? "Cetak ulang" : "Cetak"}
                       </button>
                       {(!dapatCetak || kotor) && <p className="mt-1 text-amber-700">{!dapatCetak ? "Laporan berstatus Revisi belum bisa dicetak." : "Simpan perubahan nomor dulu."}</p>}
+                      {dapatCetak && Object.keys(terkunci[l.perjadin_id] ?? {}).length > 0 && (
+                        <ul className="mt-1 max-w-[16rem] text-amber-700">
+                          {Array.from(new Set(Object.values(terkunci[l.perjadin_id]))).map((a) => (
+                            <li key={a}>{a}</li>
+                          ))}
+                        </ul>
+                      )}
                       {typeof h === "string" && <p className="mt-1.5 max-w-[16rem] text-red-700">{h}</p>}
                       {h && typeof h !== "string" && (
                         <div className="mt-1.5 max-w-[16rem] space-y-0.5">
@@ -597,6 +664,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, o
                               ) : (
                                 NAMA_DOK[d.kode_template] ?? d.kode_template
                               )}
+                              {(d.usang || !dapatCetak) && <span className="ml-1 rounded bg-amber-100 px-1 text-[11px] text-amber-800">usang</span>}
                             </span>
                           ))}
                         </p>

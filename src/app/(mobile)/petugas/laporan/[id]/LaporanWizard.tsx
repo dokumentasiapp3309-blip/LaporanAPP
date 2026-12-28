@@ -16,8 +16,10 @@ import {
   galatLangkah,
   hariDalamRentang,
   hitungLamaHari,
+  periksaTanggalTugas,
   pesanBentrok,
   tanggalBentrok,
+  type MasaTugas,
 } from "@/lib/perjadin";
 import { bacaDraf, bacaRiwayat, cariSaran, catatRiwayat, hapusDraf, hapusRiwayat, kunciDraf, simpanDraf } from "@/lib/draf";
 
@@ -50,7 +52,7 @@ export interface OpsiForm {
   desa: { desa_id: string; kec_id: string; kode_desa: string; nama_desa: string }[];
   tarif_tersedia: { kec_asal_id: string; kec_tujuan_id: string }[];
   tanggal_terpakai: string[];
-  kegiatan: { kegiatan_id: string; kode_kegiatan: string; nama_kegiatan: string; maks: number; terpakai: number; sisa: number }[];
+  kegiatan: { kegiatan_id: string; kode_kegiatan: string; nama_kegiatan: string; maks: number; terpakai: number; sisa: number; masa: MasaTugas }[];
   hari_ini: string;
   uid: string;
 }
@@ -212,7 +214,10 @@ function UraianSaran({ uid, label, nilai, onUbah }: { uid: string; label: string
   );
 }
 
-function awalForm(awal: ItemLaporan | null, opsi: OpsiForm, terpakai: Set<string>): Form {
+/** Masa tugas pada kegiatan yang dipilih. */
+const masaDari = (opsi: OpsiForm, id: string): MasaTugas => opsi.kegiatan.find((k) => k.kegiatan_id === id)?.masa ?? { mulai: null, selesai: null };
+
+function awalForm(awal: ItemLaporan | null, opsi: OpsiForm, terpakai: Set<string>, masa: MasaTugas): Form {
   if (awal) {
     return {
       tgl_berangkat: awal.tgl_berangkat,
@@ -225,9 +230,10 @@ function awalForm(awal: ItemLaporan | null, opsi: OpsiForm, terpakai: Set<string
         : [{ jam_mulai: "", jam_selesai: "", uraian: "" }],
     };
   }
-  let tgl = opsi.hari_ini;
-  for (let i = 0; i < 60 && terpakai.has(tgl); i++) tgl = tambahHari(tgl, 1);
-  if (terpakai.has(tgl)) tgl = "";
+  // Tanggal awal: hari bebas terbaru yang masih di dalam masa tugas.
+  let tgl = masa.selesai && masa.selesai < opsi.hari_ini ? masa.selesai : opsi.hari_ini;
+  for (let i = 0; i < 60 && terpakai.has(tgl); i++) tgl = tambahHari(tgl, -1);
+  if (terpakai.has(tgl) || periksaTanggalTugas(tgl, tgl, masa, opsi.hari_ini)) tgl = "";
   return {
     tgl_berangkat: tgl,
     tgl_kembali: tgl,
@@ -264,7 +270,7 @@ export default function LaporanWizard({
 
   const [langkah, setLangkah] = useState(0);
   const [kegiatanId, setKegiatanId] = useState(kegiatanAwal);
-  const [f, setF] = useState<Form>(() => awalForm(awal, opsi, terpakai));
+  const [f, setF] = useState<Form>(() => awalForm(awal, opsi, terpakai, masaDari(opsi, kegiatanAwal)));
   const [asalPilih, setAsalPilih] = useState("");
   const [banyakHari, setBanyakHari] = useState(!!awal && awal.tgl_berangkat !== awal.tgl_kembali);
   const [perjadinId, setPerjadinId] = useState<string | null>(awal?.perjadin_id ?? null);
@@ -272,6 +278,8 @@ export default function LaporanWizard({
   const [galat, setGalat] = useState("");
   const [sibuk, setSibuk] = useState(false);
   const dasar = `/api/kegiatan/${kegiatanId}/perjadin`;
+  const masa = masaDari(opsi, kegiatanId);
+  const luarTugas = (iso: string) => periksaTanggalTugas(iso, iso, masa, opsi.hari_ini) !== null;
   // Isian yang belum tersimpan di server.
   const [tersimpan, setTersimpan] = useState(() => JSON.stringify([f, asalPilih]));
   const kotor = JSON.stringify([f, asalPilih]) !== tersimpan;
@@ -392,7 +400,9 @@ export default function LaporanWizard({
   }
 
   async function lanjut() {
-    const g = galatLangkah(langkah, payload());
+    const g =
+      galatLangkah(langkah, payload()) ??
+      (langkah === 0 ? periksaTanggalTugas(f.tgl_berangkat, f.tgl_kembali || f.tgl_berangkat, masa, opsi.hari_ini) : null);
     if (g) {
       if (langkah === 1) setButirBuka(Math.max(0, f.kegiatan.findIndex((b) => !butirLengkap(b))));
       setGalat(g);
@@ -547,7 +557,7 @@ export default function LaporanWizard({
                 <Kalender
                   nilai={f.tgl_berangkat}
                   bulanAwal={f.tgl_berangkat || opsi.hari_ini}
-                  nonaktif={(iso) => terpakai.has(iso)}
+                  nonaktif={(iso) => terpakai.has(iso) || luarTugas(iso)}
                   tandai={banyakHari ? (iso) => iso > f.tgl_berangkat && iso <= f.tgl_kembali : undefined}
                   onPilih={(iso) => {
                     setF((p) => ({
@@ -558,7 +568,7 @@ export default function LaporanWizard({
                     setKalender("");
                   }}
                 />
-                <p className="mt-1 text-xs text-gray-500">Tanggal yang dicoret sudah dipakai laporan perjalanan dinas lain milik Anda.</p>
+                <p className="mt-1 text-xs text-gray-500">Tanggal yang tidak bisa dipilih: di luar masa tugas, di masa depan, atau sudah dipakai laporan lain.</p>
               </>
             )}
           </div>
@@ -586,7 +596,7 @@ export default function LaporanWizard({
                 <Kalender
                   nilai={f.tgl_kembali}
                   bulanAwal={f.tgl_kembali || f.tgl_berangkat || opsi.hari_ini}
-                  nonaktif={kembaliNonaktif}
+                  nonaktif={(iso) => kembaliNonaktif(iso) || luarTugas(iso)}
                   tandai={(iso) => iso >= f.tgl_berangkat && iso < f.tgl_kembali}
                   onPilih={(iso) => {
                     set("tgl_kembali", iso);

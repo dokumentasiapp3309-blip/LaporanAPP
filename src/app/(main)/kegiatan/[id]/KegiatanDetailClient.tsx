@@ -482,7 +482,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   }}
                 />,
               )}
-              {isi(n, "spd", <SpdPanel key={`spd-${versiVerifikasi}`} kegiatanId={kegiatanId} bisaUbah={bisaUbah} onHapus={() => {
+              {isi(n, "spd", <SpdPanel versi={versiVerifikasi} kegiatanId={kegiatanId} bisaUbah={bisaUbah} onHapus={() => {
                 setVersiVerifikasi((v) => v + 1);
                 setAdaBaru((v) => v + 1);
                 void muatProgres();

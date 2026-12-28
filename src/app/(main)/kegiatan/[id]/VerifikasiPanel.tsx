@@ -57,6 +57,7 @@ export default function VerifikasiPanel({
   const [rekap, setRekap] = useState<Rekap | null>(null);
   const [galat, setGalat] = useState("");
   const [semua, setSemua] = useState(false);
+  const [galatMuat, setGalatMuat] = useState("");
   const [saring, setSaring] = useState<"" | "kirim" | "tidak" | "belum">("");
   const [buka, setBuka] = useState<string | null>(null);
   const [revisi, setRevisi] = useState<{ id: string; catatan: string } | null>(null);
@@ -67,11 +68,12 @@ export default function VerifikasiPanel({
       const r = await fetch(url, { cache: "no-store" });
       if (r.status === 403 || r.status === 404) return setSembunyi(true);
       const j = await r.json().catch(() => null);
-      if (!r.ok || !j?.items) return setGalat(j?.error ?? "Gagal memuat laporan.");
+      if (!r.ok || !j?.items) return setGalatMuat(j?.error ?? "Gagal memuat laporan.");
+      setGalatMuat("");
       setItems(j.items as Item[]);
       setRekap((j.rekap ?? null) as Rekap | null);
     } catch {
-      setGalat("Gagal terhubung ke server.");
+      setGalatMuat("Gagal terhubung ke server.");
     }
   }, [url]);
 
@@ -178,7 +180,13 @@ export default function VerifikasiPanel({
         </button>
       )}
       {galat && <p role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-xs text-red-700">{galat}</p>}
-      {!items && !galat && <MemuatPanel nama="laporan" />}
+      {galatMuat && (
+        <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-red-50 p-2 text-xs text-red-700">
+          <span>{galatMuat}</span>
+          <button type="button" onClick={() => void muat()} className="ui-btn ui-btn-sekunder">Coba lagi</button>
+        </div>
+      )}
+      {!items && !galatMuat && <MemuatPanel nama="laporan" />}
       {items && daftar.length === 0 && (
         <p className="mt-2 text-sm text-gray-500">{semua || !dasar.length ? "Belum ada laporan yang diajukan." : lipatSelesai ? "Semua laporan yang diajukan sudah disetujui." : "Tidak ada laporan yang menunggu."}</p>
       )}

@@ -32,6 +32,7 @@ Risiko = kemungkinan merusak hal lain saat diperbaiki. Risiko dan usaha adalah p
 ### Temuan terbuka (per 2026-12-27)
 | Kelompok | No | Ringkasnya | Risiko | Usaha |
 |---|---|---|---|---|
+| B | 147 | Opsi form perjadin masih dikirim di setiap muat (klien, cek S10/S11) | Rendah | Kecil |
 | D | 8 | Akun masih ber-password awal (cek daftarnya) | Rendah | Kecil |
 | D | 43 | Menu terpotong di tabel (uji tampilan) | Rendah | Kecil |
 | D | 127 | Ukur durasi satu lampiran besar | Sedang | Kecil |
@@ -49,7 +50,7 @@ Review HANYA paket ini, jangan ubah kode. Periksa berurutan:
 3. Performa & load data (query berulang, tanpa paging, data berlebih, fetch ganda)
 4. UX & tampilan (loading, pesan gagal, konfirmasi, layar HP)
 5. Kode mati/duplikat  6. Fitur yang layak di-upgrade
-Maksimal 10 temuan, yang paling berdampak dulu. Jika perlu file di luar paket, sebutkan, jangan menebak.
+Maksimal 20 temuan, yang paling berdampak dulu. Jika perlu file di luar paket, sebutkan, jangan menebak.
 Keluaran: baris tabel Temuan (kolom sama) + 1 baris status sesi, LALU file REVIEW_PROGRES.md lengkap
 yang sudah diperbarui (ikuti bagian "Perintah wajib").
 Kelompokkan tiap temuan (A-E) beserta risiko dan usaha memperbaikinya.
@@ -85,6 +86,7 @@ Jangan pernah melampirkan `.env*`, kunci service_role, atau token Google.
 - Temuan 60 (nol di depan NKS/no urut saat tempel) tidak diperbaiki.
 - Temuan 41, 51, dan 63 tidak diperbaiki.
 - Temuan 102 bagian B (transaksi) diabaikan.
+- Temuan 154: Kwitansi/DP Riil tetap boleh dicetak saat Diajukan. Temuan 160: tidak ada aturan urutan tanggal.
 
 ## Status sesi
 | Sesi | Isi | Status | Tanggal |
@@ -98,8 +100,8 @@ Jangan pernah melampirkan `.env*`, kunci service_role, atau token Google.
 | S06 | Detail kegiatan & duplikasi | Selesai | 2026-12-27 |
 | S07 | Penugasan & alokasi | Selesai | 2026-12-27 |
 | S08 | Surat tugas | Selesai | 2026-12-27 |
-| S09 | Perjadin: server | | |
-| S10 | SPD, verifikasi & SPJ | | |
+| S09 | Perjadin: server | Selesai | 2026-12-27 |
+| S10 | SPD, verifikasi & SPJ |Selesai | 2026-12-28 |
 | S11 | Laporan petugas (mobile) | | |
 | S12 | Dokumen, template & Google Drive | | |
 | S13 | Daftar hadir, sesi, jenis pertemuan | | |
@@ -269,6 +271,32 @@ Tingkat: Kritis (data bocor/rusak), Tinggi (fitur salah/sangat lambat), Sedang (
 | 136 | S08 | Rendah | Duplikat | api/kegiatan/[id]/surat-tugas/route.ts | Terbukti: alur per orang dan Lampiran (pejabat, folder, wilayah, simpan, bersih-bersih) ditulis dua kali. | Satukan bertahap. | Dipasang, uji belum dicatat |
 | 137 | S08 | Rendah | Sampah | api/kegiatan/[id]/surat-tugas/route.ts:48; SuratTugasPanel.tsx | Terbukti: KOLOM_TUGAS hanya dipakai Lampiran (dua tempat lain menulis ulang); variabel "gabung" di selesai/buat menutupi state "gabung". | Pakai konstanta; ganti nama variabel. | Dipasang, uji belum dicatat |
 | 138 | S08 | Rendah | Performa | api/petugas/surat-tugas/route.ts | Terbukti: akun dibaca lagi sesudah requireSession dan semua surat diambil sebelum disaring 3 bulan. | Saring di query. | Dipasang, uji belum dicatat |
+| 139 | S09 | Tinggi | Bug | api/kegiatan/[id]/perjadin/route.ts:213, 232 | Terbukti: daftar dipotong .limit(500) tanpa pemberitahuan; butir dibaca per 100 laporan tanpa paging, sehingga lewat 1.000 baris terpotong. Dugaan: kegiatan besar kehilangan laporan lama di verifikasi/SPD dan butir tidak lengkap. | Pakai ambilSemua untuk laporan dan butir. | Selesai, lancar (konfirmasi pemilik) |
+| 140 | S09 | Sedang | Bug | api/kegiatan/[id]/perjadin/route.ts:444; lib/perjadin-akses.ts | Terbukti: galat query diabaikan (cek kuota, penugasan saya, tarif, desa, bentrok). Bila gagal, kuota dianggap kosong atau muncul pesan keliru ("tidak punya penugasan", "tarif belum ada"). | Teruskan galat sebagai 500; jangan anggap data kosong. | Selesai, lancar (konfirmasi pemilik) |
+| 141 | S09 | Tinggi | Bug | api/kegiatan/[id]/perjadin/route.ts:124 | Terbukti: tarif dipilih menurut hari ini, bukan tanggal berangkat; setiap simpan ulang (termasuk revisi) menghitung ulang. Dugaan: biaya berubah bila tarif berganti sesudah perjalanan. | Konfirmasi aturan; bila perlu pakai tgl_berangkat sebagai acuan tarif. | Selesai, lancar (konfirmasi pemilik) |
+| 142 | S09 | Sedang | Bug | api/kegiatan/[id]/perjadin/route.ts:428, 509 | Terbukti: tanggal perjalanan tidak dibandingkan dengan masa tugas penugasan atau hari ini, jadi bisa diajukan untuk tanggal di luar tugas atau masa depan. | Konfirmasi aturan; lalu tolak atau beri peringatan. | Selesai, lancar (konfirmasi pemilik) |
+| 143 | S09 | Sedang | Hak akses | lib/perjadin-akses.ts:73 | Terbukti: pengelola mensyaratkan bisaUbah, yang selalu false pada kegiatan arsip; Admin/Ketua Tim tidak lagi melihat tarif dan total di arsip. | Pisahkan hak lihat nominal dari hak ubah (Viewer tetap tidak). | Selesai, lancar (konfirmasi pemilik) |
+| 144 | S09 | Sedang | Bug | api/kegiatan/[id]/perjadin/route.ts:591 | Terbukti: nomor SPD disimpan satu per satu, sehingga gagal di tengah menyisakan sebagian. Dugaan: di mode pola (bukan seragam), dua pengelola bersamaan bisa memberi nomor sama. Nomor sama di mode seragam memang fitur. | Fungsi database seperti p8-21 (antre per kegiatan). | Selesai, lancar (konfirmasi pemilik) |
+| 145 | S09 | Sedang | Bug | api/kegiatan/[id]/perjadin/route.ts:560 | Terbukti: PUT menghapus lalu menyisip butir, dan tukar tanggal terpakai, tanpa transaksi. Bila sisip gagal, butir lama hilang. | Fungsi database untuk simpan laporan + butir + tanggal. | Selesai, lancar (konfirmasi pemilik) |
+| 146 | S09 | Rendah | UX | lib/perjadin.ts:129 | Terbukti: pesan tutup sisa menyuruh "ajukan atau hapus" laporan Draf/Revisi, padahal pemilik tidak boleh menghapus laporan Revisi. | Sebut "ajukan ulang" untuk Revisi. | Selesai, lancar (konfirmasi pemilik) |
+| 147 | S09 | Rendah | Performa | api/kegiatan/[id]/perjadin/route.ts:213, 365 | Terbukti: GET berurutan, rekap membaca ulang semua laporan, dan opsi form (desa, tarif, tanggal) dikirim di setiap muat. Dugaan: terasa lambat; ukur di P2. | Paralelkan; pakai ulang data; opsi hanya saat form dibuka (cek pemakai di S10/S11). | Sebagian (server diparalelkan; opsi form masih dikirim tiap muat) |
+| 148 | S09 | Rendah | Sampah/Upgrade | api/kegiatan/[id]/perjadin/route.ts:65; perjadin/foto/route.ts; lib/perjadin-akses.ts | Terbukti: ada sisa kode (hariIniWibIso, void req, cast hakX, URL foto ditulis dua kali); galat Drive foto tidak dicatat ke log; audit hapus tidak memuat nomor SPD. | Rapikan, tambah console.error dan metadata no_spd. | Selesai, lancar (konfirmasi pemilik) |
+| 149 | S10 | Tinggi | Bug | SpdPanel.tsx (cetak); api/kegiatan/[id]/spj/route.ts | Terbukti: bila semua dokumen dalam satu paket gagal, server membalas ok:false tanpa error, lalu panel membuang daftar gagal dan hanya menulis "Gagal mencetak ...". Alasan (mis. PPK belum diatur) hilang. | Tampilkan json.gagal walau ok:false. | Dipasang, uji belum dicatat |
+| 150 | S10 | Tinggi | Bug | api/kegiatan/[id]/spj/route.ts (POST) | Terbukti: galat query butir, foto, surat tugas, pejabat, anggaran, dan wilayah diabaikan. Dugaan: saat database gangguan, dokumen tercetak tanpa foto/isian dan menggantikan file lama yang benar. | Teruskan galat sebagai 500 sebelum membuat dokumen. | Dipasang, uji belum dicatat |
+| 151 | S10 | Tinggi | Bug | SpdPanel.tsx | Terbukti: penanda "usang" dari server tidak dipakai; tautan "Terakhir" dan "Unduh semua" memuat dokumen lama, termasuk laporan berstatus Revisi. | Tandai dokumen usang dan keluarkan dari unduh semua. | Dipasang, uji belum dicatat |
+| 152 | S10 | Sedang | Bug | api/kegiatan/[id]/spj/route.ts (usang) | Terbukti: usang hanya dibandingkan dengan laporan.updated_at; surat tugas yang dibuat ulang (nomor baru) tidak membuat SPD belakang/pernyataan ditandai usang. | Bandingkan juga waktu surat tugas (cek kolom waktunya). | Dipasang (perlu p8-23), uji belum dicatat |
+| 153 | S10 | Sedang | Hak akses | api/kegiatan/[id]/spj/route.ts (cakupan, kirimPdf) | Terbukti: di kegiatan arsip bisaUbah=false, sehingga Admin/Ketua Tim tidak mendapat tautan Kwitansi/DP Riil (tidak konsisten dengan perbaikan 143), dan pratinjau PDF ditolak untuk semua walau tautan Drive tetap diberikan. | Pakai hak lihat nominal terpisah dari hak cetak; izinkan pratinjau arsip. | Dipasang, uji belum dicatat |
+| 154 | S10 | Sedang | Bug | lib/spj.ts (STATUS_BOLEH_CETAK) | Terbukti: Kwitansi dan DP Riil boleh dicetak saat laporan masih DIAJUKAN, sebelum diverifikasi (keputusan lama dibuat saat verifikasi belum ada). | Konfirmasi aturan; bila perlu dokumen uang mensyaratkan DISETUJUI. | Tidak diperbaiki (keputusan pemilik: tidak usah) |
+| 155 | S10 | Sedang | Bug | SpdPanel.tsx (simpan, key di KegiatanDetailClient:485) | Terbukti: isian nomor yang belum tersimpan ditimpa data server saat penyimpanan bertahap gagal di tengah, dan hilang saat panel dipasang ulang sesudah verifikasi di tab yang sama. | Pertahankan isian yang disunting; segarkan tanpa mengganti key. | Dipasang, uji belum dicatat |
+| 156 | S10 | Sedang | Bug | SpdPanel.tsx (simpan) | Terbukti: menggeser nomor lebih dari 20 laporan ditolak "sudah dipakai", karena batch pertama bentrok dengan nomor lama di batch berikutnya (sejenis temuan 111). | Naikkan batas dan kirim sekali (fungsi p8-22 sudah satu transaksi). | Dipasang, uji belum dicatat |
+| 157 | S10 | Sedang | Bug | api/kegiatan/[id]/spj/route.ts (dokumen_spj) | Dugaan: dua cetak bersamaan membuat baris ganda; cetak berikutnya hanya memperbarui satu baris tetapi membuang file semua baris, sehingga ada tautan mati. | Cek data ganda, lalu indeks unik (perjadin_id, kode_template) dan upsert. | Dipasang, uji belum dicatat |
+| 158 | S10 | Rendah | UX | SpdPanel.tsx | Terbukti: tombol Cetak aktif walau nomor SPD, surat tugas, PPK, atau template belum siap; data "terkunci" dari GET spj tidak dipakai. | Tampilkan alasan terkunci dan cetak hanya yang siap. | Dipasang, uji belum dicatat |
+| 159 | S10 | Rendah | UX | SpdPanel.tsx; VerifikasiPanel.tsx | Terbukti: gagal muat tidak punya tombol coba lagi (SPD mengganti seluruh panel); pesan galat Verifikasi tetap menempel walau muat ulang berhasil. | Tambah "Coba lagi" dan hapus galat saat muat berhasil. | Dipasang, uji belum dicatat |
+| 160 | S10 | Rendah | Upgrade | SpdPanel.tsx; api/kegiatan/[id]/perjadin | Terbukti: tanggal SPD, kwitansi, dan surat tugas tidak dibandingkan dengan tanggal perjalanan. | Konfirmasi aturan; minimal peringatan. | Tidak diperbaiki (pemilik: tidak ada aturan) |
+| 161 | S10 | Rendah | Performa | api/kegiatan/[id]/spj/route.ts (GET); SpdPanel.tsx | Terbukti: GET spj berurutan, mengambil semua laporan lalu menyaring di server, membaca 6 template satu per satu; panel SPD juga memuat GET perjadin lengkap (butir, foto) yang tidak dipakai. | Paralelkan, saring di query, dan beri mode ringkas. | Dipasang, uji belum dicatat |
+| 162 | S10 | Rendah | Upgrade | SpdPanel.tsx | Terbukti: cetak hanya satu laporan sekali klik. | Tombol "Cetak semua yang siap" berurutan dengan progres. | Dipasang, uji belum dicatat |
+| 163 | S10 | Rendah | Upgrade | SpdPanel.tsx (isiNomor) | Terbukti: pola hanya mengganti {n} pertama, tanpa nol di depan, dan nomor awal tidak melihat nomor yang sudah dipakai. | Samakan dengan pola {nnn} di surat tugas. | Dipasang, uji belum dicatat |
+| 164 | S10 | Rendah | Sampah/Duplikat | lib/spj.ts; api/kegiatan/[id]/spj/route.ts | Terbukti: KODE_SPJ_MENYUSUL kosong; format rupiah ganda dengan docgen; audit cetak tidak mencatat kode dokumen. | Buang yang kosong; tambah kode ke metadata audit. | Dipasang (format rupiah ganda dibiarkan), uji belum dicatat |
 
 Catatan S01: route tulis yang tidak memakai requireSession (perjadin, updating, sampel/alokasi, penilaian, mitra) perlu dipastikan memeriksa Viewer dari database di sesinya masing-masing (S09, S14, S20, S21, S24).
 
@@ -281,8 +309,12 @@ Tambahan S01: halaman Admin > Keamanan Akun (kunci sementara & permanen, daftar 
 - Temuan 1-77 sudah dicek ada di kode, kecuali yang menyangkut isi database, folder public, atau uji layar (6-13, 41, 43).
 - `p8-15` sudah dijalankan (indeks `idx_penugasan_user` ada di database).
 - S08: temuan 108-138 dipasang (`perbaikan-S08.zip`), uji belum dicatat. tsc bersih; fungsi p8-21 lolos uji di PostgreSQL 16 dengan tabel tiruan.
-- Jalankan di Supabase sebelum deploy, urut: `p8-20-unik-penugasan.sql`, `p8-21-surat-tugas.sql` (BELUM tercatat dijalankan).
-- Sesi berikutnya: review S09. Nomor temuan baru mulai 139.
+- p8-20 dan p8-21 sudah dijalankan di Supabase (konfirmasi pemilik). Uji 102A dan 108-138 belum dicatat.
+- S09: selesai dan lancar (konfirmasi pemilik), termasuk p8-22; 147 sebagian.
+- Keputusan 141: tarif menurut tanggal berangkat (tarif diubah di tempat, jadi riwayat nominal tidak ada). 142: tanggal di luar masa tugas/masa depan ditolak.
+- S10: 149-153, 155-159, 161-164 dipasang (`perbaikan-S10.zip`), uji belum dicatat; 154 dan 160 ditutup tanpa perubahan. Jalankan `p8-23-spj.sql` sebelum deploy.
+- Mulai S10: maksimal 20 temuan per sesi review.
+- Sesi berikutnya: review S11. Nomor temuan baru mulai 165.
 
 ## Catatan Advisor (jangan diulang)
 - "RLS Enabled No Policy" (36 tabel, INFO): disengaja, jangan tambah policy.
@@ -291,6 +323,6 @@ Tambahan S01: halaman Admin > Keamanan Akun (kunci sementara & permanen, daftar 
 
 ## Ringkasan database
 - 36 tabel aplikasi, semua RLS aktif tanpa policy. Akses hanya lewat server (service_role).
-- Urutan migrasi: schema, p2-2, p3-4, p4-3b, p5-3, p5-4, p6-1, p6-1b, p7-1, p7-2, p7-3, p8-1, p8-2, p8-3, p8-4, p8-5, p8-6-nama-proper, p8-6-sisa, p8-7, p8-8, p8-9, p8-10, p8-11, p8-12, p8-14, p8-15, p8-16, p8-17, p8-18, p8-19, p8-20, p8-21. (p8-13 tidak ada di zip.)
+- Urutan migrasi: schema, p2-2, p3-4, p4-3b, p5-3, p5-4, p6-1, p6-1b, p7-1, p7-2, p7-3, p8-1, p8-2, p8-3, p8-4, p8-5, p8-6-nama-proper, p8-6-sisa, p8-7, p8-8, p8-9, p8-10, p8-11, p8-12, p8-14, p8-15, p8-16, p8-17, p8-18, p8-19, p8-20, p8-21, p8-22, p8-23. (p8-13 tidak ada di zip.)
 - Sudah diuji di PostgreSQL 16 kosong (sampai p8-14): semua lolos. p8-19 dan p8-20 belum diuji; p8-21 diuji dengan tabel tiruan saja. Kolom pada select/filter di kode cocok (insert/update belum dicek).
 - Hapus kegiatan dan penugasan sudah dijaga: ditolak bila ada data turunan.
