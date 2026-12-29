@@ -199,7 +199,7 @@ export default function GaleriClient({ kegiatanId, namaKegiatan }: { kegiatanId:
           {data.items.map((f) => (
             <li key={f.foto_id} className="overflow-hidden rounded-lg border border-gray-200">
               <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto ${f.keterangan ?? f.responden}`} label="Foto" />
-              <div className="space-y-0.5 p-2 text-[11px] leading-tight text-gray-500">
+              <div className="space-y-0.5 p-2 text-xs leading-tight text-gray-500">
                 <p className="truncate text-xs font-medium text-gray-900">{f.kategori ?? f.responden}</p>
                 {f.keterangan && <p className="break-words text-gray-700">{f.keterangan}</p>}
                 <p className="truncate">{f.petugas}</p>

@@ -18,6 +18,8 @@ export default function KegiatanMonitoringPage({ params }: { params: Promise<{ i
   );
 }
 
+const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
+
 function Kerangka() {
   return (
     <main className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
@@ -45,10 +47,13 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
   if (!hasil) notFound(); // tidak ada / tidak berhak: 404 agar keberadaan tidak bocor
   if (!(await bolehKegiatanDesktop(sesi.userId, id))) notFound(); // RL.2
   const { kegiatan } = hasil;
+  // Sama dengan penjaga halaman galeri.
+  const bolehGaleri = kegiatan.tipe_kegiatan === "LAPANGAN" && (hasil.isAdmin || hasil.isViewer || hasil.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p)));
   const namaKegiatan = String(kegiatan.nama_kegiatan ?? "Detail Kegiatan");
 
   return (
     <main className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-2">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-gray-500 sm:text-sm">
         <Link href="/kegiatan" className="hover:text-blue-700 hover:underline">
           Kegiatan
@@ -66,6 +71,12 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
           Monitoring
         </span>
       </nav>
+        {bolehGaleri && (
+          <Link href={`/kegiatan/${id}/galeri`} className="ui-btn ui-btn-sekunder">
+            Galeri foto
+          </Link>
+        )}
+      </div>
 
       {kegiatan.tipe_kegiatan === "LAPANGAN" && kegiatan.ada_updating === true ? (
         <MonitoringPilihan kegiatanId={id} namaKegiatan={namaKegiatan} />

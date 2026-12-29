@@ -120,7 +120,7 @@ export function DonutSampel({
 /** Legenda warna donut (3 segmen). */
 export function LegendaDonut({ namaUtama = "Berhasil", namaTengah = "Non-respon" }: { namaUtama?: string; namaTengah?: string }) {
   return (
-    <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-600">
+    <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600">
       <li className="flex items-center gap-1">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: WARNA.selesai }} aria-hidden="true" />
         {namaUtama}
@@ -148,7 +148,7 @@ export function BadgeTempo({ tempo }: { tempo: HasilTempo | null }) {
   if (!tempo) return null;
   const g = WARNA_TEMPO[tempo.status];
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${g.kelas}`} title={`Target hari ini ${tempo.target}%`}>
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${g.kelas}`} title={`Target hari ini ${tempo.target}%`}>
       {g.nama} · target {tempo.target}%
     </span>
   );
@@ -239,7 +239,7 @@ export function BarSebaran({
   return (
     <div>
       <p className="text-xs font-medium text-gray-700">{judul}</p>
-      {keterangan && <p className="text-[11px] text-gray-500">{keterangan}</p>}
+      {keterangan && <p className="text-xs text-gray-500">{keterangan}</p>}
       {total === 0 ? (
         <p className="mt-1 text-xs text-gray-500">Belum ada petugas dengan sampel utama.</p>
       ) : (
@@ -252,7 +252,7 @@ export function BarSebaran({
                 onClick={() => setPilih(pilih === i ? null : i)}
                 aria-expanded={pilih === i && s.jumlah > 0}
                 aria-label={`${s.rentang} persen: ${s.jumlah} petugas (${Math.round((s.jumlah / total) * 100)}% dari ${total})`}
-                className={`flex min-h-11 w-full items-center gap-2 rounded px-1 text-left text-[11px] text-gray-600 transition-colors enabled:hover:bg-gray-50 sm:min-h-8 ${pilih === i && s.jumlah > 0 ? "bg-blue-50" : ""}`}
+                className={`flex min-h-11 w-full items-center gap-2 rounded px-1 text-left text-xs text-gray-600 transition-colors enabled:hover:bg-gray-50 sm:min-h-8 ${pilih === i && s.jumlah > 0 ? "bg-blue-50" : ""}`}
               >
                 <span className="w-12 shrink-0 tabular-nums">{s.rentang}%</span>
                 <span className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-gray-100 ring-1 ring-inset ring-gray-200/60" aria-hidden="true">
@@ -271,11 +271,11 @@ export function BarSebaran({
                     <li key={p.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
                       <span className="min-w-0">
                         <span className="block break-words font-medium text-gray-900">{p.nama || "-"}</span>
-                        <span className="block break-words text-[11px] text-gray-500">Pengawas: {p.pengawas || "Tanpa pengawas"}</span>
+                        <span className="block break-words text-xs text-gray-500">Pengawas: {p.pengawas || "Tanpa pengawas"}</span>
                       </span>
                       <span className="shrink-0 text-right tabular-nums">
                         <span className="block font-semibold text-gray-900">{p.persen}%</span>
-                        <span className="block text-[11px] text-gray-500">{p.selesai}/{p.total}</span>
+                        <span className="block text-xs text-gray-500">{p.selesai}/{p.total}</span>
                       </span>
                     </li>
                   ))}
@@ -414,9 +414,9 @@ export function BarTumpukSeratus({
           <div className="flex flex-1 gap-3 px-1 sm:gap-4">
             {items.map((it) => (
               <div key={it.id} className="w-[4.5rem] shrink-0 text-center sm:w-20" title={it.label}>
-                <p className="line-clamp-3 break-words text-[11px] font-medium leading-tight text-gray-700">{it.label}</p>
+                <p className="line-clamp-3 break-words text-xs font-medium leading-tight text-gray-700">{it.label}</p>
                 {it.sublabel && <p className="break-words text-[10px] tabular-nums text-gray-400">{it.sublabel}</p>}
-                <p className="mt-0.5 text-[11px] tabular-nums leading-tight">
+                <p className="mt-0.5 text-xs tabular-nums leading-tight">
                   <span className="block text-emerald-700">{Math.max(0, it.selesai)} {namaUtama.toLowerCase()}</span>
                   <span className="block text-amber-700">{Math.max(0, it.nonRespon)} {namaTengah.toLowerCase()}</span>
                   <span className="block text-slate-600">{Math.max(0, it.belum)} belum</span>

@@ -1,5 +1,7 @@
 "use client";
 
+import { Segmen, KeadaanGagal } from "@/components/ui";
+
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hariIniWib, INTERVAL_REFRESH_MS, ringkasKpi, statusTempo } from "@/lib/monitoring";
@@ -78,9 +80,9 @@ async function panggil(url: string) {
 function KartuKpi({ judul, nilai, ket, tone = "biasa" }: { judul: string; nilai: string; ket?: string; tone?: "biasa" | "bahaya" }) {
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
-      <p className="text-[11px] font-medium uppercase tracking-wide text-gray-500">{judul}</p>
+      <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{judul}</p>
       <p className={`mt-1 text-2xl font-semibold tabular-nums ${tone === "bahaya" ? "text-red-600" : "text-gray-900"}`}>{nilai}</p>
-      {ket && <p className="mt-0.5 text-[11px] text-gray-500">{ket}</p>}
+      {ket && <p className="mt-0.5 text-xs text-gray-500">{ket}</p>}
     </div>
   );
 }
@@ -238,20 +240,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
   return (
     <section ref={akar} className={`space-y-4 ${penuh ? "overflow-y-auto bg-gray-50 p-4" : ""}`}>
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-gray-200 bg-white px-3 py-2.5 shadow-sm sm:px-4 sm:py-3">
-        <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs sm:text-sm">
-          {(["aktif", "arsip"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTab(t)}
-              className={`whitespace-nowrap rounded-full px-3 py-1 font-medium transition-colors ${
-                tab === t ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
-              }`}
-            >
-              {t === "aktif" ? `Kegiatan ${data?.tahun_aktif ?? ""}`.trim() : "Arsip"}
-            </button>
-          ))}
-        </div>
+        <Segmen label="Daftar kegiatan" aktif={tab} onPilih={setTab} pilihan={[{ id: "aktif", nama: `Kegiatan ${data?.tahun_aktif ?? ""}`.trim() }, { id: "arsip", nama: "Arsip" }]} />
         <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
           {data?.hanya_lihat && (
             <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200">
@@ -277,7 +266,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-gray-200 bg-white px-3 py-2.5 shadow-sm sm:gap-3 sm:px-4 sm:py-3">
+      <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 flex-1 sm:max-w-xs lg:max-w-sm">
           <input
             value={qInput}
@@ -308,14 +297,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
         </details>
       </div>
 
-      {galat && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
-          <span>{galat}</span>
-          <button type="button" onClick={() => void muat()} className="font-medium underline">
-            Coba lagi
-          </button>
-        </div>
-      )}
+      {galat && <KeadaanGagal pesan={galat} onCobaLagi={() => void muat()} />}
 
       {data && !usang && data.total_kegiatan >= MAKS_KEGIATAN && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -346,30 +328,6 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
               tone={kpi.kegiatan_tertinggal > 0 ? "bahaya" : "biasa"}
             />
             <KartuKpi judul="Non-respon" nilai={kpi.utama > 0 ? `${kpi.rasio_non_respon}%` : "—"} ket={`${kpi.non_respon} sampel`} />
-          </div>
-
-          <div className="grid gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:grid-cols-[auto_minmax(0,1fr)] lg:items-center">
-            <div className="flex flex-col items-center gap-2">
-              <DonutSampel utama={kpi.utama} ditangani={kpi.ditangani} nonRespon={kpi.non_respon} persen={kpi.persen} judul="Seluruh kegiatan yang tampil" />
-              <ul className="flex gap-3 text-sm font-semibold tabular-nums text-gray-900">
-                {[
-                  { teks: "Berhasil", n: Math.max(0, kpi.ditangani - kpi.non_respon), warna: "bg-emerald-500" },
-                  { teks: "Non-respon", n: kpi.non_respon, warna: "bg-amber-500" },
-                  { teks: "Belum", n: Math.max(0, kpi.utama - kpi.ditangani), warna: "bg-slate-300" },
-                ].map((x) => (
-                  <li key={x.teks} title={x.teks} className="flex items-center gap-1">
-                    <span className={`h-2.5 w-2.5 rounded-full ${x.warna}`} aria-hidden="true" />
-                    {x.n.toLocaleString("id-ID")}
-                    <span className="sr-only">{x.teks}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            {dataTumpukGlobal.items.length > 0 && (
-              <div className="min-w-0 border-t border-gray-100 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
-                <BarTumpukSeratus items={dataTumpukGlobal.items} judul={dataTumpukGlobal.judul} />
-              </div>
-            )}
           </div>
 
           {kelompokTampil.length === 0 && !memuat && (
@@ -411,7 +369,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
 
                 {!lipat && (
                   <ul className="divide-y divide-gray-100 border-t border-gray-200">
-                    {k.kegiatan.map((x) => {
+                    {[...k.kegiatan].sort((a, b) => Number(tertinggal(b, hariIni)) - Number(tertinggal(a, hariIni))).map((x) => {
                       const tempo = tempoKegiatan(x, hariIni);
                       return (
                         <li key={x.kegiatan_id}>
@@ -425,7 +383,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
                                 <p className="text-xs text-gray-500">{rentang(x.tgl_mulai, x.tgl_selesai)}</p>
                               </div>
                               <div className="flex items-center gap-2">
-                                {x.status_kegiatan === "ARSIP" && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">ARSIP</span>}
+                                {x.status_kegiatan === "ARSIP" && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">ARSIP</span>}
                                 <BadgeTempo tempo={tempo} />
                                 <span className="text-xs font-medium text-blue-700" aria-hidden="true">
                                   Monitoring →
@@ -435,8 +393,10 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
                             <div className="mt-2 grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
                               <BarPersen persen={x.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} label={`Progres ${x.nama_kegiatan}`} />
                               <p className="text-xs tabular-nums text-gray-600">
-                                {x.utama > 0 ? `${x.ditangani}/${x.utama} sampel` : "Belum ada sampel"} · Non-respon {x.non_respon} · Dialihkan {x.dialihkan} ·{" "}
-                                <span className={x.perlu_perhatian > 0 ? "font-medium text-amber-700" : ""}>{x.perlu_perhatian} petugas perlu perhatian</span>
+                                {x.utama > 0 ? `${x.ditangani}/${x.utama} sampel` : "Belum ada sampel"}
+                                {x.non_respon > 0 && ` · Non-respon ${x.non_respon}`}
+                                {x.dialihkan > 0 && ` · Dialihkan ${x.dialihkan}`}
+                                {x.perlu_perhatian > 0 && <span className="font-medium text-amber-700"> · {x.perlu_perhatian} petugas perlu perhatian</span>}
                               </p>
                             </div>
                           </Link>
@@ -448,6 +408,35 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
               </section>
             );
           })}
+
+          <details open={penuh || undefined} className="rounded-xl border border-slate-200 bg-white px-3">
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-slate-900">Grafik perbandingan</summary>
+            <div className="pb-3">
+          <div className="grid gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:grid-cols-[auto_minmax(0,1fr)] lg:items-center">
+            <div className="flex flex-col items-center gap-2">
+              <DonutSampel utama={kpi.utama} ditangani={kpi.ditangani} nonRespon={kpi.non_respon} persen={kpi.persen} judul="Seluruh kegiatan yang tampil" />
+              <ul className="flex gap-3 text-sm font-semibold tabular-nums text-gray-900">
+                {[
+                  { teks: "Berhasil", n: Math.max(0, kpi.ditangani - kpi.non_respon), warna: "bg-emerald-500" },
+                  { teks: "Non-respon", n: kpi.non_respon, warna: "bg-amber-500" },
+                  { teks: "Belum", n: Math.max(0, kpi.utama - kpi.ditangani), warna: "bg-slate-300" },
+                ].map((x) => (
+                  <li key={x.teks} title={x.teks} className="flex items-center gap-1">
+                    <span className={`h-2.5 w-2.5 rounded-full ${x.warna}`} aria-hidden="true" />
+                    {x.n.toLocaleString("id-ID")}
+                    <span className="sr-only">{x.teks}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {dataTumpukGlobal.items.length > 0 && (
+              <div className="min-w-0 border-t border-gray-100 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+                <BarTumpukSeratus items={dataTumpukGlobal.items} judul={dataTumpukGlobal.judul} />
+              </div>
+            )}
+          </div>
+            </div>
+          </details>
         </>
       )}
     </section>

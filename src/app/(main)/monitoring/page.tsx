@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { JudulHalaman } from "@/components/ui";
 import MonitoringTab from "../kegiatan/MonitoringTab";
 
 /**
@@ -8,10 +9,7 @@ import MonitoringTab from "../kegiatan/MonitoringTab";
 export default function MonitoringPage() {
   return (
     <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
-      <header>
-        <h1 className="text-xl font-semibold text-gray-900">Monitoring</h1>
-        <p className="mt-1 text-sm text-gray-600">Ketercapaian pendataan lapangan per Ketua Tim.</p>
-      </header>
+      <JudulHalaman judul="Monitoring" keterangan="Ketercapaian pendataan lapangan per Ketua Tim." />
       <Suspense fallback={<div className="h-40 animate-pulse rounded-lg bg-slate-200" />}>
         <MonitoringTab />
       </Suspense>

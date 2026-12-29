@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import Link from "next/link";
+import { JudulHalaman } from "@/components/ui";
 import { notFound, redirect } from "next/navigation";
 import { bolehKegiatanDesktop, getKegiatanHak, verifySession } from "@/lib/auth";
 import { RE_UUID } from "@/lib/validators";
@@ -30,11 +30,7 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <main className="mx-auto max-w-6xl p-4 sm:p-6">
-      <Link href={`/kegiatan/${id}?tahap=3`} className="text-sm text-blue-700 hover:underline">
-        ← Kembali ke kegiatan
-      </Link>
-      <h1 className="mt-2 text-lg font-semibold text-gray-900">Galeri Lapangan</h1>
-      <p className="text-sm text-gray-500">{String(hasil.kegiatan.nama_kegiatan ?? "")}</p>
+      <JudulHalaman judul="Galeri Lapangan" keterangan={String(hasil.kegiatan.nama_kegiatan ?? "")} kembali={{ href: `/kegiatan/${id}?tahap=3`, label: "Kembali ke kegiatan" }} />
       <GaleriClient kegiatanId={id} namaKegiatan={String(hasil.kegiatan.nama_kegiatan ?? "")} />
     </main>
   );
