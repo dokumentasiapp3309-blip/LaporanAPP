@@ -1,4 +1,6 @@
 "use client";
+
+import { Segmen } from "@/components/ui";
 /** PL.3 — Monitoring bukti pulsa per termin. Tombol ubah/hapus hanya bila `bisa_kelola` (server). */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
@@ -150,11 +152,7 @@ export default function PulsaPanel({ kegiatanId }: { kegiatanId: string }) {
   return (
     <div ref={ref} className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        {data?.aktif.map((t) => (
-          <button key={t} type="button" aria-pressed={t === termin} onClick={() => setPilihan(t)} className={`${TOMBOL} ${t === termin ? "border-blue-600 bg-blue-50 font-semibold text-blue-700" : ""}`}>
-            {TERMIN[t] ?? t}
-          </button>
-        ))}
+        {!!data?.aktif.length && <Segmen label="Termin pulsa" aktif={termin ?? data.aktif[0]} onPilih={setPilihan} pilihan={data.aktif.map((x) => ({ id: x, nama: TERMIN[x] ?? x }))} />}
         <button type="button" className={`${TOMBOL} ml-auto`} disabled={memuat} onClick={() => void muat()}>
           {memuat && <Spinner />} Muat ulang
         </button>

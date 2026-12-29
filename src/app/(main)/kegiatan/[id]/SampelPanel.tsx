@@ -199,8 +199,10 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
               onClick={() => setAlokasi(saringan)}
               className={`min-h-11 rounded-lg border p-2 text-center enabled:hover:border-blue-600 enabled:hover:bg-blue-50 ${saringan.pemilik && nilai > 0 ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-slate-50"}`}
             >
-              <span className="block text-lg font-semibold text-slate-800">{nilai}</span>
-              <span className="block text-xs text-slate-600">{label}</span>
+              <span className="block text-sm text-slate-600">
+                <b className="mr-1 text-lg font-semibold text-slate-900">{nilai}</b>
+                {label}
+              </span>
               {bisaUbah && nilai > 0 && <span className="block text-xs font-medium text-blue-700">Lihat daftar</span>}
             </button>
           ))}
@@ -211,7 +213,7 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
         <button
           type="button"
           onClick={() => setAlokasi({})}
-          className="ui-btn ui-btn-utama mb-4"
+          className={`ui-btn mb-4 ${r.tanpa_petugas > 0 ? "ui-btn-utama" : "ui-btn-sekunder"}`}
         >
           Alokasikan sampel
         </button>
@@ -232,9 +234,11 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
       )}
 
       {bisaUbah && data && (
-        <details key={r?.total ? "ada" : "kosong"} open={!r?.total} onToggle={(e) => e.currentTarget.open && void muatSls()}>
-          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-slate-800">Impor sampel</summary>
-        <div className="space-y-3">
+        <details className="rounded-xl border border-slate-200 px-3" onToggle={(e) => e.currentTarget.open && void muatSls()}>
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-slate-800">
+            Impor sampel <span className="font-normal text-slate-500">· dari file Excel</span>
+          </summary>
+        <div className="space-y-3 pb-3">
           {sls && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
               <strong>

@@ -385,6 +385,46 @@ async function susunPohon(sb: Klien, c: Konteks, semua: BarisSampel[], cocok: Ba
   return NextResponse.json({ total: hitungSampel(semua), cocok: hitungSampel(cocok), items });
 }
 
+/** Urutan dan label kelompok untuk tampilan tabel. Cakupan baris sama dengan daftar biasa (sudah disaring hak akses). */
+async function susunUrutanPivot(sb: Klien, c: Konteks, rows: BarisSampel[]) {
+  const pohon = kelompokkanSampel(rows, c.tugas);
+  const nama = await petaNamaUser(sb, [...pohon.map((p) => p.pengawas_id), ...pohon.flatMap((p) => p.petugas.map((x) => x.user_id))]);
+  const wil = await petaWilayah(sb, rows);
+  const namaSls = new Map<string, string>();
+  const slsIds = Array.from(new Set(rows.map((r) => r.id_sub_sls).filter((x): x is string => !!x)));
+  for (const bagian of potong(slsIds, 100)) {
+    const { data, error } = await sb.from("master_sub_sls").select("id_sub_sls, nama_sls").in("id_sub_sls", bagian);
+    if (error) throw new Error(error.message);
+    for (const x of (data ?? []) as { id_sub_sls: string; nama_sls: string | null }[]) namaSls.set(x.id_sub_sls, x.nama_sls ?? "");
+  }
+  const banding = (a: string, b: string) => a.localeCompare(b, "id", { numeric: true });
+  const namaOrang = (id: string | null, kosong: string) => (id ? nama.get(id) ?? "" : kosong);
+  const urutan: BarisSampel[] = [];
+  const label = new Map<string, { pengawas_kunci: string; pengawas_nama: string; petugas_kunci: string; nama_sls: string }>();
+  // Kelompok "Tanpa ..." paling bawah.
+  pohon.sort((a, b) => Number(!a.pengawas_id) - Number(!b.pengawas_id) || banding(namaOrang(a.pengawas_id, ""), namaOrang(b.pengawas_id, "")));
+  for (const p of pohon) {
+    p.petugas.sort((a, b) => Number(!a.user_id) - Number(!b.user_id) || banding(namaOrang(a.user_id, ""), namaOrang(b.user_id, "")));
+    for (const x of p.petugas) {
+      const sls = x.sls
+        .map((s) => ({ s, w: wil(s.rows[0]) }))
+        .sort((a, b) => banding(a.w.nama_kec, b.w.nama_kec) || banding(a.w.nama_desa, b.w.nama_desa) || banding(a.s.id_sub_sls ?? "~", b.s.id_sub_sls ?? "~"));
+      for (const { s } of sls) {
+        for (const r of s.rows) {
+          urutan.push(r);
+          label.set(r.sampel_id, {
+            pengawas_kunci: p.pengawas_id ?? "tanpa",
+            pengawas_nama: namaOrang(p.pengawas_id, "Tanpa pengawas"),
+            petugas_kunci: x.user_id ?? "tanpa",
+            nama_sls: s.id_sub_sls ? namaSls.get(s.id_sub_sls) ?? "" : "",
+          });
+        }
+      }
+    }
+  }
+  return { urutan, label };
+}
+
 async function lihatTugas(req: NextRequest, userId: string, id: string, k: HasilHak, lihat: string) {
   const sb = getSupabaseAdmin();
   const sp = req.nextUrl.searchParams;
@@ -477,7 +517,9 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
     jenis: jenis === "UTAMA" || jenis === "CADANGAN" ? jenis : undefined,
     q,
   });
-  const halaman = saring.slice((page - 1) * pageSize, page * pageSize);
+  // ?urut=pivot: tampilan tabel, diurutkan Pengawas, Petugas, Kecamatan, Desa, SLS sebelum dipotong per halaman.
+  const pivot = sp.get("urut") === "pivot" ? await susunUrutanPivot(sb, c, saring) : null;
+  const halaman = (pivot?.urutan ?? saring).slice((page - 1) * pageSize, page * pageSize);
   const wil = await petaWilayah(sb, halaman);
   const namaPetugas = await petaNamaPetugas(sb, c.tugas);
   // P5.2/16.1: jumlah foto per sampel di halaman ini (potongan 100 sampel x 5 foto < 1000 baris).
@@ -529,6 +571,7 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
       pengganti_untuk: r.menggantikan_sampel_id ? idx.get(r.menggantikan_sampel_id)?.nama_responden ?? null : null,
       titipan_dari: adalahTitipan(r) ? namaPetugas.get(r.dialihkan_dari_tugas_id as string) || null : null,
       dialihkan_ke: alihKe(r),
+      ...pivot?.label.get(r.sampel_id),
       bisa_batal_alih: bisaBatalAlih(c, r, oleh.get(r.sampel_id), alihKe(r)),
     })),
     total: saring.length,

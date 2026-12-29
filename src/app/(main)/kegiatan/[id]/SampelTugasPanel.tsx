@@ -3,11 +3,11 @@
 import Link from "next/link";
 import MenuAksi, { type Aksi } from "@/components/MenuAksi";
 import { konfirmasi, toast, TombolProses, Skeleton, MemuatPanel } from "@/components/umpan-balik";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, type HitungSampel } from "@/lib/sampel-status";
 import SampelFotoPanel from "./SampelFotoPanel";
 import AntreanPengalihanPanel from "./AntreanPengalihanPanel";
-import { KeadaanGagal } from "@/components/ui";
+import { KeadaanGagal, Segmen } from "@/components/ui";
 import { hapusPenandaHabis, labelTitipan, punyaPenandaHabis } from "@/lib/sampel-alih";
 
 /**
@@ -123,16 +123,19 @@ const BATAS_SLS_OTOMATIS = 5;
 
 function Hitungan({ h }: { h: HitungSampel }) {
   const lencana: [string, number, string, boolean][] = [
-    ["Berhasil", h.berhasil, WARNA_STATUS.BERHASIL, true],
-    ["Non-respon", h.non_respon, WARNA_STATUS.NON_RESPON, true],
-    ["Belum", h.belum, WARNA_STATUS.BELUM, true],
+    ["Berhasil", h.berhasil, WARNA_STATUS.BERHASIL, false],
+    ["Non-respon", h.non_respon, WARNA_STATUS.NON_RESPON, false],
+    ["Belum", h.belum, WARNA_STATUS.BELUM, false],
     ["Diganti", h.diganti, WARNA_STATUS.DIGANTI, false],
     ["Tidak digunakan", h.tidak_digunakan, WARNA_STATUS.TIDAK_DIGUNAKAN, false],
     ["Cadangan sisa", h.cadangan, "bg-white text-slate-500 ring-1 ring-slate-200", false],
   ];
   return (
-    <span className="mt-1 flex flex-wrap items-center gap-1 text-[11px] font-medium">
-      <span className="mr-0.5 text-gray-500">{h.total} sampel</span>
+    <span className="mt-1 flex flex-wrap items-center gap-1 text-xs font-medium">
+      <span className={`mr-1 font-semibold ${h.belum ? "text-slate-700" : "text-green-700"}`}>
+        {h.belum ? "" : "✓ "}
+        {h.berhasil + h.non_respon} dari {h.berhasil + h.non_respon + h.belum} selesai
+      </span>
       {lencana
         .filter(([, n, , selalu]) => selalu || n > 0)
         .map(([nama, n, warna]) => (
@@ -163,6 +166,140 @@ function Lipatan({ judul, hitung, terbuka, onKlik, kelas, children }: { judul: R
 }
 
 /** Sampel satu Sub SLS (dimuat saat dibuka; dimuat ulang bila `versi` berubah). */
+type ItemTabel = Item & { id_sub_sls: string | null; pengawas_kunci: string; pengawas_nama: string; petugas_kunci: string; nama_sls: string };
+
+/** Jumlah baris yang digabung mulai dari baris ke-n (0 = sudah tercakup sel di atasnya). */
+function rentang(items: ItemTabel[], n: number, kunci: (i: ItemTabel) => string, terbuka: string | null) {
+  if (n > 0 && kunci(items[n - 1]) === kunci(items[n])) return 0;
+  let r = 0;
+  for (let k = n; k < items.length && kunci(items[k]) === kunci(items[n]); k++) r += items[k].sampel_id === terbuka ? 2 : 1;
+  return r;
+}
+
+/** Tampilan seperti pivot: Pengawas, Petugas, Kecamatan, Desa, dan SLS digabung; dua kolom pertama dibekukan. */
+function TabelSampel({ url, versi, render }: { url: string; versi: number; render: (i: Item) => ReactNode }) {
+  const [hasil, setHasil] = useState<{ items: ItemTabel[]; total: number; pageSize: number } | null>(null);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [ulang, setUlang] = useState(0);
+  const [terbuka, setTerbuka] = useState<string | null>(null);
+
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      try {
+        const res = await fetch(`${url}&page=${page}`, { cache: "no-store" });
+        const j = await res.json().catch(() => null);
+        if (batal) return;
+        if (!res.ok || !j) return setGalat(j?.error ?? "Gagal memuat sampel.");
+        setHasil(j);
+        setGalat(null);
+      } catch {
+        if (!batal) setGalat("Gagal memuat sampel.");
+      }
+    })();
+    return () => {
+      batal = true;
+    };
+  }, [url, page, versi, ulang]);
+
+  const halaman = hasil ? Math.max(1, Math.ceil(hasil.total / hasil.pageSize)) : 1;
+  useEffect(() => {
+    if (page > halaman) setPage(halaman);
+  }, [page, halaman]);
+
+  if (galat) return <div className="mt-3"><KeadaanGagal pesan={galat} onCobaLagi={() => { setGalat(null); setUlang((u) => u + 1); }} /></div>;
+  if (!hasil) return <MemuatPanel nama="sampel" />;
+
+  const items = hasil.items;
+  const th = "border-b border-r border-slate-200 bg-slate-100 px-3 py-2 text-left font-semibold";
+  const td = "border-b border-r border-slate-200 px-3 py-2 align-top";
+  const beku1 = "sm:sticky sm:left-0 sm:w-40 sm:min-w-40 sm:max-w-40";
+  const beku2 = "sm:sticky sm:left-40 sm:w-40 sm:min-w-40 sm:max-w-40 sm:shadow-[4px_0_6px_-4px_rgba(0,0,0,0.2)]";
+  const kPg = (i: ItemTabel) => i.pengawas_kunci;
+  const kPt = (i: ItemTabel) => `${kPg(i)}/${i.petugas_kunci}`;
+  const kKec = (i: ItemTabel) => `${kPt(i)}/${i.nama_kec}`;
+  const kDesa = (i: ItemTabel) => `${kKec(i)}/${i.nama_desa}`;
+  const kSls = (i: ItemTabel) => `${kDesa(i)}/${i.id_sub_sls ?? ""}`;
+
+  return (
+    <div className="mt-3">
+      <div className="max-h-[70vh] overflow-auto rounded-lg border border-slate-200">
+        <table className="w-full border-separate border-spacing-0 text-sm">
+          <thead className="sticky top-0 z-20 text-xs text-slate-600">
+            <tr>
+              <th className={`${th} ${beku1} z-10`}>Pengawas</th>
+              <th className={`${th} ${beku2} z-10`}>Petugas</th>
+              {["Kecamatan", "Desa", "SLS", "Nama sampel", "Status", "Jenis", "NKS / No", "Alamat", "Foto", "Keterangan"].map((h) => (
+                <th key={h} className={`${th} whitespace-nowrap`}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="text-slate-700">
+            {items.map((i, n) => {
+              const sel = (kunci: (x: ItemTabel) => string, isi: ReactNode, kelas = "") => {
+                const r = rentang(items, n, kunci, terbuka);
+                return r ? <td rowSpan={r} className={`${td} bg-white ${kelas}`}>{isi}</td> : null;
+              };
+              const ket = [
+                i.diganti_oleh && `Diganti oleh ${i.diganti_oleh}`,
+                i.pengganti_untuk && `Pengganti ${i.pengganti_untuk}`,
+                i.dialihkan_ke && `Dialihkan ke ${i.dialihkan_ke}`,
+                i.titipan_dari && `Titipan dari ${i.titipan_dari}`,
+              ].filter(Boolean).join("; ");
+              const buka = terbuka === i.sampel_id;
+              return (
+                <Fragment key={i.sampel_id}>
+                  <tr>
+                    {sel(kPg, i.pengawas_nama, `${beku1} z-10 font-semibold text-slate-900`)}
+                    {sel(kPt, i.petugas_nama || "Tanpa pemilik", `${beku2} z-10 font-medium text-slate-900`)}
+                    {sel(kKec, i.nama_kec)}
+                    {sel(kDesa, i.nama_desa)}
+                    {sel(kSls, i.id_sub_sls ? `${i.id_sub_sls.slice(10, 14)}-${i.id_sub_sls.slice(14)}${i.nama_sls ? ` ${i.nama_sls}` : ""}` : "-", "min-w-40")}
+                    <td className={`${td} min-w-44`}>
+                      <button type="button" aria-expanded={buka} onClick={() => setTerbuka(buka ? null : i.sampel_id)} className="min-h-8 text-left font-medium text-blue-700 hover:underline">
+                        {i.nama_responden}
+                      </button>
+                    </td>
+                    <td className={`${td} whitespace-nowrap`}>
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${WARNA_STATUS[i.status_sampel as keyof typeof WARNA_STATUS] ?? ""}`}>
+                        {NAMA_STATUS_SAMPEL[i.status_sampel] ?? i.status_sampel}
+                      </span>
+                    </td>
+                    <td className={`${td} whitespace-nowrap`}>{i.jenis_sampel === "UTAMA" ? "Utama" : "Cadangan"}</td>
+                    <td className={`${td} whitespace-nowrap`}>{[i.nks, i.no_urut_ruta].filter(Boolean).join(" / ") || "-"}</td>
+                    <td className={`${td} min-w-48`}>{i.alamat || "-"}</td>
+                    <td className={`${td} tabular-nums`}>{i.jumlah_foto || "-"}</td>
+                    <td className={`${td} min-w-48`}>{ket || "-"}</td>
+                  </tr>
+                  {buka && (
+                    <tr>
+                      <td colSpan={10} className="border-b border-slate-200 bg-blue-50 p-2">
+                        <ul className="max-w-2xl sm:sticky sm:left-[21rem]">{render(i)}</ul>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <span>
+          {items.length ? `${(page - 1) * hasil.pageSize + 1}-${(page - 1) * hasil.pageSize + items.length} dari ${hasil.total} sampel. Klik nama untuk foto dan tindakan.` : "Tidak ada sampel yang cocok."}
+        </span>
+        {halaman > 1 && (
+          <span className="flex gap-2">
+            <button type="button" className="ui-btn ui-btn-sekunder" disabled={page <= 1} onClick={() => setPage(page - 1)}>Sebelumnya</button>
+            <button type="button" className="ui-btn ui-btn-sekunder" disabled={page >= halaman} onClick={() => setPage(page + 1)}>Berikutnya</button>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function DaftarSampelSls({ url, versi, render }: { url: string; versi: number; render: (i: Item) => ReactNode }) {
   const [hasil, setHasil] = useState<{ items: Item[]; total: number; pageSize: number } | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
@@ -239,6 +376,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah, versi: versiLuar 
   const [jenis, setJenis] = useState("");
   const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
+  const [tampilan, setTampilan] = useState<"tabel" | "kelompok">("tabel");
   const [pohon, setPohon] = useState<DataPohon | null>(null);
   const [dibalik, setDibalik] = useState<Set<string>>(new Set()); // simpul yang dibalik dari keadaan bawaan (buka/tutup)
   const [form, setForm] = useState<Form | null>(null);
@@ -660,7 +798,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah, versi: versiLuar 
       )}
 
       {data && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
           <span>
             Foto sampel: <strong>{data.kegiatan.wajib_foto_sampel ? "Wajib" : "Tidak wajib"}</strong>
             {data.kegiatan.wajib_foto_sampel ? " (min. 1 foto sebelum Berhasil)" : " (petugas tetap bisa mengunggah)"}
@@ -673,7 +811,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah, versi: versiLuar 
                 setGalatKonf(null);
                 setKonfFoto(!data.kegiatan.wajib_foto_sampel);
               }}
-              className="rounded-lg border border-blue-300 bg-white px-3 py-1.5 font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+              className="ui-btn ui-btn-sekunder"
             >
               {data.kegiatan.wajib_foto_sampel ? "Jadikan tidak wajib" : "Wajibkan foto"}
             </button>
@@ -730,8 +868,19 @@ export default function SampelTugasPanel({ kegiatanId, onUbah, versi: versiLuar 
         </p>
       )}
 
-      <div className={`mt-3 space-y-2.5 ${muat ? "opacity-60" : ""}`}>
-        {pohon?.items.map((pg) => {
+      <div className="mt-3">
+        <Segmen label="Tampilan sampel" aktif={tampilan} onPilih={setTampilan} pilihan={[{ id: "tabel", nama: "Tabel" }, { id: "kelompok", nama: "Kelompok" }]} />
+      </div>
+      {tampilan === "tabel" && pohon && pohon.items.length > 0 && (
+        <TabelSampel
+          key={`${status}|${jenis}|${q}`}
+          url={`${base}?${new URLSearchParams({ lihat: "tugas", urut: "pivot", pageSize: "100", ...(status ? { status } : {}), ...(jenis ? { jenis } : {}), ...(q ? { q } : {}) })}`}
+          versi={versi + versiLuar}
+          render={renderSampel}
+        />
+      )}
+      <div hidden={tampilan !== "kelompok"} className={`mt-3 space-y-2.5 ${muat ? "opacity-60" : ""}`}>
+        {tampilan === "kelompok" && pohon?.items.map((pg) => {
           const kPg = `${pg.id ?? "tanpa"}`;
           return (
             <Lipatan

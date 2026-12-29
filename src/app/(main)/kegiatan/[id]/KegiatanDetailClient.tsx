@@ -212,13 +212,13 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
     tambah("sesi", lapangan ? "Sesi & Daftar Hadir" : "Daftar Hadir", bisaUbah);
   } else if (tahap === 2) {
     tambah("st", "Surat Tugas");
+    tambah("updating", "Updating SLS", adaUpdating);
     tambah("sampel", "Sampel");
     tambah("dokumen", "Dokumen");
-    tambah("updating", "Updating SLS", adaUpdating);
   } else if (tahap === 3) {
     tambah("sampel", "Sampel");
-    tambah("dokumen", "Dokumen");
     tambah("sesi", "Rapat Evaluasi", bisaUbah);
+    tambah("dokumen", "Dokumen");
   } else if (tahap === 4) {
     tambah("verifikasi", "Verifikasi", adaTranslok);
     tambah("spd", "Nomor SPD", adaTranslok);
@@ -392,7 +392,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               return {
                 id: b.id,
                 nama: b.nama,
-                kurang: item.length ? item.reduce((n, x) => n + Math.max(0, x.total - x.selesai), 0) : undefined,
+                kurang: item.length && b.id !== "verifikasi" ? item.reduce((n, x) => n + Math.max(0, x.total - x.selesai), 0) : undefined,
                 tambahan: b.id === "verifikasi" && menunggu > 0 ? <span className="rounded-full bg-blue-100 px-2 text-xs font-semibold text-blue-800">{menunggu} menunggu</span> : null,
               };
             })}

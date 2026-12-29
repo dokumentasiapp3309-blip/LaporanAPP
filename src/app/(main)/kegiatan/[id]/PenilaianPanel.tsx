@@ -1,5 +1,7 @@
 "use client";
 
+import { Status } from "@/components/ui";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PERISTIWA_RINGKASAN } from "@/app/(mobile)/usePerluAlih";
 import { useLapis } from "@/components/tombolKembali";
@@ -104,13 +106,10 @@ export default function PenilaianPanel({
       )}
       {ringkas && data?.pantau && data.target.length > 0 && <RingkasanPenilaian target={data.target} />}
       {!lipatSelesai && data && data.target.length > 0 && (
-        <details className="mt-2 text-sm">
-          <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-9">Filter{hanyaBelum ? " (1)" : ""}</summary>
-          <label className="flex min-h-11 items-center gap-2 text-gray-700 sm:min-h-8">
-            <input type="checkbox" checked={hanyaBelum} onChange={(e) => setHanyaBelum(e.target.checked)} />
-            Tampilkan yang belum saya nilai saja
-          </label>
-        </details>
+        <label className="mt-2 flex min-h-11 items-center gap-2 text-sm text-gray-700 sm:min-h-9">
+          <input type="checkbox" checked={hanyaBelum} onChange={(e) => setHanyaBelum(e.target.checked)} />
+          Tampilkan yang belum saya nilai saja
+        </label>
       )}
       {!data && !galat && <Skeleton baris={4} />}
       {data?.arsip && <p className="mt-2 text-xs text-gray-500">Kegiatan diarsipkan, nilai hanya bisa dilihat.</p>}
@@ -146,14 +145,18 @@ export default function PenilaianPanel({
           if (daftar.length === 0) return null;
           const indikator = data.indikator[kategori];
           const sudah = daftar.filter((t) => t.saya).length;
+          // Hanya orang yang memang boleh Anda nilai (atau sudah) yang dihitung.
+          const jatah = daftar.filter((t) => t.boleh || t.saya).length;
           return (
             <section key={kategori} className="mt-4">
               <div className="flex items-baseline justify-between gap-2">
                 <h3 className="text-sm font-semibold text-gray-900">{NAMA_KATEGORI[kategori]}</h3>
-                <span className="text-xs text-gray-500">
-                  Anda sudah menilai {sudah}
-                  {utuh ? ` dari ${daftar.length}` : " orang"}
-                </span>
+                {jatah > 0 && (
+                  <span className="text-xs text-gray-500">
+                    Anda sudah menilai {sudah}
+                    {utuh ? ` dari ${jatah}` : " orang"}
+                  </span>
+                )}
               </div>
               {indikator.length === 0 && (
                 <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -178,7 +181,11 @@ export default function PenilaianPanel({
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-gray-900">{t.nama}</p>
                         {ringkas && <p className="truncate text-xs text-gray-500">{t.pml ? `Pengawas: ${t.pml}` : "Tanpa pengawas"}</p>}
-                        <p className={`text-xs ${t.saya ? "font-semibold text-gray-900" : "text-gray-600"}`}>{t.saya ? `Nilai Anda ${t.saya.skor_rata_rata.toFixed(2)}` : "Belum Anda nilai"}</p>
+                        {(t.saya || (t.boleh && indikator.length > 0)) && (
+                          <p className="mt-1">
+                            <Status jenis={t.saya ? "selesai" : "belum"}>{t.saya ? `Nilai Anda ${t.saya.skor_rata_rata.toFixed(2)}` : "Belum Anda nilai"}</Status>
+                          </p>
+                        )}
                       </div>
                       {data.pantau && (
                         <div className="flex flex-wrap items-center gap-2 text-xs">

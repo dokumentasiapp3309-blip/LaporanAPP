@@ -1,5 +1,7 @@
 "use client";
 
+import { Status } from "@/components/ui";
+
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { LABEL_STATUS_UPDATING, MAKS_SLS_SEKALI, STATUS_UPDATING, type StatusUpdating } from "@/lib/updating";
@@ -46,8 +48,8 @@ interface Pilihan {
 
 const INPUT = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 disabled:bg-gray-50";
 const WARNA: Record<StatusUpdating, string> = {
-  BELUM: "bg-gray-100 text-gray-700",
-  SEDANG: "bg-amber-100 text-amber-800",
+  BELUM: "bg-amber-50 text-amber-900",
+  SEDANG: "bg-blue-50 text-blue-800",
   SELESAI: "bg-green-100 text-green-700",
 };
 const TANPA = "tanpa";
@@ -224,7 +226,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-base font-semibold text-slate-800">{mode === "bagi" ? "SLS untuk Updating" : "Updating SLS"}</h3>
         {mode === "pantau" ? (
-          <button type="button" onClick={() => void muat()} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+          <button type="button" onClick={() => void muat()} className="ui-btn ui-btn-sekunder">
             Muat ulang
           </button>
         ) : (
@@ -251,7 +253,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
               className={`rounded-lg p-2 text-center ${WARNA[s]} ${fStatus === s ? "ring-2 ring-blue-500" : ""}`}
             >
               <span className="block text-lg font-semibold">{jumlah[s]}</span>
-              <span className="block text-[11px]">{LABEL_STATUS_UPDATING[s]}</span>
+              <span className="block text-xs">{LABEL_STATUS_UPDATING[s]}</span>
             </button>
           ))}
         </div>
@@ -437,7 +439,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
                     </td>
                     <td className="p-2 align-top text-gray-800">{x.nama_petugas || <span className="text-amber-800">Tanpa petugas</span>}</td>
                     <td className="p-2 align-top">
-                      <span className={`inline-block rounded px-1.5 py-0.5 font-medium ${WARNA[x.status]}`}>{LABEL_STATUS_UPDATING[x.status]}</span>
+                      <Status jenis={x.status === "SELESAI" ? "selesai" : x.status === "SEDANG" ? "menunggu" : "belum"}>{LABEL_STATUS_UPDATING[x.status]}</Status>
                       {x.status_at && <span className="mt-0.5 block text-[11px] text-gray-400">{waktu(x.status_at)}</span>}
                     </td>
                   </tr>

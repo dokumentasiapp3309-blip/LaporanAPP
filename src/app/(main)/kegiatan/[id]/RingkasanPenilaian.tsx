@@ -11,7 +11,9 @@ function Baris({ nama, total, belum }: { nama: string; total: number; belum: str
         <span className={`tabular-nums ${belum.length ? "text-gray-700" : "font-semibold text-green-700"}`}>
           {belum.length ? `${sudah} dari ${total}` : `✓ ${total} dari ${total}`}
         </span>
-        <progress value={sudah} max={total} aria-label={`Progres ${nama}`} className={`h-2 w-full ${belum.length ? "accent-blue-600" : "accent-green-600"}`} />
+        <span role="progressbar" aria-label={`Progres ${nama}`} aria-valuenow={sudah} aria-valuemin={0} aria-valuemax={total} className="block h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+          <span className={`block h-full ${belum.length ? "bg-amber-500" : "bg-green-600"}`} style={{ width: `${total ? (sudah / total) * 100 : 0}%` }} />
+        </span>
       </summary>
       <p className="pb-2 text-sm text-gray-600">{belum.length ? `Belum dinilai: ${belum.join(", ")}` : "Semua sudah dinilai."}</p>
     </details>

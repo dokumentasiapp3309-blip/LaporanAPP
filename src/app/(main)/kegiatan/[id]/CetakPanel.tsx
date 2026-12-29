@@ -1,8 +1,12 @@
 "use client";
+
+import { Status } from "@/components/ui";
 // FD.7 — menu cetak Operator: dikelompokkan per petugas; modal preview/cetak sama dengan sisi petugas (FD.6).
 import { useCallback, useEffect, useState } from "react";
 import DokumenLainModal, { type SuratTugas } from "@/app/(mobile)/petugas/laporan/DokumenLainModal";
 import PreviewCetakModal from "@/app/(mobile)/petugas/laporan/PreviewCetakModal";
+import { NAMA_STATUS_LAPORAN, type StatusLaporan } from "@/lib/perjadin";
+import { tglIndo } from "@/lib/spj";
 import { useDesktop } from "@/app/(mobile)/useDesktop";
 import { Skeleton, toast } from "@/components/umpan-balik";
 
@@ -115,10 +119,13 @@ export default function CetakPanel({ kegiatanId }: { kegiatanId: string }) {
                 return (
                   <li key={it.perjadin_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
                     <div>
-                      <p className="text-gray-900">Laporan ke-{it.perjadin_ke} · {it.tgl_berangkat ?? "tanpa tanggal"}</p>
-                      <p className="text-xs text-gray-500">
-                        {it.status_laporan} · {it.dokumen.length} dokumen dibuat
-                        {it.dokumen.some((d) => d.usang) && <span className="text-amber-800"> · ada file lama</span>}
+                      <p className="text-gray-900">Laporan ke-{it.perjadin_ke} · {it.tgl_berangkat ? tglIndo(it.tgl_berangkat) : "tanpa tanggal"}</p>
+                      <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <Status jenis={it.status_laporan === "DISETUJUI" ? "selesai" : it.status_laporan === "DIAJUKAN" ? "menunggu" : it.status_laporan === "REVISI" ? "revisi" : "belum"}>
+                          {NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}
+                        </Status>
+                        <span>{it.dokumen.length} dokumen dibuat</span>
+                        {it.dokumen.some((d) => d.usang) && <span className="text-amber-800">Ada file lama</span>}
                       </p>
                     </div>
                     {it.bisa_cetak && (

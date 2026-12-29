@@ -1,5 +1,7 @@
 "use client";
 
+import { Status } from "@/components/ui";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bolehCetak, tglIndo } from "@/lib/spj";
 import { konfirmasi, toast, MemuatPanel, TombolProses } from "@/components/umpan-balik";
@@ -518,7 +520,7 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, v
       )}
       {adaDilewati && <p className="mt-1.5 text-xs text-amber-700">Dokumen usang atau milik laporan berstatus Revisi tidak ikut diunduh.</p>}
       {bisaUbah && perluCetak.length > 0 && (
-        <button type="button" onClick={() => void cetakSemua()} disabled={proses || cetakId !== null || massal !== null} className="ui-btn ui-btn-sekunder mt-3">
+        <button type="button" onClick={() => void cetakSemua()} disabled={proses || cetakId !== null || massal !== null} className="ui-btn ui-btn-utama mt-3">
           {massal ? `Mencetak ${massal}…` : `Cetak semua yang belum/usang (${perluCetak.length})`}
         </button>
       )}
@@ -610,17 +612,23 @@ export default function SpdPanel({ kegiatanId, bisaUbah: bisaUbahInduk = true, v
                         onClick={() => void cetak(l)}
                         disabled={!dapatCetak || kotor || proses || cetakId !== null || massal !== null || siapCetak(l.perjadin_id).length === 0}
                         title={!dapatCetak ? "Laporan berstatus Revisi belum bisa dicetak." : kotor ? "Simpan perubahan nomor dulu." : undefined}
-                        className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="ui-btn ui-btn-sekunder"
                       >
                         {cetakId === l.perjadin_id ? `Mencetak ${langkah}/${siapCetak(l.perjadin_id).length}…` : terakhir.length ? "Cetak ulang" : "Cetak"}
                       </button>
                       {(!dapatCetak || kotor) && <p className="mt-1 text-amber-700">{!dapatCetak ? "Laporan berstatus Revisi belum bisa dicetak." : "Simpan perubahan nomor dulu."}</p>}
                       {dapatCetak && Object.keys(terkunci[l.perjadin_id] ?? {}).length > 0 && (
-                        <ul className="mt-1 max-w-[16rem] text-amber-700">
-                          {Array.from(new Set(Object.values(terkunci[l.perjadin_id]))).map((a) => (
-                            <li key={a}>{a}</li>
-                          ))}
-                        </ul>
+                        <details className="mt-1.5 max-w-[16rem]">
+                          <summary className="cursor-pointer">
+                            <Status jenis="belum">{siapCetak(l.perjadin_id).length ? "Sebagian belum bisa" : "Belum bisa dicetak"}</Status>
+                            <span className="mt-1 block text-blue-700">Lihat yang kurang</span>
+                          </summary>
+                          <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700">
+                            {Array.from(new Set(Object.values(terkunci[l.perjadin_id]))).map((a) => (
+                              <li key={a}>{a}</li>
+                            ))}
+                          </ul>
+                        </details>
                       )}
                       {typeof h === "string" && <p className="mt-1.5 max-w-[16rem] text-red-700">{h}</p>}
                       {h && typeof h !== "string" && (
