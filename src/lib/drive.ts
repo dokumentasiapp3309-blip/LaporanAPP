@@ -87,18 +87,25 @@ export function getDriveClient(): drive_v3.Drive {
   return cachedDrive;
 }
 
-/** Retry sederhana untuk error sementara (429 / 5xx / jaringan). */
-async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+/** Status HTTP dari galat Google; NaN = galat jaringan / tidak diketahui. */
+export function kodeGalat(err: unknown): number {
+  const e = err as { code?: number | string; status?: number; response?: { status?: number } };
+  return Number(e?.response?.status ?? e?.status ?? e?.code);
+}
+
+/**
+ * Retry untuk error sementara. `aman: false` untuk operasi yang hasilnya berganda bila diulang
+ * (buat, salin, unggah, sisip/hapus isi): hanya 429 yang diulang, karena pasti belum dijalankan.
+ */
+export async function withRetry<T>(fn: () => Promise<T>, { aman = true, attempts = 3 } = {}): Promise<T> {
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
       return await fn();
     } catch (err) {
       lastErr = err;
-      const e = err as { code?: number | string; status?: number };
-      const code = Number(e?.code ?? e?.status);
-      const transient =
-        code === 429 || (code >= 500 && code < 600) || Number.isNaN(code);
+      const code = kodeGalat(err);
+      const transient = code === 429 || (aman && ((code >= 500 && code < 600) || Number.isNaN(code)));
       if (!transient || i === attempts - 1) break;
       await new Promise((r) => setTimeout(r, 400 * 2 ** i));
     }
@@ -106,12 +113,19 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
   throw lastErr;
 }
 
+/** Pesan untuk pengguna bila panggilan Drive gagal. */
+export function pesanGalatDrive(err: unknown, umum: string): string {
+  const e = err as { message?: string; response?: { data?: { error?: unknown } } };
+  const putus = e?.response?.data?.error === "invalid_grant" || String(e?.message ?? "").includes("invalid_grant");
+  return putus ? "Sambungan ke Google Drive terputus. Hubungi Admin; mencoba lagi tidak akan berhasil." : umum;
+}
+
 function escapeQuery(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 }
 
 /** Nama aman untuk Drive: buang karakter kontrol & pemisah path, rapikan spasi. */
-function sanitizeName(name: string, fallback = "tanpa-nama"): string {
+export function sanitizeName(name: string, fallback = "tanpa-nama"): string {
   const cleaned = name
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, " ")
@@ -122,8 +136,21 @@ function sanitizeName(name: string, fallback = "tanpa-nama"): string {
   return cleaned || fallback;
 }
 
+/** Pencarian/pembuatan folder yang sedang berjalan, agar permintaan bersamaan tidak membuat folder kembar. */
+const folderBerjalan = new Map<string, Promise<string>>();
+
 /** Cari folder bernama `name` di dalam `parentId`; buat bila belum ada. */
-async function findOrCreateFolder(
+function findOrCreateFolder(drive: drive_v3.Drive, name: string, parentId: string): Promise<string> {
+  const kunci = `${parentId}/${name}`;
+  let p = folderBerjalan.get(kunci);
+  if (!p) {
+    p = cariAtauBuatFolder(drive, name, parentId).finally(() => folderBerjalan.delete(kunci));
+    folderBerjalan.set(kunci, p);
+  }
+  return p;
+}
+
+async function cariAtauBuatFolder(
   drive: drive_v3.Drive,
   name: string,
   parentId: string
@@ -139,6 +166,8 @@ async function findOrCreateFolder(
     drive.files.list({
       q,
       fields: "files(id, name)",
+      // Bila sudah ada folder kembar, selalu pakai yang tertua.
+      orderBy: "createdTime",
       pageSize: 1,
       spaces: "drive",
     })
@@ -146,15 +175,41 @@ async function findOrCreateFolder(
   const existing = found.data.files?.[0]?.id;
   if (existing) return existing;
 
-  const created = await withRetry(() =>
-    drive.files.create({
-      requestBody: { name, mimeType: FOLDER_MIME, parents: [parentId] },
-      fields: "id",
-    })
+  const created = await withRetry(
+    () =>
+      drive.files.create({
+        requestBody: { name, mimeType: FOLDER_MIME, parents: [parentId] },
+        fields: "id",
+      }),
+    { aman: false }
   );
   const id = created.data.id;
   if (!id) throw new Error(`Gagal membuat folder Drive "${name}".`);
   return id;
+}
+
+/**
+ * ID folder kegiatan tersimpan bila masih ada. null hanya bila pasti hilang (404 / di Sampah);
+ * galat lain dilempar agar gangguan sementara tidak membuat folder baru.
+ */
+async function folderMasihAda(drive: drive_v3.Drive, folderId: string | null | undefined): Promise<string | null> {
+  if (!folderId) return null;
+  try {
+    const res = await withRetry(() => drive.files.get({ fileId: folderId, fields: "id, trashed" }));
+    return res.data.trashed ? null : folderId;
+  } catch (err) {
+    if (kodeGalat(err) === 404) return null;
+    throw err;
+  }
+}
+
+function folderTahun(drive: drive_v3.Drive, input: EnsureDriveFolderTreeInput): Promise<string> {
+  return findOrCreateFolder(drive, String(input.tahunAnggaran), requireEnv("GOOGLE_DRIVE_ROOT_FOLDER_ID"));
+}
+
+function buatFolderKegiatan(drive: drive_v3.Drive, input: EnsureDriveFolderTreeInput, tahunFolderId: string) {
+  const nama = sanitizeName(`${input.kodeKegiatan} - ${input.namaKegiatan}`);
+  return findOrCreateFolder(drive, nama, tahunFolderId);
 }
 
 /**
@@ -167,41 +222,15 @@ export async function ensureDriveFolderTree(
 ): Promise<FolderMap> {
   const drive = getDriveClient();
   const rootFolderId = requireEnv("GOOGLE_DRIVE_ROOT_FOLDER_ID");
-
-  const tahunFolderId = await findOrCreateFolder(
-    drive,
-    String(input.tahunAnggaran),
-    rootFolderId
-  );
-
-  let kegiatanFolderId = input.kegiatanFolderId ?? null;
-  if (kegiatanFolderId) {
-    // Verifikasi folder lama masih ada & tidak di trash; jika tidak, buat ulang.
-    try {
-      const res = await withRetry(() =>
-        drive.files.get({ fileId: kegiatanFolderId!, fields: "id, trashed" })
-      );
-      if (res.data.trashed) kegiatanFolderId = null;
-    } catch {
-      kegiatanFolderId = null;
-    }
-  }
-  if (!kegiatanFolderId) {
-    const nama = sanitizeName(`${input.kodeKegiatan} - ${input.namaKegiatan}`);
-    kegiatanFolderId = await findOrCreateFolder(drive, nama, tahunFolderId);
-  }
+  const tahunFolderId = await folderTahun(drive, input);
+  const kegiatanFolderId =
+    (await folderMasihAda(drive, input.kegiatanFolderId)) ??
+    (await buatFolderKegiatan(drive, input, tahunFolderId));
 
   const entries = await Promise.all(
     (Object.keys(KEGIATAN_SUBFOLDERS) as KegiatanSubfolderKey[]).map(
       async (key) =>
-        [
-          key,
-          await findOrCreateFolder(
-            drive,
-            KEGIATAN_SUBFOLDERS[key],
-            kegiatanFolderId as string
-          ),
-        ] as const
+        [key, await findOrCreateFolder(drive, KEGIATAN_SUBFOLDERS[key], kegiatanFolderId)] as const
     )
   );
 
@@ -216,6 +245,26 @@ export async function ensureDriveFolderTree(
   };
 }
 
+/** Hanya folder kegiatan (tanpa sub-folder bawaan): dipakai ulang bila masih ada, dibuat bila tidak. */
+export async function pastikanFolderKegiatan(input: EnsureDriveFolderTreeInput): Promise<string> {
+  const drive = getDriveClient();
+  return (
+    (await folderMasihAda(drive, input.kegiatanFolderId)) ??
+    (await buatFolderKegiatan(drive, input, await folderTahun(drive, input)))
+  );
+}
+
+/** Seperti `ensureDriveFolderTree`, tetapi hanya satu sub-folder (lebih sedikit panggilan Drive). */
+export async function pastikanSubfolder(
+  input: EnsureDriveFolderTreeInput,
+  key: KegiatanSubfolderKey
+): Promise<{ kegiatanFolderId: string; subfolderId: string }> {
+  const drive = getDriveClient();
+  const kegiatanFolderId = await pastikanFolderKegiatan(input);
+  const subfolderId = await findOrCreateFolder(drive, KEGIATAN_SUBFOLDERS[key], kegiatanFolderId);
+  return { kegiatanFolderId, subfolderId };
+}
+
 /**
  * Upload file ke folder Drive (privat; dibuka lewat `api/berkas`, lihat lib/berkas.ts).
  * Mengembalikan { fileId, url } (url = link Drive untuk disimpan di database, bukan untuk pengguna).
@@ -228,19 +277,21 @@ export async function uploadFileToDrive(
     ? input.buffer
     : Buffer.from(input.buffer);
 
-  const created = await withRetry(() =>
-    drive.files.create({
-      requestBody: {
-        name: sanitizeName(input.fileName, "file"),
-        parents: [input.folderId],
-      },
-      media: {
-        mimeType: input.mimeType || "application/octet-stream",
-        // Stream baru tiap percobaan agar aman saat retry.
-        body: Readable.from(body),
-      },
-      fields: "id, webViewLink",
-    })
+  const created = await withRetry(
+    () =>
+      drive.files.create({
+        requestBody: {
+          name: sanitizeName(input.fileName, "file"),
+          parents: [input.folderId],
+        },
+        media: {
+          mimeType: input.mimeType || "application/octet-stream",
+          // Stream baru tiap percobaan agar aman saat retry.
+          body: Readable.from(body),
+        },
+        fields: "id, webViewLink",
+      }),
+    { aman: false }
   );
 
   const fileId = created.data.id;

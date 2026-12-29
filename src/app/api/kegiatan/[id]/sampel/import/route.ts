@@ -44,13 +44,14 @@ async function siapkanKonteks(kegiatanId: string, subSlsIds: string[], adaUpdati
   const sb = getSupabaseAdmin();
 
   // Petugas yang punya penugasan di kegiatan ini -> tugas_id (hanya yang aktif).
-  const tugas = await ambilSemua<{ tugas_id: string; user_id: string }>((a, b) =>
-    sb.from("penugasan_petugas").select("tugas_id, user_id").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
+  const tugas = await ambilSemua<{ tugas_id: string; user_id: string; status_tugas: string }>((a, b) =>
+    sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
   );
   const tugasByIdPegawai = new Map<string, string>();
   const userIds = Array.from(new Set(tugas.map((t) => t.user_id)));
   const userAktif = new Set<string>();
-  const tugasPerUser = new Map(tugas.map((t) => [t.user_id, t.tugas_id]));
+  // Hanya Pencacah yang boleh memiliki sampel, sama dengan aturan Alokasi.
+  const tugasPerUser = new Map(tugas.filter((t) => t.status_tugas === "PENDATAAN").map((t) => [t.user_id, t.tugas_id]));
   for (const bagian of potong(userIds, 100)) {
     const { data, error } = await sb.from("users").select("user_id, id_pegawai, is_aktif").in("user_id", bagian);
     if (error) throw new Error(error.message);
@@ -182,8 +183,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       if (ada.some((s) => s.status_sampel !== "BELUM" || s.menggantikan_sampel_id)) {
         return galat("Tidak bisa mengganti semua sampel: sudah ada sampel yang diproses petugas (status bukan BELUM atau sudah diganti). Gunakan mode Tambah.", 409);
       }
-    } else {
-      const kunciAda = new Set(ada.map((s) => kunciSampel(s)));
+    }
+    {
+      // Mode GANTI menghapus data lama, jadi yang disaring hanya baris kembar di dalam file.
+      const kunciAda = new Set(mode === "GANTI" ? [] : ada.map((s) => kunciSampel(s)));
       masuk = [];
       for (const b of baru) {
         const kunci = kunciSampel(b.data);
@@ -193,7 +196,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           masuk.push(b);
         }
       }
-      if (dilewati > 0) peringatan.push(`${dilewati} baris dilewati karena sampel yang sama sudah ada.`);
+      if (dilewati > 0) peringatan.push(`${dilewati} baris dilewati karena kembar di file atau sudah ada.`);
     }
 
     // 4) Simpan (batch). Gagal di tengah -> batalkan yang sudah masuk.
@@ -207,7 +210,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         console.error("[sampel import insert]", error.message);
         const sisa = await hapusSampelId(idBaru);
         if (sisa) console.error("[sampel import rollback]", sisa);
-        return galat("Gagal menyimpan sampel. Tidak ada data yang tersimpan; coba lagi.", 500);
+        return galat(sisa ? "Gagal menyimpan sampel dan pembatalannya juga gagal. Sebagian data mungkin tersimpan; periksa daftar sampel." : "Gagal menyimpan sampel. Tidak ada data yang tersimpan; coba lagi.", 500);
       }
       for (const d of (data ?? []) as { sampel_id: string }[]) idBaru.push(d.sampel_id);
     }
@@ -220,7 +223,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       const err = eGanti?.message;
       if (err) {
         console.error("[sampel import hapus lama]", err);
-        await hapusSampelId(idBaru);
+        const sisa = await hapusSampelId(idBaru);
+        if (sisa) {
+          console.error("[sampel import rollback]", sisa);
+          return galat("Sampel lama tidak terhapus dan sebagian data baru mungkin tersimpan. Periksa daftar sampel.", 500);
+        }
+        if (err.includes("SAMPEL_SUDAH_BERFOTO")) return galat("Tidak bisa mengganti semua sampel: ada sampel yang sudah punya foto. Hapus fotonya dulu atau gunakan mode Tambah.", 409);
         return galat("Gagal menghapus sampel lama (mungkin sudah dipakai data lain). Data baru dibatalkan; tidak ada perubahan.", 500);
       }
       diganti = ada.length;
@@ -230,7 +238,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       peringatan.push("Sebagian sampel belum dikaitkan ke petugas (kolom id_pegawai_petugas kosong).");
     }
 
-    catatAudit(req, { userId: userId, aksi: "SAMPEL_IMPOR", entitas: "sampel_lapangan", entitasId: null, kegiatanId: id, ringkasan: `Impor sampel: ${masuk.length} ditambah`, metadata: { mode, ditambah: masuk.length } });
+    catatAudit(req, { userId: userId, aksi: "SAMPEL_IMPOR", entitas: "sampel_lapangan", entitasId: null, kegiatanId: id, ringkasan: `Impor sampel: ${masuk.length} ditambah`, metadata: { mode, ditambah: masuk.length, diganti } });
     return NextResponse.json({
       ok: true,
       mode,

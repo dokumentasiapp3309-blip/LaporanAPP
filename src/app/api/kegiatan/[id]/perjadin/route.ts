@@ -223,10 +223,13 @@ async function tanganiGet(req: Request, { params }: Params): Promise<NextRespons
   const lihatBinaan = k.tugasBinaan.length > 0;
   if (!k.lihatSemua && !k.tugasSaya && !lihatBinaan) return galat(403, "Anda tidak punya akses ke laporan kegiatan ini.");
 
+  // ?milik=1 (tab "Laporan saya"): laporan binaan/anggota tidak ikut diambil.
+  const milik = new URL(req.url).searchParams.get("milik") === "1";
   const idTugas = [...(k.tugasSaya ? [k.tugasSaya.tugas_id] : []), ...k.tugasBinaan];
   const laporan = await ambilSemua<Record<string, any>>((dari, sampai) => { // eslint-disable-line @typescript-eslint/no-explicit-any
     let q = sb.from("laporan_perjadin").select(KOLOM_LAPORAN).eq("kegiatan_id", k.kegiatanId);
-    if (!k.lihatSemua) q = q.in("tugas_id", idTugas);
+    if (milik) q = q.eq("user_id", k.uid);
+    else if (!k.lihatSemua) q = q.in("tugas_id", idTugas);
     return q.order("created_at", { ascending: false }).order("perjadin_id").range(dari, sampai);
   });
   const ids = laporan.map((r) => r.perjadin_id as string);
@@ -383,7 +386,7 @@ async function tanganiGet(req: Request, { params }: Params): Promise<NextRespons
   // 13.4: rekap per perjalanan (pemantau). Gagal baca (mis. kolom p8-6 belum ada) -> tanpa rekap.
   let rekap: (Omit<RekapPerjalanan, "draf" | "revisi"> & { petugas: (RekapPerjalanan & { tugas_id: string; petugas_nama: string; bisa_batal: boolean })[] }) | null = null;
   const muatRekap = async () => {
-  if (k.lihatSemua) {
+  if (k.lihatSemua && !milik) {
     try {
       const tugas = await ambilSemua<{ tugas_id: string; user_id: string; max_perjadin: number | null; sisa_ditutup_at: string | null }>((dari, sampai) =>
         sb.from("penugasan_petugas").select("tugas_id, user_id, max_perjadin, sisa_ditutup_at").eq("kegiatan_id", k.kegiatanId).order("tugas_id").range(dari, sampai),

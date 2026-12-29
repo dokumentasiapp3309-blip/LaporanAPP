@@ -233,7 +233,7 @@ export interface KegiatanMonInput {
   tipe_kegiatan: string;
   mode_cadangan?: string | null;
   ketua_tim_id: string | null;
-  /** P5.3e: tanggal & status ditambahkan oleh route (tidak dihitung di `kelompokPerKetuaTim`). */
+  /** P5.3e: tanggal & status ditambahkan oleh route (dipakai untuk menentukan petugas tertinggal). */
   tgl_mulai?: string | null;
   tgl_selesai?: string | null;
   status_kegiatan?: string | null;
@@ -276,6 +276,7 @@ export function kelompokPerKetuaTim<S extends SampelMon>(
   namaKetua: ReadonlyMap<string, string>,
 ): KelompokKetuaTim[] {
   const peta = new Map<string, KelompokKetuaTim>();
+  const hariIni = hariIniWib();
   for (const k of kegiatan) {
     const h = hitungMonitoring(sampelPer.get(k.kegiatan_id) ?? [], tugasPer.get(k.kegiatan_id) ?? []);
     const kunci = k.ketua_tim_id ?? "";
@@ -298,7 +299,7 @@ export function kelompokPerKetuaTim<S extends SampelMon>(
       persen: h.global.persen,
       non_respon: h.global.non_respon,
       dialihkan: h.global.dialihkan,
-      perlu_perhatian: h.per_petugas.filter((p) => p.utama > 0 && p.ditangani_sendiri < p.utama).length,
+      perlu_perhatian: h.per_petugas.filter((p) => petugasTertinggal(p, k, hariIni)).length,
     });
   }
   return [...peta.values()].sort((a, b) => {
@@ -388,10 +389,9 @@ export function ringkasKpi(kegiatan: KegiatanMonItem[], hariIni: string): Ringka
     nonRespon += k.non_respon;
     dialihkan += k.dialihkan;
     petugas += k.perlu_perhatian;
-    if (k.status_kegiatan !== "ARSIP") {
-      const t = statusTempo({ persen: k.persen, tglMulai: k.tgl_mulai, tglSelesai: k.tgl_selesai, hariIni });
-      if (t?.status === "TERTINGGAL") tertinggal++;
-    }
+    // 281: sama dengan saringan "Hanya yang tertinggal". Tanpa tempo (tanggal kosong/arsip) -> ada petugas yang belum selesai.
+    const t = k.status_kegiatan === "ARSIP" ? null : statusTempo({ persen: k.persen, tglMulai: k.tgl_mulai, tglSelesai: k.tgl_selesai, hariIni });
+    if (t ? t.status === "TERTINGGAL" : k.perlu_perhatian > 0) tertinggal++;
   }
   return {
     kegiatan: kegiatan.length,
@@ -538,4 +538,18 @@ export const INTERVAL_REFRESH_MS = 10 * 60 * 1000;
 /** Hari ini (YYYY-MM-DD) menurut WIB (UTC+7, tanpa DST). `sekarangMs` opsional agar mudah diuji. */
 export function hariIniWib(sekarangMs: number = Date.now()): string {
   return new Date(sekarangMs + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * 281 — satu arti "tertinggal": belum selesai DAN di bawah target jadwal (tempo TERTINGGAL).
+ * Tanpa tempo (tanggal kosong atau arsip) -> cukup belum selesai.
+ */
+export function petugasTertinggal(
+  p: { utama: number; ditangani_sendiri: number; persen: number },
+  kegiatan: { tgl_mulai?: string | null; tgl_selesai?: string | null; status_kegiatan?: string | null },
+  hariIni: string,
+): boolean {
+  if (!(p.utama > 0) || p.ditangani_sendiri >= p.utama) return false;
+  const t = kegiatan.status_kegiatan === "ARSIP" ? null : statusTempo({ persen: p.persen, tglMulai: kegiatan.tgl_mulai, tglSelesai: kegiatan.tgl_selesai, hariIni });
+  return t ? t.status === "TERTINGGAL" : true;
 }

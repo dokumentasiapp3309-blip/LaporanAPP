@@ -1,5 +1,6 @@
 "use client";
 
+import { Segmen } from "@/components/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NAMA_STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
 import MenuAksi, { klikBaris } from "@/components/MenuAksi";
@@ -403,28 +404,14 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
         {!bisaUbah && (
-          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
             Hanya-lihat
           </span>
         )}
       </div>
 
-      <div className="mt-3 inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1 text-sm" role="tablist" aria-label="Mode surat tugas">
-        {(["PER_ORANG", "LAMPIRAN"] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            role="tab"
-            aria-selected={mode === m}
-            onClick={() => gantiMode(m)}
-            disabled={proses}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-              mode === m ? "bg-blue-600 text-white shadow-sm" : "text-gray-700 hover:bg-white hover:text-gray-900"
-            }`}
-          >
-            {m === "PER_ORANG" ? "Per orang" : "Lampiran"}
-          </button>
-        ))}
+      <div className="mt-3">
+        <Segmen label="Mode surat tugas" aktif={mode} mati={proses} onPilih={gantiMode} pilihan={[{ id: "PER_ORANG", nama: "Per orang" }, { id: "LAMPIRAN", nama: "Lampiran" }]} />
       </div>
 
       <p className="mt-2.5 text-sm font-medium text-gray-700">
@@ -500,7 +487,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
               <button
                 type="button"
                 onClick={isiOtomatis}
-                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                className="ui-btn ui-btn-sekunder"
               >
                 Isi nomor
               </button>

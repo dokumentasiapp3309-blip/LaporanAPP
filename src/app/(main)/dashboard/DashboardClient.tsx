@@ -1,5 +1,6 @@
 "use client";
 
+import { KeadaanGagal, KeadaanKosong, LencanaKegiatan, Segmen } from "@/components/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -141,12 +142,6 @@ const OPSI_TAHAP = [
 ] as const;
 
 const NAMA_TIPE: Record<Tipe, string> = { RAPAT_RUTIN: "Rapat Rutin", LAPANGAN: "Lapangan" };
-const WARNA_STATUS: Record<string, string> = {
-  DRAFT: "bg-gray-100 text-gray-700",
-  AKTIF: "bg-green-50 text-green-700",
-  SELESAI: "bg-blue-50 text-blue-700",
-  ARSIP: "bg-amber-50 text-amber-700",
-};
 
 const input =
   "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500";
@@ -677,39 +672,14 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
         </span>
       </p>
 
-      <section className="rounded-lg border border-gray-200 bg-white shadow-sm">
+      <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
         <div className="flex items-center justify-between gap-2 border-b border-gray-200 px-3 py-2.5 sm:px-4 sm:py-3 lg:px-5">
-          <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs sm:text-sm">
-            <button
-              type="button"
-              onClick={() => {
-                setTab("aktif");
-                setPage(1);
-              }}
-              className={`whitespace-nowrap rounded-full px-3 py-1 font-medium transition-colors lg:px-3.5 ${
-                tab === "aktif" ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
-              }`}
-            >
-              Kegiatan {tahunAktif ?? ""}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab("arsip");
-                setPage(1);
-              }}
-              className={`whitespace-nowrap rounded-full px-3 py-1 font-medium transition-colors lg:px-3.5 ${
-                tab === "arsip" ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
-              }`}
-            >
-              Arsip
-            </button>
-          </div>
+          <Segmen label="Daftar kegiatan" aktif={tab} onPilih={(v) => { setTab(v); setPage(1); }} pilihan={[{ id: "aktif", nama: `Kegiatan ${tahunAktif ?? ""}` }, { id: "arsip", nama: "Arsip" }]} />
           {bolehBuat && (
             <button
               type="button"
               onClick={bukaTambah}
-              className="shrink-0 whitespace-nowrap rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-blue-700 sm:text-sm lg:px-4"
+              className="ui-btn ui-btn-utama shrink-0 whitespace-nowrap"
             >
               + Kegiatan Baru
             </button>
@@ -766,7 +736,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
           </div>
         </div>
 
-        {galat && <div className="mx-3 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 sm:mx-4">{galat}</div>}
+        {galat && <div className="m-3"><KeadaanGagal pesan={galat} onCobaLagi={() => void muat()} /></div>}
 
         <div className="divide-y divide-gray-100">
           {memuat &&
@@ -798,12 +768,8 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                             {it.nama_kegiatan}
                           </Link>
                         </h3>
-                        <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none sm:px-2 sm:text-[11px] ${WARNA_STATUS[it.status_kegiatan] ?? "bg-gray-100 text-gray-700"}`}>
-                          {it.status_kegiatan}
-                        </span>
-                        <span className="shrink-0 rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium leading-none text-gray-600 sm:px-2 sm:text-[11px]">
-                          {NAMA_TIPE[it.tipe_kegiatan]}
-                        </span>
+                        <LencanaKegiatan status={it.status_kegiatan} />
+                        <span className="shrink-0 text-xs text-slate-500">{NAMA_TIPE[it.tipe_kegiatan]}</span>
                       </div>
 
                     </div>
@@ -830,7 +796,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                       <button
                         type="button"
                         onClick={() => bukaUbah(it)}
-                        className="relative z-10 hidden min-h-8 rounded-md border border-gray-300 bg-white px-3 text-xs font-medium text-gray-700 hover:bg-gray-50 sm:block"
+                        className="ui-btn ui-btn-sekunder relative z-10 !hidden sm:!inline-flex"
                       >
                         Ubah
                       </button>
@@ -845,7 +811,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                 aria-expanded={menuTerbuka}
                                 aria-haspopup="menu"
                                 onClick={() => setMenuAksiId(menuTerbuka ? null : it.kegiatan_id)}
-                                className="inline-flex min-h-11 items-center gap-1 rounded-md border border-gray-200 bg-white px-3 text-xs sm:min-h-8 font-medium text-gray-700 transition-colors hover:bg-gray-50 active:bg-gray-100"
+                                className="ui-btn ui-btn-sekunder"
                               >
                                 Lainnya
                                 <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5 text-gray-400" aria-hidden="true">
@@ -915,7 +881,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                               )}
                             </>
                           ) : (
-                            <span className="text-[11px] text-gray-400">Hanya-lihat</span>
+                            <span className="text-xs text-gray-400">Hanya-lihat</span>
                           )}
                         </div>
                       )}
@@ -926,9 +892,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
         </div>
 
         {!memuat && !galat && items.length === 0 && (
-          <p className="border-t border-gray-100 px-4 py-6 text-center text-sm text-gray-500">
-            {q ? "Tidak ada kegiatan yang cocok dengan pencarian." : tab === "aktif" ? (bolehBuat ? "Belum ada kegiatan. Klik “+ Kegiatan Baru” untuk memulai." : "Belum ada kegiatan.") : "Belum ada kegiatan di arsip."}
-          </p>
+          <div className="p-3"><KeadaanKosong>{q ? "Tidak ada kegiatan yang cocok dengan pencarian." : tab === "aktif" ? (bolehBuat ? "Belum ada kegiatan. Klik “+ Kegiatan Baru” untuk memulai." : "Belum ada kegiatan.") : "Belum ada kegiatan di arsip."}</KeadaanKosong></div>
         )}
 
         {total > pageSize && (
@@ -937,10 +901,10 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               Halaman {page} dari {jumlahHalaman} · {total} kegiatan
             </span>
             <div className="flex gap-2">
-              <button type="button" disabled={page <= 1 || memuat} onClick={() => setPage(page - 1)} className="rounded-lg border border-gray-300 px-3 py-1 transition-colors hover:bg-gray-50 disabled:opacity-40">
+              <button type="button" disabled={page <= 1 || memuat} onClick={() => setPage(page - 1)} className="ui-btn ui-btn-sekunder">
                 Sebelumnya
               </button>
-              <button type="button" disabled={page >= jumlahHalaman || memuat} onClick={() => setPage(page + 1)} className="rounded-lg border border-gray-300 px-3 py-1 transition-colors hover:bg-gray-50 disabled:opacity-40">
+              <button type="button" disabled={page >= jumlahHalaman || memuat} onClick={() => setPage(page + 1)} className="ui-btn ui-btn-sekunder">
                 Berikutnya
               </button>
             </div>
@@ -1303,7 +1267,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                       <option value="PER_PETUGAS">Per petugas</option>
                       <option value="GLOBAL_KAB">Target kabupaten</option>
                     </select>
-                    <p className="mt-1 text-[11px] text-gray-500">
+                    <p className="mt-1 text-xs text-gray-500">
                       {form.mode_cadangan === "GLOBAL_KAB"
                         ? "Target total satu kabupaten dibagi ke semua petugas; bila utama dan cadangan seorang petugas habis, slotnya dialihkan ke cadangan petugas lain."
                         : "Tiap petugas punya sampel utama dan cadangan sendiri; petugas mengganti sendiri dengan cadangannya."}
@@ -1390,7 +1354,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                     type="button"
                     onClick={kembaliStep}
                     disabled={menyimpan}
-                    className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                    className="ui-btn ui-btn-sekunder"
                   >
                     ← Kembali
                   </button>
@@ -1399,7 +1363,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                     type="button"
                     onClick={tutupForm}
                     disabled={menyimpan}
-                    className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                    className="ui-btn ui-btn-sekunder"
                   >
                     Batal
                   </button>
@@ -1421,7 +1385,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                   <button
                     type="button"
                     onClick={lanjutStep}
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+                    className="ui-btn ui-btn-utama"
                   >
                     Lanjut →
                   </button>
@@ -1430,7 +1394,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                     type="button"
                     onClick={simpan}
                     disabled={menyimpan || (!edit && !opsi)}
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
+                    className="ui-btn ui-btn-utama"
                   >
                     {menyimpan ? <Sibuk>Menyimpan…</Sibuk> : "Simpan"}
                   </button>
@@ -1454,7 +1418,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               <button
                 type="button"
                 onClick={() => setKonfTutupForm(false)}
-                className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50"
+                className="ui-btn ui-btn-sekunder"
               >
                 Lanjutkan isi
               </button>
@@ -1488,7 +1452,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                 type="button"
                 onClick={() => setKonfAksi(null)}
                 disabled={prosesKonf}
-                className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                className="ui-btn ui-btn-sekunder"
               >
                 Batal
               </button>
@@ -1524,7 +1488,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                       const id = dup.hasil!.id;
                       tutupDup();
                       router.push(`/kegiatan/${id}`);
-                    }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700">
+                    }} className="ui-btn ui-btn-utama">
                     Buka kegiatan baru
                   </button>
                 </div>
@@ -1538,7 +1502,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               <div>
                 <label className={label}>Nama kegiatan baru</label>
                 <input className={input} value={dup.nama} maxLength={200} onChange={(e) => setDup({ ...dup, nama: e.target.value })} />
-                <p className="mt-1 text-[11px] text-gray-500">Ubah bulan/tahun pada nama bila perlu.</p>
+                <p className="mt-1 text-xs text-gray-500">Ubah bulan/tahun pada nama bila perlu.</p>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -1559,7 +1523,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                   <input type="checkbox" className="mt-0.5" checked={dup.salin} onChange={(e) => setDup({ ...dup, salin: e.target.checked })} />
                   <span>
                     Salin petugas
-                    <span className="block text-[11px] text-gray-500">Tanggal tugas digeser mengikuti periode baru; petugas nonaktif dilewati.</span>
+                    <span className="block text-xs text-gray-500">Tanggal tugas digeser mengikuti periode baru; petugas nonaktif dilewati.</span>
                   </span>
                 </label>
               )}
@@ -1568,7 +1532,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                   <input type="checkbox" className="mt-0.5" checked={dup.salinSampel} onChange={(e) => setDup({ ...dup, salinSampel: e.target.checked })} />
                   <span>
                     Salin sampel
-                    <span className="block text-[11px] text-gray-500">
+                    <span className="block text-xs text-gray-500">
                       Status kembali ke awal, foto dan penggantian tidak ikut. {dup.salin ? "Sampel tetap pada petugas yang sama." : "Tanpa salin petugas, sampel belum punya petugas."}
                     </span>
                   </span>
@@ -1577,10 +1541,10 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
             </div>
             {errDup && <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{errDup}</div>}
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setDup(null)} disabled={prosesDup} className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50">
+              <button type="button" onClick={() => setDup(null)} disabled={prosesDup} className="ui-btn ui-btn-sekunder">
                 Batal
               </button>
-              <button type="button" onClick={kirimDuplikasi} disabled={prosesDup} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50">
+              <button type="button" onClick={kirimDuplikasi} disabled={prosesDup} className="ui-btn ui-btn-utama">
                 {prosesDup ? <Sibuk>Menyalin…</Sibuk> : "Duplikasi"}
               </button>
             </div>

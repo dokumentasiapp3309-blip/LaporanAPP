@@ -1,5 +1,7 @@
 "use client";
 
+import { JudulHalaman } from "@/components/ui";
+
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { JENIS_KELAMIN, PENDIDIKAN, STATUS_KAWIN, kolomBelumLengkap, type ProfilMitra } from "@/lib/mitra";
@@ -136,10 +138,11 @@ export default function ProfilForm({
 
   return (
     <form onSubmit={simpan} className="max-w-xl space-y-4">
+      <JudulHalaman judul="Profil Saya" />
       {kurang.length > 0 && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Belum lengkap: {kurang.join(", ")}.</p>}
 
       <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="text-sm font-semibold text-slate-900">Identitas</h2>
+        <h2 className="text-base font-semibold text-slate-900">Identitas</h2>
       {teks("tempat_lahir", "Tempat lahir (opsional)", 60, false)}
       <fieldset>
         <legend className="text-sm font-medium text-slate-700">Tanggal lahir (tanggal, bulan, tahun)</legend>
@@ -163,7 +166,7 @@ export default function ProfilForm({
       </Isian>
       </section>
       <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="text-sm font-semibold text-slate-900">Alamat</h2>
+        <h2 className="text-base font-semibold text-slate-900">Alamat</h2>
       <Isian label="Domisili">
         <select className={KELAS} value={f.domisili} onChange={ubah("domisili")} required>
           <option value="">Pilih</option>
@@ -214,7 +217,7 @@ export default function ProfilForm({
 
       </section>
       <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="text-sm font-semibold text-slate-900">Data lain &amp; kontak</h2>
+        <h2 className="text-base font-semibold text-slate-900">Data lain &amp; kontak</h2>
       <Isian label="Status kawin">
         <select className={KELAS} value={f.status_kawin} onChange={ubah("status_kawin")} required>
           <option value="">Pilih</option>
@@ -233,7 +236,7 @@ export default function ProfilForm({
       </Isian>
 
       </section>
-      <button type="submit" disabled={proses} className="min-h-11 w-full rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-60">
+      <button type="submit" disabled={proses} className="ui-btn ui-btn-utama w-full">
         {proses ? <span className="inline-flex items-center gap-2"><Spinner /> Menyimpan…</span> : "Simpan profil"}
       </button>
     </form>

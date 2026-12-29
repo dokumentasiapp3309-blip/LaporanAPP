@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { getKegiatanHak, requireSession, type SessionUser } from "@/lib/auth";
-import { ensureDriveFolderTree, subfolderKeyByTahap, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { bolehKegiatanDesktop, getKegiatanHak, requireSession, type SessionUser } from "@/lib/auth";
+import { pastikanSubfolder, pesanGalatDrive, subfolderKeyByTahap, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { labelSesi } from "@/lib/progres";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { tautanBerkas, tautanDariUrlDrive } from "@/lib/berkas";
@@ -16,7 +16,6 @@ import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK,
   periksaFileUpload,
 } from "@/lib/validators";
 import { catatAudit } from "@/lib/audit";
-import { verifySession } from "@/lib/auth";
 
 /**
  * P3.2 — Dokumen kegiatan (tabel dokumen_kegiatan) sesuai daftar default Admin
@@ -27,7 +26,7 @@ import { verifySession } from "@/lib/auth";
  * POST   multipart {file, jenis_id} -> 201 {item}
  * DELETE ?doc_id=                -> {ok, driveDihapus}
  *
- * Hak: lihat = siapa pun yang berhak melihat kegiatan; unggah/hapus = hak.bisaUbah
+ * Hak: lihat = cakupan desktop (Admin, Viewer, Ketua Tim, Operator), sama dengan halaman detail; unggah/hapus = hak.bisaUbah
  * (Admin, pembuat, Ketua Tim, Operator) dan kegiatan bukan ARSIP.
  * 11.4: tahap 1 (lebih dari satu sesi pelatihan) dan tahap 3 (ada rapat evaluasi) mengenal `sesi_id`.
  *       NULL di tahap 1 = sesi pertama; NULL di tahap 3 = dokumen umum lapangan.
@@ -114,6 +113,9 @@ export async function GET(request: Request, ctx: Ctx) {
   if ("err" in k) return k.err;
   const { id, kegiatan, hak } = k;
 
+  // Dokumen kegiatan hanya untuk cakupan desktop; petugas/pengawas memakai jalur dokumen miliknya sendiri.
+  if (!(await bolehKegiatanDesktop(k.sesi.userId, id))) return galat(404, "Kegiatan tidak ditemukan.");
+
   const tipe = String(kegiatan.tipe_kegiatan);
   const { searchParams } = new URL(request.url);
   const tahapMentah = searchParams.get("tahap");
@@ -135,22 +137,32 @@ export async function GET(request: Request, ctx: Ctx) {
     .in("tipe_kegiatan", [tipe, "SEMUA"]);
   if (tipe === "RAPAT_RUTIN") qJenis = qJenis.eq("tahap", 1);
   if (tahapFilter !== null) qJenis = qJenis.eq("tahap", tahapFilter);
-  const { data: jenisData, error: jenisErr } = await qJenis
+  // 2) File yang sudah diunggah untuk kegiatan ini.
+  const qDokumen = db
+    .from("dokumen_kegiatan")
+    .select("doc_id, jenis_id, judul_file, drive_url, mime_type, uploaded_by, uploaded_at, sesi_id")
+    .eq("kegiatan_id", id)
+    .order("uploaded_at", { ascending: true });
+  const qJenisUrut = qJenis
     .order("tahap", { ascending: true })
     .order("urutan", { ascending: true })
     .order("nama_dokumen", { ascending: true });
+
+  let sesiGagal: unknown = null;
+  const [{ data: jenisData, error: jenisErr }, { data: dokData, error: dokErr }, sesiList] = await Promise.all([
+    qJenisUrut,
+    qDokumen,
+    sesiTahap(id, kegiatan, tahapFilter).catch((e: unknown) => {
+      sesiGagal = e ?? new Error("sesi");
+      return [] as { sesi_id: string; label: string }[];
+    }),
+  ]);
   if (jenisErr) {
     console.error("[dokumen GET] jenis:", jenisErr);
     return galat(500, "Gagal membaca daftar jenis dokumen.");
   }
   const jenis = (jenisData ?? []) as JenisRow[];
 
-  // 2) File yang sudah diunggah untuk kegiatan ini.
-  const { data: dokData, error: dokErr } = await db
-    .from("dokumen_kegiatan")
-    .select("doc_id, jenis_id, judul_file, drive_url, mime_type, uploaded_by, uploaded_at, sesi_id")
-    .eq("kegiatan_id", id)
-    .order("uploaded_at", { ascending: true });
   if (dokErr) {
     console.error("[dokumen GET] dokumen:", dokErr);
     return galat(500, "Gagal membaca dokumen kegiatan.");
@@ -169,7 +181,11 @@ export async function GET(request: Request, ctx: Ctx) {
       .select("jenis_id, tipe_kegiatan, tahap, nama_dokumen, is_wajib, format_izin, urutan")
       .in("jenis_id", idYatim);
     if (tahapFilter !== null) qYatim = qYatim.eq("tahap", tahapFilter);
-    const { data: y } = await qYatim;
+    const { data: y, error: yErr } = await qYatim;
+    if (yErr) {
+      console.error("[dokumen GET] jenis lama:", yErr);
+      return galat(500, "Gagal membaca daftar jenis dokumen.");
+    }
     jenisYatim = (y ?? []) as JenisRow[];
   }
 
@@ -177,15 +193,14 @@ export async function GET(request: Request, ctx: Ctx) {
   const idUser = Array.from(new Set(dokumen.map((d) => d.uploaded_by).filter((x): x is string => !!x)));
   const namaUser = new Map<string, string>();
   if (idUser.length) {
-    const { data: u } = await db.from("users").select("user_id, nama_lengkap").in("user_id", idUser);
+    const { data: u, error: uErr } = await db.from("users").select("user_id, nama_lengkap").in("user_id", idUser);
+    // Nama kosong tidak menghalangi daftar dokumen, cukup dicatat.
+    if (uErr) console.error("[dokumen GET] pengunggah:", uErr);
     for (const r of u ?? []) namaUser.set(String(r.user_id), String(r.nama_lengkap ?? ""));
   }
 
-  let sesiList: { sesi_id: string; label: string }[];
-  try {
-    sesiList = await sesiTahap(id, kegiatan, tahapFilter);
-  } catch (e) {
-    console.error("[dokumen GET] sesi:", e);
+  if (sesiGagal) {
+    console.error("[dokumen GET] sesi:", sesiGagal);
     return galat(500, "Gagal membaca sesi kegiatan.");
   }
   const sesiBawaan = tahapFilter === 1 ? sesiList[0]?.sesi_id ?? "" : "";
@@ -322,12 +337,15 @@ export async function POST(request: Request, ctx: Ctx) {
   let url: string;
   try {
     const folderLama = (kegiatan.folder_drive_id as string | null) ?? null;
-    const peta = await ensureDriveFolderTree({
-      tahunAnggaran: Number(kegiatan.tahun_anggaran),
-      kodeKegiatan: String(kegiatan.kode_kegiatan ?? ""),
-      namaKegiatan: String(kegiatan.nama_kegiatan ?? ""),
-      kegiatanFolderId: folderLama ?? undefined,
-    });
+    const peta = await pastikanSubfolder(
+      {
+        tahunAnggaran: Number(kegiatan.tahun_anggaran),
+        kodeKegiatan: String(kegiatan.kode_kegiatan ?? ""),
+        namaKegiatan: String(kegiatan.nama_kegiatan ?? ""),
+        kegiatanFolderId: folderLama ?? undefined,
+      },
+      kunciSub
+    );
     if (peta.kegiatanFolderId !== folderLama) {
       const { error: fErr } = await db
         .from("kegiatan")
@@ -342,13 +360,13 @@ export async function POST(request: Request, ctx: Ctx) {
       buffer,
       fileName: namaFile,
       mimeType: mimeDariEkstensi(ekstensiFile(namaFile)),
-      folderId: peta.subfolders[kunciSub],
+      folderId: peta.subfolderId,
     });
     fileId = hasil.fileId;
     url = hasil.url;
   } catch (e) {
     console.error("[dokumen POST] Drive:", e);
-    return galat(502, "Gagal mengunggah ke Google Drive. Coba lagi beberapa saat.");
+    return galat(502, pesanGalatDrive(e, "Gagal mengunggah ke Google Drive. Coba lagi beberapa saat."));
   }
 
   const { data: baris, error: iErr } = await db
@@ -378,7 +396,7 @@ export async function POST(request: Request, ctx: Ctx) {
     return galat(500, "File terunggah tetapi gagal dicatat. Silakan coba lagi.");
   }
 
-  catatAudit(request, { userId: sesi.userId, aksi: "DOKUMEN_UNGGAH", entitas: "dokumen_kegiatan", entitasId: null, kegiatanId: id, ringkasan: "Unggah dokumen", metadata: null });
+  catatAudit(request, { userId: sesi.userId, aksi: "DOKUMEN_UNGGAH", entitas: "dokumen_kegiatan", entitasId: String(baris.doc_id), kegiatanId: id, ringkasan: `Unggah dokumen: ${namaFile} (${jRow.nama_dokumen})`, metadata: null });
   return NextResponse.json(
     { ok: true, item: { ...baris, drive_url: tautanBerkas(sesi.userId, fileId), uploaded_by_nama: sesi.nama } },
     { status: 201 }
@@ -399,7 +417,7 @@ export async function DELETE(request: Request, ctx: Ctx) {
   const db = getSupabaseAdmin();
   const { data: baris, error: rErr } = await db
     .from("dokumen_kegiatan")
-    .select("doc_id, drive_file_id")
+    .select("doc_id, drive_file_id, judul_file")
     .eq("doc_id", docId)
     .eq("kegiatan_id", id)
     .maybeSingle();
@@ -426,6 +444,6 @@ export async function DELETE(request: Request, ctx: Ctx) {
       console.error("[dokumen DELETE] Drive:", e);
     }
   }
-  catatAudit(request, { userId: (await verifySession())?.userId, aksi: "DOKUMEN_HAPUS", entitas: "dokumen_kegiatan", entitasId: docId, kegiatanId: id, ringkasan: "Hapus dokumen", metadata: null });
+  catatAudit(request, { userId: k.sesi.userId, aksi: "DOKUMEN_HAPUS", entitas: "dokumen_kegiatan", entitasId: docId, kegiatanId: id, ringkasan: `Hapus dokumen: ${baris.judul_file}`, metadata: null });
   return NextResponse.json({ ok: true, driveDihapus });
 }

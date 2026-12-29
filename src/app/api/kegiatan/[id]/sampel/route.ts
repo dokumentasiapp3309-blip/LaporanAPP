@@ -10,7 +10,6 @@ import {
   UKURAN_HALAMAN_MAKS,
   bisaBatalGanti,
   bolehUbahSampel,
-  periksaBatalGanti,
   periksaGanti,
   periksaUbahStatus,
   saringSampel,
@@ -116,6 +115,19 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       if (r.status_sampel !== "BELUM" || r.menggantikan_sampel_id) adaProses = true;
     }
 
+    // Hanya diperiksa bila "Ganti semua" masih mungkin.
+    let adaFoto = false;
+    if (!adaProses) {
+      for (const bagian of potong(rows.map((r) => r.sampel_id), 100)) {
+        const { data, error } = await sb.from("sampel_foto").select("sampel_id").in("sampel_id", bagian).limit(1);
+        if (error) throw new Error(error.message);
+        if (data && data.length > 0) {
+          adaFoto = true;
+          break;
+        }
+      }
+    }
+
     return NextResponse.json({
       kegiatan: {
         kegiatan_id: String(kg.kegiatan_id),
@@ -133,8 +145,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         dengan_petugas: denganPetugas,
         tanpa_petugas: rows.length - denganPetugas,
       },
-      // "Ganti semua" hanya aman sebelum ada sampel yang diproses petugas.
-      bisa_ganti: !adaProses,
+      // "Ganti semua" hanya aman sebelum ada sampel yang diproses petugas atau berfoto.
+      bisa_ganti: !adaProses && !adaFoto,
     });
   } catch (e) {
     console.error("[sampel GET]", e);
@@ -404,8 +416,14 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
         .order("sampel_id")
         .range(a, b),
     );
-    const layak = semua.filter((x) => c.lihatSemua || x.tugas_id === null || c.tugasSaya.has(x.tugas_id));
-    const urut = urutkanCadangan(utama, layak).slice(0, 100);
+    const layak = semua.filter(
+      (x) =>
+        (c.lihatSemua || x.tugas_id === null || c.tugasSaya.has(x.tugas_id)) &&
+        (!c.modeGlobal || x.tugas_id === null || utama.tugas_id === null || x.tugas_id === utama.tugas_id),
+    );
+    // S15: cari dilakukan di server sebelum dipotong 100, agar cadangan di luar 100 pertama tetap bisa dipilih.
+    const cocok = saringSampel(layak, { q: (sp.get("q") ?? "").slice(0, 100) });
+    const urut = urutkanCadangan(utama, cocok).slice(0, 100);
     const wil = await petaWilayah(sb, urut);
     return NextResponse.json({
       items: urut.map((x) => ({
@@ -418,7 +436,7 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
         sama_desa: x.sama_desa,
         sama_kec: x.sama_kec,
       })),
-      total: layak.length,
+      total: cocok.length,
     });
   }
 
@@ -489,7 +507,8 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
       wajib_foto_sampel: !!k.kegiatan.wajib_foto_sampel,
       mode_cadangan: modeCadangan(k), // P5.3a: tombol "Cadangan saya habis" hanya pada GLOBAL_KAB
     },
-    peran: { pengelola: c.lihatSemua && c.lihatPengelola, supervisi: c.supervisi, petugas: c.tugasSaya.size > 0, pengawas: c.tugasBinaan.size > 0 },
+    peran: { pengelola: c.lihatSemua && c.lihatPengelola, supervisi: c.supervisi, viewer: c.viewer, petugas: c.tugasSaya.size > 0, pengawas: c.tugasBinaan.size > 0 },
+    lihat_semua: c.lihatSemua,
     arsip: c.arsip,
     bisa_ubah_kegiatan: !!k.hak.bisaUbah, // 16.2: tombol wajib foto di tab Lapangan
     ringkasan: {
@@ -498,6 +517,7 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
       ditangani: a.ditangani,
       persen_ditangani: a.totalUtama > 0 ? Math.round((a.ditangani / a.totalUtama) * 100) : 0,
       per_status: perStatus,
+      cadangan_sisa: hitungSampel(semua).cadangan,
     },
     items: halaman.map((r) => ({
       ...r,
@@ -509,11 +529,19 @@ async function lihatTugas(req: NextRequest, userId: string, id: string, k: Hasil
       pengganti_untuk: r.menggantikan_sampel_id ? idx.get(r.menggantikan_sampel_id)?.nama_responden ?? null : null,
       titipan_dari: adalahTitipan(r) ? namaPetugas.get(r.dialihkan_dari_tugas_id as string) || null : null,
       dialihkan_ke: alihKe(r),
+      bisa_batal_alih: bisaBatalAlih(c, r, oleh.get(r.sampel_id), alihKe(r)),
     })),
     total: saring.length,
     page,
     pageSize,
   });
+}
+
+/** 249: tombol "Batalkan pengalihan" (pengelola, atau Pengawas untuk binaannya). Aturan akhir tetap diperiksa PATCH BATAL_GANTI. */
+function bisaBatalAlih(c: Konteks, utama: BarisSampel, pengganti: BarisSampel | undefined, dialihkanKe: string | null): boolean {
+  if (c.arsip || c.hanyaLihat || !dialihkanKe || !bisaBatalGanti(utama) || pengganti?.status_sampel !== "BELUM") return false;
+  if (c.pengelola) return true;
+  return c.modeGlobal && utama.tugas_id !== null && c.tugasBinaan.has(utama.tugas_id) && !c.tugasSaya.has(utama.tugas_id);
 }
 
 const MAKS_ITEM_MONITORING = 300;
@@ -624,6 +652,7 @@ async function lihatMonitoring(req: NextRequest, userId: string, id: string, k: 
       pengganti_untuk: r.menggantikan_sampel_id ? idx.get(r.menggantikan_sampel_id)?.nama_responden ?? null : null,
       titipan_dari: adalahTitipan(r) ? nama.get(r.dialihkan_dari_tugas_id as string) || null : null,
       dialihkan_ke: alihKe(r),
+      bisa_batal_alih: bisaBatalAlih(c, r, oleh.get(r.sampel_id), alihKe(r)),
     })),
     total_items: urut.length,
     riwayat: riwayatPergantian(semua, tugasParam, nama),
@@ -696,52 +725,6 @@ async function lihatAntrean(userId: string, id: string, k: HasilHak) {
 
 type HasilGanti = { ok: true } | { ok: false; status: number; pesan: string };
 
-/**
- * P5.4b — Alihkan slot: utama (NON_RESPON) -> DIGANTI, cadangan milik petugas lain / tanpa pemilik dikaitkan.
- * `tugas_id` cadangan TIDAK ditimpa; `dialihkan_dari_tugas_id` = tugas_id utama. Dua pembaruan bersyarat + rollback manual.
- */
-async function alihkanSlot(sb: Klien, p: { kegiatanId: string; utama: BarisSampel; cadangan: BarisSampel }): Promise<HasilGanti> {
-  const waktu = new Date().toISOString();
-  let q1 = sb
-    .from("sampel_lapangan")
-    .update({ menggantikan_sampel_id: p.utama.sampel_id, dialihkan_dari_tugas_id: p.utama.tugas_id, updated_at: waktu })
-    .eq("sampel_id", p.cadangan.sampel_id)
-    .eq("kegiatan_id", p.kegiatanId)
-    .eq("jenis_sampel", "CADANGAN")
-    .eq("status_sampel", "BELUM")
-    .is("menggantikan_sampel_id", null);
-  q1 = p.cadangan.tugas_id === null ? q1.is("tugas_id", null) : q1.eq("tugas_id", p.cadangan.tugas_id);
-  const { data: c1, error: e1 } = await q1.select("sampel_id");
-  if (e1) {
-    console.error("[sampel alihkan cadangan]", e1.message);
-    return { ok: false, status: 500, pesan: "Gagal mengalihkan sampel." };
-  }
-  if (!c1?.length) return { ok: false, status: 409, pesan: "Sampel cadangan itu baru saja berubah. Muat ulang daftar." };
-
-  const { data: u1, error: e2 } = await sb
-    .from("sampel_lapangan")
-    .update({ status_sampel: "DIGANTI", catatan_petugas: hapusPenandaHabis(p.utama.catatan_petugas), updated_at: waktu })
-    .eq("sampel_id", p.utama.sampel_id)
-    .eq("kegiatan_id", p.kegiatanId)
-    .eq("jenis_sampel", "UTAMA")
-    .eq("status_sampel", "NON_RESPON")
-    .select("sampel_id");
-  if (e2 || !u1?.length) {
-    const { error: er } = await sb
-      .from("sampel_lapangan")
-      .update({ menggantikan_sampel_id: null, dialihkan_dari_tugas_id: null, updated_at: waktu })
-      .eq("sampel_id", p.cadangan.sampel_id)
-      .eq("menggantikan_sampel_id", p.utama.sampel_id);
-    if (er) console.error("[sampel alihkan rollback]", er.message);
-    if (e2) {
-      console.error("[sampel alihkan utama]", e2.message);
-      return { ok: false, status: 500, pesan: "Gagal mengalihkan sampel." };
-    }
-    return { ok: false, status: 409, pesan: "Status sampel utama berubah. Muat ulang daftar." };
-  }
-  return { ok: true };
-}
-
 /** P5.4b — Petugas menandai "cadangan saya habis": penanda di catatan_petugas semua utama NON_RESPON miliknya (status tidak berubah). */
 async function tandaiHabisCadangan(sb: Klien, c: Konteks, k: HasilHak): Promise<{ ok: true; ditandai: number } | { ok: false; status: number; pesan: string }> {
   const milik = await ambilSampelLingkup(sb, { ...c, lihatSemua: false, tugasBinaan: new Set<string>() });
@@ -771,106 +754,24 @@ async function tandaiHabisCadangan(sb: Klien, c: Konteks, k: HasilHak): Promise<
   return { ok: true, ditandai };
 }
 
-/**
- * Ganti sampel UTAMA dengan CADANGAN. Dua pembaruan dengan syarat kondisi (anti balapan):
- * cadangan dikaitkan dulu; bila utama gagal diubah, kaitan cadangan dibatalkan.
- * Cadangan mewarisi `tugas_id` sampel utama (milik petugas yang mengganti).
- */
-async function replaceUtamaWithCadangan(
-  sb: Klien,
-  p: { kegiatanId: string; utama: BarisSampel; cadangan: BarisSampel; alasan: string },
-): Promise<HasilGanti> {
-  const waktu = new Date().toISOString();
-  const { data: c1, error: e1 } = await sb
-    .from("sampel_lapangan")
-    .update({ menggantikan_sampel_id: p.utama.sampel_id, tugas_id: p.utama.tugas_id ?? p.cadangan.tugas_id, updated_at: waktu })
-    .eq("sampel_id", p.cadangan.sampel_id)
-    .eq("kegiatan_id", p.kegiatanId)
-    .eq("jenis_sampel", "CADANGAN")
-    .eq("status_sampel", "BELUM")
-    .is("menggantikan_sampel_id", null)
-    .select("sampel_id");
-  if (e1) {
-    console.error("[sampel ganti cadangan]", e1.message);
-    return { ok: false, status: 500, pesan: "Gagal mengganti sampel." };
-  }
-  if (!c1?.length) return { ok: false, status: 409, pesan: "Sampel cadangan itu baru saja dipakai. Muat ulang daftar." };
+const PESAN_GANTI: Record<string, { status: number; pesan: string }> = {
+  CADANGAN: { status: 409, pesan: "Sampel cadangan itu baru saja berubah. Muat ulang daftar." },
+  UTAMA: { status: 409, pesan: "Status sampel utama berubah. Muat ulang daftar." },
+  STATUS: { status: 409, pesan: "Status sampel berubah. Muat ulang daftar." },
+  BUKAN_ALIH: { status: 403, pesan: "Anda hanya dapat membatalkan pengalihan sampel." },
+  ALIH_TERKUNCI: { status: 403, pesan: "Pengalihan hanya dapat dibatalkan oleh pengelola atau Pengawas." },
+  DIPROSES: { status: 409, pesan: "Sampel pengganti sudah diproses, penggantian tidak dapat dibatalkan." },
+};
 
-  const { data: u1, error: e2 } = await sb
-    .from("sampel_lapangan")
-    .update({ status_sampel: "DIGANTI", alasan_non_respon: p.alasan, updated_at: waktu })
-    .eq("sampel_id", p.utama.sampel_id)
-    .eq("kegiatan_id", p.kegiatanId)
-    .eq("jenis_sampel", "UTAMA")
-    .in("status_sampel", ["BELUM", "NON_RESPON"])
-    .select("sampel_id");
-  if (e2 || !u1?.length) {
-    const { error: er } = await sb
-      .from("sampel_lapangan")
-      .update({ menggantikan_sampel_id: null, tugas_id: p.cadangan.tugas_id, updated_at: waktu })
-      .eq("sampel_id", p.cadangan.sampel_id)
-      .eq("menggantikan_sampel_id", p.utama.sampel_id);
-    if (er) console.error("[sampel ganti rollback]", er.message);
-    if (e2) {
-      console.error("[sampel ganti utama]", e2.message);
-      return { ok: false, status: 500, pesan: "Gagal mengganti sampel." };
-    }
-    return { ok: false, status: 409, pesan: "Status sampel utama berubah. Muat ulang daftar." };
+/** Ganti, alih, dan batal dijalankan fungsi database (p8-25) agar tidak pernah tersimpan setengah. */
+async function jalankanGanti(sb: Klien, fungsi: "sampel_ganti" | "sampel_batal_ganti", arg: Record<string, unknown>): Promise<HasilGanti> {
+  const { data, error } = await sb.rpc(fungsi, arg);
+  if (error) {
+    console.error(`[${fungsi}]`, error.message);
+    return { ok: false, status: 500, pesan: "Gagal menyimpan penggantian sampel." };
   }
-  return { ok: true };
-}
-
-async function batalGanti(sb: Klien, kegiatanId: string, utama: BarisSampel, opsi: { hanyaAlih?: boolean } = {}): Promise<HasilGanti> {
-  const { data, error } = await sb
-    .from("sampel_lapangan")
-    .select("sampel_id, status_sampel, dialihkan_dari_tugas_id")
-    .eq("kegiatan_id", kegiatanId)
-    .eq("menggantikan_sampel_id", utama.sampel_id);
-  if (error) throw new Error(error.message);
-  const pengganti = (data ?? []) as { sampel_id: string; status_sampel: string; dialihkan_dari_tugas_id: string | null }[];
-  // P5.4b: Pengawas hanya boleh membatalkan penggantian yang berupa pengalihan.
-  if (opsi.hanyaAlih && (pengganti.length === 0 || pengganti.some((x) => !x.dialihkan_dari_tugas_id))) {
-    return { ok: false, status: 403, pesan: "Anda hanya dapat membatalkan pengalihan sampel." };
-  }
-  const tolak = periksaBatalGanti(pengganti);
-  if (tolak) return { ok: false, status: 409, pesan: tolak };
-
-  const waktu = new Date().toISOString();
-  const idPengganti = pengganti.map((x) => x.sampel_id);
-  if (idPengganti.length > 0) {
-    const { error: e1 } = await sb
-      .from("sampel_lapangan")
-      .update({ menggantikan_sampel_id: null, dialihkan_dari_tugas_id: null, updated_at: waktu })
-      .in("sampel_id", idPengganti)
-      .in("status_sampel", ["BELUM", "TIDAK_DIGUNAKAN"]);
-    if (e1) {
-      console.error("[sampel batal ganti cadangan]", e1.message);
-      return { ok: false, status: 500, pesan: "Gagal membatalkan penggantian." };
-    }
-  }
-  const { data: u1, error: e2 } = await sb
-    .from("sampel_lapangan")
-    .update({ status_sampel: "BELUM", alasan_non_respon: null, updated_at: waktu })
-    .eq("sampel_id", utama.sampel_id)
-    .eq("status_sampel", "DIGANTI")
-    .select("sampel_id");
-  if (e2 || !u1?.length) {
-    if (idPengganti.length > 0) {
-      for (const x of pengganti) {
-        const { error: er } = await sb
-          .from("sampel_lapangan")
-          .update({ menggantikan_sampel_id: utama.sampel_id, dialihkan_dari_tugas_id: x.dialihkan_dari_tugas_id })
-          .eq("sampel_id", x.sampel_id);
-        if (er) console.error("[sampel batal ganti rollback]", er.message);
-      }
-    }
-    if (e2) {
-      console.error("[sampel batal ganti utama]", e2.message);
-      return { ok: false, status: 500, pesan: "Gagal membatalkan penggantian." };
-    }
-    return { ok: false, status: 409, pesan: "Status sampel berubah. Muat ulang daftar." };
-  }
-  return { ok: true };
+  if (data === "OK") return { ok: true };
+  return { ok: false, ...(PESAN_GANTI[String(data)] ?? { status: 409, pesan: "Data sampel berubah. Muat ulang daftar." }) };
 }
 
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -922,7 +823,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       const pemilikUtama = utama.tugas_id !== null && c.tugasSaya.has(utama.tugas_id);
       const tolak = periksaAlihkan(utama, cadangan, { mode: k.kegiatan.mode_cadangan, pelaksana, pemilikUtama });
       if (tolak) return galat(tolak, !pemilikUtama && (pelaksana === "PENGELOLA" || pelaksana === "PENGAWAS") ? 409 : 403);
-      const h = await alihkanSlot(sb, { kegiatanId: id, utama, cadangan });
+      const h = await jalankanGanti(sb, "sampel_ganti", { p_kegiatan: id, p_utama: utama.sampel_id, p_cadangan: cadangan.sampel_id, p_tugas_cadangan: cadangan.tugas_id, p_alasan: null, p_alih: true });
       if (!h.ok) return galat(h.pesan, h.status);
       catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_ALIHKAN", entitas: "sampel_lapangan", entitasId: utama.sampel_id, kegiatanId: id, ringkasan: "Alihkan sampel", metadata: null });
       return NextResponse.json({ ok: true, aksi, utama_id: utama.sampel_id, cadangan_id: cadangan.sampel_id });
@@ -967,17 +868,19 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       };
       if (v.data.catatan_petugas !== undefined) perubahan.catatan_petugas = v.data.catatan_petugas;
       else if (v.data.status !== "NON_RESPON" && punyaPenandaHabis(s.catatan_petugas)) perubahan.catatan_petugas = hapusPenandaHabis(s.catatan_petugas); // P5.4b
-      const { data, error } = await sb
-        .from("sampel_lapangan")
-        .update(perubahan)
-        .eq("sampel_id", s.sampel_id)
-        .eq("status_sampel", s.status_sampel)
-        .select("sampel_id");
+      // 267: mengubah alasan/catatan Non-respon tidak menghapus penanda "cadangan habis".
+      if (v.data.status === "NON_RESPON" && punyaPenandaHabis(s.catatan_petugas) && v.data.catatan_petugas !== undefined) {
+        perubahan.catatan_petugas = bubuhiPenandaHabis(v.data.catatan_petugas);
+      }
+      let simpan = sb.from("sampel_lapangan").update(perubahan).eq("sampel_id", s.sampel_id).eq("status_sampel", s.status_sampel);
+      if (s.jenis_sampel === "CADANGAN" && s.menggantikan_sampel_id) simpan = simpan.eq("menggantikan_sampel_id", s.menggantikan_sampel_id);
+      const { data, error } = await simpan.select("sampel_id");
       if (error) {
         console.error("[sampel PATCH status]", error.message);
         return galat("Gagal menyimpan status sampel.", 500);
       }
       if (!data?.length) return galat("Status sampel baru saja berubah. Muat ulang daftar.", 409);
+      catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_STATUS", entitas: "sampel_lapangan", entitasId: s.sampel_id, kegiatanId: id, ringkasan: `Status sampel ${s.status_sampel} ke ${v.data.status}`, metadata: null });
       return NextResponse.json({ ok: true, aksi, status_sampel: v.data.status });
     }
 
@@ -997,7 +900,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       if (c.modeGlobal && cadangan.tugas_id !== null && utama.tugas_id !== null && cadangan.tugas_id !== utama.tugas_id) {
         return galat("Cadangan itu milik petugas lain. Gunakan pengalihan sampel.", 409);
       }
-      const h = await replaceUtamaWithCadangan(sb, { kegiatanId: id, utama, cadangan, alasan: v.data.alasan });
+      const h = await jalankanGanti(sb, "sampel_ganti", { p_kegiatan: id, p_utama: utama.sampel_id, p_cadangan: cadangan.sampel_id, p_tugas_cadangan: cadangan.tugas_id, p_alasan: v.data.alasan, p_alih: false });
       if (!h.ok) return galat(h.pesan, h.status);
       catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_GANTI", entitas: "sampel_lapangan", entitasId: utama.sampel_id, kegiatanId: id, ringkasan: "Ganti sampel dengan cadangan", metadata: null });
       return NextResponse.json({ ok: true, aksi, utama_id: utama.sampel_id, cadangan_id: cadangan.sampel_id });
@@ -1011,7 +914,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     if (!utama || !(c.lihatSemua || c.tugasSaya.has(utama.tugas_id ?? "") || pengawasAlih)) return galat("Sampel tidak ditemukan.", 404);
     if (!boleh(utama) && !pengawasAlih) return galat("Anda tidak berhak mengubah sampel ini.", 403);
     if (!bisaBatalGanti(utama)) return galat("Sampel ini tidak sedang berstatus diganti.", 409);
-    const h = await batalGanti(sb, id, utama, { hanyaAlih: !boleh(utama) });
+    const h = await jalankanGanti(sb, "sampel_batal_ganti", { p_kegiatan: id, p_utama: utama.sampel_id, p_boleh_alih: c.pengelola || pengawasAlih, p_hanya_alih: !boleh(utama) });
     if (!h.ok) return galat(h.pesan, h.status);
     catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_BATAL_GANTI", entitas: "sampel_lapangan", entitasId: utama.sampel_id, kegiatanId: id, ringkasan: "Batalkan ganti/alih sampel", metadata: null });
     return NextResponse.json({ ok: true, aksi, utama_id: utama.sampel_id });

@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProgresKegiatan } from "@/lib/progres";
 import { BarTahap, ChecklistTahap } from "./ProgresKomponen";
+import { KeadaanGagal, KeadaanKosong, LencanaKegiatan, Segmen, Status } from "@/components/ui";
 
 /**
  * P3.3 — Daftar kegiatan dengan progress bar per tahap (data: GET /api/kegiatan + GET /api/kegiatan/progres).
@@ -29,12 +30,6 @@ interface Item {
 }
 
 const NAMA_TIPE: Record<Tipe, string> = { RAPAT_RUTIN: "Rapat Rutin", LAPANGAN: "Lapangan" };
-const WARNA_STATUS: Record<string, string> = {
-  DRAFT: "bg-gray-100 text-gray-700",
-  AKTIF: "bg-green-50 text-green-700",
-  SELESAI: "bg-blue-50 text-blue-700",
-  ARSIP: "bg-amber-50 text-amber-700",
-};
 const input =
   "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
 
@@ -174,25 +169,9 @@ export default function KegiatanProgresClient() {
   const jumlahHalaman = Math.max(1, Math.ceil(total / pageSize));
 
   return (
-    <section className="rounded-lg border border-gray-200 bg-white shadow-sm">
+    <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-gray-200 px-3 py-2.5 sm:px-4 sm:py-3">
-        <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs sm:text-sm">
-          {(["aktif", "arsip"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => {
-                setTab(t);
-                setPage(1);
-              }}
-              className={`whitespace-nowrap rounded-full px-3 py-1 font-medium transition-colors ${
-                tab === t ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
-              }`}
-            >
-              {t === "aktif" ? `Kegiatan ${tahunAktif ?? ""}` : "Arsip"}
-            </button>
-          ))}
-        </div>
+        <Segmen label="Daftar kegiatan" aktif={tab} onPilih={(v) => { setTab(v); setPage(1); }} pilihan={[{ id: "aktif", nama: `Kegiatan ${tahunAktif ?? ""}` }, { id: "arsip", nama: "Arsip" }]} />
         {viewer ? (
           <span className="inline-flex rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200">
             Mode hanya-lihat
@@ -247,12 +226,7 @@ export default function KegiatanProgresClient() {
         </label>
       </div>
 
-      {galat && <div className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {galat}{" "}
-          <button type="button" onClick={() => void muat()} className="font-medium underline">
-            Coba lagi
-          </button>
-        </div>}
+      {galat && <div className="m-3"><KeadaanGagal pesan={galat} onCobaLagi={() => void muat()} /></div>}
       {galatProgres && (
         <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           <span>{galatProgres}</span>
@@ -290,10 +264,8 @@ export default function KegiatanProgresClient() {
                           {it.nama_kegiatan}
                         </Link>
                       </h3>
-                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${WARNA_STATUS[it.status_kegiatan] ?? "bg-gray-100 text-gray-700"}`}>
-                        {it.status_kegiatan}
-                      </span>
-                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600">{NAMA_TIPE[it.tipe_kegiatan]}</span>
+                      <LencanaKegiatan status={it.status_kegiatan} />
+                      <span className="text-xs text-slate-500">{NAMA_TIPE[it.tipe_kegiatan]}</span>
                     </div>
                     <p className="mt-1 text-xs text-gray-500">
                       {[it.kode_kegiatan, rentang(it.tgl_mulai, it.tgl_selesai), it.lokasi_pelatihan].filter(Boolean).join(" · ")}
@@ -303,16 +275,17 @@ export default function KegiatanProgresClient() {
                       {it.peran_saya.length > 0 && <span className="text-blue-700"> · Peran Anda: {it.peran_saya.join(", ")}</span>}
                     </p>
                   </div>
-                  <div className="text-right">
+                  <div className="shrink-0">
                     {pr ? (
-                      <>
-                        <p className="text-lg font-semibold text-gray-900">{pr.persen_total === null ? "—" : `${pr.persen_total}%`}</p>
-                        <p className="text-[11px] text-gray-500">
-                          {pr.perlu_perhatian > 0 ? `${pr.perlu_perhatian} tahap perlu diisi` : pr.persen_total === 100 ? "Semua tahap lengkap" : "Keseluruhan"}
-                        </p>
-                      </>
+                      pr.perlu_perhatian > 0 ? (
+                        <Status jenis="belum">{pr.perlu_perhatian} tahap belum lengkap</Status>
+                      ) : pr.persen_total === 100 ? (
+                        <Status jenis="selesai">Semua lengkap</Status>
+                      ) : pr.persen_total !== null ? (
+                        <span className="text-sm font-semibold text-slate-700">{pr.persen_total}%</span>
+                      ) : null
                     ) : (
-                      memuatProgres && <div className="h-8 w-14 animate-pulse rounded bg-gray-100" />
+                      memuatProgres && <div className="h-6 w-28 animate-pulse rounded-full bg-gray-100" />
                     )}
                   </div>
                 </div>
@@ -343,7 +316,7 @@ export default function KegiatanProgresClient() {
                             <span className="font-semibold text-amber-800">
                               Tahap {t.tahap} {t.nama}:
                             </span>{" "}
-                            {kurang.length > 0 ? kurang.slice(0, 3).map((i) => `${i.label} (${i.selesai}/${i.total})`).join(", ") : "belum lengkap"}
+                            {kurang.length > 0 ? kurang.slice(0, 3).map((i) => `${i.label} (${i.selesai} dari ${i.total})`).join(", ") : "belum lengkap"}
                             {kurang.length > 3 ? `, +${kurang.length - 3} lagi` : ""}
                           </li>
                         );
@@ -370,7 +343,8 @@ export default function KegiatanProgresClient() {
       </div>
 
       {!memuat && !galat && tampil.length === 0 && (
-        <p className="border-t border-gray-100 px-4 py-6 text-center text-sm text-gray-500">
+        <div className="p-3">
+          <KeadaanKosong>
           {belumLengkap && items.length > 0
             ? "Semua kegiatan di halaman ini sudah lengkap."
             : q
@@ -378,7 +352,8 @@ export default function KegiatanProgresClient() {
               : tab === "aktif"
                 ? "Belum ada kegiatan. Tambahkan lewat Dashboard."
                 : "Belum ada kegiatan di arsip."}
-        </p>
+          </KeadaanKosong>
+        </div>
       )}
 
       {total > pageSize && (
@@ -387,10 +362,10 @@ export default function KegiatanProgresClient() {
             Halaman {page} dari {jumlahHalaman} · {total} kegiatan
           </span>
           <div className="flex gap-2">
-            <button disabled={page <= 1 || memuat} onClick={() => setPage(page - 1)} className="rounded-lg border border-gray-300 px-3 py-1 disabled:opacity-40">
+            <button disabled={page <= 1 || memuat} onClick={() => setPage(page - 1)} className="ui-btn ui-btn-sekunder">
               Sebelumnya
             </button>
-            <button disabled={page >= jumlahHalaman || memuat} onClick={() => setPage(page + 1)} className="rounded-lg border border-gray-300 px-3 py-1 disabled:opacity-40">
+            <button disabled={page >= jumlahHalaman || memuat} onClick={() => setPage(page + 1)} className="ui-btn ui-btn-sekunder">
               Berikutnya
             </button>
           </div>

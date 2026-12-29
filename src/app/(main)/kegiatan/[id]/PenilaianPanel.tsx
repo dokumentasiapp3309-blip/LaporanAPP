@@ -12,6 +12,7 @@ import NilaiSemua from "./NilaiSemua";
 import BintangPilih from "./BintangPilih";
 import {
   MAKS_CATATAN,
+  labelPml,
   NAMA_KATEGORI,
   rataRata,
   type DataPenilaian,
@@ -79,6 +80,14 @@ export default function PenilaianPanel({
 
   useLapis(!!buka, () => void tutup());
 
+  // Satu aturan untuk daftar dan untuk "Simpan & berikutnya".
+  const q = cari.trim().toLowerCase();
+  const tampak = (t: TargetNilai) => {
+    const cocok = t.nama.toLowerCase().includes(q) && (!pml || t.pml_id === pml);
+    if (ringkas && !cocok) return false;
+    return !t.cari || (lipatSelesai && t.kategori === "SUPERVISI") || !!t.saya || (!!(q || pml) && cocok);
+  };
+
   // Petugas biasa di halaman detail desktop: panel tidak ditampilkan.
   if (tanpaAkses) return null;
 
@@ -120,7 +129,7 @@ export default function PenilaianPanel({
                 value={pml}
                 onChange={setPml}
                 kosong="Semua PML"
-                opsi={[...new Set(data.target.map((t) => t.pml).filter((x): x is string => !!x))].sort().map((x) => ({ value: x, label: x }))}
+                opsi={[...labelPml(data.target)].map(([value, label]) => ({ value, label }))}
                 className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 sm:min-h-9"
               />
             </div>
@@ -130,14 +139,10 @@ export default function PenilaianPanel({
 
       {data &&
         (["PENILAIAN", "SUPERVISI"] as KategoriNilai[]).map((kategori) => {
-          const q = cari.trim().toLowerCase();
-          const mencari = !!(q || pml);
-          const daftar = data.target.filter(
-            (t) =>
-              t.kategori === kategori &&
-              (buka === `${t.kategori}:${t.dinilai_id}` || (!ringkas || (t.nama.toLowerCase().includes(q) && (!pml || t.pml === pml))) &&
-              (!t.cari || (lipatSelesai && t.kategori === "SUPERVISI") || t.saya || buka === `${t.kategori}:${t.dinilai_id}` || (mencari && t.nama.toLowerCase().includes(q) && (!pml || t.pml === pml)))),
-          );
+          const sekategori = data.target.filter((t) => t.kategori === kategori);
+          const daftar = sekategori.filter((t) => buka === `${t.kategori}:${t.dinilai_id}` || tampak(t));
+          // Bila ada yang tersembunyi, hitungan "x dari y" dan "Semua sudah dinilai" menyesatkan.
+          const utuh = daftar.length === sekategori.length;
           if (daftar.length === 0) return null;
           const indikator = data.indikator[kategori];
           const sudah = daftar.filter((t) => t.saya).length;
@@ -146,7 +151,8 @@ export default function PenilaianPanel({
               <div className="flex items-baseline justify-between gap-2">
                 <h3 className="text-sm font-semibold text-gray-900">{NAMA_KATEGORI[kategori]}</h3>
                 <span className="text-xs text-gray-500">
-                  Anda sudah menilai {sudah} dari {daftar.length}
+                  Anda sudah menilai {sudah}
+                  {utuh ? ` dari ${daftar.length}` : " orang"}
                 </span>
               </div>
               {indikator.length === 0 && (
@@ -196,7 +202,7 @@ export default function PenilaianPanel({
                   {tampilSudah ? "Sembunyikan yang sudah dinilai" : `Sudah dinilai (${sudah})`}
                 </button>
               )}
-              {lipatSelesai && sudah === daftar.length && !tampilSudah && <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">Semua sudah dinilai.</p>}
+              {lipatSelesai && utuh && sudah === daftar.length && !tampilSudah && <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">Semua sudah dinilai.</p>}
             </section>
           );
         })}
@@ -209,7 +215,7 @@ export default function PenilaianPanel({
           // Berikutnya: orang dalam kategori yang sama yang belum saya nilai, mulai setelah yang sedang dibuka.
           const sekelompok = data.target.filter((x) => x.kategori === t.kategori);
           const i = sekelompok.indexOf(t);
-          const lanjut = [...sekelompok.slice(i + 1), ...sekelompok.slice(0, i)].find((x) => x.boleh && !x.saya && (!x.cari || !t.cari));
+          const lanjut = [...sekelompok.slice(i + 1), ...sekelompok.slice(0, i)].find((x) => x.boleh && !x.saya && tampak(x));
           return (
             <Modal penuh judul={`${NAMA_KATEGORI[t.kategori]}: ${t.nama}`} onTutup={() => void tutup()}>
               {tersimpan && <p role="status" className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">{tersimpan}</p>}
@@ -219,6 +225,7 @@ export default function PenilaianPanel({
                 target={t}
                 indikator={data.indikator[t.kategori]}
                 adaBerikutnya={!!lanjut}
+                onBasi={() => void muat()}
                 onKotor={(k) => {
                   kotor.current = k;
                 }}
@@ -304,8 +311,11 @@ function Formulir({
   onSimpan,
   onKotor,
   adaBerikutnya,
+  onBasi,
 }: {
   adaBerikutnya: boolean;
+  /** Server menolak karena data berubah (409): muat ulang indikator. */
+  onBasi: () => void;
   onKotor: (kotor: boolean) => void;
   url: string;
   target: TargetNilai;
@@ -339,7 +349,10 @@ function Formulir({
         }),
       });
       const json = (await res.json().catch(() => null)) as { error?: string } | null;
-      if (!res.ok) setGalat(json?.error ?? "Gagal menyimpan nilai.");
+      if (!res.ok) {
+        setGalat(json?.error ?? "Gagal menyimpan nilai.");
+        if (res.status === 409) onBasi();
+      }
       else await onSimpan(terus);
     } catch {
       setGalat("Gagal terhubung ke server.");

@@ -1,0 +1,2361 @@
+# S12 Dokumen, template & Google Drive
+
+===== src/lib/docgen.ts =====
+import "server-only";
+import { google, type docs_v1 } from "googleapis";
+import { getDriveClient, getGoogleAuth, bukaPublik, tutupPublik, uploadFileToDrive } from "@/lib/drive";
+
+/**
+ * Generator dokumen dari Template Google Docs ({{placeholder}}) -> PDF & DOCX.
+ * Hanya boleh dipakai di Route Handler / Server Action / Server Component.
+ * JANGAN pernah import file ini dari Client Component.
+ *
+ * Env (sudah ada): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN,
+ *                  GOOGLE_DRIVE_ROOT_FOLDER_ID
+ *
+ * Cakupan P1.4: formatRupiah, terbilangRupiah, replace teks, export PDF/DOCX.
+ * Cakupan P1.5: replace tabel dinamis (gandakan baris template) & sisip foto
+ *               (placeholder {{foto_1}} dst. diganti gambar inline).
+ *
+ * Konvensi template Google Docs:
+ *  - Tabel dinamis: satu baris "baris template" yang sel-selnya berisi
+ *    {{kolom}}, mis. {{no}} {{nama}} {{nik_nip}} ... Baris itu digandakan
+ *    sebanyak jumlah data. {{no}} otomatis terisi 1,2,3... bila tidak diberikan.
+ *  - Huruf kapital (berlaku di semua template): {{nama_kegiatan}} = sesuai data,
+ *    {{NAMA_KEGIATAN}} = HURUF BESAR semua. Sama untuk placeholder lain, termasuk kolom tabel.
+ *  - Foto: tulis {{foto_1}} ... {{foto_5}} di paragraf/sel tabel (badan dokumen).
+ *    Slot foto yang tidak terpakai: isi dataMap { foto_4: "" } agar teksnya hilang.
+ */
+
+// ==== PURE START (fungsi murni tanpa dependensi; jangan tambah import di bagian ini)
+
+const SATUAN = [
+  "",
+  "satu",
+  "dua",
+  "tiga",
+  "empat",
+  "lima",
+  "enam",
+  "tujuh",
+  "delapan",
+  "sembilan",
+  "sepuluh",
+  "sebelas",
+];
+
+const SKALA: Array<{ nilai: number; nama: string }> = [
+  { nilai: 1e12, nama: "triliun" },
+  { nilai: 1e9, nama: "miliar" },
+  { nilai: 1e6, nama: "juta" },
+];
+
+/** Terbilang untuk bilangan bulat positif (< 1 triliun x 1000). Tanpa kata "rupiah". */
+function terbilangPositif(n: number): string {
+  if (n < 12) return SATUAN[n];
+  if (n < 20) return `${terbilangPositif(n - 10)} belas`;
+  if (n < 100) {
+    const sisa = n % 10;
+    return `${terbilangPositif(Math.floor(n / 10))} puluh${
+      sisa ? " " + terbilangPositif(sisa) : ""
+    }`;
+  }
+  if (n < 200) {
+    const sisa = n - 100;
+    return `seratus${sisa ? " " + terbilangPositif(sisa) : ""}`;
+  }
+  if (n < 1000) {
+    const sisa = n % 100;
+    return `${terbilangPositif(Math.floor(n / 100))} ratus${
+      sisa ? " " + terbilangPositif(sisa) : ""
+    }`;
+  }
+  if (n < 2000) {
+    const sisa = n - 1000;
+    return `seribu${sisa ? " " + terbilangPositif(sisa) : ""}`;
+  }
+  if (n < 1e6) {
+    const sisa = n % 1000;
+    return `${terbilangPositif(Math.floor(n / 1000))} ribu${
+      sisa ? " " + terbilangPositif(sisa) : ""
+    }`;
+  }
+  for (const { nilai, nama } of SKALA) {
+    if (n >= nilai) {
+      const sisa = n % nilai;
+      return `${terbilangPositif(Math.floor(n / nilai))} ${nama}${
+        sisa ? " " + terbilangPositif(sisa) : ""
+      }`;
+    }
+  }
+  return "";
+}
+
+function toSafeInteger(value: number | string): number {
+  const n = typeof value === "string" ? Number(value.trim()) : value;
+  if (!Number.isFinite(n)) throw new Error(`Nominal tidak valid: ${value}`);
+  const r = Math.round(n);
+  if (Math.abs(r) > Number.MAX_SAFE_INTEGER) {
+    throw new Error(`Nominal terlalu besar: ${value}`);
+  }
+  return r;
+}
+
+/**
+ * Format angka rupiah dengan pemisah titik, TANPA awalan "Rp" secara default.
+ * formatRupiah(100000) -> "100.000". Dengan { prefix: true } -> "Rp 100.000".
+ */
+export function formatRupiah(
+  value: number | string,
+  options: { prefix?: boolean } = {}
+): string {
+  const n = toSafeInteger(value);
+  const digits = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const body = n < 0 ? `-${digits}` : digits;
+  return options.prefix ? `Rp ${body}` : body;
+}
+
+/**
+ * Terbilang rupiah, huruf awal kata kapital (gaya kwitansi).
+ * terbilangRupiah(100000) -> "Seratus Ribu Rupiah"; 0 -> "Nol Rupiah".
+ */
+export function terbilangRupiah(value: number | string): string {
+  const n = toSafeInteger(value);
+  const teks = n === 0 ? "nol" : terbilangPositif(Math.abs(n));
+  const hasil = `${n < 0 ? "minus " : ""}${teks} rupiah`;
+  return hasil.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+}
+
+/**
+ * Isi satu sel baris-template: ganti {{kunci}} dengan nilai `row[kunci]`.
+ * Kunci yang tidak ada di `row` menjadi "" (kecuali {{no}} -> nomor urut).
+ * isiTemplateBaris("{{no}}. {{nama}}", { nama: "Budi" }, 2) -> "2. Budi"
+ */
+export function isiTemplateBaris(
+  template: string,
+  row: Record<string, string | number | null | undefined>,
+  nomor: number
+): string {
+  return template.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_m, k: string) => {
+    const key = k.trim();
+    if (Object.prototype.hasOwnProperty.call(row, key)) {
+      const v = row[key];
+      return v === null || v === undefined ? "" : String(v);
+    }
+    const kecil = key.toLowerCase();
+    if (key === key.toUpperCase() && Object.prototype.hasOwnProperty.call(row, kecil)) {
+      return String(row[kecil] ?? "").toLocaleUpperCase("id");
+    }
+    return kecil === "no" ? String(nomor) : "";
+  });
+}
+
+// ==== PURE END
+
+export type DocDataValue = string | number | null | undefined;
+export type DocDataMap = Record<string, DocDataValue>;
+
+/** Satu tabel dinamis di template. */
+export interface DocTableSpec {
+  /**
+   * Salah satu kunci kolom (tanpa kurung) yang ada di baris template, mis.
+   * "nama". Baris pertama (atas ke bawah) yang memuat {{marker}} dipakai
+   * sebagai baris template.
+   */
+  marker: string;
+  /** Satu objek per baris; kunci = nama kolom di template. Nilai sudah diformat. */
+  rows: DocDataMap[];
+  /** Baris di atas baris template diulang di tiap halaman (header tabel). */
+  ulangHeader?: boolean;
+}
+
+/** Satu foto yang menggantikan placeholder {{key}} di template. */
+export interface DocPhoto {
+  /** Kunci tanpa kurung, mis. "foto_1" mengganti {{foto_1}}. */
+  key: string;
+  /** ID file Drive (boleh privat; dibuka sementara saat disisipkan). */
+  fileId?: string;
+  /** Alternatif fileId: URL gambar publik (JPEG/PNG/GIF). */
+  url?: string;
+  /** Batas ukuran dalam pt; gambar diskalakan proporsional. Default 300 x 220. */
+  maxWidthPt?: number;
+  maxHeightPt?: number;
+}
+
+export interface RenderDocFromTemplateInput {
+  /** Hasil `bacaPlaceholder`: bila diisi, hanya placeholder ini yang diganti. */
+  placeholder?: Set<string>;
+  /** google_doc_id dari master_template_doc. */
+  templateId: string;
+  /** Kunci tanpa kurung, mis. { no_spd: "123" } mengganti {{no_spd}}. */
+  dataMap: DocDataMap;
+  /** Nama file hasil TANPA ekstensi (ditambah .pdf / .docx otomatis). */
+  outName: string;
+  /** Folder Drive tujuan file hasil. Default: GOOGLE_DRIVE_ROOT_FOLDER_ID. */
+  folderId?: string;
+  /** (P1.5) Tabel dinamis; diproses sebelum replace teks. */
+  tables?: DocTableSpec[];
+  /** (P1.5) Foto inline; diproses setelah replace teks. */
+  photos?: DocPhoto[];
+}
+
+export interface RenderedDoc {
+  pdfId: string;
+  docxId: string;
+  pdfUrl: string;
+  docxUrl: string;
+  /** Placeholder (kunci dataMap) yang tidak ditemukan di template. */
+  placeholderTidakDitemukan: string[];
+  /** (P1.5) `marker` tabel yang baris template-nya tidak ditemukan. */
+  tabelTidakDitemukan: string[];
+  /** (P1.5) Kunci foto yang placeholder-nya tidak ada di template. */
+  fotoTidakDitemukan: string[];
+  /** (P1.5) Kunci foto yang gagal disisipkan (placeholder dihapus). */
+  fotoGagal: string[];
+}
+
+const MIME_DOC = "application/vnd.google-apps.document";
+const MIME_PDF = "application/pdf";
+const MIME_DOCX =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const BATCH_SIZE = 100;
+
+function normalizeValue(v: DocDataValue): string {
+  if (v === null || v === undefined) return "";
+  return String(v);
+}
+
+function normalizeKey(key: string): string {
+  return key.trim().replace(/^\{\{\s*/, "").replace(/\s*\}\}$/, "");
+}
+
+async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const e = err as { code?: number | string; status?: number };
+      const code = Number(e?.code ?? e?.status);
+      const transient =
+        code === 429 || (code >= 500 && code < 600) || Number.isNaN(code);
+      if (!transient || i === attempts - 1) break;
+      await new Promise((r) => setTimeout(r, 400 * 2 ** i));
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * Ganti semua {{placeholder}} di Google Doc `documentId` (teks biasa, termasuk
+ * di dalam tabel/header/footer yang sudah ada). Mengembalikan daftar kunci
+ * yang tidak ditemukan.
+ */
+async function replaceTextInDoc(
+  documentId: string,
+  dataMap: DocDataMap,
+  adaDiTemplate?: Set<string>
+): Promise<string[]> {
+  const docs = google.docs({ version: "v1", auth: getGoogleAuth() });
+  const keys = Object.keys(dataMap)
+    .map((k) => [normalizeKey(k), normalizeValue(dataMap[k])] as const)
+    .filter(([nk]) => nk.length > 0);
+  // Varian kapital: {{NAMA_KEGIATAN}} diisi nilai {{nama_kegiatan}} dalam huruf besar.
+  const ada = new Set(keys.map(([nk]) => nk));
+  const kapital = keys
+    .filter(([nk]) => !ada.has(nk.toUpperCase()))
+    .map(([nk, v]) => [nk.toUpperCase(), v.toLocaleUpperCase("id")] as const);
+  // Bila isi template sudah dibaca, hanya kirim placeholder yang benar-benar ada.
+  const semua = [...keys, ...kapital].filter(([nk]) => !adaDiTemplate || adaDiTemplate.has(nk));
+
+  const terpakai = new Set<string>();
+  for (let i = 0; i < semua.length; i += BATCH_SIZE) {
+    const chunk = semua.slice(i, i + BATCH_SIZE);
+    const res = await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: {
+          requests: chunk.map(([nk, v]) => ({
+            replaceAllText: {
+              containsText: { text: `{{${nk}}}`, matchCase: true },
+              replaceText: v,
+            },
+          })),
+        },
+      })
+    );
+    const replies = res.data.replies ?? [];
+    chunk.forEach(([nk], idx) => {
+      if (replies[idx]?.replaceAllText?.occurrencesChanged) terpakai.add(nk);
+    });
+  }
+  // Dianggap ditemukan bila salah satu bentuk (asli atau kapital) ada di template.
+  return keys.map(([nk]) => nk).filter((nk) => !terpakai.has(nk) && !terpakai.has(nk.toUpperCase()));
+}
+
+// ==== P1.5: tabel dinamis & foto
+
+type DocElement = docs_v1.Schema$StructuralElement;
+type DocRequest = docs_v1.Schema$Request;
+
+const DEFAULT_FOTO_W_PT = 300;
+const DEFAULT_FOTO_H_PT = 220;
+const OBJECT_REPLACEMENT = "\uFFFC";
+
+function getDocsClient(): docs_v1.Docs {
+  return google.docs({ version: "v1", auth: getGoogleAuth() });
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function placeholderRegex(key: string, flags = ""): RegExp {
+  return new RegExp(`\\{\\{\\s*${escapeRegExp(normalizeKey(key))}\\s*\\}\\}`, flags);
+}
+
+/** Teks paragraf; posisi karakter = indeks Docs (non-teks diwakili 1 karakter pengganti). */
+function paragraphText(p: docs_v1.Schema$Paragraph): string {
+  return (p.elements ?? [])
+    .map((el) =>
+      el.textRun
+        ? el.textRun.content ?? ""
+        : OBJECT_REPLACEMENT.repeat(
+            Math.max(0, (el.endIndex ?? 0) - (el.startIndex ?? 0))
+          )
+    )
+    .join("");
+}
+
+function forEachParagraph(
+  content: DocElement[] | undefined,
+  cb: (p: docs_v1.Schema$Paragraph) => void
+): void {
+  for (const el of content ?? []) {
+    if (el.paragraph) cb(el.paragraph);
+    else if (el.table) {
+      for (const row of el.table.tableRows ?? []) {
+        for (const cell of row.tableCells ?? []) {
+          forEachParagraph(cell.content, cb);
+        }
+      }
+    }
+  }
+}
+
+/** Semua tabel (termasuk tabel bersarang), urut dari atas ke bawah. */
+function collectTables(content: DocElement[] | undefined): DocElement[] {
+  const out: DocElement[] = [];
+  for (const el of content ?? []) {
+    if (!el.table) continue;
+    out.push(el);
+    for (const row of el.table.tableRows ?? []) {
+      for (const cell of row.tableCells ?? []) {
+        out.push(...collectTables(cell.content));
+      }
+    }
+  }
+  return out;
+}
+
+/** Paragraf langsung milik sel (tabel bersarang di dalam sel TIDAK ikut dihitung). */
+function cellParagraphs(cell: docs_v1.Schema$TableCell): string[] {
+  return (cell.content ?? [])
+    .filter((e) => e.paragraph)
+    .map((e) => paragraphText(e.paragraph!));
+}
+
+/** Teks sel tanpa newline penutup paragraf terakhir. */
+function cellPlainText(cell: docs_v1.Schema$TableCell): string {
+  return cellParagraphs(cell).join("").replace(/\n$/, "");
+}
+
+interface CellTemplate {
+  text: string;
+  textStyle: docs_v1.Schema$TextStyle | null;
+  alignment: string | null;
+}
+
+function readCellTemplate(cell: docs_v1.Schema$TableCell): CellTemplate {
+  let textStyle: docs_v1.Schema$TextStyle | null = null;
+  let alignment: string | null = null;
+  const first = cell.content?.find((e) => e.paragraph)?.paragraph;
+  if (first) {
+    alignment = first.paragraphStyle?.alignment ?? null;
+    const run =
+      first.elements?.find((e) => e.textRun && (e.textRun.content ?? "").trim()) ??
+      first.elements?.find((e) => e.textRun);
+    const ts = run?.textRun?.textStyle;
+    if (ts && Object.keys(ts).length > 0) textStyle = ts;
+  }
+  return { text: cellPlainText(cell), textStyle, alignment };
+}
+
+/** Rentang isi sel: dari awal sel sampai sebelum newline penutup. */
+function cellContentRange(
+  cell: docs_v1.Schema$TableCell
+): { start: number; end: number } | null {
+  const c = cell.content;
+  if (!c?.length) return null;
+  const start = c[0].startIndex;
+  const lastEnd = c[c.length - 1].endIndex;
+  if (start == null || lastEnd == null) return null;
+  return { start, end: lastEnd - 1 };
+}
+
+function buildCellRequests(
+  cell: docs_v1.Schema$TableCell,
+  text: string,
+  tpl: CellTemplate
+): { start: number; requests: DocRequest[] } | null {
+  const range = cellContentRange(cell);
+  if (!range) return null;
+  const requests: DocRequest[] = [];
+  if (range.end > range.start) {
+    requests.push({
+      deleteContentRange: {
+        range: { startIndex: range.start, endIndex: range.end },
+      },
+    });
+  }
+  if (text) {
+    const styled = { startIndex: range.start, endIndex: range.start + text.length };
+    requests.push({ insertText: { location: { index: range.start }, text } });
+    if (tpl.textStyle) {
+      requests.push({
+        updateTextStyle: {
+          range: styled,
+          textStyle: tpl.textStyle,
+          fields: Object.keys(tpl.textStyle).join(","),
+        },
+      });
+    }
+    if (tpl.alignment) {
+      requests.push({
+        updateParagraphStyle: {
+          range: styled,
+          paragraphStyle: { alignment: tpl.alignment },
+          fields: "alignment",
+        },
+      });
+    }
+  }
+  return { start: range.start, requests };
+}
+
+/**
+ * Isi tabel dinamis: gandakan baris template sebanyak data, lalu isi sel.
+ * Mengembalikan false bila baris template tidak ditemukan.
+ */
+async function fillDynamicTable(
+  documentId: string,
+  spec: DocTableSpec
+): Promise<boolean> {
+  const docs = getDocsClient();
+  const marker = normalizeKey(spec.marker);
+  if (!marker) return false;
+  const re = placeholderRegex(marker, "i"); // {{nama}} atau {{NAMA}}
+
+  const first = await withRetry(() => docs.documents.get({ documentId }));
+  let tableEl: DocElement | undefined;
+  let rowIdx = -1;
+  for (const t of collectTables(first.data.body?.content)) {
+    const idx = (t.table?.tableRows ?? []).findIndex((r) =>
+      (r.tableCells ?? []).some((c) => re.test(cellPlainText(c)))
+    );
+    if (idx >= 0) {
+      tableEl = t;
+      rowIdx = idx;
+      break;
+    }
+  }
+  const tableStart = tableEl?.startIndex;
+  if (!tableEl?.table || rowIdx < 0 || tableStart == null) return false;
+
+  const tableRows = tableEl.table.tableRows ?? [];
+  const templates = (tableRows[rowIdx].tableCells ?? []).map(readCellTemplate);
+  const n = spec.rows.length;
+  const location = (row: number) => ({
+    tableStartLocation: { index: tableStart },
+    rowIndex: row,
+    columnIndex: 0,
+  });
+
+  if (spec.ulangHeader && rowIdx > 0) {
+    await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: {
+          requests: [{ pinTableHeaderRows: { tableStartLocation: { index: tableStart }, pinnedHeaderRowsCount: rowIdx } }],
+        },
+      })
+    );
+  }
+
+  // Tanpa data: hapus baris template (atau kosongkan bila itu satu-satunya baris).
+  const blank = n === 0;
+  if (blank && tableRows.length > 1) {
+    await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: {
+          requests: [{ deleteTableRow: { tableCellLocation: location(rowIdx) } }],
+        },
+      })
+    );
+    return true;
+  }
+
+  const dataRows: DocDataMap[] = blank ? [{}] : spec.rows;
+
+  // Gandakan baris template (n - 1 baris baru tepat di bawahnya).
+  let current = first.data;
+  if (dataRows.length > 1) {
+    await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: {
+          requests: Array.from({ length: dataRows.length - 1 }, () => ({
+            insertTableRow: {
+              tableCellLocation: location(rowIdx),
+              insertBelow: true,
+            },
+          })),
+        },
+      })
+    );
+    const refreshed = await withRetry(() => docs.documents.get({ documentId }));
+    current = refreshed.data;
+  }
+
+  const tableNow = collectTables(current.body?.content).find(
+    (t) => t.startIndex === tableStart
+  );
+  const targetRows = (tableNow?.table?.tableRows ?? []).slice(
+    rowIdx,
+    rowIdx + dataRows.length
+  );
+  if (targetRows.length < dataRows.length) {
+    throw new Error("Gagal menggandakan baris tabel template.");
+  }
+
+  const ops: Array<{ start: number; requests: DocRequest[] }> = [];
+  targetRows.forEach((row, i) => {
+    (row.tableCells ?? []).forEach((cell, c) => {
+      const tpl = templates[Math.min(c, templates.length - 1)];
+      if (!tpl) return;
+      const text = blank ? "" : isiTemplateBaris(tpl.text, dataRows[i], i + 1);
+      const op = buildCellRequests(cell, text, tpl);
+      if (op) ops.push(op);
+    });
+  });
+  // Dari indeks terbesar ke terkecil agar indeks sel di atasnya tetap valid.
+  ops.sort((a, b) => b.start - a.start);
+  const requests = ops.flatMap((o) => o.requests);
+  if (requests.length === 0) return true;
+
+  for (let i = 0; i < requests.length; i += BATCH_SIZE * 4) {
+    const slice = requests.slice(i, i + BATCH_SIZE * 4);
+    await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: { requests: slice },
+      })
+    );
+  }
+  return true;
+}
+
+function photoUrl(photo: DocPhoto): string {
+  if (photo.url) return photo.url;
+  if (photo.fileId) {
+    return `https://drive.google.com/uc?export=view&id=${encodeURIComponent(
+      photo.fileId
+    )}`;
+  }
+  throw new Error(`Foto "${photo.key}" tidak punya fileId/url.`);
+}
+
+/**
+ * Ganti placeholder {{key}} dengan gambar inline. Tiap foto dikirim sebagai
+ * batch sendiri; bila gagal (mis. URL tidak bisa diambil Google) placeholder
+ * dihapus supaya dokumen tetap bersih dan kuncinya dilaporkan di `gagal`.
+ */
+async function insertPhotos(
+  documentId: string,
+  photos: DocPhoto[]
+): Promise<{ tidakDitemukan: string[]; gagal: string[] }> {
+  const docs = getDocsClient();
+  const doc = await withRetry(() => docs.documents.get({ documentId }));
+
+  interface Occurrence {
+    photo: DocPhoto;
+    index: number;
+    length: number;
+  }
+  const found: Occurrence[] = [];
+  const seen = new Set<string>();
+
+  forEachParagraph(doc.data.body?.content, (p) => {
+    const base = p.elements?.[0]?.startIndex;
+    if (base == null) return;
+    const text = paragraphText(p);
+    for (const photo of photos) {
+      const re = placeholderRegex(photo.key, "g");
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text)) !== null) {
+        found.push({ photo, index: base + m.index, length: m[0].length });
+        seen.add(normalizeKey(photo.key));
+      }
+    }
+  });
+
+  const tidakDitemukan = photos
+    .map((p) => normalizeKey(p.key))
+    .filter((k) => k && !seen.has(k));
+  const gagal: string[] = [];
+
+  found.sort((a, b) => b.index - a.index);
+  for (const occ of found) {
+    const range = {
+      startIndex: occ.index,
+      endIndex: occ.index + occ.length,
+    };
+    try {
+      await withRetry(() =>
+        docs.documents.batchUpdate({
+          documentId,
+          requestBody: {
+            requests: [
+              { deleteContentRange: { range } },
+              {
+                insertInlineImage: {
+                  location: { index: occ.index },
+                  uri: photoUrl(occ.photo),
+                  objectSize: {
+                    width: {
+                      magnitude: occ.photo.maxWidthPt ?? DEFAULT_FOTO_W_PT,
+                      unit: "PT",
+                    },
+                    height: {
+                      magnitude: occ.photo.maxHeightPt ?? DEFAULT_FOTO_H_PT,
+                      unit: "PT",
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        })
+      );
+    } catch {
+      const key = normalizeKey(occ.photo.key);
+      if (!gagal.includes(key)) gagal.push(key);
+      await withRetry(() =>
+        docs.documents.batchUpdate({
+          documentId,
+          requestBody: { requests: [{ deleteContentRange: { range } }] },
+        })
+      ).catch(() => undefined);
+    }
+  }
+  return { tidakDitemukan, gagal };
+}
+
+// ==== END P1.5
+
+async function exportDoc(
+  documentId: string,
+  mimeType: string
+): Promise<Buffer> {
+  const drive = getDriveClient();
+  const res = await withRetry(() =>
+    drive.files.export(
+      { fileId: documentId, mimeType },
+      { responseType: "arraybuffer" }
+    )
+  );
+  return Buffer.from(res.data as ArrayBuffer);
+}
+
+function safeFileBase(name: string): string {
+  const cleaned = name
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[\\/]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 140);
+  return cleaned || "dokumen";
+}
+
+/**
+ * Salin template Google Docs -> isi tabel dinamis -> ganti {{placeholder}} ->
+ * sisip foto -> export PDF & DOCX ->
+ * upload keduanya ke Drive (privat) -> hapus salinan Docs
+ * sementara. Template asli tidak pernah diubah.
+ */
+export interface ParagrafTemplate {
+  teks: string;
+  /** Nomor baris tabel terdalam (urutan dokumen), null bila di luar tabel. */
+  baris: number | null;
+  /** false = header, footer, atau catatan kaki. */
+  badan: boolean;
+}
+
+/** Semua paragraf satu Google Doc (badan, tabel, header, footer, catatan kaki, semua tab). */
+export async function bacaParagraf(documentId: string): Promise<ParagrafTemplate[]> {
+  const docs = getDocsClient();
+  const res = await withRetry(() => docs.documents.get({ documentId, includeTabsContent: true }));
+  const hasil: ParagrafTemplate[] = [];
+  let jumlahBaris = 0;
+  const telusuri = (x: unknown, baris: number | null, badan: boolean) => {
+    if (!x || typeof x !== "object") return;
+    const elemen = (x as { paragraph?: { elements?: { textRun?: { content?: string | null } }[] } }).paragraph?.elements;
+    // Satu placeholder bisa terpecah ke beberapa textRun (beda format), jadi digabung per paragraf.
+    if (elemen) hasil.push({ teks: elemen.map((e) => e.textRun?.content ?? "").join(""), baris, badan });
+    for (const [kunci, anak] of Object.entries(x)) {
+      if (kunci === "tableRows" && Array.isArray(anak)) {
+        for (const r of anak) telusuri(r, jumlahBaris++, badan);
+      } else telusuri(anak, baris, badan && !["headers", "footers", "footnotes"].includes(kunci));
+    }
+  };
+  telusuri(res.data, null, true);
+  return hasil;
+}
+
+/** Nama semua {{placeholder}} yang sah di satu Google Doc. */
+export async function bacaPlaceholder(documentId: string): Promise<Set<string>> {
+  const hasil = new Set<string>();
+  for (const p of await bacaParagraf(documentId)) {
+    for (const m of p.teks.matchAll(/\{\{([A-Za-z0-9_]+)\}\}/g)) hasil.add(m[1]);
+  }
+  return hasil;
+}
+
+export async function renderDocFromTemplate(
+  input: RenderDocFromTemplateInput
+): Promise<RenderedDoc> {
+  const drive = getDriveClient();
+  const folderId =
+    input.folderId ?? process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID ?? "";
+  if (!folderId) {
+    throw new Error(
+      "folderId kosong dan Env GOOGLE_DRIVE_ROOT_FOLDER_ID belum diisi."
+    );
+  }
+  if (!input.templateId) throw new Error("templateId (google_doc_id) kosong.");
+
+  const base = safeFileBase(input.outName);
+
+  const copy = await withRetry(() =>
+    drive.files.copy({
+      fileId: input.templateId,
+      requestBody: { name: `${base} (sementara)`, parents: [folderId] },
+      fields: "id, mimeType",
+    })
+  );
+  const tempId = copy.data.id;
+  if (!tempId) throw new Error("Gagal menyalin template Google Docs.");
+  if (copy.data.mimeType && copy.data.mimeType !== MIME_DOC) {
+    await drive.files.delete({ fileId: tempId }).catch(() => undefined);
+    throw new Error("Template harus berupa Google Docs, bukan file lain.");
+  }
+
+  try {
+    // 1) Tabel dinamis dulu (agar {{kolom}} baris template tidak ikut tergantikan).
+    const tabelTidakDitemukan: string[] = [];
+    for (const spec of input.tables ?? []) {
+      const ok = await fillDynamicTable(tempId, spec);
+      if (!ok) tabelTidakDitemukan.push(normalizeKey(spec.marker));
+    }
+
+    // 2) Teks biasa (header/footer/badan/tabel).
+    const placeholderTidakDitemukan = await replaceTextInDoc(
+      tempId,
+      input.dataMap,
+      input.placeholder
+    );
+
+    // 3) Foto inline.
+    let foto = { tidakDitemukan: [] as string[], gagal: [] as string[] };
+    if (input.photos && input.photos.length > 0) {
+      // Foto privat dibuka hanya selama disisipkan. allSettled: tidak ada izin yang terlewat dicabut.
+      const idFoto = [...new Set(input.photos.flatMap((p) => (p.fileId ? [p.fileId] : [])))];
+      try {
+        await Promise.allSettled(idFoto.map(bukaPublik));
+        foto = await insertPhotos(tempId, input.photos);
+      } finally {
+        await Promise.all(idFoto.map(tutupPublik));
+      }
+    }
+
+    const [pdfBuf, docxBuf] = await Promise.all([
+      exportDoc(tempId, MIME_PDF),
+      exportDoc(tempId, MIME_DOCX),
+    ]);
+
+    const [pdf, docx] = await Promise.all([
+      uploadFileToDrive({
+        buffer: pdfBuf,
+        fileName: `${base}.pdf`,
+        mimeType: MIME_PDF,
+        folderId,
+      }),
+      uploadFileToDrive({
+        buffer: docxBuf,
+        fileName: `${base}.docx`,
+        mimeType: MIME_DOCX,
+        folderId,
+      }),
+    ]);
+
+    return {
+      pdfId: pdf.fileId,
+      docxId: docx.fileId,
+      pdfUrl: pdf.url,
+      docxUrl: docx.url,
+      placeholderTidakDitemukan,
+      tabelTidakDitemukan,
+      fotoTidakDitemukan: foto.tidakDitemukan,
+      fotoGagal: foto.gagal,
+    };
+  } finally {
+    // Salinan sementara selalu dibersihkan, sukses maupun gagal.
+    await drive.files.delete({ fileId: tempId }).catch(() => undefined);
+  }
+}
+
+===== src/lib/drive.ts =====
+import "server-only";
+import { Readable } from "node:stream";
+import { google, type drive_v3 } from "googleapis";
+
+/**
+ * Integrasi Google Drive (OAuth2 Refresh Token, 1 akun Drive biasa).
+ * Hanya boleh dipakai di Route Handler / Server Action / Server Component.
+ * JANGAN pernah import file ini dari Client Component.
+ *
+ * P3.2: + subfolderKeyByTahap, trashDriveFile.
+ *
+ * Env: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN,
+ *      GOOGLE_DRIVE_ROOT_FOLDER_ID
+ */
+
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+
+/** Sub-folder standar di dalam folder tiap kegiatan (mengikuti tab Detail Kegiatan). */
+export const KEGIATAN_SUBFOLDERS = {
+  pelatihan: "1 - Pelatihan",
+  persiapan: "2 - Persiapan",
+  lapangan: "3 - Lapangan",
+  perjadin: "4 - Perjadin & SPJ",
+  penilaian: "5 - Penilaian",
+} as const;
+
+export type KegiatanSubfolderKey = keyof typeof KEGIATAN_SUBFOLDERS;
+
+/** Tahap kegiatan (1-5, sama dengan master_jenis_upload.tahap) -> kunci sub-folder. null bila di luar 1-5. */
+export function subfolderKeyByTahap(tahap: number): KegiatanSubfolderKey | null {
+  const urut: KegiatanSubfolderKey[] = ["pelatihan", "persiapan", "lapangan", "perjadin", "penilaian"];
+  return Number.isInteger(tahap) && tahap >= 1 && tahap <= urut.length ? urut[tahap - 1] : null;
+}
+
+export interface FolderMap {
+  rootFolderId: string;
+  tahunFolderId: string;
+  kegiatanFolderId: string;
+  subfolders: Record<KegiatanSubfolderKey, string>;
+}
+
+export interface EnsureDriveFolderTreeInput {
+  tahunAnggaran: number;
+  kodeKegiatan: string;
+  namaKegiatan: string;
+  /** Isi dari kegiatan.folder_drive_id bila sudah ada (dipakai ulang, tidak dibuat baru). */
+  kegiatanFolderId?: string | null;
+}
+
+export interface UploadFileToDriveInput {
+  buffer: Buffer | Uint8Array;
+  fileName: string;
+  mimeType: string;
+  folderId: string;
+}
+
+export interface UploadedDriveFile {
+  fileId: string;
+  url: string;
+}
+
+let cachedAuth: InstanceType<typeof google.auth.OAuth2> | null = null;
+let cachedDrive: drive_v3.Drive | null = null;
+
+function requireEnv(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`Env ${name} belum diisi.`);
+  return v;
+}
+
+/** OAuth2 client bersama (juga bisa dipakai docgen.ts untuk Google Docs API). */
+export function getGoogleAuth(): InstanceType<typeof google.auth.OAuth2> {
+  if (cachedAuth) return cachedAuth;
+  const auth = new google.auth.OAuth2(
+    requireEnv("GOOGLE_CLIENT_ID"),
+    requireEnv("GOOGLE_CLIENT_SECRET")
+  );
+  auth.setCredentials({ refresh_token: requireEnv("GOOGLE_REFRESH_TOKEN") });
+  cachedAuth = auth;
+  return auth;
+}
+
+/** Singleton Drive v3 client yang terautentikasi via Refresh Token. */
+export function getDriveClient(): drive_v3.Drive {
+  if (cachedDrive) return cachedDrive;
+  cachedDrive = google.drive({ version: "v3", auth: getGoogleAuth() });
+  return cachedDrive;
+}
+
+/** Retry sederhana untuk error sementara (429 / 5xx / jaringan). */
+async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const e = err as { code?: number | string; status?: number };
+      const code = Number(e?.code ?? e?.status);
+      const transient =
+        code === 429 || (code >= 500 && code < 600) || Number.isNaN(code);
+      if (!transient || i === attempts - 1) break;
+      await new Promise((r) => setTimeout(r, 400 * 2 ** i));
+    }
+  }
+  throw lastErr;
+}
+
+function escapeQuery(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
+/** Nama aman untuk Drive: buang karakter kontrol & pemisah path, rapikan spasi. */
+function sanitizeName(name: string, fallback = "tanpa-nama"): string {
+  const cleaned = name
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[\\/]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 150);
+  return cleaned || fallback;
+}
+
+/** Cari folder bernama `name` di dalam `parentId`; buat bila belum ada. */
+async function findOrCreateFolder(
+  drive: drive_v3.Drive,
+  name: string,
+  parentId: string
+): Promise<string> {
+  const q = [
+    `name = '${escapeQuery(name)}'`,
+    `mimeType = '${FOLDER_MIME}'`,
+    `'${escapeQuery(parentId)}' in parents`,
+    "trashed = false",
+  ].join(" and ");
+
+  const found = await withRetry(() =>
+    drive.files.list({
+      q,
+      fields: "files(id, name)",
+      pageSize: 1,
+      spaces: "drive",
+    })
+  );
+  const existing = found.data.files?.[0]?.id;
+  if (existing) return existing;
+
+  const created = await withRetry(() =>
+    drive.files.create({
+      requestBody: { name, mimeType: FOLDER_MIME, parents: [parentId] },
+      fields: "id",
+    })
+  );
+  const id = created.data.id;
+  if (!id) throw new Error(`Gagal membuat folder Drive "${name}".`);
+  return id;
+}
+
+/**
+ * Pastikan struktur folder kegiatan ada (idempotent):
+ *   ROOT / <tahun> / <kode - nama kegiatan> / (1 - Pelatihan ... 5 - Penilaian)
+ * Aman dipanggil berulang; folder yang sudah ada dipakai ulang.
+ */
+export async function ensureDriveFolderTree(
+  input: EnsureDriveFolderTreeInput
+): Promise<FolderMap> {
+  const drive = getDriveClient();
+  const rootFolderId = requireEnv("GOOGLE_DRIVE_ROOT_FOLDER_ID");
+
+  const tahunFolderId = await findOrCreateFolder(
+    drive,
+    String(input.tahunAnggaran),
+    rootFolderId
+  );
+
+  let kegiatanFolderId = input.kegiatanFolderId ?? null;
+  if (kegiatanFolderId) {
+    // Verifikasi folder lama masih ada & tidak di trash; jika tidak, buat ulang.
+    try {
+      const res = await withRetry(() =>
+        drive.files.get({ fileId: kegiatanFolderId!, fields: "id, trashed" })
+      );
+      if (res.data.trashed) kegiatanFolderId = null;
+    } catch {
+      kegiatanFolderId = null;
+    }
+  }
+  if (!kegiatanFolderId) {
+    const nama = sanitizeName(`${input.kodeKegiatan} - ${input.namaKegiatan}`);
+    kegiatanFolderId = await findOrCreateFolder(drive, nama, tahunFolderId);
+  }
+
+  const entries = await Promise.all(
+    (Object.keys(KEGIATAN_SUBFOLDERS) as KegiatanSubfolderKey[]).map(
+      async (key) =>
+        [
+          key,
+          await findOrCreateFolder(
+            drive,
+            KEGIATAN_SUBFOLDERS[key],
+            kegiatanFolderId as string
+          ),
+        ] as const
+    )
+  );
+
+  return {
+    rootFolderId,
+    tahunFolderId,
+    kegiatanFolderId,
+    subfolders: Object.fromEntries(entries) as Record<
+      KegiatanSubfolderKey,
+      string
+    >,
+  };
+}
+
+/**
+ * Upload file ke folder Drive (privat; dibuka lewat `api/berkas`, lihat lib/berkas.ts).
+ * Mengembalikan { fileId, url } (url = link Drive untuk disimpan di database, bukan untuk pengguna).
+ */
+export async function uploadFileToDrive(
+  input: UploadFileToDriveInput
+): Promise<UploadedDriveFile> {
+  const drive = getDriveClient();
+  const body = Buffer.isBuffer(input.buffer)
+    ? input.buffer
+    : Buffer.from(input.buffer);
+
+  const created = await withRetry(() =>
+    drive.files.create({
+      requestBody: {
+        name: sanitizeName(input.fileName, "file"),
+        parents: [input.folderId],
+      },
+      media: {
+        mimeType: input.mimeType || "application/octet-stream",
+        // Stream baru tiap percobaan agar aman saat retry.
+        body: Readable.from(body),
+      },
+      fields: "id, webViewLink",
+    })
+  );
+
+  const fileId = created.data.id;
+  if (!fileId) throw new Error("Upload ke Drive gagal: fileId kosong.");
+
+  return {
+    fileId,
+    url:
+      created.data.webViewLink ??
+      `https://drive.google.com/file/d/${fileId}/view`,
+  };
+}
+
+/** B1: izin publik SEMENTARA, hanya agar Google Docs bisa mengambil foto. Wajib diikuti `tutupPublik`. */
+export async function bukaPublik(fileId: string): Promise<void> {
+  await withRetry(() =>
+    getDriveClient().permissions.create({ fileId, requestBody: { type: "anyone", role: "reader" } })
+  );
+}
+
+export async function tutupPublik(fileId: string): Promise<void> {
+  try {
+    await withRetry(() => getDriveClient().permissions.delete({ fileId, permissionId: "anyoneWithLink" }));
+  } catch (err) {
+    if (Number((err as { code?: number | string }).code) === 404) return;
+    console.error("[drive] GAGAL mencabut izin publik:", fileId, err);
+  }
+}
+
+/**
+ * Pindahkan file Drive ke Sampah (bisa dipulihkan dari Drive; bukan hapus permanen).
+ * File yang sudah tidak ada (404) dianggap berhasil. Galat lain dilempar.
+ */
+export async function trashDriveFile(fileId: string): Promise<void> {
+  const id = String(fileId ?? "").trim();
+  if (!id) return;
+  const drive = getDriveClient();
+  try {
+    await withRetry(() =>
+      drive.files.update({ fileId: id, requestBody: { trashed: true }, fields: "id" })
+    );
+  } catch (err) {
+    const e = err as { code?: number | string; status?: number };
+    if (Number(e?.code ?? e?.status) === 404) return;
+    throw err;
+  }
+}
+
+
+/** PL.1 — sub-folder di luar daftar standar, dibuat hanya saat dipakai. */
+export async function ensureSubfolder(parentId: string, nama: string): Promise<string> {
+  return findOrCreateFolder(getDriveClient(), nama, parentId);
+}
+
+===== src/lib/field-dokumen.ts =====
+/**
+ * FD.1 — Satu sumber field untuk SEMUA template dokumen (murni, tanpa Supabase).
+ * Field petugas tetap dibuat oleh `kolom-petugas.ts`; di sini hanya didaftarkan untuk katalog & pengosongan.
+ * Field baru: tambahkan di DAFTAR_FIELD dan isi di `susunFieldDokumen`.
+ */
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
+import type { DocDataMap, DocTableSpec } from "@/lib/docgen";
+import { formatRupiah, hitungKodeAnggaran, lokasiTujuan, nipAtauNik, nominalKwitansi, pangkatGolongan, terbilangRupiah, tglIndo } from "@/lib/spj";
+
+export type GrupField = "instansi" | "pejabat" | "kegiatan" | "anggaran" | "surat_tugas" | "perjalanan" | "kwitansi" | "petugas";
+
+/** [kunci, label, contoh isi] per grup. Dipakai juga oleh UI katalog (FD.2). */
+export const DAFTAR_FIELD = {
+  instansi: [
+    ["nama_instansi", "Nama instansi", "BPS Kabupaten Contoh"],
+    ["nama_kabupaten", "Nama kabupaten", "Contoh"],
+    ["kabupaten", "Nama kabupaten (nama lama)", "Contoh"],
+  ],
+  pejabat: [
+    ["nama_ppk", "Nama PPK", "Budi Santoso"],
+    ["nip_ppk", "NIP PPK", "198001012005011001"],
+    ["nama_bendahara", "Nama bendahara", "Siti Aminah"],
+    ["nip_bendahara", "NIP bendahara", "198202022006042002"],
+    ["nama_ketua_tim", "Nama Ketua Tim", "Andi Wijaya"],
+    ["nip_ketua_tim", "NIP Ketua Tim", "198503032009011003"],
+    ["nama_pejabat_ttd", "Pejabat penanda tangan Surat Tugas", "Dewi Lestari"],
+  ],
+  kegiatan: [
+    ["nama_kegiatan", "Nama kegiatan", "Survei Contoh 2026"],
+    ["kode_kegiatan", "Kode kegiatan", "SVC-01"],
+    ["tahun_anggaran", "Tahun anggaran", "2026"],
+    ["tgl_kegiatan", "Tanggal kegiatan", "5 – 7 Januari 2026"],
+    ["lokasi_pelatihan", "Lokasi pelatihan", "Aula Kantor"],
+    ["sebutan_tugas", "Sebutan tugas", "Pendataan"],
+    ["dasar_surat_pengirim", "Dasar surat: pengirim", "BPS Provinsi"],
+    ["dasar_surat_nomor", "Dasar surat: nomor", "B-001/2026"],
+    ["dasar_surat_tanggal", "Dasar surat: tanggal", "2 Januari 2026"],
+    ["dasar_surat_perihal", "Dasar surat: perihal", "Pelaksanaan survei"],
+  ],
+  anggaran: [
+    ["program", "Program", "054.01.GG"],
+    ["kegiatan_anggaran", "Kegiatan anggaran", "2910"],
+    ["output", "Output", "BMA"],
+    ["komponen", "Komponen", "005"],
+    ["akun", "Akun", "524113"],
+    ["mata_anggaran", "Mata anggaran (sama dengan akun)", "524113"],
+    ["kode_anggaran", "Kode anggaran", "524113"],
+  ],
+  surat_tugas: [
+    ["no_surat_tugas", "Nomor surat tugas", "B-010/ST/2026"],
+    ["tgl_surat_tugas", "Tanggal surat tugas", "3 Januari 2026"],
+  ],
+  perjalanan: [
+    ["no_spd", "Nomor SPD", "001/SPD/2026"],
+    ["tgl_spd", "Tanggal SPD", "4 Januari 2026"],
+    ["tgl_berangkat", "Tanggal berangkat", "5 Januari 2026"],
+    ["tgl_kembali", "Tanggal kembali", "5 Januari 2026"],
+    ["tgl_perjalanan", "Rentang perjalanan", "Senin, 5 Januari 2026"],
+    ["jadwal", "Jadwal", "Senin, 5 Januari 2026"],
+    ["lama_perjadin", "Lama perjalanan", "1 hari"],
+    ["tempat_berangkat", "Tempat berangkat", "Kecamatan Asal"],
+    ["tempat_tujuan", "Tempat tujuan", "Desa A, Kecamatan B"],
+    ["lokasi_tujuan", "Lokasi tujuan", "Desa A, Kecamatan B"],
+    ["kec_asal", "Kecamatan asal", "Asal"],
+    ["kec_tujuan", "Kecamatan tujuan", "B"],
+    ["maksud_perjadin", "Maksud perjalanan", "Survei Contoh 2026"],
+    ["nama_dikunjungi", "Nama yang dikunjungi", "Kepala Desa A"],
+  ],
+  kwitansi: [
+    ["nominal_angka", "Nominal (angka)", "150.000"],
+    ["nominal_terbilang", "Nominal (terbilang)", "Seratus Lima Puluh Ribu Rupiah"],
+    ["total_biaya", "Total biaya", "150.000"],
+    ["untuk_pembayaran", "Untuk pembayaran", "Biaya transport lokal 1 hari dalam rangka Survei Contoh 2026"],
+    ["tgl_kwitansi", "Tanggal kwitansi", "6 Januari 2026"],
+  ],
+  petugas: [
+    ["nama", "Nama", "Rina"],
+    ["nip_id", "NIP / ID", "199001012015012001"],
+    ["pangkat_gol", "Pangkat (golongan)", "Penata Muda (III/a)"],
+    ["pangkat_golongan", "Pangkat (golongan), nama lama", "Penata Muda (III/a)"],
+    ["jabatan", "Jabatan", "Statistisi"],
+    ["status_pegawai", "Status pegawai", "MITRA"],
+    ["status_tugas", "Status tugas", "Pencacah"],
+    ["uraian_kegiatan", "Uraian kegiatan", "Pendataan rumah tangga"],
+    ["periode", "Periode tugas", "5 – 7 Januari 2026"],
+    ["lokasi", "Lokasi tugas", "Desa A, Kecamatan B"],
+    ["nama_pelaksana", "Nama pelaksana", "Rina"],
+    ["nip_nik_pelaksana", "NIP / NIK pelaksana", "199001012015012001"],
+  ],
+} satisfies Record<GrupField, [string, string, string][]>;
+
+export const KUNCI_FIELD: string[] = Object.values(DAFTAR_FIELD).flatMap((g) => g.map((f) => f[0]));
+
+interface Orang {
+  nama_lengkap: string;
+  id_pegawai?: string | null;
+  nik?: string | null;
+  status_pegawai?: string | null;
+  pangkat?: string | null;
+  golongan?: string | null;
+}
+
+/** Data mentah; bagian yang tidak tersedia boleh dilewati (fieldnya menjadi ""). */
+export interface KonteksDokumen {
+  instansi?: { nama_instansi?: string | null; nama_kabupaten?: string | null } | null;
+  kegiatan?: {
+    nama_kegiatan?: string | null;
+    kode_kegiatan?: string | null;
+    tahun_anggaran?: number | string | null;
+    tgl_mulai?: string | null;
+    tgl_selesai?: string | null;
+    lokasi_pelatihan?: string | null;
+    sebutan_tugas?: string | null;
+    dasar_surat_pengirim?: string | null;
+    dasar_surat_nomor?: string | null;
+    dasar_surat_tanggal?: string | null;
+    dasar_surat_perihal?: string | null;
+  } | null;
+  anggaran?: { program?: string | null; kegiatan_anggaran?: string | null; output?: string | null; komponen?: string | null; akun?: string | null } | null;
+  ppk?: Orang | null;
+  bendahara?: Orang | null;
+  ketuaTim?: Orang | null;
+  pejabatTtd?: Orang | null;
+  suratTugas?: { no_surat?: string | null; tgl_surat?: string | null } | null;
+  /** Hanya untuk dokumen satu laporan perjalanan. */
+  perjalanan?: {
+    no_spd?: string | null;
+    tgl_spd?: string | null;
+    tgl_kwitansi?: string | null;
+    tgl_berangkat?: string | null;
+    tgl_kembali?: string | null;
+    lama_hari?: number | string | null;
+    total_biaya?: number | string | null;
+    lokasi_spesifik?: string | null;
+    nama_dikunjungi?: string | null;
+    namaKecAsal?: string | null;
+    namaKecTujuan?: string | null;
+    namaDesaTujuan?: string | null;
+    pelaksana?: Orang | null;
+  } | null;
+}
+
+const s = (v: unknown) => String(v ?? "").trim();
+const tgl = (v: string | null | undefined) => (v ? tglIndo(v.slice(0, 10)) : "");
+
+/** Field tingkat dokumen (tanpa field petugas dari `kolomPetugas`). Hanya kunci yang ada datanya yang dikembalikan. */
+export function susunFieldDokumen(k: KonteksDokumen): Record<string, string> {
+  const { instansi: i, kegiatan: g, anggaran: a, perjalanan: p, suratTugas: st } = k;
+  const out: Record<string, string> = {};
+  const isi = (kunci: string, nilai: unknown) => {
+    const v = s(nilai);
+    if (v && v !== "-") out[kunci] = v;
+  };
+
+  isi("nama_instansi", i?.nama_instansi);
+  isi("nama_kabupaten", i?.nama_kabupaten);
+  isi("kabupaten", i?.nama_kabupaten);
+  const pejabat = [["ppk", k.ppk], ["bendahara", k.bendahara], ["ketua_tim", k.ketuaTim]] as const;
+  for (const [akhiran, o] of pejabat) {
+    if (!o) continue;
+    isi(`nama_${akhiran}`, o.nama_lengkap);
+    isi(`nip_${akhiran}`, nipAtauNik(o));
+  }
+  isi("nama_pejabat_ttd", k.pejabatTtd?.nama_lengkap);
+
+  isi("nama_kegiatan", g?.nama_kegiatan);
+  isi("maksud_perjadin", p ? g?.nama_kegiatan : "");
+  isi("kode_kegiatan", g?.kode_kegiatan);
+  isi("tahun_anggaran", g?.tahun_anggaran);
+  isi("tgl_kegiatan", g?.tgl_mulai && g.tgl_selesai ? formatTanggalKegiatan(g.tgl_mulai, g.tgl_selesai) : "");
+  isi("lokasi_pelatihan", g?.lokasi_pelatihan);
+  isi("sebutan_tugas", g?.sebutan_tugas);
+  isi("dasar_surat_pengirim", g?.dasar_surat_pengirim);
+  isi("dasar_surat_nomor", g?.dasar_surat_nomor);
+  isi("dasar_surat_tanggal", tgl(g?.dasar_surat_tanggal));
+  isi("dasar_surat_perihal", g?.dasar_surat_perihal);
+
+  isi("program", a?.program);
+  isi("kegiatan_anggaran", a?.kegiatan_anggaran);
+  isi("output", a?.output);
+  isi("komponen", a?.komponen);
+  isi("akun", a?.akun);
+  isi("mata_anggaran", a?.akun);
+  isi("kode_anggaran", a?.akun ? hitungKodeAnggaran(a.akun) : "");
+
+  isi("no_surat_tugas", st?.no_surat);
+  isi("tgl_surat_tugas", tgl(st?.tgl_surat));
+
+  if (p) {
+    isi("no_spd", p.no_spd);
+    isi("tgl_spd", tgl(p.tgl_spd));
+    isi("tgl_kwitansi", tgl(p.tgl_kwitansi));
+    isi("tgl_berangkat", tgl(p.tgl_berangkat));
+    isi("tgl_kembali", tgl(p.tgl_kembali));
+    const rentang = p.tgl_berangkat && p.tgl_kembali ? formatTanggalKegiatan(p.tgl_berangkat.slice(0, 10), p.tgl_kembali.slice(0, 10)) : "";
+    isi("tgl_perjalanan", rentang);
+    isi("jadwal", rentang);
+    const lama = Number(p.lama_hari);
+    isi("lama_perjadin", lama > 0 ? `${lama} hari` : "");
+    isi("kec_asal", p.namaKecAsal);
+    isi("kec_tujuan", p.namaKecTujuan);
+    isi("tempat_berangkat", p.namaKecAsal ? `Kecamatan ${s(p.namaKecAsal)}` : "");
+    const tujuan = lokasiTujuan(p.namaDesaTujuan ?? null, p.namaKecTujuan ?? null, p.lokasi_spesifik);
+    isi("tempat_tujuan", tujuan);
+    isi("lokasi_tujuan", tujuan);
+    isi("nama_dikunjungi", p.nama_dikunjungi);
+    const nominal = nominalKwitansi(p.total_biaya);
+    if (nominal !== null) {
+      isi("nominal_angka", formatRupiah(nominal));
+      isi("total_biaya", formatRupiah(nominal));
+      isi("nominal_terbilang", terbilangRupiah(nominal));
+      const hari = lama > 0 ? ` ${lama} hari` : "";
+      isi("untuk_pembayaran", `Biaya transport lokal${hari} dalam rangka ${s(g?.nama_kegiatan)}`.replace(/\s+/g, " "));
+    }
+    if (p.pelaksana) {
+      isi("nama_pelaksana", p.pelaksana.nama_lengkap);
+      isi("nip_nik_pelaksana", nipAtauNik(p.pelaksana));
+      isi("pangkat_golongan", pangkatGolongan(p.pelaksana.pangkat, p.pelaksana.golongan));
+    }
+  }
+  return out;
+}
+
+/**
+ * Gabungkan untuk `renderDocFromTemplate`. Urutan menang: nilai lama route (`khusus`) > kolom petugas > field terpadu > "".
+ * Field dokumen juga diteruskan ke baris tabel (tanpa ini, `{{nama_instansi}}` di dalam baris tabel menjadi kosong).
+ */
+export function rakitDokumen(i: {
+  dasar: Record<string, string>;
+  orang?: Record<string, string>;
+  khusus: DocDataMap;
+  tables?: DocTableSpec[];
+  placeholder?: Set<string>;
+}): { dataMap: DocDataMap; tables?: DocTableSpec[]; placeholder?: Set<string> } {
+  const kosong = Object.fromEntries(KUNCI_FIELD.map((k) => [k, ""]));
+  return {
+    placeholder: i.placeholder,
+    dataMap: { ...kosong, ...i.dasar, ...i.orang, ...i.khusus },
+    tables: i.tables?.map((t) => ({ ...t, rows: t.rows.map((r) => ({ ...i.dasar, ...i.orang, ...i.khusus, ...r })) })),
+  };
+}
+
+===== src/lib/field-katalog.ts =====
+/**
+ * FD.2 — Katalog field per kode template (murni, aman diimpor klien). Dipakai UI katalog dan (nanti) Periksa template.
+ * "bebas" = di mana saja; "tabel" = hanya di baris tabel.
+ */
+import { DAFTAR_FIELD, type GrupField } from "@/lib/field-dokumen";
+
+export const KODE_DOKUMEN = [
+  "ST_INDIVIDU", "ST_LAMPIRAN", "DAFTAR_HADIR", "LAP_PERJADIN", "PERNYATAAN_KENDARAAN",
+  "SPD_DEPAN", "SPD_BELAKANG", "KWITANSI", "DP_RIIL", "REKAP_TRANSLOK",
+] as const;
+export type KodeDokumen = (typeof KODE_DOKUMEN)[number];
+export type Posisi = "bebas" | "tabel";
+export type Berlaku = Partial<Record<KodeDokumen, Posisi>>;
+export type GrupKatalog = GrupField | "khusus";
+
+export const NAMA_GRUP: Record<GrupKatalog, string> = {
+  instansi: "Instansi",
+  pejabat: "Pejabat",
+  kegiatan: "Kegiatan",
+  anggaran: "Anggaran",
+  surat_tugas: "Surat tugas",
+  perjalanan: "Perjalanan",
+  kwitansi: "Kwitansi",
+  petugas: "Petugas",
+  khusus: "Khusus template",
+};
+
+export interface ItemKatalog {
+  kunci: string;
+  label: string;
+  contoh: string;
+  grup: GrupKatalog;
+  berlaku: Berlaku;
+}
+
+const SPJ: KodeDokumen[] = ["LAP_PERJADIN", "PERNYATAAN_KENDARAAN", "SPD_DEPAN", "SPD_BELAKANG", "KWITANSI", "DP_RIIL"];
+const ST: KodeDokumen[] = ["ST_INDIVIDU", "ST_LAMPIRAN"];
+const di = (kode: readonly KodeDokumen[], posisi: Posisi = "bebas"): Berlaku => Object.fromEntries(kode.map((k) => [k, posisi]));
+
+function berlakuField(grup: GrupField, kunci: string): Berlaku {
+  if (grup === "surat_tugas") return di([...ST, ...SPJ]);
+  if (grup === "perjalanan") return kunci === "tgl_berangkat" ? { ...di(SPJ), REKAP_TRANSLOK: "tabel" } : di(SPJ);
+  if (grup === "kwitansi") return kunci === "total_biaya" ? di([...SPJ, "REKAP_TRANSLOK"]) : di(SPJ);
+  if (grup === "petugas") {
+    if (["nama_pelaksana", "nip_nik_pelaksana", "pangkat_golongan"].includes(kunci)) return di(SPJ);
+    const hasil: Berlaku = { ...di(["ST_INDIVIDU", ...SPJ]), ...di(["ST_LAMPIRAN", "DAFTAR_HADIR", "REKAP_TRANSLOK"], "tabel") };
+    // Lampiran juga mengisi nilai gabungan tiga field ini di badan surat.
+    if (["status_tugas", "uraian_kegiatan", "periode"].includes(kunci)) hasil.ST_LAMPIRAN = "bebas";
+    return hasil;
+  }
+  return di(KODE_DOKUMEN);
+}
+
+/** Placeholder milik template tertentu saja (dibuat route/pembangunnya, bukan field terpadu). */
+const KHUSUS: [string, string, string, Berlaku][] = [
+  ["no", "Nomor urut baris", "1", di(["ST_INDIVIDU", "ST_LAMPIRAN", "DAFTAR_HADIR", "LAP_PERJADIN", "REKAP_TRANSLOK"], "tabel")],
+  ["jenis_petugas", "Jenis petugas", "Mitra", di(["ST_LAMPIRAN"])],
+  ["gelombang", "Gelombang sesi", "1", di(["DAFTAR_HADIR"])],
+  ["kelas", "Kelas sesi", "A", di(["DAFTAR_HADIR"])],
+  ["ttd_kiri", "Kolom tanda tangan kiri", "1.", di(["DAFTAR_HADIR"], "tabel")],
+  ["ttd_kanan", "Kolom tanda tangan kanan", "2.", di(["DAFTAR_HADIR"], "tabel")],
+  ["judul_kegiatan", "Judul kegiatan", "Survei Contoh 2026", di(["LAP_PERJADIN"])],
+  ["jam", "Jam butir kegiatan", "08.00 - 10.00", di(["LAP_PERJADIN"], "tabel")],
+  ["uraian", "Uraian butir kegiatan", "Wawancara responden", di(["LAP_PERJADIN"], "tabel")],
+  ...[1, 2, 3, 4, 5].map((n): [string, string, string, Berlaku] => [`foto_${n}`, `Foto ${n}`, "(gambar)", di(["LAP_PERJADIN"])]),
+  ["nik_nip", "NIK / NIP", "199001012015012001", di(["REKAP_TRANSLOK"], "tabel")],
+  ["asal_tujuan", "Asal - tujuan", "Asal - B", di(["REKAP_TRANSLOK"], "tabel")],
+  ["lama", "Lama (hari)", "1", di(["REKAP_TRANSLOK"], "tabel")],
+  ["biaya", "Biaya per baris", "150.000", di(["REKAP_TRANSLOK"], "tabel")],
+  ["nama_pembuat_daftar", "Nama pembuat daftar", "Andi Wijaya", di(["REKAP_TRANSLOK"])],
+  ["nip_pembuat_daftar", "NIP pembuat daftar", "198503032009011003", di(["REKAP_TRANSLOK"])],
+];
+
+export const KATALOG_FIELD: ItemKatalog[] = [
+  ...(Object.keys(DAFTAR_FIELD) as GrupField[]).flatMap((grup) =>
+    DAFTAR_FIELD[grup].map(([kunci, label, contoh]) => ({ kunci, label, contoh, grup, berlaku: berlakuField(grup, kunci) })),
+  ),
+  ...KHUSUS.map(([kunci, label, contoh, berlaku]): ItemKatalog => ({ kunci, label, contoh, grup: "khusus", berlaku })),
+];
+
+===== src/lib/data-field-dokumen.ts =====
+import "server-only";
+import { bacaPlaceholder } from "@/lib/docgen";
+import { DAFTAR_FIELD, susunFieldDokumen, type GrupField, type KonteksDokumen } from "@/lib/field-dokumen";
+import type { getSupabaseAdmin } from "@/lib/supabase";
+
+type Baris = Record<string, unknown>;
+type Orang = NonNullable<KonteksDokumen["ppk"]> & { user_id: string };
+
+const kunci = (g: GrupField) => DAFTAR_FIELD[g].map((f) => f[0]);
+const PELAKSANA = ["nama_pelaksana", "nip_nik_pelaksana", "pangkat_golongan"];
+
+/**
+ * Field tingkat dokumen, HANYA yang dipakai template: isi template dibaca dulu, lalu tabel yang tidak perlu tidak di-query.
+ * Panggil sekali per permintaan; hasil baca template & query disimpan untuk dokumen berikutnya.
+ * `perjadinId` diisi hanya untuk dokumen satu laporan.
+ */
+export function pengambilField(sb: ReturnType<typeof getSupabaseAdmin>, kegiatanId: string, perjadinId?: string) {
+  const cacheTemplate = new Map<string, Promise<Set<string>>>();
+  const cacheQuery = new Map<string, Promise<unknown>>();
+
+  function satu<T = Baris>(tabel: string, kolom: string, kolomId: string, nilai: unknown): Promise<T | null> {
+    if (nilai === null || nilai === undefined || nilai === "") return Promise.resolve(null);
+    const k = `${tabel}:${String(nilai)}`;
+    let p = cacheQuery.get(k);
+    if (!p) {
+      p = (async () => {
+        const { data, error } = await sb.from(tabel).select(kolom).eq(kolomId, nilai as string).maybeSingle();
+        if (error) throw new Error(error.message);
+        return data ?? null;
+      })();
+      cacheQuery.set(k, p);
+    }
+    return p as Promise<T | null>;
+  }
+
+  async function ambil(dipakai: Set<string>): Promise<Record<string, string>> {
+    const perlu = (...daftar: string[]) => daftar.some((x) => dipakai.has(x));
+    const perluAnggaran = perlu(...kunci("anggaran"));
+    const perluSt = perlu(...kunci("surat_tugas"), "nama_pejabat_ttd");
+    const perluLap = !!perjadinId && (perlu(...kunci("perjalanan"), ...kunci("kwitansi"), ...PELAKSANA) || perluSt);
+    const perluKeg =
+      perlu(...kunci("kegiatan"), "maksud_perjadin", "untuk_pembayaran", "nama_ketua_tim", "nip_ketua_tim") || perluAnggaran;
+    const perluAsal = !!perjadinId && perlu("kec_asal", "tempat_berangkat");
+    const perluIns =
+      perlu(...kunci("instansi"), "nama_ppk", "nip_ppk", "nama_bendahara", "nip_bendahara", "nama_pejabat_ttd") || perluAsal;
+
+    const [keg, ins, lap] = await Promise.all([
+      perluKeg ? satu("kegiatan", "nama_kegiatan, kode_kegiatan, tahun_anggaran, tgl_mulai, tgl_selesai, lokasi_pelatihan, sebutan_tugas, dasar_surat_pengirim, dasar_surat_nomor, dasar_surat_tanggal, dasar_surat_perihal, anggaran_id, ketua_tim_id", "kegiatan_id", kegiatanId) : null,
+      perluIns ? satu("pengaturan_instansi", "nama_instansi, nama_kabupaten, default_kec_asal_id, bendahara_id, ppk_id, default_pejabat_ttd_st_id", "id", 1) : null,
+      perluLap ? satu("laporan_perjadin", "user_id, tugas_id, no_spd, tgl_spd, tgl_kwitansi, tgl_berangkat, tgl_kembali, lama_hari, total_biaya, lokasi_spesifik, nama_dikunjungi, kec_asal_id, kec_tujuan_id, desa_tujuan_id", "perjadin_id", perjadinId) : null,
+    ]);
+
+    const tugas = perluSt ? await satu("penugasan_petugas", "st_id", "tugas_id", lap?.tugas_id) : null;
+    const [anggaran, st, kecAsal, kecTujuan, desa] = await Promise.all([
+      perluAnggaran ? satu<NonNullable<KonteksDokumen["anggaran"]>>("master_anggaran", "program, kegiatan_anggaran, output, komponen, akun", "anggaran_id", keg?.anggaran_id) : null,
+      satu("surat_tugas", "no_surat, tgl_surat, pejabat_ttd_id", "st_id", tugas?.st_id),
+      perluAsal ? satu("master_kecamatan", "nama_kec", "kec_id", lap?.kec_asal_id ?? ins?.default_kec_asal_id) : null,
+      perlu("kec_tujuan", "tempat_tujuan", "lokasi_tujuan") ? satu("master_kecamatan", "nama_kec", "kec_id", lap?.kec_tujuan_id) : null,
+      perlu("tempat_tujuan", "lokasi_tujuan") ? satu("master_desa", "nama_desa", "desa_id", lap?.desa_tujuan_id) : null,
+    ]);
+
+    const idPpk = perlu("nama_ppk", "nip_ppk") ? ins?.ppk_id : null;
+    const idBendahara = perlu("nama_bendahara", "nip_bendahara") ? ins?.bendahara_id : null;
+    const idKetua = perlu("nama_ketua_tim", "nip_ketua_tim") ? keg?.ketua_tim_id : null;
+    const idTtd = perlu("nama_pejabat_ttd") ? st?.pejabat_ttd_id ?? ins?.default_pejabat_ttd_st_id : null;
+    const idPelaksana = perlu(...PELAKSANA) ? lap?.user_id : null;
+    const ids = [idPpk, idBendahara, idKetua, idTtd, idPelaksana].filter((x): x is string => typeof x === "string" && !!x);
+    let orang = new Map<string, Orang>();
+    if (ids.length) {
+      const { data, error } = await sb.from("users").select("user_id, nama_lengkap, id_pegawai, nik, status_pegawai, pangkat, golongan").in("user_id", ids);
+      if (error) throw new Error(error.message);
+      orang = new Map(((data ?? []) as Orang[]).map((u) => [u.user_id, u]));
+    }
+    const cari = (id: unknown) => orang.get(String(id ?? "")) ?? null;
+
+    return susunFieldDokumen({
+      instansi: ins,
+      kegiatan: keg,
+      anggaran,
+      ppk: cari(idPpk),
+      bendahara: cari(idBendahara),
+      ketuaTim: cari(idKetua),
+      pejabatTtd: cari(idTtd),
+      suratTugas: st,
+      perjalanan: lap
+        ? {
+            ...lap,
+            namaKecAsal: kecAsal?.nama_kec as string | undefined,
+            namaKecTujuan: kecTujuan?.nama_kec as string | undefined,
+            namaDesaTujuan: desa?.nama_desa as string | undefined,
+            pelaksana: cari(idPelaksana),
+          }
+        : null,
+    });
+  }
+
+  return async (templateId: string) => {
+    let baca = cacheTemplate.get(templateId);
+    if (!baca) {
+      baca = bacaPlaceholder(templateId);
+      cacheTemplate.set(templateId, baca);
+    }
+    const placeholder = await baca;
+    // {{NAMA_KEGIATAN}} memakai data {{nama_kegiatan}}.
+    const dasar = await ambil(new Set(Array.from(placeholder, (x) => x.toLowerCase())));
+    return { dasar, placeholder };
+  };
+}
+
+===== src/lib/periksa-template.ts =====
+/** FD.3 — Aturan periksa isi template (murni). */
+import { KATALOG_FIELD, KODE_DOKUMEN, type KodeDokumen } from "@/lib/field-katalog";
+import { KUNCI_FIELD } from "@/lib/field-dokumen";
+import type { ParagrafTemplate } from "@/lib/docgen";
+
+export interface Temuan {
+  tingkat: "galat" | "peringatan";
+  teks: string;
+  pesan: string;
+}
+
+export interface HasilPeriksa {
+  jumlah: number;
+  /** Field yang terbaca dan akan diganti (huruf kecil, unik, urutan dokumen). */
+  daftar: string[];
+  temuan: Temuan[];
+}
+
+/** Penanda baris tabel dinamis per template (sama dengan `marker` di route cetak). */
+const PENANDA: Partial<Record<KodeDokumen, { kunci: string; wajib: boolean }>> = {
+  ST_INDIVIDU: { kunci: "nama", wajib: false },
+  ST_LAMPIRAN: { kunci: "nama", wajib: true },
+  DAFTAR_HADIR: { kunci: "nama", wajib: true },
+  REKAP_TRANSLOK: { kunci: "nama", wajib: true },
+  LAP_PERJADIN: { kunci: "jam", wajib: true },
+};
+
+const katalog = new Map(KATALOG_FIELD.map((f) => [f.kunci, f]));
+
+/** Jarak Levenshtein, untuk saran salah ketik. */
+function jarak(a: string, b: string): number {
+  let lalu = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const kini = [i];
+    for (let j = 1; j <= b.length; j++) kini[j] = Math.min(lalu[j] + 1, kini[j - 1] + 1, lalu[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    lalu = kini;
+  }
+  return lalu[b.length];
+}
+
+function saran(kunci: string, kode: KodeDokumen): string {
+  let terbaik = "";
+  let nilai = 4;
+  for (const f of KATALOG_FIELD) {
+    if (!f.berlaku[kode]) continue;
+    const d = jarak(kunci, f.kunci);
+    if (d < nilai) [terbaik, nilai] = [f.kunci, d];
+  }
+  return terbaik ? ` Mungkin maksud Anda {{${terbaik}}}.` : "";
+}
+
+export function periksaTemplate(kodeTemplate: string, paragraf: ParagrafTemplate[]): HasilPeriksa {
+  const temuan = new Map<string, Temuan>();
+  const catat = (tingkat: Temuan["tingkat"], teks: string, pesan: string) => temuan.set(`${teks}|${pesan}`, { tingkat, teks, pesan });
+
+  if (!(KODE_DOKUMEN as readonly string[]).includes(kodeTemplate)) {
+    catat("peringatan", kodeTemplate, "Kode template ini tidak dipakai oleh sistem, jadi isinya tidak bisa diperiksa.");
+    return { jumlah: 0, daftar: [], temuan: Array.from(temuan.values()) };
+  }
+  const kode = kodeTemplate as KodeDokumen;
+
+  const penanda = PENANDA[kode];
+  const polaPenanda = penanda ? new RegExp(`\\{\\{(${penanda.kunci}|${penanda.kunci.toUpperCase()})\\}\\}`) : null;
+  const barisPenanda = polaPenanda ? paragraf.find((p) => p.badan && p.baris !== null && polaPenanda.test(p.teks))?.baris ?? null : null;
+  if (penanda?.wajib && barisPenanda === null) {
+    catat("galat", `{{${penanda.kunci}}}`, "Baris tabel dinamis tidak ditemukan: buat satu baris tabel yang memuat placeholder ini.");
+  }
+
+  const dipakai = new Set<string>();
+  for (const p of paragraf) {
+    const sisa = p.teks.replace(/\{\{([^{}]*)\}\}/g, (utuh, nama: string) => {
+      if (!/^[A-Za-z0-9_]+$/.test(nama)) {
+        catat("galat", utuh, "Tidak akan diganti: nama hanya boleh huruf, angka, dan garis bawah, tanpa spasi.");
+        return "";
+      }
+      const kunci = nama.toLowerCase();
+      if (nama !== kunci && nama !== nama.toUpperCase()) {
+        catat("galat", utuh, `Tidak akan diganti: tulis {{${kunci}}} atau {{${kunci.toUpperCase()}}}.`);
+        return "";
+      }
+      dipakai.add(nama);
+      const f = katalog.get(kunci);
+      if (!f) {
+        catat("galat", utuh, `Field tidak dikenal.${saran(kunci, kode)}`);
+        return "";
+      }
+      const posisi = f.berlaku[kode];
+      const diBarisPenanda = p.baris !== null && p.baris === barisPenanda;
+      if (!posisi) {
+        catat("peringatan", utuh, KUNCI_FIELD.includes(kunci) || diBarisPenanda ? "Tidak tersedia untuk template ini: hasilnya kosong." : "Tidak tersedia untuk template ini: tetap tercetak apa adanya.");
+      } else if (posisi === "tabel" && !diBarisPenanda) {
+        catat("peringatan", utuh, `Hanya terisi di baris tabel yang memuat {{${penanda?.kunci ?? "nama"}}}.`);
+      }
+      if (kunci.startsWith("foto_") && !p.badan) catat("peringatan", utuh, "Foto hanya disisipkan di badan dokumen, bukan header/footer.");
+      return "";
+    });
+    // Tampilkan potongan di sekitar kurung yang rusak saja.
+    const rusak = /\{\{[^{}\s]{0,40}\}?|[^{}\s]{0,40}\}\}/.exec(sisa);
+    if (rusak) catat("galat", rusak[0], "Kurung kurawal tidak lengkap.");
+  }
+
+  const urut = Array.from(temuan.values()).sort((a, b) => a.tingkat.localeCompare(b.tingkat));
+  const daftar = Array.from(new Set(Array.from(dipakai, (x) => x.toLowerCase())));
+  return { jumlah: daftar.length, daftar, temuan: urut };
+}
+
+===== src/lib/dokumentasi-umum.ts =====
+/** Backlog 21: aturan dokumentasi foto umum. Aman diimpor Client Component. */
+export const DOK_UMUM_MAKS_PER_ORANG = 20;
+export const DOK_UMUM_MAKS_KETERANGAN = 150;
+
+export const rapikanTeks = (v: unknown): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
+
+/** "Kantor Desa, Ketua RT" -> ["Kantor Desa", "Ketua RT"] */
+export const daftarContoh = (teks: string | null | undefined): string[] =>
+  (teks ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
+===== src/app/api/kegiatan/[id]/dokumen/route.ts =====
+import { NextResponse } from "next/server";
+import { getKegiatanHak, requireSession, type SessionUser } from "@/lib/auth";
+import { ensureDriveFolderTree, subfolderKeyByTahap, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { labelSesi } from "@/lib/progres";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas, tautanDariUrlDrive } from "@/lib/berkas";
+import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK,
+  DOKUMEN_MAX_BYTES,
+  DOKUMEN_MAX_PER_JENIS,
+  RE_UUID,
+  TAHAP_MAX,
+  TAHAP_MIN,
+  bersihkanNamaFile,
+  ekstensiFile,
+  mimeDariEkstensi,
+  periksaFileUpload,
+} from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+import { verifySession } from "@/lib/auth";
+
+/**
+ * P3.2 — Dokumen kegiatan (tabel dokumen_kegiatan) sesuai daftar default Admin
+ * (master_jenis_upload). File disimpan di Google Drive pada sub-folder tahap
+ * kegiatan (lib/drive.ts), baris metadata di Supabase.
+ *
+ * GET    ?tahap=1..5 (opsional)  -> daftar jenis dokumen + file yang sudah diunggah
+ * POST   multipart {file, jenis_id} -> 201 {item}
+ * DELETE ?doc_id=                -> {ok, driveDihapus}
+ *
+ * Hak: lihat = siapa pun yang berhak melihat kegiatan; unggah/hapus = hak.bisaUbah
+ * (Admin, pembuat, Ketua Tim, Operator) dan kegiatan bukan ARSIP.
+ * 11.4: tahap 1 (lebih dari satu sesi pelatihan) dan tahap 3 (ada rapat evaluasi) mengenal `sesi_id`.
+ *       NULL di tahap 1 = sesi pertama; NULL di tahap 3 = dokumen umum lapangan.
+ * Tanpa `export const dynamic` / segment config lain (lihat ROADMAP Bagian 10, cacheComponents).
+ */
+
+type Ctx = { params: Promise<{ id: string }> };
+
+interface JenisRow {
+  jenis_id: string;
+  tipe_kegiatan: string;
+  tahap: number;
+  nama_dokumen: string;
+  is_wajib: boolean;
+  format_izin: string;
+  urutan: number | null;
+}
+
+interface DokumenRow {
+  doc_id: string;
+  jenis_id: string | null;
+  judul_file: string;
+  drive_url: string | null;
+  mime_type: string | null;
+  uploaded_by: string | null;
+  uploaded_at: string | null;
+  sesi_id: string | null;
+}
+
+/** 11.4 — Sesi yang menjadi wadah unggahan pada tahap ini (urut; pertama = paling awal). */
+async function sesiTahap(kegiatanId: string, kegiatan: Record<string, unknown>, tahap: number | null) {
+  if (String(kegiatan.tipe_kegiatan) !== "LAPANGAN") return [];
+  const kategori = tahap === 1 && kegiatan.ada_pelatihan ? "PELATIHAN" : tahap === 3 ? "EVALUASI" : null;
+  if (!kategori) return [];
+  const { data, error } = await getSupabaseAdmin()
+    .from("sesi")
+    .select("sesi_id, gelombang, kelas, lokasi, tgl_mulai, tgl_selesai")
+    .eq("kegiatan_id", kegiatanId)
+    .eq("kategori", kategori)
+    .order("created_at")
+    .order("sesi_id");
+  if (error) throw new Error(error.message);
+  const daftar = (data ?? []).map((s) => ({ sesi_id: String(s.sesi_id), label: labelSesi(s) }));
+  // Satu sesi pelatihan = tampilan seperti biasa.
+  return kategori === "PELATIHAN" && daftar.length < 2 ? [] : daftar;
+}
+
+function galat(status: number, error: string) {
+  return NextResponse.json({ ok: false, error }, { status });
+}
+
+/** Sesi wajib login & sudah ganti password; kembali SessionUser atau Response galat. */
+async function ambilSesi(): Promise<SessionUser | NextResponse> {
+  try {
+    return await requireSession();
+  } catch (e) {
+    const pesan = e instanceof Error ? e.message : "";
+    if (pesan === "MUST_CHANGE_PASSWORD") return galat(403, "Anda wajib mengganti password terlebih dahulu.");
+    return galat(401, "Sesi berakhir. Silakan login kembali.");
+  }
+}
+
+/** Sesi + hak kegiatan. null id/akses -> 404 (keberadaan kegiatan tidak dibocorkan). */
+async function ambilKonteks(ctx: Ctx) {
+  const sesi = await ambilSesi();
+  if (sesi instanceof NextResponse) return { err: sesi } as const;
+  const { id } = await ctx.params;
+  if (!RE_UUID.test(id)) return { err: galat(404, "Kegiatan tidak ditemukan.") } as const;
+  const hasil = await getKegiatanHak(sesi.userId, id);
+  if (!hasil) return { err: galat(404, "Kegiatan tidak ditemukan.") } as const;
+  return { sesi, id, ...hasil } as const;
+}
+
+function tolakBilaTidakBisaUbah(kegiatan: Record<string, unknown>, bisaUbah: boolean): NextResponse | null {
+  if (bisaUbah) return null;
+  if (String(kegiatan.status_kegiatan) === "ARSIP") {
+    return galat(409, "Kegiatan sudah diarsipkan (hanya-lihat). Dokumen tidak dapat diubah.");
+  }
+  return galat(403, "Anda tidak berhak mengubah dokumen kegiatan ini.");
+}
+
+export async function GET(request: Request, ctx: Ctx) {
+  const k = await ambilKonteks(ctx);
+  if ("err" in k) return k.err;
+  const { id, kegiatan, hak } = k;
+
+  const tipe = String(kegiatan.tipe_kegiatan);
+  const { searchParams } = new URL(request.url);
+  const tahapMentah = searchParams.get("tahap");
+  let tahapFilter: number | null = null;
+  if (tahapMentah !== null && tahapMentah !== "") {
+    const n = Number(tahapMentah);
+    if (!Number.isInteger(n) || n < TAHAP_MIN || n > TAHAP_MAX) {
+      return galat(422, `Tahap harus angka ${TAHAP_MIN}-${TAHAP_MAX}.`);
+    }
+    tahapFilter = n;
+  }
+
+  const db = getSupabaseAdmin();
+
+  // 1) Jenis dokumen yang berlaku untuk tipe kegiatan ini (Rapat Rutin hanya Tahap 1).
+  let qJenis = db
+    .from("master_jenis_upload")
+    .select("jenis_id, tipe_kegiatan, tahap, nama_dokumen, is_wajib, format_izin, urutan")
+    .in("tipe_kegiatan", [tipe, "SEMUA"]);
+  if (tipe === "RAPAT_RUTIN") qJenis = qJenis.eq("tahap", 1);
+  if (tahapFilter !== null) qJenis = qJenis.eq("tahap", tahapFilter);
+  const { data: jenisData, error: jenisErr } = await qJenis
+    .order("tahap", { ascending: true })
+    .order("urutan", { ascending: true })
+    .order("nama_dokumen", { ascending: true });
+  if (jenisErr) {
+    console.error("[dokumen GET] jenis:", jenisErr);
+    return galat(500, "Gagal membaca daftar jenis dokumen.");
+  }
+  const jenis = (jenisData ?? []) as JenisRow[];
+
+  // 2) File yang sudah diunggah untuk kegiatan ini.
+  const { data: dokData, error: dokErr } = await db
+    .from("dokumen_kegiatan")
+    .select("doc_id, jenis_id, judul_file, drive_url, mime_type, uploaded_by, uploaded_at, sesi_id")
+    .eq("kegiatan_id", id)
+    .order("uploaded_at", { ascending: true });
+  if (dokErr) {
+    console.error("[dokumen GET] dokumen:", dokErr);
+    return galat(500, "Gagal membaca dokumen kegiatan.");
+  }
+  const dokumen = (dokData ?? []) as DokumenRow[];
+
+  // 3) Jenis yang tak lagi berlaku (Admin mengubah tipe sesudah ada unggahan) tetap ditampilkan agar file tidak "hilang".
+  const idBerlaku = new Set(jenis.map((j) => j.jenis_id));
+  const idYatim = Array.from(
+    new Set(dokumen.map((d) => d.jenis_id).filter((x): x is string => !!x && !idBerlaku.has(x)))
+  );
+  let jenisYatim: JenisRow[] = [];
+  if (idYatim.length) {
+    let qYatim = db
+      .from("master_jenis_upload")
+      .select("jenis_id, tipe_kegiatan, tahap, nama_dokumen, is_wajib, format_izin, urutan")
+      .in("jenis_id", idYatim);
+    if (tahapFilter !== null) qYatim = qYatim.eq("tahap", tahapFilter);
+    const { data: y } = await qYatim;
+    jenisYatim = (y ?? []) as JenisRow[];
+  }
+
+  // 4) Nama pengunggah (hanya nama).
+  const idUser = Array.from(new Set(dokumen.map((d) => d.uploaded_by).filter((x): x is string => !!x)));
+  const namaUser = new Map<string, string>();
+  if (idUser.length) {
+    const { data: u } = await db.from("users").select("user_id, nama_lengkap").in("user_id", idUser);
+    for (const r of u ?? []) namaUser.set(String(r.user_id), String(r.nama_lengkap ?? ""));
+  }
+
+  let sesiList: { sesi_id: string; label: string }[];
+  try {
+    sesiList = await sesiTahap(id, kegiatan, tahapFilter);
+  } catch (e) {
+    console.error("[dokumen GET] sesi:", e);
+    return galat(500, "Gagal membaca sesi kegiatan.");
+  }
+  const sesiBawaan = tahapFilter === 1 ? sesiList[0]?.sesi_id ?? "" : "";
+
+  const bentukDokumen = (jenisId: string) =>
+    dokumen
+      .filter((d) => d.jenis_id === jenisId)
+      .map((d) => ({
+        doc_id: d.doc_id,
+        sesi_id: d.sesi_id ?? sesiBawaan,
+        judul_file: d.judul_file,
+        drive_url: tautanDariUrlDrive(k.sesi.userId, d.drive_url),
+        mime_type: d.mime_type,
+        uploaded_at: d.uploaded_at,
+        uploaded_by_nama: d.uploaded_by ? namaUser.get(d.uploaded_by) ?? "" : "",
+      }));
+
+  const items = [
+    ...jenis.map((j) => ({ ...j, berlaku: true, dokumen: bentukDokumen(j.jenis_id) })),
+    ...jenisYatim.map((j) => ({ ...j, berlaku: false, dokumen: bentukDokumen(j.jenis_id) })),
+  ];
+
+  const berlaku = items.filter((x) => x.berlaku);
+  const wajib = berlaku.filter((x) => x.is_wajib);
+  const ringkasan = {
+    wajibTotal: wajib.length,
+    wajibTerpenuhi: wajib.filter((x) => x.dokumen.length > 0).length,
+    totalFile: items.reduce((n, x) => n + x.dokumen.length, 0),
+  };
+
+  return NextResponse.json({
+    kegiatan: {
+      kegiatan_id: id,
+      kode_kegiatan: kegiatan.kode_kegiatan,
+      nama_kegiatan: kegiatan.nama_kegiatan,
+      tipe_kegiatan: tipe,
+      status_kegiatan: kegiatan.status_kegiatan,
+    },
+    hak: { bisaUbah: hak.bisaUbah },
+    maks_byte: DOKUMEN_MAX_BYTES,
+    jenis: items,
+    ringkasan,
+    sesi: sesiList,
+  });
+}
+
+export async function POST(request: Request, ctx: Ctx) {
+  const k = await ambilKonteks(ctx);
+  if ("err" in k) return k.err;
+  const { sesi, id, kegiatan, hak } = k;
+
+  const tolak = tolakBilaTidakBisaUbah(kegiatan, hak.bisaUbah);
+  if (tolak) return tolak;
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return galat(400, "Permintaan upload tidak valid (harus multipart/form-data).");
+  }
+
+  const jenisId = String(form.get("jenis_id") ?? "").trim();
+  if (!RE_UUID.test(jenisId)) return galat(422, "Jenis dokumen tidak valid.");
+
+  const berkas = form.get("file");
+  if (!(berkas instanceof File)) return galat(422, "File belum dipilih.");
+
+  const db = getSupabaseAdmin();
+
+  // Jenis harus ada dan berlaku untuk tipe kegiatan ini.
+  const { data: jRow, error: jErr } = await db
+    .from("master_jenis_upload")
+    .select("jenis_id, tipe_kegiatan, tahap, nama_dokumen, format_izin")
+    .eq("jenis_id", jenisId)
+    .maybeSingle();
+  if (jErr) {
+    console.error("[dokumen POST] jenis:", jErr);
+    return galat(500, "Gagal memeriksa jenis dokumen.");
+  }
+  const tipe = String(kegiatan.tipe_kegiatan);
+  if (!jRow || (jRow.tipe_kegiatan !== tipe && jRow.tipe_kegiatan !== "SEMUA")) {
+    return galat(422, "Jenis dokumen tidak tersedia untuk kegiatan ini.");
+  }
+  const tahap = Number(jRow.tahap);
+  if (tipe === "RAPAT_RUTIN" && tahap !== 1) {
+    return galat(422, "Rapat Rutin hanya memiliki Tahap 1.");
+  }
+  const kunciSub = subfolderKeyByTahap(tahap);
+  if (!kunciSub) return galat(422, "Tahap jenis dokumen tidak valid.");
+
+  // Aturan file: ukuran + ekstensi sesuai format_izin jenis ini.
+  const namaFile = bersihkanNamaFile(berkas.name);
+  const pesanFile = periksaFileUpload({
+    namaFile,
+    ukuranByte: berkas.size,
+    formatIzin: String(jRow.format_izin ?? ""),
+  });
+  if (pesanFile) return galat(422, pesanFile);
+  if (!(await isiBerkasCocok(berkas, namaFile))) return galat(422, PESAN_ISI_TIDAK_COCOK);
+
+  // 11.4: sesi tujuan unggahan.
+  const sesiId = String(form.get("sesi_id") ?? "").trim();
+  let sesiList: { sesi_id: string }[];
+  try {
+    sesiList = await sesiTahap(id, kegiatan, tahap);
+  } catch (e) {
+    console.error("[dokumen POST] sesi:", e);
+    return galat(500, "Gagal memeriksa sesi kegiatan.");
+  }
+  if (sesiId ? !sesiList.some((s) => s.sesi_id === sesiId) : tahap === 1 && sesiList.length > 0) {
+    return galat(422, "Sesi tujuan tidak valid. Muat ulang halaman lalu pilih sesi.");
+  }
+
+  // Pagar jumlah file per jenis (per sesi bila ada).
+  let hitung = db
+    .from("dokumen_kegiatan")
+    .select("doc_id", { count: "exact", head: true })
+    .eq("kegiatan_id", id)
+    .eq("jenis_id", jenisId);
+  if (sesiId && tahap === 1 && sesiId === sesiList[0].sesi_id) hitung = hitung.or(`sesi_id.is.null,sesi_id.eq.${sesiId}`);
+  else if (sesiId) hitung = hitung.eq("sesi_id", sesiId);
+  else if (tahap === 3) hitung = hitung.is("sesi_id", null);
+  const { count, error: cErr } = await hitung;
+  if (cErr) {
+    console.error("[dokumen POST] hitung:", cErr);
+    return galat(500, "Gagal memeriksa jumlah dokumen.");
+  }
+  if ((count ?? 0) >= DOKUMEN_MAX_PER_JENIS) {
+    return galat(409, `Jumlah file untuk dokumen ini sudah mencapai batas ${DOKUMEN_MAX_PER_JENIS}. Hapus yang tidak perlu.`);
+  }
+
+  // Drive: pastikan folder kegiatan + sub-folder tahap (idempotent), lalu unggah.
+  let fileId: string;
+  let url: string;
+  try {
+    const folderLama = (kegiatan.folder_drive_id as string | null) ?? null;
+    const peta = await ensureDriveFolderTree({
+      tahunAnggaran: Number(kegiatan.tahun_anggaran),
+      kodeKegiatan: String(kegiatan.kode_kegiatan ?? ""),
+      namaKegiatan: String(kegiatan.nama_kegiatan ?? ""),
+      kegiatanFolderId: folderLama ?? undefined,
+    });
+    if (peta.kegiatanFolderId !== folderLama) {
+      const { error: fErr } = await db
+        .from("kegiatan")
+        .update({ folder_drive_id: peta.kegiatanFolderId })
+        .eq("kegiatan_id", id);
+      // Tidak fatal: unggahan berikutnya menemukan folder yang sama lewat nama (idempotent).
+      if (fErr) console.error("[dokumen POST] simpan folder_drive_id:", fErr);
+    }
+
+    const buffer = Buffer.from(await berkas.arrayBuffer());
+    const hasil = await uploadFileToDrive({
+      buffer,
+      fileName: namaFile,
+      mimeType: mimeDariEkstensi(ekstensiFile(namaFile)),
+      folderId: peta.subfolders[kunciSub],
+    });
+    fileId = hasil.fileId;
+    url = hasil.url;
+  } catch (e) {
+    console.error("[dokumen POST] Drive:", e);
+    return galat(502, "Gagal mengunggah ke Google Drive. Coba lagi beberapa saat.");
+  }
+
+  const { data: baris, error: iErr } = await db
+    .from("dokumen_kegiatan")
+    .insert({
+      kegiatan_id: id,
+      jenis_id: jenisId,
+      sesi_id: sesiId || null,
+      judul_file: namaFile,
+      drive_file_id: fileId,
+      drive_url: url,
+      mime_type: mimeDariEkstensi(ekstensiFile(namaFile)),
+      uploaded_by: sesi.userId,
+      uploaded_at: new Date().toISOString(),
+    })
+    .select("doc_id, jenis_id, judul_file, drive_url, mime_type, uploaded_at")
+    .single();
+
+  if (iErr || !baris) {
+    console.error("[dokumen POST] insert:", iErr);
+    // Jangan tinggalkan file yatim di Drive.
+    try {
+      await trashDriveFile(fileId);
+    } catch (e) {
+      console.error("[dokumen POST] bersihkan Drive:", e);
+    }
+    return galat(500, "File terunggah tetapi gagal dicatat. Silakan coba lagi.");
+  }
+
+  catatAudit(request, { userId: sesi.userId, aksi: "DOKUMEN_UNGGAH", entitas: "dokumen_kegiatan", entitasId: null, kegiatanId: id, ringkasan: "Unggah dokumen", metadata: null });
+  return NextResponse.json(
+    { ok: true, item: { ...baris, drive_url: tautanBerkas(sesi.userId, fileId), uploaded_by_nama: sesi.nama } },
+    { status: 201 }
+  );
+}
+
+export async function DELETE(request: Request, ctx: Ctx) {
+  const k = await ambilKonteks(ctx);
+  if ("err" in k) return k.err;
+  const { id, kegiatan, hak } = k;
+
+  const tolak = tolakBilaTidakBisaUbah(kegiatan, hak.bisaUbah);
+  if (tolak) return tolak;
+
+  const docId = new URL(request.url).searchParams.get("doc_id") ?? "";
+  if (!RE_UUID.test(docId)) return galat(422, "doc_id tidak valid.");
+
+  const db = getSupabaseAdmin();
+  const { data: baris, error: rErr } = await db
+    .from("dokumen_kegiatan")
+    .select("doc_id, drive_file_id")
+    .eq("doc_id", docId)
+    .eq("kegiatan_id", id)
+    .maybeSingle();
+  if (rErr) {
+    console.error("[dokumen DELETE] baca:", rErr);
+    return galat(500, "Gagal membaca dokumen.");
+  }
+  if (!baris) return galat(404, "Dokumen tidak ditemukan.");
+
+  const { error: dErr } = await db.from("dokumen_kegiatan").delete().eq("doc_id", docId).eq("kegiatan_id", id);
+  if (dErr) {
+    console.error("[dokumen DELETE] hapus:", dErr);
+    return galat(500, "Gagal menghapus dokumen.");
+  }
+
+  // Baris sudah terhapus; file Drive dipindah ke Sampah (best-effort).
+  let driveDihapus = true;
+  const fileId = baris.drive_file_id ? String(baris.drive_file_id) : "";
+  if (fileId) {
+    try {
+      await trashDriveFile(fileId);
+    } catch (e) {
+      driveDihapus = false;
+      console.error("[dokumen DELETE] Drive:", e);
+    }
+  }
+  catatAudit(request, { userId: (await verifySession())?.userId, aksi: "DOKUMEN_HAPUS", entitas: "dokumen_kegiatan", entitasId: docId, kegiatanId: id, ringkasan: "Hapus dokumen", metadata: null });
+  return NextResponse.json({ ok: true, driveDihapus });
+}
+
+===== src/app/api/kegiatan/[id]/dokumentasi-umum/route.ts =====
+import { NextRequest, NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { catatAudit } from "@/lib/audit";
+import { tautanBerkas } from "@/lib/berkas";
+import { daftarContoh, DOK_UMUM_MAKS_KETERANGAN, DOK_UMUM_MAKS_PER_ORANG, rapikanTeks } from "@/lib/dokumentasi-umum";
+import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { kirimFoto } from "@/lib/foto-respons";
+import { periksaFileFoto } from "@/lib/sampel-foto";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { idPengguna } from "@/lib/supabase-util";
+import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/lib/validators";
+
+/**
+ * Backlog 21 — Dokumentasi umum (foto tanpa sampel), kegiatan Lapangan.
+ * GET    ?batas=12         -> { items[] (terbaru, sebanyak batas), total, kategori[], bisa_unggah, jumlah_saya, maks }
+ * GET    ?lihat=id         -> isi gambar (&ukuran=kecil -> thumbnail)
+ * POST   multipart {file, kategori_id, keterangan} -> 201 { ok, dok_umum_id }
+ * DELETE ?dok_umum_id=     -> { ok, driveDihapus }
+ *
+ * Lihat: pengelola & Viewer semua; Pengawas miliknya + binaan; lainnya miliknya.
+ * Unggah: peserta/pengelola (bukan Viewer). Hapus: pemilik atau pengelola. ARSIP: hanya-lihat.
+ */
+
+type Ctx = { params: Promise<{ id: string }> };
+const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
+const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+
+async function ambilSesi(): Promise<string | NextResponse> {
+  try {
+    return idPengguna(await requireSession()) ?? galat("Sesi tidak valid.", 401);
+  } catch (e) {
+    if (e instanceof Error && e.message === "MUST_CHANGE_PASSWORD") return galat("Anda harus mengganti password terlebih dahulu.", 403);
+    return galat("Sesi berakhir. Silakan login ulang.", 401);
+  }
+}
+
+async function ambilKonteks(userId: string, id: string) {
+  if (!RE_UUID.test(id)) return galat("Kegiatan tidak ditemukan.", 404);
+  const sb = getSupabaseAdmin();
+  const [k, tugas] = await Promise.all([
+    getKegiatanHak(userId, id),
+    sb.from("penugasan_petugas").select("user_id, pengawas_id").eq("kegiatan_id", id).or(`user_id.eq.${userId},pengawas_id.eq.${userId}`),
+  ]);
+  if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+  if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return galat("Dokumentasi umum hanya untuk kegiatan Lapangan.", 409);
+  if (tugas.error) throw new Error(tugas.error.message);
+
+  const baris = tugas.data ?? [];
+  const pengelola = k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p));
+  const arsip = k.kegiatan.status_kegiatan === "ARSIP";
+  return {
+    sb,
+    k,
+    arsip,
+    lihatSemua: pengelola || k.isViewer,
+    bolehDilihat: new Set([userId, ...baris.filter((t) => t.pengawas_id === userId).map((t) => String(t.user_id))]),
+    bisaUnggah: !arsip && !k.isViewer && (pengelola || baris.length > 0),
+    hapusSemua: !arsip && pengelola && !!k.hak.bisaUbah,
+  };
+}
+
+interface Baris {
+  dok_umum_id: string;
+  user_id: string;
+  kategori_id: string;
+  keterangan: string;
+  drive_file_id: string;
+  created_at: string;
+  users: { nama_lengkap: string } | null;
+  kategori_dokumentasi: { nama: string } | null;
+}
+
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const userId = await ambilSesi();
+  if (typeof userId !== "string") return userId;
+  const { id } = await ctx.params;
+  try {
+    const c = await ambilKonteks(userId, id);
+    if (c instanceof NextResponse) return c;
+
+    const lihat = req.nextUrl.searchParams.get("lihat");
+    if (lihat) {
+      if (!RE_UUID.test(lihat)) return galat("Foto tidak ditemukan.", 404);
+      const { data: f, error } = await c.sb.from("dokumentasi_umum").select("user_id, drive_file_id").eq("dok_umum_id", lihat).eq("kegiatan_id", id).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!f || (!c.lihatSemua && !c.bolehDilihat.has(String(f.user_id)))) return galat("Foto tidak ditemukan.", 404);
+      return await kirimFoto(String(f.drive_file_id), req.nextUrl.searchParams.get("ukuran") === "kecil");
+    }
+
+    // 1000 = batas baris Supabase per permintaan.
+    const batas = Math.min(1000, Math.max(1, parseInt(req.nextUrl.searchParams.get("batas") ?? "12", 10) || 12));
+    let q = c.sb
+      .from("dokumentasi_umum")
+      .select("dok_umum_id, user_id, kategori_id, keterangan, drive_file_id, created_at, users(nama_lengkap), kategori_dokumentasi(nama)", { count: "exact" })
+      .eq("kegiatan_id", id);
+    if (!c.lihatSemua) q = q.in("user_id", [...c.bolehDilihat]);
+    const [daftar, kat, milik] = await Promise.all([
+      q.order("created_at", { ascending: false }).order("dok_umum_id").range(0, batas - 1),
+      c.sb.from("kategori_dokumentasi").select("kategori_id, nama, contoh_isian").eq("is_aktif", true).order("urutan").order("nama"),
+      c.sb.from("dokumentasi_umum").select("dok_umum_id", { count: "exact", head: true }).eq("kegiatan_id", id).eq("user_id", userId),
+    ]);
+    const gagal = daftar.error ?? kat.error ?? milik.error;
+    if (gagal) throw new Error(gagal.message);
+    const semua = (daftar.data ?? []) as unknown as Baris[];
+
+    return NextResponse.json({
+      ok: true,
+      items: semua.map((f) => ({
+        dok_umum_id: f.dok_umum_id,
+        user_id: f.user_id,
+        nama: f.users?.nama_lengkap ?? "",
+        kategori_id: f.kategori_id,
+        kategori: f.kategori_dokumentasi?.nama ?? "",
+        keterangan: f.keterangan,
+        created_at: f.created_at,
+        url: tautanBerkas(userId, f.drive_file_id),
+        thumb_url: `/api/kegiatan/${id}/dokumentasi-umum?lihat=${f.dok_umum_id}&ukuran=kecil`,
+        bisa_hapus: c.hapusSemua || (!c.arsip && !c.k.isViewer && f.user_id === userId),
+      })),
+      kategori: (kat.data ?? []).map((k) => ({ kategori_id: k.kategori_id, nama: k.nama, contoh: daftarContoh(k.contoh_isian) })),
+      bisa_unggah: c.bisaUnggah,
+      jumlah_saya: milik.count ?? 0,
+      total: daftar.count ?? semua.length,
+      maks: DOK_UMUM_MAKS_PER_ORANG,
+    });
+  } catch (e) {
+    console.error("[dokumentasi umum GET]", e);
+    return galat("Gagal memuat dokumentasi.", 500);
+  }
+}
+
+export async function POST(req: NextRequest, ctx: Ctx) {
+  const userId = await ambilSesi();
+  if (typeof userId !== "string") return userId;
+  const { id } = await ctx.params;
+
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    return galat("Permintaan upload tidak valid (harus multipart/form-data).", 400);
+  }
+  const berkas = form.get("file");
+  if (!(berkas instanceof File)) return galat("Foto belum dipilih.", 422);
+  const kategoriId = String(form.get("kategori_id") ?? "");
+  const keterangan = rapikanTeks(form.get("keterangan"));
+  if (!RE_UUID.test(kategoriId)) return galat("Kategori belum dipilih.", 422);
+  if (!keterangan) return galat("Keterangan foto wajib diisi.", 422);
+  if (keterangan.length > DOK_UMUM_MAKS_KETERANGAN) return galat(`Keterangan maksimal ${DOK_UMUM_MAKS_KETERANGAN} karakter.`, 422);
+
+  try {
+    const c = await ambilKonteks(userId, id);
+    if (c instanceof NextResponse) return c;
+    if (!c.bisaUnggah) return galat(c.arsip ? "Kegiatan sudah diarsipkan (hanya-lihat)." : "Anda tidak berhak mengunggah dokumentasi.", c.arsip ? 409 : 403);
+
+    const namaAsli = bersihkanNamaFile(berkas.name);
+    const pesanFile = periksaFileFoto(namaAsli, berkas.size);
+    if (pesanFile) return galat(pesanFile, 422);
+  if (!(await isiBerkasCocok(berkas, namaAsli))) return galat(PESAN_ISI_TIDAK_COCOK, 422);
+
+    const [kat, jml] = await Promise.all([
+      c.sb.from("kategori_dokumentasi").select("is_aktif").eq("kategori_id", kategoriId).maybeSingle(),
+      c.sb.from("dokumentasi_umum").select("dok_umum_id", { count: "exact", head: true }).eq("kegiatan_id", id).eq("user_id", userId),
+    ]);
+    if (kat.error) throw new Error(kat.error.message);
+    if (jml.error) throw new Error(jml.error.message);
+    if (!kat.data?.is_aktif) return galat("Kategori tidak tersedia. Muat ulang halaman.", 409);
+    if ((jml.count ?? 0) >= DOK_UMUM_MAKS_PER_ORANG) return galat(`Batas ${DOK_UMUM_MAKS_PER_ORANG} foto per orang sudah tercapai.`, 409);
+
+    const ext = ekstensiFile(namaAsli);
+    const mime = mimeDariEkstensi(ext);
+    let fileId: string;
+    try {
+      const kg = c.k.kegiatan;
+      const folderLama = (kg.folder_drive_id as string | null) ?? null;
+      const peta = await ensureDriveFolderTree({
+        tahunAnggaran: Number(kg.tahun_anggaran),
+        kodeKegiatan: String(kg.kode_kegiatan ?? ""),
+        namaKegiatan: String(kg.nama_kegiatan ?? ""),
+        kegiatanFolderId: folderLama ?? undefined,
+      });
+      if (peta.kegiatanFolderId !== folderLama) {
+        const { error } = await c.sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
+        if (error) console.error("[dokumentasi umum POST] simpan folder_drive_id:", error.message);
+      }
+      const hasil = await uploadFileToDrive({
+        buffer: Buffer.from(await berkas.arrayBuffer()),
+        fileName: bersihkanNamaFile(`dok-${Date.now()}.${ext}`, "foto.jpg"),
+        mimeType: mime,
+        folderId: await ensureSubfolder(peta.subfolders.lapangan, "Dokumentasi Umum"),
+      });
+      fileId = hasil.fileId;
+    } catch (e) {
+      console.error("[dokumentasi umum POST] Drive:", e);
+      return galat("Gagal mengunggah ke Google Drive. Coba lagi beberapa saat.", 502);
+    }
+
+    const { data, error } = await c.sb
+      .from("dokumentasi_umum")
+      .insert({ kegiatan_id: id, user_id: userId, kategori_id: kategoriId, keterangan, drive_file_id: fileId, mime_type: mime })
+      .select("dok_umum_id")
+      .single();
+    if (error || !data) {
+      console.error("[dokumentasi umum POST] insert:", error?.message);
+      await trashDriveFile(fileId).catch((e) => console.error("[dokumentasi umum POST] bersihkan Drive:", e));
+      return galat("Foto terunggah tetapi gagal dicatat. Silakan coba lagi.", 500);
+    }
+    return NextResponse.json({ ok: true, dok_umum_id: data.dok_umum_id }, { status: 201 });
+  } catch (e) {
+    console.error("[dokumentasi umum POST]", e);
+    return galat("Terjadi kesalahan saat mengunggah foto.", 500);
+  }
+}
+
+export async function DELETE(req: NextRequest, ctx: Ctx) {
+  const userId = await ambilSesi();
+  if (typeof userId !== "string") return userId;
+  const { id } = await ctx.params;
+  const dokId = req.nextUrl.searchParams.get("dok_umum_id") ?? "";
+  if (!RE_UUID.test(dokId)) return galat("Foto tidak ditemukan.", 404);
+
+  try {
+    const c = await ambilKonteks(userId, id);
+    if (c instanceof NextResponse) return c;
+    const { data: f, error } = await c.sb.from("dokumentasi_umum").select("user_id, keterangan, drive_file_id").eq("dok_umum_id", dokId).eq("kegiatan_id", id).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!f || (!c.lihatSemua && !c.bolehDilihat.has(String(f.user_id)))) return galat("Foto tidak ditemukan.", 404);
+    if (c.arsip) return galat("Kegiatan sudah diarsipkan (hanya-lihat).", 409);
+    const milik = f.user_id === userId && !c.k.isViewer;
+    if (!milik && !c.hapusSemua) return galat("Anda tidak berhak menghapus foto ini.", 403);
+
+    const { error: e2 } = await c.sb.from("dokumentasi_umum").delete().eq("dok_umum_id", dokId);
+    if (e2) throw new Error(e2.message);
+    let driveDihapus = true;
+    try {
+      await trashDriveFile(String(f.drive_file_id));
+    } catch (e) {
+      driveDihapus = false;
+      console.error("[dokumentasi umum DELETE] Drive:", e);
+    }
+    // Hanya penghapusan foto orang lain yang dicatat (unggah/hapus sendiri tidak, sama dengan foto lain).
+    if (!milik) catatAudit(req, { userId, aksi: "DOKUMENTASI_HAPUS", entitas: "dokumentasi_umum", entitasId: dokId, kegiatanId: id, ringkasan: `Hapus dokumentasi: ${f.keterangan}`, metadata: null });
+    return NextResponse.json({ ok: true, driveDihapus });
+  } catch (e) {
+    console.error("[dokumentasi umum DELETE]", e);
+    return galat("Terjadi kesalahan saat menghapus foto.", 500);
+  }
+}

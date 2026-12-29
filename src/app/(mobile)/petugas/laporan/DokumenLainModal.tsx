@@ -63,7 +63,7 @@ export default function DokumenLainModal({
                 </label>
                 {d && <Buka pdf={d.pdf_url} docx={d.docx_url} />}
               </div>
-              {d?.usang && <p className="mt-1 pl-6 text-xs text-amber-800">File lama: laporan atau nomor SPD diubah setelah file dibuat.</p>}
+              {d?.usang && <p className="mt-1 pl-6 text-xs text-amber-800">File lama: laporan, nomor SPD, atau surat tugas diubah setelah file dibuat.</p>}
               {alasan && <p className="mt-1 pl-6 text-xs text-amber-800">{alasan}</p>}
             </li>
           );

@@ -26,12 +26,12 @@ export function BarTahap({ t, terpilih = false, onKlik }: { t: TahapProgres; ter
   const g = GAYA_STATUS[t.status];
   const hijau = t.status === "LENGKAP" || t.status === "TIDAK_ADA_TARGET";
   const lebar = t.status === "TIDAK_ADA_TARGET" ? 100 : (t.persen ?? 0);
-  const nilai = t.status === "TIDAK_AKTIF" ? "Tidak aktif" : hijau ? "✓ Lengkap" : t.status === "BELUM" ? "Belum diisi" : labelPersen(t);
-  const latar = hijau ? "border-green-200 bg-green-50" : t.status === "SEBAGIAN" ? "border-amber-300 bg-amber-50" : t.status === "TIDAK_AKTIF" ? "border-gray-200 bg-gray-50" : "border-gray-300 bg-white";
+  const nilai = t.status === "TIDAK_AKTIF" ? "Tidak aktif" : hijau ? "✓ Lengkap" : t.status === "BELUM" ? "Belum diisi" : `${labelPersen(t)} terisi`;
   const isi = (
     <>
-      <span className="block text-xs font-medium text-gray-700">
-        {t.tahap}. {t.nama}
+      <span className={`flex items-center gap-1.5 text-xs ${terpilih ? "font-semibold text-slate-900" : "font-medium text-slate-600"}`}>
+        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${terpilih ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`}>{t.tahap}</span>
+        {t.nama}
       </span>
       <span className={`mt-1 block text-sm font-semibold sm:mt-auto ${g.teks}`}>{nilai}</span>
       <span
@@ -46,7 +46,7 @@ export function BarTahap({ t, terpilih = false, onKlik }: { t: TahapProgres; ter
       </span>
     </>
   );
-  const kelas = `flex w-full flex-col rounded-lg border p-2 text-left ${latar} ${terpilih ? "ring-2 ring-blue-500" : ""}`;
+  const kelas = `flex w-full flex-col rounded-lg border-2 p-2 text-left ${terpilih ? "border-blue-600 bg-blue-50 shadow-sm" : "border-transparent bg-white ring-1 ring-inset ring-slate-200"}`;
   if (!onKlik) return <div className={kelas}>{isi}</div>;
   return (
     <button type="button" onClick={onKlik} aria-pressed={terpilih} className={`${kelas} min-h-11 hover:border-blue-400`}>

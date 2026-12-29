@@ -1,5 +1,6 @@
 "use client";
 
+import { KeadaanGagal } from "@/components/ui";
 import { useCallback, useEffect, useState } from "react";
 import DaftarHadir from "./DaftarHadir";
 import MenuAksi, { klikBaris } from "@/components/MenuAksi";
@@ -36,7 +37,7 @@ const rentang = (a: string | null, b: string | null) => {
   return !a ? "-" : !b || a === b ? f(a) : `${f(a)} – ${f(b)}`;
 };
 
-export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId: string; kategori: "PELATIHAN" | "EVALUASI"; onUbah: () => void }) {
+export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: { kegiatanId: string; kategori: "PELATIHAN" | "EVALUASI"; onUbah: () => void; versi?: number }) {
   const url = `/api/kegiatan/${kegiatanId}/sesi`;
   const [data, setData] = useState<Data | null>(null);
   const [form, setForm] = useState<Form | null>(null);
@@ -50,23 +51,28 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
   const [pilih, setPilih] = useState<Set<string>>(new Set());
   const [cari, setCari] = useState("");
   const [hanyaBelum, setHanyaBelum] = useState(false);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  // Isi saat panel dibuka: pembanding perubahan yang belum disimpan.
+  const [awal, setAwal] = useState<Set<string>>(new Set());
+  const [formAwal, setFormAwal] = useState("");
 
   const muat = useCallback(async () => {
-    try {
-      const res = await fetch(`${url}?kategori=${kategori}`, { cache: "no-store" });
+    const ambil = async (alamat: string) => {
+      const res = await fetch(alamat, { cache: "no-store" });
       const j = await res.json();
-      if (!res.ok) return setGalat(j.error);
+      if (!res.ok) throw new Error(j.error ?? "Gagal memuat sesi.");
+      return j;
+    };
+    try {
+      const [j, p] = await Promise.all([ambil(`${url}?kategori=${kategori}`), ambil(`${url}?peserta=1&kategori=${kategori}`)]);
       setData(j);
-      if (!j.aktif) return;
-      const r = await fetch(`${url}?peserta=1&kategori=${kategori}`, { cache: "no-store" });
-      const p = await r.json();
-      if (r.ok) setPs(p);
-      else setGalat(p.error);
-    } catch {
-      setGalat("Gagal terhubung ke server.");
+      if (j.aktif) setPs(p);
+      setGalatMuat(null);
+    } catch (e) {
+      setGalatMuat(e instanceof Error && !(e instanceof TypeError) ? e.message : "Gagal terhubung ke server.");
     }
   }, [url, kategori]);
-  useEffect(() => void muat(), [muat]);
+  useEffect(() => void muat(), [muat, versi]);
 
   async function kirim(alamat: string, init: RequestInit, pesan: string) {
     setProses(true);
@@ -90,8 +96,9 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
     }
   }
 
-  if (!data) return galat ? <p className="text-xs text-red-600">{galat}</p> : <Skeleton />;
-  if (!data.aktif) return galat ? <p className="text-xs text-red-600">{galat}</p> : null;
+  const pesanMuat = galatMuat && <KeadaanGagal pesan={galatMuat} onCobaLagi={() => void muat()} />;
+  if (!data) return pesanMuat || <Skeleton />;
+  if (!data.aktif) return pesanMuat || null;
 
   const kosong: Form = {
     sesi_id: "",
@@ -123,19 +130,19 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
 
   // Hanya satu panel terbuka; centang peserta yang belum disimpan ditanyakan dulu.
   async function bolehTutup() {
-    if (!buka || !ps) return true;
-    const tersimpan = new Set(ps.peserta.filter((p) => p.sesi_id === buka).map((p) => p.user_id));
-    const kini = ps.petugas.filter((p) => pilih.has(p.user_id));
-    const lama = ps.petugas.filter((p) => tersimpan.has(p.user_id));
-    if (kini.length === lama.length && kini.every((p) => tersimpan.has(p.user_id))) return true;
-    return konfirmasi({ judul: "Tutup tanpa menyimpan?", pesan: "Perubahan peserta belum disimpan.", labelYa: "Buang perubahan", bahaya: true });
+    const pesertaBerubah = !!buka && (pilih.size !== awal.size || [...pilih].some((i) => !awal.has(i)));
+    const formBerubah = !!form && JSON.stringify(form) !== formAwal;
+    if (!pesertaBerubah && !formBerubah) return true;
+    return konfirmasi({ judul: "Tutup tanpa menyimpan?", pesan: "Ada perubahan yang belum disimpan.", labelYa: "Buang perubahan", bahaya: true });
   }
   async function bukaPeserta(id: string) {
     if (!ps || !(await bolehTutup())) return;
     setGalat(null);
     setCari("");
     setHanyaBelum(false);
-    setPilih(new Set(ps.peserta.filter((p) => p.sesi_id === id).map((p) => p.user_id)));
+    const isiSesi = new Set(ps.peserta.filter((p) => p.sesi_id === id).map((p) => p.user_id));
+    setPilih(isiSesi);
+    setAwal(isiSesi);
     setBuka(buka === id ? null : id);
     setCetak(null);
     setForm(null);
@@ -153,6 +160,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
     setGalat(null);
     setLokasiBaru(false);
     setForm(isi);
+    setFormAwal(JSON.stringify(isi));
   }
   async function hapus(id: string) {
     if (!(await konfirmasi({ judul: "Hapus sesi ini?", pesan: "Daftar pesertanya ikut terhapus.", labelYa: "Hapus", bahaya: true }))) return;
@@ -214,7 +222,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
                 ]}
               />
             </div>
-            {cetak === s.sesi_id && <DaftarHadir kegiatanId={kegiatanId} kategori={kategori} sesiId={s.sesi_id} />}
+            {cetak === s.sesi_id && <DaftarHadir kegiatanId={kegiatanId} kategori={kategori} sesiId={s.sesi_id} versi={versi} />}
             {buka === s.sesi_id && ps && (
               <div className="w-full border-l-2 border-blue-200 pl-3">
                 <input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama, Pencacah, Pengawas, Mitra…" className={INPUT} />
@@ -252,12 +260,13 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
                   onClick={() => void kirim(url, {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
-                    // Peserta yang penugasannya sudah dihapus tidak ikut dikirim.
-                    body: JSON.stringify({ sesi_id: s.sesi_id, user_ids: ps.petugas.map((p) => p.user_id).filter((i) => pilih.has(i)) }),
+                    // Hanya perubahan sejak panel dibuka; yang bukan petugas lagi tidak ditambahkan.
+                    body: JSON.stringify({ sesi_id: s.sesi_id, tambah: ps.petugas.map((p) => p.user_id).filter((i) => pilih.has(i) && !awal.has(i)), keluar: [...awal].filter((i) => !pilih.has(i)) }),
                   }, "Peserta disimpan")}
                 >
                   Simpan peserta
                 </TombolProses>
+                {galat && <p role="alert" className="mt-1 text-xs text-red-600">{galat}</p>}
               </div>
             )}
           </li>
@@ -316,9 +325,11 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah }: { kegiatanId
             </TombolProses>
             <button type="button" onClick={() => { setForm(null); setGalat(null); }} className="text-sm text-gray-600 hover:underline">Batal</button>
           </div>
+          {galat && <p role="alert" className="text-xs text-red-600">{galat}</p>}
         </div>
       )}
-      {galat && <p role="alert" className="mt-2 text-xs text-red-600">{galat}</p>}
+      {galat && !buka && !form && <p role="alert" className="mt-2 text-xs text-red-600">{galat}</p>}
+      {pesanMuat}
     </div>
   );
 }

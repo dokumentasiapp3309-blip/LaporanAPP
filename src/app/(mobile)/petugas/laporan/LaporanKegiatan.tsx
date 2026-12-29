@@ -5,7 +5,7 @@
 import FotoThumb from "@/app/(main)/kegiatan/[id]/FotoThumb";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { IkonCetak, IkonSpdBelakang, IkonUbah } from "@/components/ikon";
 import LaporanWizard, { type ItemLaporan, type OpsiForm } from "./[id]/LaporanWizard";
 import DokumenLainModal, { type SuratTugas } from "./DokumenLainModal";
@@ -45,7 +45,6 @@ interface HasilCetak {
   berhasil: { kode: string; nama: string; pdf_url: string; docx_url: string }[];
   gagal: { kode: string; nama: string; error: string }[];
   peringatan: string[];
-  galat?: string;
 }
 
 const WARNA: Record<string, string> = {
@@ -65,10 +64,7 @@ export default function LaporanKegiatan({
   id,
   gabungan = false,
   hanyaMilik = false,
-  tersembunyi = false,
-  saring = "",
   onForm,
-  onData,
   onPindah,
 }: {
   id: string;
@@ -76,11 +72,7 @@ export default function LaporanKegiatan({
   gabungan?: boolean;
   /** PN.2: tab "Laporan saya" di halaman Pengawas. */
   hanyaMilik?: boolean;
-  tersembunyi?: boolean;
-  /** Saring menurut status laporan; "" = semua. */
-  saring?: string;
   onForm?: (terbuka: boolean) => void;
-  onData?: (id: string, items: ItemLaporan[]) => void;
   /** Laporan baru disimpan untuk kegiatan lain. */
   onPindah?: () => void;
 }) {
@@ -95,25 +87,29 @@ export default function LaporanKegiatan({
   const [antre, setAntre] = useState<{ id: string; kode: string[] } | null>(null);
   const [mencetak, setMencetak] = useState<string | null>(null);
   const [hasil, setHasil] = useState<Record<string, HasilCetak>>({});
+  const [galatSpj, setGalatSpj] = useState(false);
+  const sedangCetak = useRef(false);
 
   const muatSpj = useCallback(async () => {
     try {
       const r = await fetch(`/api/kegiatan/${id}/spj`, { cache: "no-store" });
       const j = await r.json().catch(() => null);
-      if (!r.ok || !j?.items) return;
+      if (!r.ok || !j?.items) return setGalatSpj(true);
       const peta: Record<string, InfoSpj> = {};
       for (const x of j.items as ({ perjadin_id: string } & InfoSpj)[]) {
         peta[x.perjadin_id] = { bisa_cetak: !!x.bisa_cetak, dokumen: x.dokumen ?? [], terkunci: x.terkunci ?? {}, surat_tugas: x.surat_tugas ?? null };
       }
       setSpj(peta);
+      setGalatSpj(false);
     } catch {
-      /* info cetak opsional */
+      setGalatSpj(true);
     }
   }, [id]);
 
   const muat = useCallback(async () => {
+    void muatSpj();
     try {
-      const r = await fetch(`/api/kegiatan/${id}/perjadin`, { cache: "no-store" });
+      const r = await fetch(`/api/kegiatan/${id}/perjadin${hanyaMilik ? "?milik=1" : ""}`, { cache: "no-store" });
       const j = await r.json();
       if (!r.ok) {
         setGalat(j?.error ?? "Gagal memuat laporan.");
@@ -122,12 +118,10 @@ export default function LaporanKegiatan({
       setGalat("");
       if (hanyaMilik) j.items = (j as Data).items.filter((x) => x.milik_saya);
       setData(j);
-      onData?.(id, (j as Data).items);
-      void muatSpj();
     } catch {
       setGalat("Gagal memuat laporan.");
     }
-  }, [id, muatSpj, onData, hanyaMilik]);
+  }, [id, muatSpj, hanyaMilik]);
 
   useEffect(() => {
     void muat();
@@ -189,34 +183,89 @@ export default function LaporanKegiatan({
     setMenutup(false);
   }
 
+  /** Dipecah per 2 dokumen agar tidak terpotong batas 60 detik (sama dengan panel SPD). */
   async function cetak(it: ItemLaporan, templates: string[]) {
+    if (sedangCetak.current) return;
+    sedangCetak.current = true;
     setMencetak(it.perjadin_id);
-    setHasil((h) => {
-      const { [it.perjadin_id]: _lama, ...sisa } = h;
-      void _lama;
-      return sisa;
-    });
-    try {
-      const r = await fetch(`/api/kegiatan/${id}/spj`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ perjadin_id: it.perjadin_id, templates }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        setHasil((h) => ({ ...h, [it.perjadin_id]: { berhasil: [], gagal: [], peringatan: [], galat: j?.error ?? "Gagal membuat dokumen." } }));
-      } else {
-        setHasil((h) => ({
-          ...h,
-          [it.perjadin_id]: { berhasil: j.berhasil ?? [], gagal: j.gagal ?? [], peringatan: j.peringatan ?? [] },
-        }));
-        await muatSpj();
+    const total: HasilCetak = { berhasil: [], gagal: [], peringatan: [] };
+    const simpan = () => setHasil((h) => ({ ...h, [it.perjadin_id]: { berhasil: [...total.berhasil], gagal: [...total.gagal], peringatan: Array.from(new Set(total.peringatan)) } }));
+    simpan();
+    for (let i = 0; i < templates.length; i += 2) {
+      const paket = templates.slice(i, i + 2);
+      let pesan = "";
+      try {
+        const r = await fetch(`/api/kegiatan/${id}/spj`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ perjadin_id: it.perjadin_id, templates: paket }),
+        });
+        const j = await r.json().catch(() => null);
+        if (!r.ok || !j || j.error) pesan = j?.error ?? "Gagal membuat dokumen.";
+        else {
+          total.berhasil.push(...(j.berhasil ?? []));
+          total.gagal.push(...(j.gagal ?? []));
+          total.peringatan.push(...(j.peringatan ?? []));
+        }
+      } catch {
+        pesan = "Gagal membuat dokumen. Periksa koneksi.";
       }
-    } catch {
-      setHasil((h) => ({ ...h, [it.perjadin_id]: { berhasil: [], gagal: [], peringatan: [], galat: "Gagal membuat dokumen. Periksa koneksi." } }));
-    } finally {
-      setMencetak(null);
+      if (pesan) total.gagal.push(...paket.map((kode) => ({ kode, nama: namaDok(kode), error: pesan })));
+      simpan();
     }
+    // Juga saat gagal: sebagian file bisa saja sudah jadi di server.
+    await muatSpj();
+    sedangCetak.current = false;
+    setMencetak(null);
+  }
+
+  /** Hasil cetak sebelumnya tidak dibawa ke pratinjau baru. */
+  function bukaPratinjau(perjadinId: string, kode: string[]) {
+    if (!sedangCetak.current) {
+      setHasil((h) => {
+        const sisa = { ...h };
+        delete sisa[perjadinId];
+        return sisa;
+      });
+    }
+    setAntre({ id: perjadinId, kode });
+  }
+
+  function blokHasil(h: HasilCetak | undefined) {
+    if (!h || (!h.berhasil.length && !h.gagal.length && !h.peringatan.length)) return null;
+    return (
+      <div className="space-y-1 text-xs">
+        {h.berhasil.map((b) => (
+          <div key={b.kode} className="rounded bg-green-50 p-2 text-green-800">
+            {b.nama || namaDok(b.kode)}:{" "}
+            <a href={b.pdf_url} target="_blank" rel="noreferrer" className="font-medium underline">PDF</a>
+            {" · "}
+            <a href={b.docx_url} target="_blank" rel="noreferrer" className="font-medium underline">DOCX</a>
+          </div>
+        ))}
+        {h.gagal.map((g) => (
+          <div key={g.kode} className="rounded bg-red-50 p-2 text-red-700">{g.nama || namaDok(g.kode)}: {g.error}</div>
+        ))}
+        {h.peringatan.map((p, i) => (
+          <div key={i} className="rounded bg-amber-50 p-2 text-amber-800">{p}</div>
+        ))}
+      </div>
+    );
+  }
+
+  /** Tautan file yang sudah dibuat. Saat Revisi disembunyikan: isinya pasti berubah. */
+  function blokDokumen(it: ItemLaporan, info: InfoSpj | undefined) {
+    if (!info?.dokumen.length) return null;
+    if (it.status_laporan === "REVISI") return <p className="text-xs text-amber-800">File lama disembunyikan sampai laporan diajukan ulang.</p>;
+    return info.dokumen.map((d) => (
+      <div key={d.kode_template}>
+        {namaDok(d.kode_template)}:{" "}
+        {d.pdf_url && <a href={d.pdf_url} target="_blank" rel="noreferrer" className="inline-block py-1 text-blue-700 underline">PDF</a>}
+        {d.pdf_url && d.docx_url && " · "}
+        {d.docx_url && <a href={d.docx_url} target="_blank" rel="noreferrer" className="inline-block py-1 text-blue-700 underline">DOCX</a>}
+        {d.usang && <span className="ml-1 rounded bg-amber-100 px-1 text-[11px] text-amber-800">usang, cetak ulang</span>}
+      </div>
+    ));
   }
 
   /** Tombol ikon: Revisi/Lanjutkan, Cetak Laporan, SPD Halaman Belakang. Sisanya di menu ⋮. */
@@ -228,7 +277,7 @@ export default function LaporanKegiatan({
       const alasan = terkunciCetak(info, kode);
       return (
         <button type="button" aria-label={teks} title={alasan ?? teks} aria-disabled={!!alasan} disabled={!!mencetak}
-          onClick={() => (alasan ? toast(alasan, { gagal: true }) : setAntre({ id: it.perjadin_id, kode: [kode] }))}
+          onClick={() => (alasan ? toast(alasan, { gagal: true }) : bukaPratinjau(it.perjadin_id, [kode]))}
           className={`${kelas} border-green-600 text-green-700 ${alasan ? "opacity-40" : ""}`}>
           {ikon}
         </button>
@@ -237,8 +286,9 @@ export default function LaporanKegiatan({
     return (
       <>
         {it.bisa_ubah && data?.opsi && (
-          <button type="button" aria-label={ubah} title={ubah} onClick={() => bukaForm({ awal: it })} className={`${kelas} border-blue-600 bg-blue-600 text-white`}>
+          <button type="button" aria-label={ubah} title={ubah} onClick={() => bukaForm({ awal: it })} className={`${kelas} mr-auto border-blue-600 bg-blue-600 px-3 text-white lg:mr-0 lg:px-0`}>
             <IkonUbah />
+            <span className="ml-1.5 text-sm font-semibold lg:sr-only">{ubah}</span>
           </button>
         )}
         {cetakIkon("LAP_PERJADIN", "Cetak Laporan", <IkonCetak />)}
@@ -255,7 +305,7 @@ export default function LaporanKegiatan({
         <DokumenLainModal
           judul={`Dokumen laporan ke-${itModal.perjadin_ke}`}
           {...spj[itModal.perjadin_id]}
-          onCetak={(kode) => { setModal(null); setAntre({ id: itModal.perjadin_id, kode }); }}
+          onCetak={(kode) => { setModal(null); bukaPratinjau(itModal.perjadin_id, kode); }}
           onTutup={() => setModal(null)}
         />
       )}
@@ -287,7 +337,13 @@ export default function LaporanKegiatan({
     else router.push(`/petugas/laporan/${idDipakai}`);
   }
 
-  if (galat && !data) return <div className="p-4"><p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p></div>;
+  if (galat && !data)
+    return (
+      <div className="space-y-2 p-4">
+        <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>
+        <button type="button" onClick={() => void muat()} className="ui-btn ui-btn-sekunder min-h-11">Coba lagi</button>
+      </div>
+    );
   if (!data) return <Skeleton baris={4} />;
 
   const k = data.kuota;
@@ -317,6 +373,13 @@ export default function LaporanKegiatan({
     <p className="text-xs text-slate-500">Ada sisa yang tidak akan dijalankan? {k.alasan_tutup}</p>
   ) : null;
 
+  const infoSpjGagal = galatSpj ? (
+    <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+      Info cetak belum bisa dimuat.{" "}
+      <button type="button" onClick={() => void muatSpj()} className="min-h-11 font-semibold underline">Coba lagi</button>
+    </p>
+  ) : null;
+
   if (form && data.opsi) {
     return (
       <div className="p-4 lg:p-0">
@@ -326,6 +389,7 @@ export default function LaporanKegiatan({
           kegiatanId={id}
           opsi={data.opsi}
           awal={form.awal}
+          contoh={data.items.filter((x) => x.milik_saya).sort((a, b) => b.perjadin_ke - a.perjadin_ke)[0] ?? null}
           nomorKe={k?.perjadin_ke_berikut ?? null}
           onBatal={() => { bukaForm(null); window.dispatchEvent(new Event(PERISTIWA_RINGKASAN)); void muat(); }}
           onSelesai={selesaiWizard}
@@ -335,7 +399,7 @@ export default function LaporanKegiatan({
   }
 
   // ---------------- tampilan desktop: tabel
-  const saringan = data.items.filter((it) => !saring || it.status_laporan === saring);
+  const saringan = data.items;
   // Pengawas: yang perlu direvisi di atas, yang sudah disetujui dilipat.
   const jumlahSelesai = hanyaMilik ? saringan.filter((it) => it.status_laporan === "DISETUJUI").length : 0;
   const baris = hanyaMilik
@@ -349,9 +413,8 @@ export default function LaporanKegiatan({
     </button>
   );
   if (desktop) {
-    if (saring && saringan.length === 0) return null;
     return (
-      <section className={`${tersembunyi ? "hidden" : ""} rounded-2xl border border-slate-200 bg-white shadow-sm`}>
+      <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">{data.kegiatan.nama_kegiatan}</h2>
@@ -369,6 +432,7 @@ export default function LaporanKegiatan({
         {infoSisa && <div className="border-b border-slate-100 px-4 py-2">{infoSisa}</div>}
         {infoKegiatanLain && <div className="border-b border-slate-100 px-4 py-2">{infoKegiatanLain}</div>}
         {dialog}
+        {infoSpjGagal}
         {galat && <p role="alert" className="bg-red-50 px-4 py-2 text-sm text-red-700">{galat}</p>}
         {baris.length === 0 ? (
           <p className="px-4 py-4 text-sm text-slate-500">{jumlahSelesai ? "Semua laporan sudah disetujui." : "Belum ada laporan."}</p>
@@ -409,16 +473,7 @@ export default function LaporanKegiatan({
                         </span>
                       </td>
                       <td data-label="Dokumen" className="px-3 py-3 text-xs text-slate-600">
-                        {info?.dokumen.length
-                          ? info.dokumen.map((d) => (
-                              <div key={d.kode_template}>
-                                {namaDok(d.kode_template)}:{" "}
-                                {d.pdf_url && <a href={d.pdf_url} target="_blank" rel="noreferrer" className="text-blue-700 underline">PDF</a>}
-                                {d.pdf_url && d.docx_url && " · "}
-                                {d.docx_url && <a href={d.docx_url} target="_blank" rel="noreferrer" className="text-blue-700 underline">DOCX</a>}
-                              </div>
-                            ))
-                          : "-"}
+                        {blokDokumen(it, info) ?? "-"}
                       </td>
                       <td data-label="Aksi" className="px-4 py-3">
                         <div className="flex items-center justify-end gap-2">
@@ -437,25 +492,7 @@ export default function LaporanKegiatan({
                 <p className="whitespace-pre-line">{it.catatan_verifikasi || "Tidak ada catatan. Hubungi Operator."}</p>
               </div>
             )}
-            {h?.galat && <p role="alert" className="rounded bg-red-50 p-2 text-xs text-red-700">{h.galat}</p>}
-            {h && !h.galat && (
-              <div className="space-y-1 text-xs">
-                {h.berhasil.map((b) => (
-                  <div key={b.kode} className="rounded bg-green-50 p-2 text-green-800">
-                    {b.nama || namaDok(b.kode)}:{" "}
-                    <a href={b.pdf_url} target="_blank" rel="noreferrer" className="font-medium underline">PDF</a>
-                    {" · "}
-                    <a href={b.docx_url} target="_blank" rel="noreferrer" className="font-medium underline">DOCX</a>
-                  </div>
-                ))}
-                {h.gagal.map((g) => (
-                  <div key={g.kode} className="rounded bg-red-50 p-2 text-red-700">{g.nama || namaDok(g.kode)}: {g.error}</div>
-                ))}
-                {h.peringatan.map((p, i) => (
-                  <div key={i} className="rounded bg-amber-50 p-2 text-amber-800">{p}</div>
-                ))}
-              </div>
-            )}
+            {blokHasil(h)}
                           {rinci && (
                             <>
                 <div className="whitespace-pre-line">Dikunjungi: {it.nama_dikunjungi}</div>
@@ -490,10 +527,11 @@ export default function LaporanKegiatan({
 
   return (
     <div className={`space-y-3 lg:mx-auto lg:max-w-3xl lg:p-0 ${hanyaMilik ? "" : "p-4"}`}>
-      {!hanyaMilik && <Link href="/petugas/laporan" className="text-sm text-blue-700">← Pilih kegiatan</Link>}
+      {!hanyaMilik && <Link href="/petugas/laporan" className="inline-flex min-h-11 items-center text-sm font-semibold text-blue-700">← Pilih kegiatan</Link>}
       <h1 className="text-lg font-semibold text-gray-900">{data.kegiatan.nama_kegiatan}</h1>
       {dialog}
       {galat && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {infoSpjGagal}
       {data.arsip && <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-700">Kegiatan diarsipkan: hanya-lihat.</p>}
       {k && (
         <div className="rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-700">
@@ -544,36 +582,11 @@ export default function LaporanKegiatan({
               <MenuAksi label={`Aksi lain laporan ke-${it.perjadin_ke}`} aksi={aksiLain(it, info, !!boleh)} sibuk={menghapus === it.perjadin_id} />
             </div>
 
-            {h?.galat && <p role="alert" className="rounded bg-red-50 p-2 text-xs text-red-700">{h.galat}</p>}
-            {h && !h.galat && (
-              <div className="space-y-1 text-xs">
-                {h.berhasil.map((b) => (
-                  <div key={b.kode} className="rounded bg-green-50 p-2 text-green-800">
-                    {b.nama || namaDok(b.kode)}:{" "}
-                    <a href={b.pdf_url} target="_blank" rel="noreferrer" className="font-medium underline">PDF</a>
-                    {" · "}
-                    <a href={b.docx_url} target="_blank" rel="noreferrer" className="font-medium underline">DOCX</a>
-                  </div>
-                ))}
-                {h.gagal.map((g) => (
-                  <div key={g.kode} className="rounded bg-red-50 p-2 text-red-700">{g.nama || namaDok(g.kode)}: {g.error}</div>
-                ))}
-                {h.peringatan.map((p, i) => (
-                  <div key={i} className="rounded bg-amber-50 p-2 text-amber-800">{p}</div>
-                ))}
-              </div>
-            )}
+            {blokHasil(h)}
             {!h && info && info.dokumen.length > 0 && (
               <div className="space-y-0.5 text-xs text-gray-600">
                 <div className="font-medium">Cetakan terakhir:</div>
-                {info.dokumen.map((d) => (
-                  <div key={d.kode_template}>
-                    {namaDok(d.kode_template)}:{" "}
-                    {d.pdf_url && <a href={d.pdf_url} target="_blank" rel="noreferrer" className="text-blue-700 underline">PDF</a>}
-                    {d.pdf_url && d.docx_url && " · "}
-                    {d.docx_url && <a href={d.docx_url} target="_blank" rel="noreferrer" className="text-blue-700 underline">DOCX</a>}
-                  </div>
-                ))}
+                {blokDokumen(it, info)}
               </div>
             )}
 

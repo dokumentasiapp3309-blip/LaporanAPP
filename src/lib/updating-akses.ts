@@ -60,10 +60,28 @@ export async function petaBaris(tabel: string, kunci: string, kolom: string, ids
   const sb = getSupabaseAdmin();
   const hasil = new Map<string, Record<string, string | null>>();
   const unik = Array.from(new Set(ids.filter((x): x is string => !!x)));
-  for (const bagian of potong(unik, 100)) {
-    const { data, error } = await sb.from(tabel).select(`${kunci}, ${kolom}`).in(kunci, bagian);
-    if (error) throw new Error(`${tabel}: ${error.message}`);
-    for (const x of (data ?? []) as unknown as Record<string, string | null>[]) hasil.set(String(x[kunci]), x);
+  // Paling banyak 5 permintaan bersamaan.
+  for (const kelompok of potong(potong(unik, 100), 5)) {
+    await Promise.all(
+      kelompok.map(async (bagian) => {
+        const { data, error } = await sb.from(tabel).select(`${kunci}, ${kolom}`).in(kunci, bagian);
+        if (error) throw new Error(`${tabel}: ${error.message}`);
+        for (const x of (data ?? []) as unknown as Record<string, string | null>[]) hasil.set(String(x[kunci]), x);
+      }),
+    );
+  }
+  return hasil;
+}
+
+/** SLS yang sudah punya sampel pada kegiatan ini: tidak boleh dipindah atau dibatalkan pembagiannya. */
+export async function slsBersampel(kegiatanId: string, ids: string[]): Promise<Set<string>> {
+  const sb = getSupabaseAdmin();
+  const hasil = new Set<string>();
+  for (const bagian of potong(ids, 100)) {
+    const rows = await ambilSemua<{ id_sub_sls: string }>((a, b) =>
+      sb.from("sampel_lapangan").select("id_sub_sls").eq("kegiatan_id", kegiatanId).in("id_sub_sls", bagian).order("sampel_id").range(a, b),
+    );
+    for (const x of rows) hasil.add(x.id_sub_sls);
   }
   return hasil;
 }

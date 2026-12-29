@@ -18,8 +18,9 @@ import CetakPanel from "./CetakPanel";
 import PulsaPanel from "./PulsaPanel";
 import SesiPanel from "./SesiPanel";
 import DaftarHadir from "./DaftarHadir";
-import { ProgressUpload, konfirmasi, toast, Sibuk } from "@/components/umpan-balik";
+import { ProgressUpload, konfirmasi, toast, Sibuk, MemuatPanel } from "@/components/umpan-balik";
 import { uploadXhr } from "@/lib/uploadXhr";
+import { BarisTugas, IkonStatus, KeadaanGagal, KeadaanKosong, TabHalaman } from "@/components/ui";
 
 /**
  * P3.2 — Isi halaman detail kegiatan: tab per tahap (sama dengan sub-folder Drive)
@@ -119,6 +120,9 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
   const [versiVerifikasi, setVersiVerifikasi] = useState(0); // P6.5b: muat ulang panel SPD & Rekap
   const [versiTugas, setVersiTugas] = useState(0);
   const [versiSt, setVersiSt] = useState(0);
+  // S15: perubahan di satu panel sampel diteruskan ke panel sampel tahap lain (panel tetap terpasang).
+  const [versiImpor, setVersiImpor] = useState(0);
+  const [versiGanti, setVersiGanti] = useState(0);
   const daftarTahap = tipeKegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5].filter((t) => (t !== 1 || adaPelatihan) && (t !== 4 || adaTranslok || adaPulsa)) : [1];
   const [tahap, setTahap] = useState(daftarTahap[0]);
   /** Tahap yang berisi isian/unggahan: tetap terpasang agar tidak hilang saat pindah. */
@@ -254,12 +258,16 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
     </div>
   );
 
+  // Yang sudah punya hitungan "n kurang" di tab tidak diulang di atasnya.
+  const adaTab = daftarBagian.length > 1;
+  const kurangLain = kurang.filter((i) => !adaTab || !daftarBagian.some((b) => b.id === bagianDari(i.kode)));
+
   const alat = [
     { id: TAB_PULSA, nama: "Pulsa", ada: adaPulsa && !lapangan },
   ].filter((a) => a.ada);
 
   if (!siap) {
-    return <div className="mt-4 h-64 animate-pulse rounded-lg border border-gray-200 bg-white" aria-busy="true" />;
+    return <div className="mt-4"><MemuatPanel nama="tahapan kegiatan" /></div>;
   }
 
   return (
@@ -267,15 +275,16 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
       {!bisaUbah && <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">Mode hanya-lihat.</p>}
 
       {menunggu > 0 && !(tahap === 4 && aktifBagian === "verifikasi") && (
-        <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">
-          {menunggu} laporan perjalanan menunggu persetujuan Anda
+        <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+          <IkonStatus jenis="menunggu" />
+          <span className="mr-auto">{menunggu} laporan perjalanan menunggu persetujuan Anda</span>
           <button
             type="button"
             onClick={() => {
               pilihTahap(4);
               setBagian("verifikasi");
             }}
-            className="ui-btn ui-btn-utama min-h-11 shrink-0 sm:min-h-9"
+            className="ui-btn ui-btn-sekunder shrink-0"
           >
             Periksa
           </button>
@@ -289,7 +298,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               type="button"
               onClick={() => pilihTahap(TAB_ALOKASI)}
               aria-pressed={tahap === TAB_ALOKASI}
-              className={`min-h-11 rounded-lg border p-2 text-left sm:w-36 ${penugasan?.selesai ? "border-green-200 bg-green-50" : "border-gray-300 bg-white"} ${tahap === TAB_ALOKASI ? "ring-2 ring-blue-500" : ""}`}
+              className={`min-h-11 rounded-lg border-2 p-2 text-left sm:w-36 ${tahap === TAB_ALOKASI ? "border-blue-600 bg-blue-50 shadow-sm" : "border-transparent bg-white ring-1 ring-inset ring-slate-200"}`}
             >
               <span className="block text-xs font-medium text-gray-700">Langkah awal: Alokasi</span>
               <span className={`block text-sm font-semibold ${penugasan?.selesai ? "text-green-700" : "text-gray-700"}`}>
@@ -325,7 +334,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                     onClick={() => pilihTahap(n)}
                     aria-pressed={tahap === n}
                     aria-label={`Tahap ${n} ${NAMA_TAHAP[n]}${st ? `, ${NAMA_STATUS_TAHAP[st]}` : ""}`}
-                    className={`min-h-11 flex-1 rounded-lg border text-sm font-semibold disabled:opacity-40 ${warna} ${tahap === n ? "ring-2 ring-blue-500" : ""}`}
+                    className={`min-h-11 flex-1 rounded-lg border-2 text-sm font-semibold disabled:opacity-40 ${tahap === n ? "border-blue-600 bg-blue-600 text-white" : warna}`}
                   >
                     {st === "LENGKAP" || st === "TIDAK_ADA_TARGET" ? `✓ ${n}` : n}
                   </button>
@@ -356,10 +365,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         </div>
       </nav>
 
-      {diTahap && kurang.length > 0 && (
+      {diTahap && kurangLain.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-sm">
-          <span className="font-semibold text-amber-800">Kurang:</span>
-          {kurang.map((i) => (
+          <span className="font-semibold text-amber-800">{kurangLain.length < kurang.length ? "Juga belum:" : "Belum:"}</span>
+          {kurangLain.map((i) => (
             <button
               key={i.kode}
               type="button"
@@ -367,36 +376,27 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               title={i.kurang?.join(", ")}
               className="min-h-11 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-left text-gray-800 hover:border-amber-500 sm:min-h-8"
             >
-              {i.label} <span className="font-semibold tabular-nums">{i.selesai}/{i.total}</span>
+              {i.label}: <span className="font-semibold tabular-nums">{i.selesai} dari {i.total}</span>
             </button>
           ))}
         </div>
       )}
 
       {diTahap && (daftarBagian.length > 1 || tanpaTranslok) && (
-        <div ref={areaBagian} className="flex scroll-mt-2 gap-2 overflow-x-auto p-0.5">
-          {daftarBagian.map((b) => {
-            const item = aktifProgres?.items.filter((i) => bagianDari(i.kode) === b.id) ?? [];
-            const belum = item.some((i) => i.selesai < i.total);
-            return (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => setBagian(b.id)}
-                aria-pressed={aktifBagian === b.id}
-                className={`min-h-11 whitespace-nowrap rounded-full border px-4 text-sm font-medium sm:min-h-9 ${aktifBagian === b.id ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 bg-white text-gray-700"}`}
-              >
-                {b.nama}
-                {b.id === "verifikasi" && menunggu > 0 && <span className="ml-1.5 rounded-full bg-amber-200 px-1.5 text-xs text-amber-900">{menunggu} menunggu</span>}
-                {item.length > 0 && (
-                  <>
-                    <span aria-hidden="true" className="ml-1.5">{belum ? "!" : "✓"}</span>
-                    <span className="sr-only">{belum ? ", belum lengkap" : ", lengkap"}</span>
-                  </>
-                )}
-              </button>
-            );
-          })}
+        <div ref={areaBagian} className="scroll-mt-2">
+          <TabHalaman
+            aktif={aktifBagian}
+            onPilih={setBagian}
+            tab={daftarBagian.map((b) => {
+              const item = aktifProgres?.items.filter((x) => bagianDari(x.kode) === b.id) ?? [];
+              return {
+                id: b.id,
+                nama: b.nama,
+                kurang: item.length ? item.reduce((n, x) => n + Math.max(0, x.total - x.selesai), 0) : undefined,
+                tambahan: b.id === "verifikasi" && menunggu > 0 ? <span className="rounded-full bg-blue-100 px-2 text-xs font-semibold text-blue-800">{menunggu} menunggu</span> : null,
+              };
+            })}
+          />
         </div>
       )}
 
@@ -411,6 +411,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               <>
                 {lapangan && (
                   <SesiPanel
+                      versi={versiTugas}
                     kegiatanId={kegiatanId}
                     kategori="PELATIHAN"
                     onUbah={() => {
@@ -420,7 +421,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   />
                 )}
                 {/* Hanya tampil bila belum ada sesi pelatihan; bila ada, cetak dari baris sesi. */}
-                <DaftarHadir kegiatanId={kegiatanId} kategori="PELATIHAN" versi={versiSesi} />
+                <DaftarHadir kegiatanId={kegiatanId} kategori="PELATIHAN" versi={versiSesi + versiTugas} />
               </>,
             )}
           {n === 2 && (
@@ -438,7 +439,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   }}
                 />,
               )}
-              {isi(n, "sampel", <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} adaUpdating={adaUpdating} onUbah={() => void muatProgres()} />)}
+              {isi(n, "sampel", <SampelPanel kegiatanId={kegiatanId} bisaUbah={bisaUbah} adaUpdating={adaUpdating} versi={versiTugas + versiGanti} onUbah={() => {
+                setVersiImpor((v) => v + 1);
+                void muatProgres();
+              }} />)}
               {adaUpdating && isi(n, "updating", <UpdatingPanel mode="pantau" kegiatanId={kegiatanId} bisaUbah={bisaUbah} />)}
             </>
           )}
@@ -448,7 +452,10 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                 n,
                 "sampel",
                 <>
-                  <SampelTugasPanel kegiatanId={kegiatanId} onUbah={() => void muatProgres()} />
+                  <SampelTugasPanel kegiatanId={kegiatanId} versi={versiTugas + versiImpor} onUbah={() => {
+                    setVersiGanti((v) => v + 1);
+                    void muatProgres();
+                  }} />
                   {lapangan && <DokumentasiUmumPanel kegiatanId={kegiatanId} />}
                 </>,
               )}
@@ -457,6 +464,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   n,
                   "sesi",
                   <SesiPanel
+                      versi={versiTugas}
                     kegiatanId={kegiatanId}
                     kategori="EVALUASI"
                     onUbah={() => {
@@ -516,6 +524,57 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
   );
 }
 
+/** Pilihan sesi sekaligus pemantauan: persen dokumen wajib per sesi (tahap 1), selainnya jumlah file. */
+function PilihSesi({ jenis, sesi, aktif, hitungWajib, mati, onPilih }: {
+  jenis: JenisItem[];
+  sesi: { sesi_id: string; label: string }[];
+  aktif: string;
+  hitungWajib: boolean;
+  mati: boolean;
+  onPilih: (sesiId: string) => void;
+}) {
+  const wajib = hitungWajib ? jenis.filter((j) => j.is_wajib && j.berlaku) : [];
+  const baris = sesi.map((s) => {
+    const ada = wajib.filter((j) => j.dokumen.some((d) => d.sesi_id === s.sesi_id)).length;
+    const file = jenis.reduce((n, j) => n + j.dokumen.filter((d) => d.sesi_id === s.sesi_id).length, 0);
+    return { ...s, ada, file, persen: wajib.length ? Math.floor((ada / wajib.length) * 100) : null };
+  });
+  const lengkap = baris.filter((b) => b.persen === 100).length;
+  return (
+    <div className="mt-3">
+      <p className="text-sm font-semibold text-slate-900">
+        Pilih sesi{wajib.length > 0 && <span className="font-normal text-slate-600"> ({lengkap} dari {baris.length} lengkap)</span>}
+      </p>
+      <div className="mt-1 grid max-h-72 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+        {baris.map((b) => (
+          <button
+            key={b.sesi_id}
+            type="button"
+            aria-pressed={b.sesi_id === aktif}
+            disabled={mati}
+            onClick={() => onPilih(b.sesi_id)}
+            className={`rounded-lg border p-2 text-left text-xs disabled:opacity-60 ${b.sesi_id === aktif ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600" : "border-gray-200 bg-white"}`}
+          >
+            <span className="block text-gray-900">{b.label}</span>
+            {b.persen === null ? (
+              <span className="mt-1 block text-gray-600">{b.file} file</span>
+            ) : (
+              <>
+                <span className={`mt-1 block font-semibold ${b.persen === 100 ? "text-green-700" : "text-amber-700"}`}>
+                  {b.persen === 100 ? "✓ " : ""}Wajib: {b.ada} dari {wajib.length}
+                </span>
+                <span className="mt-1 block h-1.5 rounded bg-gray-200">
+                  <span className={`block h-1.5 rounded ${b.persen === 100 ? "bg-green-600" : "bg-amber-500"}`} style={{ width: `${b.persen}%` }} />
+                </span>
+              </>
+            )}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function DokumenPanel({
   kegiatanId,
   tahap,
@@ -535,7 +594,7 @@ function DokumenPanel({
   const [galatMuat, setGalatMuat] = useState<string | null>(null);
   const [sibukJenis, setSibukJenis] = useState<string | null>(null);
   const [kirim, setKirim] = useState<{ nama: string; persen: number } | null>(null);
-  const [pesan, setPesan] = useState<Record<string, { tipe: "ok" | "err"; teks: string }>>({});
+  const [pesan, setPesan] = useState<Record<string, string>>({});
   const [sibukHapus, setSibukHapus] = useState<string | null>(null);
   const [sesiPilih, setSesiPilih] = useState("");
   const urlDasar = `/api/kegiatan/${kegiatanId}/dokumen`;
@@ -572,7 +631,7 @@ function DokumenPanel({
     if (!files.length) return;
 
     setSibukJenis(jenis.jenis_id);
-    setPesan((p) => ({ ...p, [jenis.jenis_id]: { tipe: "ok", teks: "" } }));
+    setPesan((p) => ({ ...p, [jenis.jenis_id]: "" }));
     const sukses: string[] = [];
     const gagal: string[] = [];
 
@@ -610,18 +669,7 @@ function DokumenPanel({
     if (sukses.length) toast(`${sukses.length} file berhasil diunggah`, { daftar: sukses });
     if (gagal.length) {
       toast(`${gagal.length} file gagal diunggah.`, { gagal: true });
-      setPesan((p) => ({
-        ...p,
-        [jenis.jenis_id]: {
-          tipe: "err",
-          teks: `${sukses.length ? `${sukses.length} file berhasil. ` : ""}${gagal.join(" ")}`,
-        },
-      }));
-    } else {
-      setPesan((p) => ({
-        ...p,
-        [jenis.jenis_id]: { tipe: "ok", teks: `${sukses.length} file berhasil diunggah.` },
-      }));
+      setPesan((p) => ({ ...p, [jenis.jenis_id]: `${sukses.length ? `${sukses.length} file berhasil. ` : ""}${gagal.join(" ")}` }));
     }
   }
 
@@ -648,24 +696,9 @@ function DokumenPanel({
     }
   }
 
-  if (memuat) {
-    return (
-      <div className="space-y-3">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="h-24 animate-pulse rounded-xl border border-gray-200 bg-white shadow-sm" />
-        ))}
-      </div>
-    );
-  }
+  if (memuat) return <MemuatPanel nama="dokumen" />;
   if (galatMuat || !data) {
-    return (
-      <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-        {galatMuat ?? "Gagal memuat dokumen."}{" "}
-        <button type="button" onClick={() => { setMemuat(true); void muat(); }} className="font-semibold underline">
-          Coba lagi
-        </button>
-      </div>
-    );
+    return <KeadaanGagal pesan={galatMuat ?? "Gagal memuat dokumen."} onCobaLagi={() => { setMemuat(true); void muat(); }} />;
   }
 
   const jenisTampil = pilihanSesi.length
@@ -673,11 +706,12 @@ function DokumenPanel({
     : data.jenis;
   // Pelatihan: kewajiban per sesi. Tahap lain: unggahan di mana pun memenuhi.
   const wajib = jenisTampil.filter((j) => j.berlaku && j.is_wajib);
-  const ringkasan =
-    tahap === 1 ? { wajibTotal: wajib.length, wajibTerpenuhi: wajib.filter((j) => j.dokumen.length > 0).length } : data.ringkasan;
-  // Wajib yang belum ada tampil paling atas.
-  const belumWajib = (j: JenisItem) => (j.berlaku && j.is_wajib && j.dokumen.length === 0 ? 0 : 1);
-  const urut = [...jenisTampil].sort((a, b) => belumWajib(a) - belumWajib(b));
+  // Dikelompokkan Wajib/Opsional; urutan di dalam kelompok tetap agar baris tidak melompat setelah unggah.
+  const kelompokWajib = wajib;
+  const lainnya = jenisTampil.filter((j) => !(j.berlaku && j.is_wajib));
+  // Selain tahap 1, unggahan di pilihan mana pun memenuhi kewajiban.
+  const adaDiLain = (j: JenisItem) => tahap !== 1 && j.dokumen.length === 0 && !!data.jenis.find((x) => x.jenis_id === j.jenis_id)?.dokumen.length;
+  const belum = kelompokWajib.filter((j) => j.dokumen.length === 0 && !adaDiLain(j)).length;
   const maksMb = DOKUMEN_MAX_BYTES / (1024 * 1024);
 
   return (
@@ -685,17 +719,6 @@ function DokumenPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-gray-900">Dokumen {NAMA_TAHAP[tahap]}</h2>
         {kirim && <ProgressUpload nama={kirim.nama} persen={kirim.persen} />}
-        {ringkasan.wajibTotal > 0 && (
-          <span
-            className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${
-              ringkasan.wajibTerpenuhi === ringkasan.wajibTotal
-                ? "bg-green-100 text-green-700"
-                : "bg-amber-100 text-amber-800"
-            }`}
-          >
-            Wajib terpenuhi {ringkasan.wajibTerpenuhi}/{ringkasan.wajibTotal}
-          </span>
-        )}
       </div>
       <p className="mt-1 text-xs leading-relaxed text-gray-500">
         Maksimal {maksMb} MB per file. Gambar JPG/PNG yang besar dikompres otomatis sebelum diunggah.
@@ -703,81 +726,66 @@ function DokumenPanel({
         {tahap === 4 && " Laporan perjalanan dinas diisi petugas lewat aplikasi (menu Laporan)."}
       </p>
 
-      {pilihanSesi.length > 0 && (
-        <label className="mt-3 block max-w-md text-xs font-medium text-gray-700">
-          Dokumen untuk
-          <select
-            value={sesiAktif}
-            disabled={sibukJenis !== null}
-            onChange={(e) => {
-              setSesiPilih(e.target.value);
-              setPesan({});
-            }}
-            className={`${INPUT} mt-1 w-full`}
-          >
-            {pilihanSesi.map((s) => (
-              <option key={s.sesi_id} value={s.sesi_id}>{s.label}</option>
-            ))}
-          </select>
-        </label>
+      {data && pilihanSesi.length > 0 && (
+        <PilihSesi
+          jenis={data.jenis}
+          sesi={pilihanSesi}
+          aktif={sesiAktif}
+          hitungWajib={tahap === 1}
+          mati={sibukJenis !== null}
+          onPilih={(v) => {
+            setSesiPilih(v);
+            setPesan({});
+          }}
+        />
       )}
 
       {data.jenis.length === 0 ? (
-        <div className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center text-sm text-gray-600">
-          Admin belum menetapkan daftar dokumen untuk tahap ini (menu Template &amp; Upload → Jenis Upload).
+        <div className="mt-3">
+          <KeadaanKosong>Admin belum menetapkan daftar dokumen untuk tahap ini (menu Template &amp; Upload → Jenis Upload).</KeadaanKosong>
         </div>
       ) : (
-        <ul className="mt-3 divide-y divide-gray-200">
-          {urut.map((j) => {
-            const sibuk = sibukJenis === j.jenis_id;
-            const info = pesan[j.jenis_id];
-            const izin = j.format_izin.split(",").filter(Boolean);
-            return (
-              <li key={j.jenis_id} className="py-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-gray-900">{j.nama_dokumen}</h3>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
-                          belumWajib(j) === 0 ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-600"
-                        }`}
-                      >
-                        {j.is_wajib ? "Wajib" : "Opsional"}
-                      </span>
-                      {j.dokumen.length > 0 ? (
-                        <span className="rounded bg-green-50 px-1.5 py-0.5 text-[11px] font-medium text-green-700">
-                          {j.dokumen.length} file
-                        </span>
-                      ) : (
-                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500">Belum ada</span>
-                      )}
-                      {!j.berlaku && (
-                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-800">
-                          Tidak lagi berlaku untuk tipe kegiatan ini
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 text-xs text-gray-500">Format: {izin.map((x) => x.toUpperCase()).join(", ")}</p>
-                  </div>
-
-                  {boleh && j.berlaku && (
-                    <UnggahTombol
-                      sibuk={sibuk}
-                      disabled={sibukJenis !== null}
-                      accept={izin.map((x) => `.${x}`).join(",")}
-                      onPilih={(files, input) => void unggah(j, files, input)}
-                    />
-                  )}
-                </div>
-
-                {info?.teks && (
-                  <p className={`mt-2 rounded-md px-2.5 py-1.5 text-xs ${info.tipe === "err" ? "bg-red-50 text-red-700" : "bg-green-50 text-green-700"}`}>
-                    {info.teks}
-                  </p>
-                )}
-
-                {j.dokumen.length > 0 && (
+        [
+          { judul: belum ? `Wajib · ${belum} belum diunggah` : "Wajib · lengkap", isi: kelompokWajib },
+          { judul: "Opsional", isi: lainnya },
+        ]
+          .filter((g) => g.isi.length > 0)
+          .map((g) => (
+            <section key={g.judul === "Opsional" ? "opsional" : "wajib"} className="mt-4">
+              <h3 className="mb-1.5 text-sm font-semibold text-slate-900">{g.judul}</h3>
+              <ul className="divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200">
+                {g.isi.map((j) => {
+                  const info = pesan[j.jenis_id];
+                  const izin = j.format_izin.split(",").filter(Boolean);
+                  const ada = j.dokumen.length;
+                  const perlu = j.berlaku && j.is_wajib && ada === 0 && !adaDiLain(j);
+                  const format = izin.map((x) => x.toUpperCase()).join(", ");
+                  return (
+                    <BarisTugas
+                      key={j.jenis_id}
+                      status={ada ? "selesai" : perlu ? "belum" : undefined}
+                      nama={j.nama_dokumen}
+                      keterangan={
+                        <>
+                          {ada ? `Sudah ada · ${ada} file` : adaDiLain(j) ? "Sudah ada di pilihan sesi lain" : `Belum ada · ${format}`}
+                          {!j.berlaku && " · Tidak lagi berlaku untuk tipe kegiatan ini"}
+                        </>
+                      }
+                      aksi={
+                        boleh && j.berlaku ? (
+                          <UnggahTombol
+                            sibuk={sibukJenis === j.jenis_id}
+                            disabled={sibukJenis !== null}
+                            utama={perlu}
+                            label={ada ? "Tambah file" : "Unggah"}
+                            accept={izin.map((x) => `.${x}`).join(",")}
+                            onPilih={(files, input) => void unggah(j, files, input)}
+                          />
+                        ) : null
+                      }
+                    >
+                      {info ? <p role="alert" className="mt-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-800">{info}</p> : null}
+                      {ada > 0 ? (
                   <details>
                   <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-700 sm:min-h-8">Lihat file ({j.dokumen.length})</summary>
                   <ul className="divide-y divide-gray-200">
@@ -809,11 +817,13 @@ function DokumenPanel({
                     ))}
                   </ul>
                   </details>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                      ) : null}
+                    </BarisTugas>
+                  );
+                })}
+              </ul>
+            </section>
+          ))
       )}
     </div>
   );
@@ -823,6 +833,8 @@ function UnggahTombol(props: {
   sibuk: boolean;
   disabled: boolean;
   accept: string;
+  utama: boolean;
+  label: string;
   onPilih: (files: FileList | null, input: HTMLInputElement) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -840,9 +852,9 @@ function UnggahTombol(props: {
         type="button"
         disabled={props.disabled}
         onClick={() => ref.current?.click()}
-        className="min-h-11 shrink-0 rounded-lg bg-blue-600 sm:min-h-9 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className={`ui-btn shrink-0 ${props.utama ? "ui-btn-utama" : "ui-btn-sekunder"}`}
       >
-        {props.sibuk ? <Sibuk>Mengunggah…</Sibuk> : "Unggah file"}
+        {props.sibuk ? <Sibuk>Mengunggah…</Sibuk> : props.label}
       </button>
     </>
   );

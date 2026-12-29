@@ -12,6 +12,8 @@ export interface Audit {
   kegiatanId?: string | null;
   ringkasan: string;
   metadata?: unknown;
+  /** Batas panjang metadata bila perlu lebih dari bawaan (mis. daftar ID SLS). */
+  maksMetadata?: number;
   /** Lewati bila aksi yang sama (user + IP) sudah tercatat dalam N menit terakhir. */
   sekaliDalamMenit?: number;
 }
@@ -25,11 +27,11 @@ export function ipDari(req: Request): string {
   return req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "-";
 }
 
-function bersihkan(metadata: unknown): unknown {
+function bersihkan(metadata: unknown, maks = MAKS_METADATA): unknown {
   if (metadata === undefined || metadata === null) return null;
   const teks = JSON.stringify(metadata, (k, v) => (RAHASIA.test(k) ? undefined : v));
   if (!teks) return null;
-  return teks.length > MAKS_METADATA ? { terpotong: true } : JSON.parse(teks);
+  return teks.length > maks ? { terpotong: true } : JSON.parse(teks);
 }
 
 async function simpan(ip: string, a: Audit): Promise<void> {
@@ -59,7 +61,7 @@ async function simpan(ip: string, a: Audit): Promise<void> {
     entitas_id: a.entitasId ?? null,
     kegiatan_id: a.kegiatanId ?? null,
     ringkasan: a.ringkasan.slice(0, 300),
-    metadata: bersihkan(a.metadata),
+    metadata: bersihkan(a.metadata, a.maksMetadata),
     ip_hash: ipHash,
   });
   if (error) throw new Error(error.message);

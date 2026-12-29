@@ -4,7 +4,7 @@ import Link from "next/link";
 import PilihCari from "@/components/PilihCari";
 import { Spinner } from "@/components/umpan-balik";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { hariIniWib, INTERVAL_REFRESH_MS, statusTempo } from "@/lib/monitoring";
+import { hariIniWib, INTERVAL_REFRESH_MS, petugasTertinggal, statusTempo } from "@/lib/monitoring";
 import type { HasilTempo, PengawasMon, PetugasMon, RiwayatPergantian, SebaranItem } from "@/lib/monitoring";
 import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
 import { BadgeTempo, BarPersen, BarSebaran, BarTumpukSeratus, DonutSampel, LegendaDonut } from "../MonitoringChart";
@@ -167,7 +167,7 @@ function Mini({ judul, nilai }: { judul: string; nilai: number }) {
   );
 }
 
-function DetailPetugas({ kegiatanId, tugasId }: { kegiatanId: string; tugasId: string }) {
+function DetailPetugas({ kegiatanId, tugasId, versi }: { kegiatanId: string; tugasId: string; versi: number }) {
   const [data, setData] = useState<ResponsPetugas | null>(null);
   const [memuat, setMemuat] = useState(true);
   const [galat, setGalat] = useState("");
@@ -193,9 +193,10 @@ function DetailPetugas({ kegiatanId, tugasId }: { kegiatanId: string; tugasId: s
     setMemuat(false);
   }, [kegiatanId, tugasId]);
 
+  // 280: ikut dimuat ulang tiap data induk diperbarui.
   useEffect(() => {
     void muat();
-  }, [muat]);
+  }, [muat, versi]);
 
   return (
     <div className="space-y-3 border-t border-gray-100 bg-gray-50 px-3 py-3 sm:px-4">
@@ -395,30 +396,32 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
         petugas: data.per_petugas
           .filter((p) => (p.pengawas_id ?? null) === g.pengawas_id)
           .filter((p) => !qn || p.nama.toLowerCase().includes(qn))
-          .filter((p) => !hanyaTertinggal || (p.utama > 0 && p.ditangani_sendiri < p.utama)),
+          .filter((p) => !hanyaTertinggal || petugasTertinggal(p, data.kegiatan, hariIni)),
       }))
       .filter((x) => x.petugas.length > 0);
-  }, [data, pengawasAktif, qn, hanyaTertinggal]);
+  }, [data, pengawasAktif, qn, hanyaTertinggal, hariIni]);
 
   const dataTumpuk = useMemo<ItemTumpukSeratus[]>(() => {
     if (!data) return [];
     if (modeGrafik === "pengawas") {
-      return data.per_pengawas.map((g) => {
-        const daftar = data.per_petugas.filter((p) => (p.pengawas_id ?? null) === g.pengawas_id);
+      // 282: mengikuti saringan yang sama dengan daftar di bawah.
+      return kelompok.map(({ g, petugas: daftar }) => {
         let selesai = 0;
         let nonRespon = 0;
         let belum = 0;
+        let utama = 0;
         for (const p of daftar) {
           const t = Math.max(0, Math.min(p.ditangani_sendiri, p.utama));
           const nr = Math.max(0, Math.min(p.non_respon, t));
           selesai += Math.max(0, t - nr);
           nonRespon += nr;
           belum += Math.max(0, p.utama - t);
+          utama += p.utama;
         }
         return {
           id: kunciPengawas(g.pengawas_id),
           label: g.pengawas_nama,
-          sublabel: `${g.utama} sampel`,
+          sublabel: `${utama} sampel`,
           selesai,
           nonRespon,
           belum,
@@ -426,11 +429,8 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
       });
     }
     // Grafik pencacah: hanya yang memegang sampel.
-    const petugasFiltered = data.per_petugas
-      .filter((p) => p.utama > 0)
-      .filter((p) => !pengawasAktif || kunciPengawas(p.pengawas_id) === pengawasAktif)
-      .filter((p) => !qn || p.nama.toLowerCase().includes(qn))
-      .filter((p) => !hanyaTertinggal || (p.utama > 0 && p.ditangani_sendiri < p.utama));
+    const tampil = new Set(kelompok.flatMap((x) => x.petugas.map((p) => p.tugas_id)));
+    const petugasFiltered = data.per_petugas.filter((p) => p.utama > 0 && tampil.has(p.tugas_id));
     return petugasFiltered.map((p) => {
       const t = Math.max(0, Math.min(p.ditangani_sendiri, p.utama));
       const nr = Math.max(0, Math.min(p.non_respon, t));
@@ -443,7 +443,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
         belum: Math.max(0, p.utama - t),
       };
     });
-  }, [data, modeGrafik, pengawasAktif, qn, hanyaTertinggal]);
+  }, [data, modeGrafik, kelompok]);
 
   if (ditolak) {
     return (
@@ -472,7 +472,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
   const tempoGlobal = g0 ? tempoDari(g0.persen, g0.utama) : null;
   const rasioNonRespon = g0 && g0.utama > 0 ? Math.round((g0.non_respon / g0.utama) * 100) : 0;
   const petugasPerluPerhatian = data
-    ? data.per_petugas.filter((p) => p.utama > 0 && p.ditangani_sendiri < p.utama).length
+    ? data.per_petugas.filter((p) => petugasTertinggal(p, data.kegiatan, hariIni)).length
     : 0;
 
   return (
@@ -690,6 +690,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
             const awal = hal * MAKS_PER_HALAMAN;
             const potong = petugas.slice(awal, awal + MAKS_PER_HALAMAN);
             const tg = tempoDari(g.persen, g.utama);
+            const jmlTertinggal = data.per_petugas.filter((p) => (p.pengawas_id ?? null) === g.pengawas_id && petugasTertinggal(p, data.kegiatan, hariIni)).length;
             return (
               <section key={kunci} className={`overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm ${!lipat ? "border-l-4 border-l-blue-500" : ""}`}>
                 <button
@@ -703,7 +704,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
                       <h2 className="break-words text-sm font-semibold text-gray-900">{g.pengawas_nama}</h2>
                       <p className="text-xs tabular-nums text-gray-500">
                         {g.jumlah_petugas} petugas · {g.utama > 0 ? `${g.ditangani_sendiri}/${g.utama} sampel selesai sendiri` : "Belum ada sampel"}
-                        {g.tertinggal > 0 && <span className="font-medium text-amber-700"> · {g.tertinggal} tertinggal</span>}
+                        {jmlTertinggal > 0 && <span className="font-medium text-amber-700"> · {jmlTertinggal} tertinggal</span>}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -741,7 +742,7 @@ export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: s
                                 <span className="text-gray-400"> · {buka ? "▾ Tutup rincian" : "▸ Rincian"}</span>
                               </p>
                             </button>
-                            {buka && <DetailPetugas kegiatanId={kegiatanId} tugasId={p.tugas_id} />}
+                            {buka && <DetailPetugas kegiatanId={kegiatanId} tugasId={p.tugas_id} versi={diperbarui?.getTime() ?? 0} />}
                           </li>
                         );
                       })}

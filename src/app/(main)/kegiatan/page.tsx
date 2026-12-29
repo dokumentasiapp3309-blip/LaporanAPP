@@ -1,3 +1,4 @@
+import { JudulHalaman } from "@/components/ui";
 import { Suspense } from "react";
 import KegiatanProgresClient from "./KegiatanProgresClient";
 
@@ -10,12 +11,7 @@ import KegiatanProgresClient from "./KegiatanProgresClient";
 export default function KegiatanIndexPage() {
   return (
     <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
-      <header>
-        <h1 className="text-xl font-semibold text-gray-900">Kegiatan</h1>
-        <p className="mt-1 text-sm text-gray-600">
-          Pantau kelengkapan tiap tahap. Klik sebuah tahap untuk melihat apa yang belum diisi.
-        </p>
-      </header>
+      <JudulHalaman judul="Kegiatan" keterangan="Pantau kelengkapan tiap tahap. Klik sebuah tahap untuk melihat apa yang belum diisi." />
       <Suspense fallback={<div className="h-40 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />}>
         <KegiatanProgresClient />
       </Suspense>

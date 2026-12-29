@@ -43,7 +43,7 @@ export default function PreviewCetakModal({
   surat_tugas: SuratTugas | null;
   desktop: boolean;
   sibuk: boolean;
-  hasil?: { gagal: { kode: string; error: string }[]; peringatan: string[]; galat?: string };
+  hasil?: { gagal: { kode: string; error: string }[]; peringatan: string[] };
   onBuat: (kode: string[]) => Promise<void>;
   onTutup: () => void;
 }) {
@@ -51,15 +51,16 @@ export default function PreviewCetakModal({
   const bingkai = useRef<HTMLIFrameElement>(null);
   const sudahMulai = useRef(false);
   const [i, setI] = useState(0);
+  const [ulang, setUlang] = useState(0);
   const [pdf, setPdf] = useState<{ kunci: string; src?: string; galat?: string } | null>(null);
   const k = kode[i];
   const d = dokumen.find((x) => x.kode_template === k);
   const st = k === "SURAT_TUGAS";
   const ada = st ? !!surat_tugas?.pdf_url : !!d?.pdf_url;
-  const kunci = `${k}|${d?.generated_at ?? ""}`;
+  const kunci = `${k}|${d?.generated_at ?? ""}|${ulang}`;
   const kini = pdf?.kunci === kunci ? pdf : null;
   const nama = st ? "Surat Tugas" : ((NAMA_SPJ as Record<string, string>)[k] ?? k);
-  const galat = hasil?.galat ?? hasil?.gagal.find((g) => g.kode === k)?.error ?? kini?.galat;
+  const galat = hasil?.gagal.find((g) => g.kode === k)?.error ?? kini?.galat;
 
   const tutup = useLapis(true, () => tutup(onTutup));
   const selesai = () => tutup(onTutup);
@@ -107,7 +108,7 @@ export default function PreviewCetakModal({
   return (
     <dialog ref={ref} onClose={selesai} aria-label={`Preview ${nama}`} className="m-auto w-[min(56rem,calc(100%-1rem))] rounded-2xl bg-white p-4 text-sm text-slate-800 shadow-xl backdrop:bg-black/40">
       <h2 className="text-base font-semibold text-slate-900">{nama}{kode.length > 1 ? `, ${i + 1} dari ${kode.length}` : ""}</h2>
-      {d?.usang && <p className="text-xs text-amber-800">File lama: laporan atau nomor SPD diubah setelah file dibuat. Tekan Buat ulang.</p>}
+      {d?.usang && <p className="text-xs text-amber-800">File lama: laporan, nomor SPD, atau surat tugas diubah setelah file dibuat. Tekan Buat ulang sebelum mencetak.</p>}
       {galat && <p role="alert" className="text-xs text-red-700">{galat}</p>}
       {hasil?.peringatan.map((p) => <p key={p} className="text-xs text-amber-800">{p}</p>)}
       <div className={`my-2 flex items-center justify-center rounded-lg bg-slate-100 ${desktop ? "h-[65vh]" : "min-h-24 p-3"}`}>
@@ -118,7 +119,10 @@ export default function PreviewCetakModal({
         ) : ada && !kini?.galat ? (
           <Proses key={kunci} teks="Mengambil PDF dari Google Drive…" />
         ) : (
-          <p role="status">{ada ? "PDF tidak dapat ditampilkan." : "File belum ada."}</p>
+          <div className="text-center">
+              <p role="status">{ada ? "PDF tidak dapat ditampilkan." : "File belum ada."}</p>
+              {ada && <button type="button" onClick={() => setUlang((u) => u + 1)} className={`${tombol} mt-2 bg-white`}>Coba lagi</button>}
+            </div>
         )}
       </div>
       <div className="flex flex-wrap justify-end gap-2">

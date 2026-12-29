@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { analisisSampel } from "@/lib/progres";
 import { persenDitangani } from "@/lib/sampel-mobile";
+import { MODE_GLOBAL_KAB } from "@/lib/sampel-alih";
 
 /**
  * P5.1b — Daftar kegiatan Lapangan (bukan ARSIP) tempat pengguna login bertugas sebagai petugas
@@ -22,6 +23,7 @@ interface BarisKegiatan {
   tgl_selesai: string | null;
   status_kegiatan: string;
   wajib_foto_sampel: boolean | null;
+  mode_cadangan: string | null;
 }
 interface BarisSampel {
   sampel_id: string;
@@ -60,7 +62,7 @@ export async function GET() {
     for (const bagian of potong(Array.from(new Set(tugas.map((t) => t.kegiatan_id))), 100)) {
       const { data, error } = await sb
         .from("kegiatan")
-        .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, status_kegiatan, wajib_foto_sampel, ada_translok")
+        .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, status_kegiatan, wajib_foto_sampel, ada_translok, mode_cadangan")
         .in("kegiatan_id", bagian)
         .eq("tipe_kegiatan", "LAPANGAN")
         .neq("status_kegiatan", "ARSIP");
@@ -84,6 +86,23 @@ export async function GET() {
         arr.push(r);
         sampelPer.set(r.kegiatan_id, arr);
       }
+    }
+
+    // 268: pada GLOBAL_KAB, pengganti bisa milik petugas lain; tanpa ini utama DIGANTI tidak terhitung (sama dengan halaman detail).
+    const modeGlobal = new Set(kegiatan.filter((k) => k.mode_cadangan === MODE_GLOBAL_KAB).map((k) => k.kegiatan_id));
+    const semuaMilik = Array.from(sampelPer.values()).flat();
+    const sudahAda = new Set(semuaMilik.map((r) => r.sampel_id));
+    const utamaDiganti = semuaMilik.filter((r) => modeGlobal.has(r.kegiatan_id) && r.jenis_sampel === "UTAMA" && r.status_sampel === "DIGANTI").map((r) => r.sampel_id);
+    for (const bagian of potong(utamaDiganti, 100)) {
+      const rows = await ambilSemua<BarisSampel>((a, b) =>
+        sb
+          .from("sampel_lapangan")
+          .select("sampel_id, kegiatan_id, jenis_sampel, status_sampel, menggantikan_sampel_id")
+          .in("menggantikan_sampel_id", bagian)
+          .order("sampel_id")
+          .range(a, b),
+      );
+      for (const r of rows) if (!sudahAda.has(r.sampel_id)) sampelPer.get(r.kegiatan_id)?.push(r);
     }
 
     const items = kegiatan

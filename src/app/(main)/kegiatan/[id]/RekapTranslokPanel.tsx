@@ -125,7 +125,7 @@ export default function RekapTranslokPanel({ kegiatanId, onUbah }: { kegiatanId:
       {galat && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
       {dokumen && (
         <p className="text-xs text-gray-600">
-          Dokumen terakhir{dokumen.generated_at ? ` (${tglIndo(dokumen.generated_at.slice(0, 10))}, UTC)` : ""}:{" "}
+          Dokumen terakhir{dokumen.generated_at ? ` (${tglIndo(new Date(dokumen.generated_at).toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" }))})` : ""}:{" "}
           {dokumen.pdf_url && <a href={dokumen.pdf_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 underline">PDF</a>}{" "}
           {dokumen.docx_url && <a href={dokumen.docx_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 underline">DOCX</a>}
           . Buat ulang bila status atau nominal laporan berubah.

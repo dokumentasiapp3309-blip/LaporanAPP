@@ -75,8 +75,8 @@ export default function PemilihTampilan() {
   return (
     <div className="space-y-3">
       <div>
-        <h1 className="text-lg font-bold text-slate-900">Masuk sebagai apa?</h1>
-        <p className="text-xs text-slate-500">Anda punya lebih dari satu peran. Pilihan ini bisa diganti kapan saja lewat Ganti Tampilan (menu samping atau menu Akun).</p>
+        <h1 className="text-xl font-semibold text-slate-900">Masuk sebagai apa?</h1>
+        <p className="text-sm text-slate-600">Anda punya lebih dari satu peran. Pilihan ini bisa diganti kapan saja lewat Ganti Tampilan (menu samping atau menu Akun).</p>
       </div>
 
       {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
@@ -95,7 +95,7 @@ export default function PemilihTampilan() {
             type="button"
             disabled={proses !== null}
             onClick={() => void pilih(t)}
-            className="flex min-h-20 w-full items-center gap-3 rounded-2xl border border-slate-300 bg-white p-4 text-left shadow-sm active:bg-slate-50 disabled:opacity-50"
+            className="flex min-h-20 w-full items-center gap-3 rounded-xl border border-slate-300 bg-white p-4 text-left shadow-sm active:bg-slate-50 disabled:opacity-50"
           >
             <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-800">
               {KARTU[t].judul.charAt(0)}

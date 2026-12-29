@@ -1,8 +1,8 @@
 // 12.1 — Updating SLS.
 //  GET    -> { arsip, pengelola, items[], petugas[] }  (petugas[] hanya untuk pengelola)
 //  GET    ?master=kec | ?master=desa&kec_id= | ?master=sls&desa_id= -> { pilihan[{id,nama,kode?}] } (kode: kecamatan & desa)  pengelola (12.2)
-//  POST   { tugas_id, id_sub_sls[] } -> { ok, dibagi }              pengelola; status yang sudah ada dipertahankan
-//  DELETE { id_sub_sls[] }           -> { ok, dihapus, dipertahankan } pengelola; hanya yang masih BELUM
+//  POST   { tugas_id, id_sub_sls[], dilihat{id:tugas_id} } -> { ok, dibagi, terkunci }  pengelola; status dipertahankan; SLS bersampel tidak dipindah
+//  DELETE { id_sub_sls[] }           -> { ok, dihapus, dipertahankan, bersampel } pengelola; hanya yang BELUM dan tanpa sampel
 //  PATCH  { id_sub_sls, status }     -> { ok, status }              pengelola atau petugas pemilik SLS
 // id_pegawai tidak pernah diambil/dikirim.
 import { NextRequest, NextResponse } from "next/server";
@@ -10,7 +10,7 @@ import { galat } from "@/lib/perjadin-akses";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, potong } from "@/lib/supabase-util";
 import { teksDomisili, type ProfilDomisili } from "@/lib/domisili";
-import { ambilTugas, periksaUpdating as periksa, petaBaris, tolakKelola, type CtxUpdating as Ctx } from "@/lib/updating-akses";
+import { ambilTugas, periksaUpdating as periksa, petaBaris, slsBersampel, tolakKelola, type CtxUpdating as Ctx } from "@/lib/updating-akses";
 import { RE_UUID } from "@/lib/validators";
 import { bacaDaftarSls, MAKS_SLS_SEKALI, statusUpdatingSah } from "@/lib/updating";
 import { catatAudit } from "@/lib/audit";
@@ -72,14 +72,18 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     const tampak = new Set(tugas.filter((t) => t.user_id === c.uid || t.pengawas_id === c.uid).map((t) => t.tugas_id));
     if (!c.lihatSemua && tampak.size === 0) return galat(403, "Anda tidak memiliki SLS pada kegiatan ini.");
 
-    const semua = await ambilSemua<BarisUpdating>((a, b) =>
-      sb.from("updating_sls").select("id_sub_sls, tugas_id, status, status_at").eq("kegiatan_id", c.id).order("id_sub_sls").range(a, b),
-    );
-    const rows = c.lihatSemua ? semua : semua.filter((r) => r.tugas_id !== null && tampak.has(r.tugas_id));
+    // Selain pengelola/Viewer, saringan petugas dikerjakan database.
+    const baca = (milik?: string[]) =>
+      ambilSemua<BarisUpdating>((a, b) => {
+        let q = sb.from("updating_sls").select("id_sub_sls, tugas_id, status, status_at").eq("kegiatan_id", c.id);
+        if (milik) q = q.in("tugas_id", milik);
+        return q.order("id_sub_sls").range(a, b);
+      });
+    const rows = c.lihatSemua ? await baca() : (await Promise.all(potong(Array.from(tampak), 100).map((bagian) => baca(bagian)))).flat();
 
     const [sls, user] = await Promise.all([
       petaBaris("master_sub_sls", "id_sub_sls", "nama_sls, kec_id, desa_id", rows.map((r) => r.id_sub_sls)),
-      petaBaris("users", "user_id", "nama_lengkap, status_pegawai", tugas.flatMap((t) => [t.user_id, t.pengawas_id])),
+      petaBaris("users", "user_id", "nama_lengkap, status_pegawai", tugas.filter((t) => c.lihatSemua || tampak.has(t.tugas_id)).flatMap((t) => [t.user_id, t.pengawas_id])),
     ]);
     const [kec, desa] = await Promise.all([
       petaBaris("master_kecamatan", "kec_id", "nama_kec", Array.from(sls.values(), (w) => w.kec_id)),
@@ -163,16 +167,31 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       return galat(422, `SLS tidak ada di master Sub SLS atau nonaktif: ${asing.slice(0, 5).join(", ")}${asing.length > 5 ? ", …" : ""}.`);
     }
 
+    const lama = new Map<string, string | null>();
+    for (const bagian of potong(ids, 100)) {
+      const { data, error } = await sb.from("updating_sls").select("id_sub_sls, tugas_id").eq("kegiatan_id", c.id).in("id_sub_sls", bagian);
+      if (error) throw new Error(error.message);
+      for (const r of data ?? []) lama.set(String(r.id_sub_sls), r.tugas_id as string | null);
+    }
+    // Pemilik harus masih sama dengan yang dilihat pengelola di layarnya.
+    const dilihat = (body.dilihat && typeof body.dilihat === "object" ? body.dilihat : {}) as Record<string, unknown>;
+    const dipegangLain = ids.filter((x) => lama.get(x) && lama.get(x) !== tugasId);
+    if (dipegangLain.some((x) => lama.get(x) !== dilihat[x])) return galat(409, "Pembagian SLS baru saja berubah. Muat ulang daftar.");
+
+    const bersampel = await slsBersampel(c.id, dipegangLain);
+    const masuk = ids.filter((x) => !bersampel.has(x));
     // Kolom status tidak dikirim: baris baru memakai default BELUM, baris lama hanya berganti petugas.
-    const { error } = await sb
-      .from("updating_sls")
-      .upsert(
-        ids.map((x) => ({ kegiatan_id: c.id, id_sub_sls: x, tugas_id: tugasId })),
-        { onConflict: "kegiatan_id,id_sub_sls" },
-      );
-    if (error) throw new Error(error.message);
-    catatAudit(req, { userId: c.uid, aksi: "UPDATING_BAGI", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Bagi ${ids.length} SLS`, metadata: null });
-    return NextResponse.json({ ok: true, dibagi: ids.length });
+    if (masuk.length) {
+      const { error } = await sb
+        .from("updating_sls")
+        .upsert(
+          masuk.map((x) => ({ kegiatan_id: c.id, id_sub_sls: x, tugas_id: tugasId })),
+          { onConflict: "kegiatan_id,id_sub_sls" },
+        );
+      if (error) throw new Error(error.message);
+      catatAudit(req, { userId: c.uid, aksi: "UPDATING_BAGI", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Bagi ${masuk.length} SLS`, metadata: { tugas_id: tugasId, id_sub_sls: masuk }, maksMetadata: 20000 });
+    }
+    return NextResponse.json({ ok: true, dibagi: masuk.length, terkunci: bersampel.size });
   } catch (e) {
     console.error("[updating POST]", e);
     return galat(500, "Gagal membagi SLS.");
@@ -191,8 +210,9 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     if (!ids) return galat(400, `Pilih 1 sampai ${MAKS_SLS_SEKALI} SLS.`);
 
     const sb = getSupabaseAdmin();
-    let dihapus = 0;
-    for (const bagian of potong(ids, 100)) {
+    const bersampel = await slsBersampel(c.id, ids);
+    const terhapus: string[] = [];
+    for (const bagian of potong(ids.filter((x) => !bersampel.has(x)), 100)) {
       const { data, error } = await sb
         .from("updating_sls")
         .delete()
@@ -201,10 +221,11 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
         .in("id_sub_sls", bagian)
         .select("id_sub_sls");
       if (error) throw new Error(error.message);
-      dihapus += data?.length ?? 0;
+      for (const r of data ?? []) terhapus.push(String(r.id_sub_sls));
     }
-    catatAudit(req, { userId: c.uid, aksi: "UPDATING_HAPUS", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Hapus ${dihapus} SLS dari pembagian`, metadata: null });
-    return NextResponse.json({ ok: true, dihapus, dipertahankan: ids.length - dihapus });
+    const dihapus = terhapus.length;
+    catatAudit(req, { userId: c.uid, aksi: "UPDATING_HAPUS", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Hapus ${dihapus} SLS dari pembagian`, metadata: { id_sub_sls: terhapus }, maksMetadata: 20000 });
+    return NextResponse.json({ ok: true, dihapus, dipertahankan: ids.length - dihapus, bersampel: bersampel.size });
   } catch (e) {
     console.error("[updating DELETE]", e);
     return galat(500, "Gagal membatalkan pembagian SLS.");
@@ -259,6 +280,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     const { data, error } = await q.select("id_sub_sls");
     if (error) throw new Error(error.message);
     if (!data?.length) return galat(409, "Pembagian SLS baru saja berubah. Muat ulang daftar.");
+    catatAudit(req, { userId: c.uid, aksi: "UPDATING_STATUS", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `SLS ${idSls}: ${baris.status} → ${status}`, metadata: { id_sub_sls: idSls, tugas_id: baris.tugas_id } });
     return NextResponse.json({ ok: true, status });
   } catch (e) {
     console.error("[updating PATCH]", e);

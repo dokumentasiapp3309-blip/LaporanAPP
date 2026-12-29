@@ -5,6 +5,7 @@ import Link from "next/link";
 import PulsaBeranda from "../PulsaBeranda";
 import { useEffect, useState } from "react";
 import { useRingkasanPengawas } from "../usePerluAlih";
+import { KeadaanGagal } from "@/components/ui";
 
 /** P5.3c — /pengawas: kegiatan Lapangan tempat saya Pengawas (binaan) dan/atau Supervisi (semua petugas), dengan progres pendataan. */
 
@@ -31,8 +32,9 @@ const urutan = (p: { utama: number; persen: number }) => (p.utama <= 0 ? 200 : p
 export default function PengawasBeranda() {
   const [items, setItems] = useState<ItemKegiatan[] | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
+  const [coba, setCoba] = useState(0);
 
-  const { items: ringkasan } = useRingkasanPengawas(true);
+  const { items: ringkasan, galat: galatRingkasan, muat: muatRingkasan } = useRingkasanPengawas(true);
   const perluNilai = ringkasan?.reduce((a, k) => a + k.perlu_nilai, 0) ?? 0;
   const perluRevisi = ringkasan?.reduce((a, k) => a + (k.laporan_saya?.revisi ?? 0), 0) ?? 0;
 
@@ -52,7 +54,7 @@ export default function PengawasBeranda() {
     return () => {
       batal = true;
     };
-  }, []);
+  }, [coba]);
 
   return (
     <div className="space-y-3">
@@ -78,7 +80,16 @@ export default function PengawasBeranda() {
         ) : null,
       )}
 
-      {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {galatRingkasan && <KeadaanGagal pesan={`Status penilaian dan revisi belum termuat. ${galatRingkasan}`} onCobaLagi={muatRingkasan} />}
+      {galat && (
+        <KeadaanGagal
+          pesan={galat}
+          onCobaLagi={() => {
+            setGalat(null);
+            setCoba((n) => n + 1);
+          }}
+        />
+      )}
       {!items && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
       {items && items.length === 0 && (
         <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">

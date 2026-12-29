@@ -3,7 +3,7 @@ import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { catatAudit } from "@/lib/audit";
 import { tautanBerkas } from "@/lib/berkas";
 import { daftarContoh, DOK_UMUM_MAKS_KETERANGAN, DOK_UMUM_MAKS_PER_ORANG, rapikanTeks } from "@/lib/dokumentasi-umum";
-import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { ensureSubfolder, pastikanSubfolder, pesanGalatDrive, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { kirimFoto } from "@/lib/foto-respons";
 import { periksaFileFoto } from "@/lib/sampel-foto";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -173,12 +173,15 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     try {
       const kg = c.k.kegiatan;
       const folderLama = (kg.folder_drive_id as string | null) ?? null;
-      const peta = await ensureDriveFolderTree({
-        tahunAnggaran: Number(kg.tahun_anggaran),
-        kodeKegiatan: String(kg.kode_kegiatan ?? ""),
-        namaKegiatan: String(kg.nama_kegiatan ?? ""),
-        kegiatanFolderId: folderLama ?? undefined,
-      });
+      const peta = await pastikanSubfolder(
+        {
+          tahunAnggaran: Number(kg.tahun_anggaran),
+          kodeKegiatan: String(kg.kode_kegiatan ?? ""),
+          namaKegiatan: String(kg.nama_kegiatan ?? ""),
+          kegiatanFolderId: folderLama ?? undefined,
+        },
+        "lapangan"
+      );
       if (peta.kegiatanFolderId !== folderLama) {
         const { error } = await c.sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
         if (error) console.error("[dokumentasi umum POST] simpan folder_drive_id:", error.message);
@@ -187,12 +190,12 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         buffer: Buffer.from(await berkas.arrayBuffer()),
         fileName: bersihkanNamaFile(`dok-${Date.now()}.${ext}`, "foto.jpg"),
         mimeType: mime,
-        folderId: await ensureSubfolder(peta.subfolders.lapangan, "Dokumentasi Umum"),
+        folderId: await ensureSubfolder(peta.subfolderId, "Dokumentasi Umum"),
       });
       fileId = hasil.fileId;
     } catch (e) {
       console.error("[dokumentasi umum POST] Drive:", e);
-      return galat("Gagal mengunggah ke Google Drive. Coba lagi beberapa saat.", 502);
+      return galat(pesanGalatDrive(e, "Gagal mengunggah ke Google Drive. Coba lagi beberapa saat."), 502);
     }
 
     const { data, error } = await c.sb

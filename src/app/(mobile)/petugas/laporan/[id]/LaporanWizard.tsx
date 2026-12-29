@@ -2,7 +2,7 @@
 // P6.1c — Formulir laporan perjadin bertahap (ala Google Form), sesuai Aturan 20 (v5.3) & kontrak P6.1b.
 // Langkah: 0 Perjalanan · 1 Kegiatan berjam · 2 Foto · 3 Tinjau & ajukan.
 // Tanpa SPD/kendaraan/judul/lokasi teks; tanpa nominal (petugas hanya melihat lama hari).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import PerjadinFotoPanel from "./PerjadinFotoPanel";
 import { MIN_FOTO_PERJADIN } from "@/lib/perjadin";
 import { labelWilayah, urutKode } from "@/lib/wilayah";
@@ -179,6 +179,18 @@ function BarisTanggal({ teks, onUbah }: { teks: string; onUbah: () => void }) {
   );
 }
 
+function BagianTinjau({ judul, onUbah, children }: { judul: string; onUbah: () => void; children: ReactNode }) {
+  return (
+    <section className="rounded-lg border border-gray-200 bg-white px-3 pb-3 text-gray-800">
+      <div className="flex items-center justify-between">
+        <h3 className="font-semibold text-gray-900">{judul}</h3>
+        <button type="button" onClick={onUbah} aria-label={`Ubah ${judul}`} className="min-h-11 px-2 font-semibold text-blue-700">Ubah</button>
+      </div>
+      <div className="space-y-1">{children}</div>
+    </section>
+  );
+}
+
 /** Uraian kegiatan dengan saran dari laporan yang pernah diajukan di perangkat ini. */
 function UraianSaran({ uid, label, nilai, onUbah }: { uid: string; label: string; nilai: string; onUbah: (v: string) => void }) {
   const [fokus, setFokus] = useState(false);
@@ -249,6 +261,7 @@ export default function LaporanWizard({
   opsi,
   awal,
   nomorKe,
+  contoh,
   onSelesai,
   onBatal,
   namaKegiatan,
@@ -258,13 +271,15 @@ export default function LaporanWizard({
   opsi: OpsiForm;
   awal: ItemLaporan | null;
   nomorKe: number | null;
+  /** Laporan terakhir milik petugas, untuk disalin ke laporan baru. */
+  contoh?: ItemLaporan | null;
   onSelesai: (kegiatanIdDipakai: string) => void;
   onBatal: () => void;
 }) {
   // Tanggal terpakai milik laporan yang sedang diubah tidak dihitung (Bagian 10, catatan 5).
   const terpakai = useMemo(() => {
     const s = new Set(opsi.tanggal_terpakai.map((x) => String(x).slice(0, 10)));
-    if (awal) for (const h of hariDalamRentang(awal.tgl_berangkat, awal.tgl_kembali)) s.delete(h);
+    if (awal?.status_laporan === "REVISI") for (const h of hariDalamRentang(awal.tgl_berangkat, awal.tgl_kembali)) s.delete(h);
     return s;
   }, [opsi.tanggal_terpakai, awal]);
 
@@ -277,6 +292,9 @@ export default function LaporanWizard({
   const [jumlahFoto, setJumlahFoto] = useState(awal?.foto.length ?? 0);
   const [galat, setGalat] = useState("");
   const [sibuk, setSibuk] = useState(false);
+  const [mengunggah, setMengunggah] = useState(false);
+  const terkunci = sibuk || mengunggah;
+  const revisi = awal?.status_laporan === "REVISI";
   const dasar = `/api/kegiatan/${kegiatanId}/perjadin`;
   const masa = masaDari(opsi, kegiatanId);
   const luarTugas = (iso: string) => periksaTanggalTugas(iso, iso, masa, opsi.hari_ini) !== null;
@@ -286,7 +304,7 @@ export default function LaporanWizard({
   const [kalender, setKalender] = useState<"" | "berangkat" | "kembali">("");
   const [butirBuka, setButirBuka] = useState(0);
   const tutup = useLapis(true, () => {
-    if (sibuk) return;
+    if (terkunci) return;
     if (langkah > 0) {
       setGalat("");
       setLangkah((l) => l - 1);
@@ -319,14 +337,14 @@ export default function LaporanWizard({
   }
 
   useEffect(() => {
-    if (!kotor) return;
+    if (!kotor && !mengunggah) return;
     const cegah = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", cegah);
     return () => window.removeEventListener("beforeunload", cegah);
-  }, [kotor]);
+  }, [kotor, mengunggah]);
 
   async function keluar() {
-    if (sibuk) return;
+    if (terkunci) return;
     if (kotor && !(await konfirmasi({ judul: "Buang isian yang belum disimpan?", labelYa: "Buang", bahaya: true }))) return;
     if (!tawaran) hapusDraf(kunci);
     tutup(() => (perjadinId ? onSelesai(kegiatanId) : onBatal()));
@@ -371,6 +389,21 @@ export default function LaporanWizard({
       nama_dikunjungi: f.nama_dikunjungi,
       kegiatan: f.kegiatan,
     };
+  }
+
+  async function salin(c: ItemLaporan) {
+    const terisi = f.nama_dikunjungi.trim() || f.kegiatan.some((b) => b.uraian.trim());
+    if (terisi && !(await konfirmasi({ judul: "Ganti isian dengan laporan sebelumnya?", labelYa: "Ganti" }))) return;
+    const desa = opsi.desa.find((d) => d.desa_id === c.desa_tujuan_id && d.kec_id === c.kec_tujuan_id);
+    setF((p) => ({
+      ...p,
+      kec_tujuan_id: opsi.kecamatan.some((k) => k.kec_id === c.kec_tujuan_id) ? c.kec_tujuan_id! : "",
+      desa_tujuan_id: desa?.desa_id ?? "",
+      nama_dikunjungi: c.nama_dikunjungi,
+      kegiatan: c.kegiatan.length ? c.kegiatan.map((b) => ({ jam_mulai: b.jam_mulai.slice(0, 5), jam_selesai: b.jam_selesai.slice(0, 5), uraian: b.uraian })) : p.kegiatan,
+    }));
+    setButirBuka(0);
+    toast(`Disalin dari laporan ke-${c.perjadin_ke}. Periksa lagi sebelum diajukan.`);
   }
 
   async function simpan(): Promise<boolean> {
@@ -470,7 +503,7 @@ export default function LaporanWizard({
             <li key={n}>
               <button
                 type="button"
-                disabled={sibuk || i >= langkah}
+                disabled={terkunci || i >= langkah}
                 aria-current={i === langkah ? "step" : undefined}
                 onClick={() => {
                   setGalat("");
@@ -501,7 +534,7 @@ export default function LaporanWizard({
             {judul && <p className="truncate text-sm font-semibold text-gray-900">{judul}</p>}
             <p className="text-xs text-gray-600">{nomor ? `Laporan ke-${nomor}` : "Laporan baru"} · Langkah {langkah + 1}/4</p>
           </div>
-          <button type="button" onClick={() => void keluar()} className="min-h-11 shrink-0 px-2 text-sm font-semibold text-blue-700">
+          <button type="button" disabled={terkunci} onClick={() => void keluar()} className="min-h-11 shrink-0 px-2 text-sm font-semibold text-blue-700 disabled:opacity-50">
             Tutup
           </button>
         </div>
@@ -513,7 +546,14 @@ export default function LaporanWizard({
         <h2 className="mt-2 text-base font-semibold text-gray-900">{NAMA_LANGKAH[langkah]}</h2>
       </div>
 
-      <div key={langkah} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 lg:overflow-visible lg:p-0">
+      <div
+        key={langkah}
+        onFocus={(e) => {
+          const el = e.target as HTMLElement;
+          // Di HP, naikkan isian pencarian ke atas agar daftarnya tidak tertutup papan ketik.
+          if (el.getAttribute("role") === "combobox" && window.matchMedia("(max-width: 1023px)").matches) setTimeout(() => el.parentElement?.parentElement?.scrollIntoView({ block: "start", behavior: "smooth" }), 250);
+        }}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 lg:overflow-visible lg:p-0">
       {awal?.status_laporan === "REVISI" && awal.catatan_verifikasi && (
         <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Catatan revisi: {awal.catatan_verifikasi}</p>
       )}
@@ -534,6 +574,11 @@ export default function LaporanWizard({
 
       {!tawaran && langkah === 0 && (
         <div className="space-y-4 lg:grid lg:grid-cols-[320px_minmax(0,1fr)] lg:items-start lg:gap-6 lg:space-y-0">
+          {!awal && !perjadinId && contoh && kegiatanId === kegiatanAwal && (
+            <button type="button" onClick={() => void salin(contoh)} className="min-h-11 w-full rounded-lg border border-blue-600 bg-white px-3 py-2 text-sm font-semibold text-blue-700 lg:col-span-2">
+              Salin tujuan dan kegiatan dari laporan ke-{contoh.perjadin_ke}
+            </button>
+          )}
           {tampilDropdown && (
             <div className="lg:col-span-2">
               <label className={kelasLabel}>Kegiatan</label>
@@ -645,6 +690,7 @@ export default function LaporanWizard({
             {!tarifAda && <div className="mt-1 text-amber-800">Tarif untuk kecamatan ini belum tersedia; minta Admin membuatnya sebelum laporan disimpan.</div>}
           </div>
           </div>
+          <div aria-hidden className="h-56 lg:hidden" />
         </div>
       )}
 
@@ -652,7 +698,7 @@ export default function LaporanWizard({
         <div className="space-y-3">
           <div>
             <label className={kelasLabel}>Nama pihak yang dikunjungi</label>
-            <textarea className={kelasInput} rows={3} value={f.nama_dikunjungi} maxLength={200} placeholder="Satu pihak per baris bila lebih dari satu" onChange={(e) => set("nama_dikunjungi", e.target.value)} />
+            <textarea className={kelasInput} rows={2} value={f.nama_dikunjungi} maxLength={200} placeholder="Satu pihak per baris bila lebih dari satu" onChange={(e) => set("nama_dikunjungi", e.target.value)} />
           </div>
           <div className="space-y-2">
             <span className={kelasLabel}>Urutan kegiatan (berjam)</span>
@@ -709,21 +755,34 @@ export default function LaporanWizard({
         </div>
       )}
 
-      {langkah === 2 && perjadinId && <PerjadinFotoPanel kegiatanId={kegiatanId} perjadinId={perjadinId} bisaUbah onJumlah={setJumlahFoto} />}
+      {langkah === 2 && perjadinId && <PerjadinFotoPanel kegiatanId={kegiatanId} perjadinId={perjadinId} bisaUbah onJumlah={setJumlahFoto} onSibuk={setMengunggah} />}
 
       {langkah === 3 && (
         <div className="space-y-3 text-sm">
-          <div className="space-y-1 rounded-lg border border-gray-200 bg-white p-3 text-gray-800">
-            <div><b>Tanggal:</b> {formatTanggalKegiatan(f.tgl_berangkat, kembaliEfektif)} ({lama ?? "-"} hari)</div>
-            <div><b>Tujuan:</b> Desa {namaDesa}, Kecamatan {namaKec}</div>
-            <div className="whitespace-pre-line"><b>Dikunjungi:</b> {f.nama_dikunjungi}</div>
-            <div><b>Butir kegiatan:</b> {f.kegiatan.length} · <b>Foto:</b> {jumlahFoto}</div>
-          </div>
-          {jumlahFoto < MIN_FOTO_PERJADIN && (
-            <p className="rounded-lg bg-amber-50 p-3 text-amber-800">Tambah foto: minimal {MIN_FOTO_PERJADIN} untuk mengajukan. Tekan Kembali.</p>
-          )}
+          <BagianTinjau judul="Perjalanan" onUbah={() => setLangkah(0)}>
+            <p>{formatTanggalKegiatan(f.tgl_berangkat, kembaliEfektif)} ({lama ?? "-"} hari)</p>
+            <p>Desa {namaDesa}, Kecamatan {namaKec}</p>
+          </BagianTinjau>
+          <BagianTinjau judul="Kegiatan" onUbah={() => setLangkah(1)}>
+            <p className="whitespace-pre-line">Dikunjungi: {f.nama_dikunjungi}</p>
+            <ol className="space-y-1">
+              {f.kegiatan.map((b, i) => (
+                <li key={i} className="break-words">
+                  <span className="font-medium">{b.jam_mulai}–{b.jam_selesai}</span> {b.uraian}
+                </li>
+              ))}
+            </ol>
+          </BagianTinjau>
+          <BagianTinjau judul={`Foto (${jumlahFoto})`} onUbah={() => setLangkah(2)}>
+            {jumlahFoto < MIN_FOTO_PERJADIN ? (
+              <p className="text-amber-800">Kurang {MIN_FOTO_PERJADIN - jumlahFoto} foto untuk bisa mengajukan.</p>
+            ) : (
+              <p>Sudah cukup.</p>
+            )}
+          </BagianTinjau>
           <p className="text-gray-600">
-            Setelah diajukan, laporan tidak bisa diubah sampai diperiksa. Nomor SPD dan kwitansi diisi oleh Ketua Tim/Operator. Anda juga boleh menyimpan sebagai draf.
+            Setelah diajukan, laporan tidak bisa diubah sampai diperiksa. Nomor SPD dan kwitansi diisi oleh Ketua Tim/Operator.{" "}
+            {revisi ? "Perbaikan baru terkirim setelah Anda menekan Ajukan ulang." : "Anda juga boleh menyimpan sebagai draf."}
           </p>
         </div>
       )}
@@ -734,22 +793,22 @@ export default function LaporanWizard({
         {galat && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
         <div className="flex gap-2">
           {langkah > 0 && (
-            <button type="button" disabled={sibuk} onClick={() => { setGalat(""); setLangkah((l) => l - 1); }} className="min-h-12 flex-1 rounded-lg border border-gray-300 px-3 text-sm font-medium text-gray-700 disabled:opacity-50">
+            <button type="button" disabled={terkunci} onClick={() => { setGalat(""); setLangkah((l) => l - 1); }} className="min-h-12 flex-1 rounded-lg border border-gray-300 px-3 text-sm font-medium text-gray-700 disabled:opacity-50">
               Kembali
             </button>
           )}
           {!tawaran && langkah < 3 && (
-            <TombolProses sibuk={sibuk} teksSibuk="Menyimpan…" onClick={() => void lanjut()} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
+            <TombolProses sibuk={sibuk} teksSibuk="Menyimpan…" disabled={mengunggah} onClick={() => void lanjut()} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
               Lanjut
             </TombolProses>
           )}
           {langkah === 3 && (
             <>
-              <button type="button" disabled={sibuk} onClick={() => { toast("Draf laporan disimpan"); tutup(() => onSelesai(kegiatanId)); }} className="min-h-12 flex-1 rounded-lg border border-blue-600 px-3 text-sm font-medium text-blue-700 disabled:opacity-50">
-                Simpan draf
+              <button type="button" disabled={sibuk} onClick={() => { toast(revisi ? "Perubahan disimpan. Belum diajukan ulang." : "Draf laporan disimpan"); tutup(() => onSelesai(kegiatanId)); }} className="min-h-12 flex-1 rounded-lg border border-blue-600 px-3 text-sm font-medium text-blue-700 disabled:opacity-50">
+                {revisi ? "Simpan dulu" : "Simpan draf"}
               </button>
               <TombolProses sibuk={sibuk} teksSibuk="Mengajukan…" disabled={jumlahFoto < MIN_FOTO_PERJADIN} onClick={() => void ajukan()} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
-                Ajukan
+                {revisi ? "Ajukan ulang" : "Ajukan"}
               </TombolProses>
             </>
           )}

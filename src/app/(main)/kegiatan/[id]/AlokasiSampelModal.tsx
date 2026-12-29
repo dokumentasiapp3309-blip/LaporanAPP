@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { konfirmasi, toast, TombolProses, MemuatPanel } from "@/components/umpan-balik";
 import PilihCari from "@/components/PilihCari";
+import { KeadaanGagal } from "@/components/ui";
 
 /** 14.2 — Modal alokasi/realokasi sampel (data & aturan dari route sampel/alokasi). */
 
@@ -66,6 +67,7 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
   const [kirim, setKirim] = useState(false);
   const [berubah, setBerubah] = useState(false);
   const [galat, setGalat] = useState<string | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [pemilik, setPemilik] = useState(awal?.pemilik ?? ""); // "" = semua
   const [jenis, setJenis] = useState(awal?.jenis ?? "");
@@ -85,12 +87,13 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
       const res = await fetch(url, { cache: "no-store" });
       const j = await res.json().catch(() => null);
       if (!res.ok || !j) {
-        setGalat(j?.error ?? "Gagal memuat daftar sampel. Tutup lalu buka lagi.");
+        setGalatMuat(j?.error ?? "Gagal memuat daftar sampel.");
         return;
       }
       setData(j as Data);
+      setGalatMuat(null);
     } catch {
-      setGalat("Gagal memuat daftar sampel. Periksa koneksi.");
+      setGalatMuat("Gagal memuat daftar sampel. Periksa koneksi.");
     } finally {
       setMuat(false);
     }
@@ -131,16 +134,28 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
   const bisaDipilih = useMemo(() => tampil.filter((i) => !i.alasan_kunci), [tampil]);
   const semuaTerpilih = bisaDipilih.length > 0 && bisaDipilih.every((i) => pilih.has(i.sampel_id));
   const maks = data?.maks_pindah ?? 0;
+  const tersembunyi = pilih.size - bisaDipilih.filter((i) => pilih.has(i.sampel_id)).length;
   const labelPetugas = (p: Petugas) =>
     `${p.nama} (${LABEL_STATUS[p.status_tugas ?? ""] ?? p.status_tugas ?? "-"}, ${p.jumlah} sampel)${p.nama_pengawas ? `, pengawas ${p.nama_pengawas}` : ""}`;
 
   const jumlahSaring = [jenis, kec, desa, sls].filter(Boolean).length;
 
-  /** Ganti saringan = pilihan dikosongkan, agar sampel tersembunyi tidak ikut terpindah. */
+  /** S15: pilihan dipertahankan saat saringan/pencarian berganti; jumlah yang tersembunyi ditampilkan dan disebut saat konfirmasi. */
   function saring(setel: (v: string) => void, nilai: string) {
     setel(nilai);
-    setPilih(new Set());
     setBatas(PER_HALAMAN);
+  }
+
+  /** "Pilih semua" hanya menambah/melepas yang sedang tampil. */
+  function pilihSemuaTampil() {
+    setPilih((lama) => {
+      const baru = new Set(lama);
+      for (const i of bisaDipilih) {
+        if (semuaTerpilih) baru.delete(i.sampel_id);
+        else baru.add(i.sampel_id);
+      }
+      return baru;
+    });
   }
 
   function centang(id: string) {
@@ -155,7 +170,7 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
     const p = data?.petugas.find((x) => x.tugas_id === tujuan);
     if (!data || !p || pilih.size === 0) return;
     const realokasi = data.items.filter((i) => pilih.has(i.sampel_id) && i.tugas_id && i.tugas_id !== tujuan).length;
-    const tanya = `Pindahkan ${pilih.size} sampel ke ${p.nama}?${realokasi ? ` ${realokasi} di antaranya diambil dari petugas lain.` : ""}`;
+    const tanya = `Pindahkan ${pilih.size} sampel ke ${p.nama}?${realokasi ? ` ${realokasi} di antaranya diambil dari petugas lain.` : ""}${tersembunyi ? ` ${tersembunyi} di antaranya tidak tampil pada saringan sekarang.` : ""}`;
     if (!(await konfirmasi({ judul: tanya, labelYa: "Pindahkan" }))) return;
     setKirim(true);
     setGalat(null);
@@ -285,13 +300,18 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
             type="checkbox"
             checked={semuaTerpilih}
             disabled={kirim || bisaDipilih.length === 0}
-            onChange={() => setPilih(semuaTerpilih ? new Set() : new Set(bisaDipilih.map((i) => i.sampel_id)))}
+            onChange={pilihSemuaTampil}
           />
           Pilih semua hasil saring ({bisaDipilih.length} bisa dipindah dari {tampil.length})
         </label>
 
         <div className="min-h-32 flex-1 overflow-y-auto px-4">
           {muat && !data && <MemuatPanel nama="daftar sampel" />}
+          {galatMuat && (
+            <div className="py-3">
+              <KeadaanGagal pesan={galatMuat} onCobaLagi={() => void muatData()} />
+            </div>
+          )}
           {data && tampil.length === 0 && <p className="py-3 text-sm text-slate-500">Tidak ada sampel pada saringan ini.</p>}
           <ul>
             {tampil.slice(0, batas).map((i) => (
@@ -324,7 +344,17 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
           {galat && <p className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{galat}</p>}
           {info && <p className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{info}</p>}
           {data?.arsip && <p className="text-xs text-slate-500">Kegiatan diarsipkan, alokasi tidak bisa diubah.</p>}
-          {pilih.size > maks && maks > 0 && <p className="text-xs text-amber-700">Maksimal {maks} sampel sekali pindah. Persempit saringan.</p>}
+          {pilih.size > maks && maks > 0 && <p className="text-xs text-amber-700">Maksimal {maks} sampel sekali pindah. Kurangi pilihan.</p>}
+          {pilih.size > 0 && (
+            <p className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span>
+                {pilih.size} terpilih{tersembunyi ? `, ${tersembunyi} di antaranya tidak tampil pada saringan ini` : ""}.
+              </span>
+              <button type="button" onClick={() => setPilih(new Set())} disabled={kirim} className="min-h-11 font-medium text-blue-700 underline sm:min-h-0">
+                Kosongkan pilihan
+              </button>
+            </p>
+          )}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="min-w-0 flex-1 text-xs text-slate-600">
               Pindahkan ke

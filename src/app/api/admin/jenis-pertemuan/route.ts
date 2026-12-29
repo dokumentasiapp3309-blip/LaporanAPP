@@ -72,7 +72,7 @@ export async function POST(req: Request) {
     if (!d.nama || !d.kategori) return galat(400, "Nama dan kategori wajib diisi.");
     const { data, error } = await getSupabaseAdmin().from("jenis_pertemuan").insert(d).select(KOLOM).single();
     if (error) throw error;
-    catatAudit(req, { userId: admin.userId, aksi: "JENIS_PERTEMUAN_TAMBAH", entitas: "jenis_pertemuan", entitasId: null, ringkasan: "Tambah jenis pertemuan", metadata: data });
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_PERTEMUAN_TAMBAH", entitas: "jenis_pertemuan", entitasId: String(data.jenis_pertemuan_id), ringkasan: "Tambah jenis pertemuan", metadata: data });
     return NextResponse.json({ item: data }, { status: 201 });
   } catch (e) {
     return tangani(e);
@@ -91,7 +91,7 @@ export async function PUT(req: Request) {
     const { data, error } = await getSupabaseAdmin().from("jenis_pertemuan").update(d).eq("jenis_pertemuan_id", id).select(KOLOM).maybeSingle();
     if (error) throw error;
     if (!data) return galat(404, "Jenis pertemuan tidak ditemukan.");
-    catatAudit(req, { userId: admin.userId, aksi: "JENIS_PERTEMUAN_UBAH", entitas: "jenis_pertemuan", entitasId: null, ringkasan: "Ubah jenis pertemuan", metadata: data });
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_PERTEMUAN_UBAH", entitas: "jenis_pertemuan", entitasId: id, ringkasan: "Ubah jenis pertemuan", metadata: data });
     return NextResponse.json({ item: data });
   } catch (e) {
     return tangani(e);

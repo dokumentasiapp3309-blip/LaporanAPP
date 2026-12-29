@@ -430,7 +430,7 @@ export type StatusKegiatanForm = (typeof STATUS_KEGIATAN_FORM)[number];
 export const RE_TANGGAL = /^\d{4}-\d{2}-\d{2}$/;
 export const RE_KODE_KEGIATAN = /^[A-Za-z0-9][A-Za-z0-9._\/-]{1,39}$/;
 
-function tanggalValid(s: string): boolean {
+export function tanggalValid(s: string): boolean {
   if (!RE_TANGGAL.test(s)) return false;
   const d = new Date(s + "T00:00:00Z");
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;

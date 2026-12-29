@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
-import { ensureDriveFolderTree } from "@/lib/drive";
+import { pastikanSubfolder, pesanGalatDrive } from "@/lib/drive";
 import { renderDocFromTemplate } from "@/lib/docgen";
 import { pengambilField } from "@/lib/data-field-dokumen";
 import { rakitDokumen } from "@/lib/field-dokumen";
@@ -115,7 +115,7 @@ async function idTemplate(): Promise<string | null> {
   return id ? String(id) : null;
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const s = await sesiAtauGalat();
   if (s instanceof NextResponse) return s;
@@ -127,6 +127,11 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const keg = await bacaKegiatan(id);
     if (!keg) return NextResponse.json({ ok: false, error: "Kegiatan tidak ditemukan." }, { status: 404 });
 
+    // Kartu mandiri disembunyikan bila sesi pelatihan sudah ada: tidak perlu memuat pengguna.
+    if (req.nextUrl.searchParams.has("kartu") && (await bacaSesi(id, !!hak.kegiatan.ada_pelatihan)).some((x) => x.kategori === "PELATIHAN")) {
+      return NextResponse.json({ sembunyi: true });
+    }
+
     const sb = getSupabaseAdmin();
     const bisaUbah = !!hak.hak.bisaUbah && keg.status_kegiatan !== "ARSIP";
 
@@ -136,17 +141,18 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     let panitiaIds: string[] = [];
     let daftarSesi: { sesi_id: string; kategori: string; label: string; peserta_ids: string[] }[] = [];
     if (bisaUbah) {
-      users = await ambilSemua((a, b) =>
-        sb.from("users").select("user_id, nama_lengkap, jabatan, status_pegawai").eq("is_aktif", true).order("nama_lengkap").order("user_id").range(a, b),
-      );
-      users = users.slice(0, USERS_MAKS);
-
-      const roles = await ambilSemua<{ user_id: string }>((a, b) =>
-        sb.from("kegiatan_role").select("user_id").eq("kegiatan_id", id).order("id").range(a, b),
-      );
-      const tugas = await ambilSemua<{ user_id: string; pengawas_id: string | null }>((a, b) =>
-        sb.from("penugasan_petugas").select("user_id, pengawas_id").eq("kegiatan_id", id).order("tugas_id").range(a, b),
-      );
+      const [semuaUser, roles, tugas] = await Promise.all([
+        ambilSemua<(typeof users)[number]>((a, b) =>
+          sb.from("users").select("user_id, nama_lengkap, jabatan, status_pegawai").eq("is_aktif", true).order("nama_lengkap").order("user_id").range(a, b),
+        ),
+        ambilSemua<{ user_id: string }>((a, b) =>
+          sb.from("kegiatan_role").select("user_id").eq("kegiatan_id", id).order("id").range(a, b),
+        ),
+        ambilSemua<{ user_id: string; pengawas_id: string | null }>((a, b) =>
+          sb.from("penugasan_petugas").select("user_id, pengawas_id").eq("kegiatan_id", id).order("tugas_id").range(a, b),
+        ),
+      ]);
+      users = semuaUser.slice(0, USERS_MAKS);
       const tim = new Set<string>();
       if (keg.ketua_tim_id) tim.add(keg.ketua_tim_id);
       for (const r of roles) tim.add(r.user_id);
@@ -358,19 +364,23 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // Folder Drive kegiatan (dibuat bila belum ada, lalu disimpan).
     let folderId: string;
     try {
-      const peta = await ensureDriveFolderTree({
-        tahunAnggaran: keg.tahun_anggaran,
-        kodeKegiatan: keg.kode_kegiatan,
-        namaKegiatan: keg.nama_kegiatan,
-        kegiatanFolderId: keg.folder_drive_id ?? undefined,
-      });
-      folderId = kategori === "EVALUASI" ? peta.subfolders.lapangan : peta.subfolders.pelatihan;
-      if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
-        await getSupabaseAdmin().from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
+      const peta = await pastikanSubfolder(
+        {
+          tahunAnggaran: keg.tahun_anggaran,
+          kodeKegiatan: keg.kode_kegiatan,
+          namaKegiatan: keg.nama_kegiatan,
+          kegiatanFolderId: keg.folder_drive_id ?? undefined,
+        },
+        kategori === "EVALUASI" ? "lapangan" : "pelatihan",
+      );
+      folderId = peta.subfolderId;
+      if (peta.kegiatanFolderId !== keg.folder_drive_id) {
+        const { error } = await getSupabaseAdmin().from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
+        if (error) console.error("[daftar-hadir] simpan folder_drive_id:", error.message);
       }
     } catch (e) {
       console.error("[daftar-hadir] drive", e);
-      return NextResponse.json({ ok: false, error: "Gagal menyiapkan folder Google Drive." }, { status: 502 });
+      return NextResponse.json({ ok: false, error: pesanGalatDrive(e, "Gagal menyiapkan folder Google Drive.") }, { status: 502 });
     }
 
     const tandaSesi = dipilih
@@ -402,7 +412,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     } catch (e) {
       console.error("[daftar-hadir] docgen", e);
       return NextResponse.json(
-        { ok: false, error: "Gagal membuat dokumen dari template. Pastikan ID template benar dan dapat diakses akun Drive penyimpan." },
+        { ok: false, error: pesanGalatDrive(e, "Gagal membuat dokumen dari template. Pastikan ID template benar dan dapat diakses akun Drive penyimpan.") },
         { status: 502 },
       );
     }

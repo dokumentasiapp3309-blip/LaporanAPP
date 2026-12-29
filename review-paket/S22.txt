@@ -1,0 +1,1685 @@
+# S22 Translok & pulsa
+
+===== src/app/(main)/kegiatan/[id]/RekapTranslokPanel.tsx =====
+"use client";
+
+/** P6.5b — Panel Rekap Translok (tab Tahap 4). Hanya pengelola: server menjawab 403 untuk yang lain, panel tersembunyi. */
+import { useCallback, useEffect, useState } from "react";
+import { formatRupiah, tglIndo } from "@/lib/spj";
+import PilihCari from "@/components/PilihCari";
+import { Skeleton, TombolProses, toast } from "@/components/umpan-balik";
+
+interface Data {
+  hak: { bisaUbah: boolean; bisa_buat: boolean };
+  template_siap: boolean;
+  siap: { ppk: boolean; bendahara: boolean; pembuat: boolean };
+  ringkasan: { jumlah_baris: number; total_biaya: number; belum_disetujui: number };
+  pembuat: { default: string | null; opsi: { user_id: string; nama_lengkap: string; peran: string }[] };
+  dokumen: { pdf_url: string | null; docx_url: string | null; generated_at: string | null } | null;
+  peringatan: string[];
+}
+
+export default function RekapTranslokPanel({ kegiatanId, onUbah }: { kegiatanId: string; onUbah?: () => void }) {
+  const url = `/api/kegiatan/${kegiatanId}/rekap-translok`;
+  const [data, setData] = useState<Data | null>(null);
+  const [sembunyi, setSembunyi] = useState(false);
+  const [pembuat, setPembuat] = useState("");
+  const [sibuk, setSibuk] = useState<"DOKUMEN" | "XLSX" | null>(null);
+  const [galat, setGalat] = useState("");
+  const [peringatanBuat, setPeringatanBuat] = useState<string[]>([]);
+
+  const muat = useCallback(async () => {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if ([403, 404, 409].includes(r.status)) return setSembunyi(true);
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.ringkasan) return setGalat(j?.error ?? "Gagal memuat rekap.");
+      setData(j as Data);
+      setPembuat((p) => p || (j as Data).pembuat.default || "");
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  async function buat(format: "DOKUMEN" | "XLSX") {
+    setSibuk(format);
+    setGalat("");
+    setPeringatanBuat([]);
+    try {
+      // XLSX: GET (boleh juga untuk kegiatan arsip); PDF & DOCX: POST
+      const res =
+        format === "XLSX"
+          ? await fetch(`${url}?format=xlsx${pembuat ? `&pembuat_daftar_id=${pembuat}` : ""}`, { cache: "no-store" })
+          : await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ pembuat_daftar_id: pembuat || undefined, format }),
+            });
+      if (!res.ok) {
+        const j = await res.json().catch(() => null);
+        setGalat(j?.error ?? "Gagal membuat rekap.");
+      } else if (format === "XLSX") {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(await res.blob());
+        const nama = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
+        a.download = nama ? decodeURIComponent(nama) : "Rekap Translok.xlsx";
+        a.click();
+        toast("Excel Rekap Translok diunduh");
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      } else {
+        const j = await res.json();
+        setPeringatanBuat(j.peringatan ?? []);
+        toast("PDF & DOCX Rekap Translok dibuat");
+        await muat();
+        onUbah?.();
+      }
+    } catch {
+      setGalat("Gagal terhubung ke server.");
+    }
+    setSibuk(null);
+  }
+
+  if (sembunyi) return null;
+  if (!data) return galat ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs text-red-700">{galat}</p> : <Skeleton baris={3} />;
+
+  const { ringkasan: n, siap, dokumen } = data;
+  const kurang = [
+    n.jumlah_baris === 0 && "Belum ada laporan berstatus Disetujui.",
+    !siap.ppk && "PPK belum diatur (menu Admin > Instansi).",
+    !siap.bendahara && "Bendahara belum diatur (menu Admin > Instansi).",
+    !siap.pembuat && "Kegiatan belum memiliki Ketua Tim atau Operator aktif.",
+  ].filter(Boolean) as string[];
+  const peringatan = Array.from(new Set([...data.peringatan, ...peringatanBuat]));
+
+  return (
+    <section className="space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+      <h2 className="text-base font-semibold text-gray-900">Rekap Translok</h2>
+      <p className="text-sm text-gray-700">
+        {n.jumlah_baris} baris disetujui, total <b>{formatRupiah(n.total_biaya)}</b>. Belum disetujui: {n.belum_disetujui}.
+      </p>
+      {[...kurang, ...(data.template_siap ? [] : ["Template Rekap Translok belum diisi (PDF/DOCX belum bisa dibuat)."]), ...peringatan].map((p) => (
+        <p key={p} className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{p}</p>
+      ))}
+      <div className="text-xs font-medium text-gray-700 sm:w-80">
+        Pembuat Daftar
+        <div className="mt-1 font-normal">
+          <PilihCari
+            label="Pembuat Daftar"
+            value={pembuat}
+            onChange={setPembuat}
+            disabled={sibuk !== null}
+            opsi={data.pembuat.opsi.map((o) => ({ value: o.user_id, label: `${o.nama_lengkap} (${o.peran === "KETUA_TIM" ? "Ketua Tim" : "Operator"})` }))}
+            className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-2.5 text-sm sm:min-h-9"
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <TombolProses sibuk={sibuk === "DOKUMEN"} teksSibuk="Membuat dokumen…" disabled={sibuk !== null || !data.hak.bisa_buat || !data.template_siap || kurang.length > 0} onClick={() => void buat("DOKUMEN")} className="ui-btn ui-btn-utama min-h-11 sm:min-h-9">
+          {dokumen ? "Buat ulang PDF & DOCX" : "Buat PDF & DOCX"}
+        </TombolProses>
+        <TombolProses sibuk={sibuk === "XLSX"} teksSibuk="Menyiapkan…" disabled={sibuk !== null || kurang.length > 0} onClick={() => void buat("XLSX")} className="ui-btn ui-btn-sekunder min-h-11 sm:min-h-9">
+          Unduh Excel
+        </TombolProses>
+      </div>
+      {galat && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+      {dokumen && (
+        <p className="text-xs text-gray-600">
+          Dokumen terakhir{dokumen.generated_at ? ` (${tglIndo(dokumen.generated_at.slice(0, 10))}, UTC)` : ""}:{" "}
+          {dokumen.pdf_url && <a href={dokumen.pdf_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 underline">PDF</a>}{" "}
+          {dokumen.docx_url && <a href={dokumen.docx_url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 underline">DOCX</a>}
+          . Buat ulang bila status atau nominal laporan berubah.
+        </p>
+      )}
+    </section>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/PulsaPanel.tsx =====
+"use client";
+/** PL.3 — Monitoring bukti pulsa per termin. Tombol ubah/hapus hanya bila `bisa_kelola` (server). */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
+import { BarPersen } from "../MonitoringChart";
+import FotoThumb from "./FotoThumb";
+import MenuAksi from "@/components/MenuAksi";
+import { Skeleton, Spinner, TombolProses, konfirmasi, toast } from "@/components/umpan-balik";
+
+interface Orang {
+  user_id: string;
+  nama: string;
+  pegawai: string;
+  tugas: string[];
+  wajib: boolean;
+  manual: boolean | null;
+  foto: { bukti_id: string; urutan: number; drive_url: string; thumb_url: string }[];
+}
+interface Data {
+  aktif: string[];
+  monitoring: Record<string, { total: number; sudah: number; orang: Orang[] }> | null;
+  bisa_kelola?: boolean;
+  dikirim?: Record<string, string | null>;
+}
+
+const TERMIN: Record<string, string> = { PELATIHAN: "Pelatihan", LAPANGAN: "Lapangan" };
+const TUGAS: Record<string, string> = { PENDATAAN: "Pencacah", PENGAWASAN: "Pengawas", SUPERVISI: "Supervisor" };
+const TOMBOL = "ui-btn ui-btn-sekunder min-h-11 sm:min-h-9";
+
+export default function PulsaPanel({ kegiatanId }: { kegiatanId: string }) {
+  const [data, setData] = useState<Data | null>(null);
+  const [pilihan, setPilihan] = useState("");
+  const [memuat, setMemuat] = useState(true);
+  const [sibuk, setSibuk] = useState("");
+  const [cari, setCari] = useState("");
+  const [galat, setGalat] = useState("");
+  const [diperbarui, setDiperbarui] = useState<Date | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const url = `/api/kegiatan/${kegiatanId}/pulsa`;
+
+  const muat = useCallback(async () => {
+    setMemuat(true);
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(j?.error);
+      setData(j);
+      setDiperbarui(new Date());
+      setGalat("");
+    } catch (e) {
+      setGalat((e as Error).message || "Gagal memuat data pulsa.");
+    } finally {
+      setMemuat(false);
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+  useRefreshOtomatis({ muat, memuat, galat: !!galat, diperbarui, elemenRef: ref });
+
+  async function tulis(kunci: string, pesan: string, alamat: string, init: RequestInit) {
+    setSibuk(kunci);
+    try {
+      const r = await fetch(alamat, init);
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(j?.error ?? "Perubahan gagal disimpan.");
+      toast(pesan);
+      await muat();
+    } catch (e) {
+      toast((e as Error).message || "Gagal terhubung ke server.", { gagal: true });
+    } finally {
+      setSibuk("");
+    }
+  }
+
+  const termin = data?.aktif.includes(pilihan) ? pilihan : (data?.aktif[0] ?? "");
+  const m = data?.monitoring?.[termin];
+  const kelola = !!data?.bisa_kelola;
+
+  const json = (method: string, body: object): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const ubah = (o: Orang, ikut: boolean | null) =>
+    tulis(o.user_id, `${o.nama}: ${ikut === null ? "kembali mengikuti aturan" : ikut ? "ditambahkan sebagai penerima" : "dikeluarkan dari penerima"}`, url, json("PUT", { termin, user_id: o.user_id, ikut }));
+
+  const dikirim = data?.dikirim?.[termin] ?? null;
+  const adaFoto = !!m?.orang.some((o) => o.foto.length);
+
+  async function tandai(nilai: boolean) {
+    const ya = await konfirmasi(
+      nilai
+        ? { judul: `Tandai pulsa ${TERMIN[termin]} sudah dikirim?`, pesan: "Penerima akan diminta mengunggah bukti." }
+        : { judul: "Batalkan tanda dikirim?", pesan: "Permintaan bukti ke penerima akan hilang.", bahaya: true },
+    );
+    if (ya) await tulis("tanda", nilai ? `Pulsa ${TERMIN[termin]} ditandai dikirim` : `Tanda dikirim ${TERMIN[termin]} dibatalkan`, url, json("PATCH", { termin, dikirim: nilai }));
+  }
+
+  async function hapus(o: Orang, buktiId: string) {
+    if (await konfirmasi({ judul: "Hapus foto bukti?", pesan: `Foto bukti milik ${o.nama}.`, labelYa: "Hapus", bahaya: true }))
+      await tulis(o.user_id, `Foto bukti ${o.nama} dihapus`, `${url}?bukti_id=${buktiId}`, { method: "DELETE" });
+  }
+
+  const kata = cari.trim().toLowerCase();
+  const tersaring = (orang: Orang[]) => orang.filter((o) => o.nama.toLowerCase().includes(kata));
+
+  const daftar = (judul: string, orang: Orang[], buka: boolean) => (
+    <details open={buka || !!kata} className="rounded-xl border border-gray-200 bg-white px-4 py-1 shadow-sm">
+      <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-gray-900">
+        {judul} ({orang.length})
+      </summary>
+      <ul className="divide-y divide-gray-100">
+        {orang.map((o) => (
+          <li key={o.user_id} className="py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 text-sm text-gray-900">
+                {o.nama}
+                <span className="ml-2 text-xs text-gray-500">
+                  {o.tugas.map((t) => TUGAS[t] ?? t).join(", ")}, {o.pegawai === "MITRA" ? "Mitra" : o.pegawai}
+                  {o.manual !== null && (o.manual ? ", ditambahkan manual" : ", dikeluarkan manual")}
+                </span>
+              </div>
+              {kelola && (
+                <MenuAksi
+                  label={`Aksi untuk ${o.nama}`}
+                  sibuk={!!sibuk}
+                  aksi={[{ teks: o.manual !== null ? "Ikuti aturan" : o.wajib ? "Keluarkan dari penerima" : "Tambahkan sebagai penerima", jalan: () => void ubah(o, o.manual !== null ? null : !o.wajib) }]}
+                />
+              )}
+            </div>
+            {o.foto.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {o.foto.map((f) => (
+                  <div key={f.bukti_id} className="w-24 space-y-1">
+                    <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Bukti ${o.nama} ${f.urutan}`} label={`Foto ${f.urutan}`} />
+                    {kelola && (
+                      <button type="button" disabled={!!sibuk} className="min-h-11 text-xs text-red-700 hover:underline sm:min-h-8" onClick={() => void hapus(o, f.bukti_id)}>
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+
+  return (
+    <div ref={ref} className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {data?.aktif.map((t) => (
+          <button key={t} type="button" aria-pressed={t === termin} onClick={() => setPilihan(t)} className={`${TOMBOL} ${t === termin ? "border-blue-600 bg-blue-50 font-semibold text-blue-700" : ""}`}>
+            {TERMIN[t] ?? t}
+          </button>
+        ))}
+        <button type="button" className={`${TOMBOL} ml-auto`} disabled={memuat} onClick={() => void muat()}>
+          {memuat && <Spinner />} Muat ulang
+        </button>
+      </div>
+      {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {!data && !galat && <Skeleton baris={4} />}
+      {data && !data.monitoring && <p className="text-sm text-gray-500">Tidak ada data pulsa yang bisa Anda lihat.</p>}
+      {m && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="text-sm text-gray-900">
+              {dikirim
+                ? `Pulsa ditandai dikirim ${new Date(dikirim).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" })}`
+                : "Pulsa belum ditandai dikirim. Penerima belum diminta mengunggah bukti."}
+            </p>
+            {kelola && !dikirim && (
+              <TombolProses sibuk={sibuk === "tanda"} disabled={!!sibuk} onClick={() => void tandai(true)} className="ui-btn ui-btn-utama min-h-11 sm:min-h-9">
+                Pulsa sudah dikirim
+              </TombolProses>
+            )}
+            {kelola && dikirim && !adaFoto && (
+              <TombolProses sibuk={sibuk === "tanda"} disabled={!!sibuk} onClick={() => void tandai(false)} className={TOMBOL}>
+                Batalkan tanda
+              </TombolProses>
+            )}
+          </div>
+          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="mb-2 text-sm text-gray-900">
+              {m.total ? `${m.sudah} dari ${m.total} penerima sudah mengunggah` : "Belum ada penerima. Cek penugasan dan pengaturan pulsa."}
+            </p>
+            <BarPersen persen={m.total ? Math.round((m.sudah / m.total) * 100) : 0} label="Bukti pulsa terunggah" />
+          </div>
+          <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama" aria-label="Cari nama penerima" className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm sm:min-h-9 sm:w-72" />
+          {daftar("Belum mengunggah", tersaring(m.orang.filter((o) => o.wajib && !o.foto.length)), true)}
+          {daftar("Sudah mengunggah", tersaring(m.orang.filter((o) => o.wajib && o.foto.length)), false)}
+          {daftar("Bukan penerima", tersaring(m.orang.filter((o) => !o.wajib)), false)}
+        </>
+      )}
+    </div>
+  );
+}
+
+===== src/app/api/kegiatan/[id]/rekap-translok/route.ts =====
+import { NextRequest, NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
+import { ambilKolomPetugas } from "@/lib/data-kolom-petugas";
+import { renderDocFromTemplate } from "@/lib/docgen";
+import { pengambilField } from "@/lib/data-field-dokumen";
+import { rakitDokumen } from "@/lib/field-dokumen";
+import { exportRekapTranslokExcel } from "@/lib/excel";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { RE_UUID, bersihkanNamaFile } from "@/lib/validators";
+import {
+  KODE_REKAP,
+  NAMA_REKAP,
+  bangunDataRekap,
+  galatSyaratRekap,
+  namaBerkasRekap,
+  namaBerkasRekapXlsx,
+  peringatanRekap,
+  periksaPembuat,
+  pilihPembuatDefault,
+  susunBarisRekap,
+  validasiFormatRekap,
+  type AnggaranRekap,
+  type KandidatPembuat,
+  type LaporanRekap,
+  type PejabatRekap,
+  type PelaksanaRekap,
+} from "@/lib/rekap-translok";
+import { catatAudit } from "@/lib/audit";
+
+/**
+ * P6.5 — Rekap Translok (kumulatif per kegiatan; kontrak placeholder `REKAP_TRANSLOK`, Bagian 5).
+ * Memuat nominal -> HANYA pengelola (bisaUbah, bukan Viewer; Aturan 20f / catatan Bagian 10). Petugas/Pengawas/Viewer -> 403.
+ * Hanya laporan DISETUJUI yang direkap. Satu baris `dokumen_spj` per kegiatan (perjadin_id NULL, kode REKAP_TRANSLOK): buat ulang = diperbarui.
+ *  GET  [?format=xlsx][&pembuat_daftar_id=]
+ *        tanpa format -> { kegiatan, hak{bisaUbah, bisa_buat}, template_siap, siap{ppk, bendahara, pembuat}, ringkasan{jumlah_baris, total_biaya,
+ *          belum_disetujui, dilewati}, pembuat{default, opsi[{user_id, nama_lengkap, peran}]}, dokumen{pdf_url, docx_url, generated_at, pembuat_daftar_id}|null, peringatan[] }
+ *        format=xlsx   -> berkas .xlsx (angka saja, JUMLAH = SUM, TTD 3 pihak); tidak disimpan di Drive/DB.
+ *  POST { pembuat_daftar_id?, format?: "PDF"|"DOCX"|"DOKUMEN"|"XLSX" }
+ *        PDF/DOCX/DOKUMEN (default) -> { ok, nama_berkas, pdf_url, docx_url, jumlah_baris, total_biaya, peringatan[] } (keduanya selalu dibuat bersamaan)
+ *        XLSX -> berkas .xlsx (sama dengan GET ?format=xlsx).
+ * Tanpa `export const dynamic` (cacheComponents, Bagian 10).
+ */
+
+export const maxDuration = 60;
+
+const MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+const KOLOM_LAP =
+  "perjadin_id, perjadin_ke, user_id, tugas_id, tgl_berangkat, tgl_kembali, lama_hari, kec_asal_id, kec_tujuan_id, total_biaya, status_laporan";
+
+interface KegRow {
+  kegiatan_id: string;
+  kode_kegiatan: string;
+  nama_kegiatan: string;
+  tahun_anggaran: number;
+  tipe_kegiatan: string;
+  ada_translok?: boolean;
+  status_kegiatan: string;
+  folder_drive_id: string | null;
+  anggaran_id: string | null;
+  ketua_tim_id: string | null;
+}
+type UserRow = PelaksanaRekap & { user_id: string; is_aktif?: boolean | null };
+
+type Galat = { status: number; error: string };
+const galat = (status: number, error: string): Galat => ({ status, error });
+const balasGalat = (g: Galat) => NextResponse.json({ ok: false, error: g.error }, { status: g.status });
+
+async function sesiAtauGalat(): Promise<{ userId: string } | NextResponse> {
+  try {
+    const sesi = await requireSession();
+    const userId = idPengguna(sesi);
+    if (!userId) return NextResponse.json({ ok: false, error: "Sesi tidak valid." }, { status: 401 });
+    return { userId };
+  } catch (e) {
+    const pesan = e instanceof Error ? e.message : "";
+    if (pesan === "MUST_CHANGE_PASSWORD") return NextResponse.json({ ok: false, error: "Anda harus mengganti password terlebih dahulu." }, { status: 403 });
+    if (pesan === "FORBIDDEN") return NextResponse.json({ ok: false, error: "Akses ditolak." }, { status: 403 });
+    return NextResponse.json({ ok: false, error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  }
+}
+
+/** Pengelola = bisaUbah (Admin/Ketua Tim/Operator/Pembuat), bukan Viewer. `bisaBuat` = pengelola & kegiatan bukan ARSIP. */
+function hakPengelola(akses: NonNullable<Awaited<ReturnType<typeof getKegiatanHak>>>, arsip: boolean): { pengelola: boolean; bisaBuat: boolean } {
+  const a = akses as unknown as { isViewer?: boolean; hak: { bisaUbah?: boolean; isViewer?: boolean } };
+  const viewer = !!(a.isViewer || a.hak.isViewer);
+  const pengelola = !!a.hak.bisaUbah && !viewer;
+  return { pengelola, bisaBuat: pengelola && !arsip };
+}
+
+async function bacaKegiatan(id: string): Promise<KegRow | null> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("kegiatan")
+    .select("kegiatan_id, kode_kegiatan, nama_kegiatan, tahun_anggaran, tipe_kegiatan, status_kegiatan, folder_drive_id, anggaran_id, ketua_tim_id, ada_translok")
+    .eq("kegiatan_id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as KegRow | null) ?? null;
+}
+
+async function bacaTemplateId(kode: string): Promise<string | null> {
+  const { data, error } = await getSupabaseAdmin().from("master_template_doc").select("google_doc_id").eq("kode_template", kode).eq("is_aktif", true).limit(1);
+  if (error) throw new Error(error.message);
+  const r = (data as { google_doc_id: string | null }[] | null)?.[0];
+  return r?.google_doc_id ? String(r.google_doc_id) : null;
+}
+
+async function bacaUsers(ids: string[]): Promise<Map<string, UserRow>> {
+  const peta = new Map<string, UserRow>();
+  const sb = getSupabaseAdmin();
+  for (const bagian of potong(Array.from(new Set(ids.filter(Boolean))), 100)) {
+    const { data, error } = await sb.from("users").select("user_id, nama_lengkap, id_pegawai, nik, status_pegawai, is_aktif").in("user_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const u of (data ?? []) as UserRow[]) peta.set(u.user_id, u);
+  }
+  return peta;
+}
+
+interface DataRekap {
+  keg: KegRow;
+  anggaran: AnggaranRekap | null;
+  kabupaten: string | null;
+  ppk: PejabatRekap | null;
+  bendahara: PejabatRekap | null;
+  kandidat: KandidatPembuat[];
+  pembuatId: string | null;
+  pembuat: PejabatRekap | null;
+  hasil: ReturnType<typeof susunBarisRekap>;
+}
+
+/** Baca semua data rekap (laporan kegiatan, referensi, pejabat, kandidat Pembuat Daftar). Pembuat diminta tak valid -> galat 422. */
+async function muatRekap(keg: KegRow, pemanggilId: string, pembuatDiminta: string | null): Promise<{ galat: Galat } | { data: DataRekap }> {
+  const sb = getSupabaseAdmin();
+  const laporan = await ambilSemua<LaporanRekap>((a, b) =>
+    sb.from("laporan_perjadin").select(KOLOM_LAP).eq("kegiatan_id", keg.kegiatan_id).order("created_at").order("perjadin_id").range(a, b),
+  );
+
+  const { data: insData, error: insErr } = await sb
+    .from("pengaturan_instansi")
+    .select("nama_kabupaten, default_kec_asal_id, bendahara_id, ppk_id")
+    .eq("id", 1)
+    .maybeSingle();
+  if (insErr) throw new Error(insErr.message);
+  const ins = insData as { nama_kabupaten: string | null; default_kec_asal_id: string | null; bendahara_id: string | null; ppk_id: string | null } | null;
+
+  let anggaran: AnggaranRekap | null = null;
+  if (keg.anggaran_id) {
+    const { data, error } = await sb.from("master_anggaran").select("program, kegiatan_anggaran, output, komponen, akun").eq("anggaran_id", keg.anggaran_id).maybeSingle();
+    if (error) throw new Error(error.message);
+    anggaran = (data as AnggaranRekap | null) ?? null;
+  }
+
+  // Kandidat Pembuat Daftar = Ketua Tim kegiatan + kegiatan_role KETUA_TIM/OPERATOR (akun aktif).
+  const { data: roleData, error: roleErr } = await sb.from("kegiatan_role").select("user_id, peran").eq("kegiatan_id", keg.kegiatan_id).in("peran", ["KETUA_TIM", "OPERATOR"]);
+  if (roleErr) throw new Error(roleErr.message);
+  const peranPer = new Map<string, "KETUA_TIM" | "OPERATOR">();
+  if (keg.ketua_tim_id) peranPer.set(keg.ketua_tim_id, "KETUA_TIM");
+  for (const r of (roleData ?? []) as { user_id: string; peran: "KETUA_TIM" | "OPERATOR" }[]) {
+    if (!peranPer.has(r.user_id) || r.peran === "KETUA_TIM") peranPer.set(r.user_id, r.peran);
+  }
+
+  const semuaId = [
+    ...laporan.map((l) => l.user_id),
+    ...Array.from(peranPer.keys()),
+    ...[ins?.ppk_id, ins?.bendahara_id].filter((x): x is string => !!x),
+  ];
+  const users = await bacaUsers(semuaId);
+
+  const kandidat: KandidatPembuat[] = Array.from(peranPer.entries())
+    .filter(([uid]) => users.get(uid)?.is_aktif !== false && users.has(uid))
+    .map(([uid, peran]) => ({ user_id: uid, nama_lengkap: String(users.get(uid)?.nama_lengkap ?? ""), peran }))
+    .sort((a, b) => (a.peran === b.peran ? a.nama_lengkap.localeCompare(b.nama_lengkap, "id") : a.peran === "KETUA_TIM" ? -1 : 1));
+
+  let pembuatId = pembuatDiminta;
+  if (pembuatId) {
+    const tolak = periksaPembuat(pembuatId, kandidat);
+    if (tolak) return { galat: galat(422, tolak) };
+  } else {
+    pembuatId = pilihPembuatDefault({ pemanggilId, ketuaTimId: keg.ketua_tim_id, kandidat });
+  }
+
+  const idKec = Array.from(
+    new Set([...laporan.flatMap((l) => [l.kec_asal_id, l.kec_tujuan_id]), ins?.default_kec_asal_id].filter((x): x is string => !!x)),
+  );
+  const namaKec = new Map<string, string>();
+  for (const bagian of potong(idKec, 100)) {
+    const { data, error } = await sb.from("master_kecamatan").select("kec_id, nama_kec").in("kec_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const k of (data ?? []) as { kec_id: string; nama_kec: string }[]) namaKec.set(k.kec_id, k.nama_kec);
+  }
+
+  const pelaksana = new Map<string, PelaksanaRekap>();
+  for (const [uid, u] of users) pelaksana.set(uid, u);
+  const hasil = susunBarisRekap(laporan, { pelaksana, namaKec, kecAsalDefaultId: ins?.default_kec_asal_id ?? null });
+
+  return {
+    data: {
+      keg,
+      anggaran,
+      kabupaten: ins?.nama_kabupaten ?? null,
+      ppk: ins?.ppk_id ? users.get(ins.ppk_id) ?? null : null,
+      bendahara: ins?.bendahara_id ? users.get(ins.bendahara_id) ?? null : null,
+      kandidat,
+      pembuatId,
+      pembuat: pembuatId ? users.get(pembuatId) ?? null : null,
+      hasil,
+    },
+  };
+}
+
+/** Sesi -> UUID -> hak lihat (404) -> Lapangan (409) -> pengelola (403). Kembalikan konteks atau respons galat. */
+async function siapkan(id: string, perluBuat: boolean): Promise<NextResponse | { userId: string; keg: KegRow; arsip: boolean }> {
+  const s = await sesiAtauGalat();
+  if (s instanceof NextResponse) return s;
+  if (!RE_UUID.test(id)) return balasGalat(galat(404, "Kegiatan tidak ditemukan."));
+  const akses = await getKegiatanHak(s.userId, id);
+  if (!akses) return balasGalat(galat(404, "Kegiatan tidak ditemukan."));
+  const keg = await bacaKegiatan(id);
+  if (!keg) return balasGalat(galat(404, "Kegiatan tidak ditemukan."));
+  if (keg.tipe_kegiatan !== "LAPANGAN") return balasGalat(galat(409, "Rekap Translok hanya untuk kegiatan Lapangan."));
+  if (keg.ada_translok === false) return balasGalat(galat(409, "Translok nonaktif untuk kegiatan ini."));
+  const arsip = keg.status_kegiatan === "ARSIP";
+  const { pengelola, bisaBuat } = hakPengelola(akses, arsip);
+  if (!pengelola) return balasGalat(galat(403, "Rekap Translok memuat nominal biaya dan hanya dapat diakses Ketua Tim/Operator."));
+  if (perluBuat && !bisaBuat) return balasGalat(galat(409, "Kegiatan sudah diarsipkan."));
+  return { userId: s.userId, keg, arsip };
+}
+
+function berkasXlsx(d: DataRekap): NextResponse {
+  const bangun = bangunDataRekap({
+    namaKegiatan: d.keg.nama_kegiatan,
+    anggaran: d.anggaran,
+    kabupaten: d.kabupaten,
+    baris: d.hasil.baris,
+    total: d.hasil.total,
+    ppk: d.ppk as PejabatRekap,
+    bendahara: d.bendahara as PejabatRekap,
+    pembuat: d.pembuat as PejabatRekap,
+  });
+  const buf = exportRekapTranslokExcel(bangun.excel);
+  const nama = bersihkanNamaFile(namaBerkasRekapXlsx(d.keg.kode_kegiatan), "Rekap Translok.xlsx");
+  return new NextResponse(new Uint8Array(buf), {
+    status: 200,
+    headers: {
+      "Content-Type": MIME_XLSX,
+      "Content-Disposition": `attachment; filename="rekap-translok.xlsx"; filename*=UTF-8''${encodeURIComponent(nama)}`,
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  try {
+    const k = await siapkan(id, false);
+    if (k instanceof NextResponse) return k;
+
+    const fmt = req.nextUrl.searchParams.get("format");
+    const f = validasiFormatRekap(fmt);
+    if (f.galat) return balasGalat(galat(422, f.galat));
+    const pembuatQ = req.nextUrl.searchParams.get("pembuat_daftar_id");
+    if (pembuatQ && !RE_UUID.test(pembuatQ)) return balasGalat(galat(422, "pembuat_daftar_id tidak valid."));
+
+    const m = await muatRekap(k.keg, k.userId, pembuatQ || null);
+    if ("galat" in m) return balasGalat(m.galat);
+    const d = m.data;
+
+    if (fmt && f.format === "XLSX") {
+      const tolak = galatSyaratRekap({ jumlahBaris: d.hasil.baris.length, ppk: d.ppk, bendahara: d.bendahara, pembuat: d.pembuat });
+      if (tolak) return balasGalat(galat(409, tolak));
+      return berkasXlsx(d);
+    }
+
+    const sb = getSupabaseAdmin();
+    const { data: dokData, error: dokErr } = await sb
+      .from("dokumen_spj")
+      .select("drive_pdf_id, drive_docx_id, generated_at, pembuat_daftar_id")
+      .eq("kegiatan_id", k.keg.kegiatan_id)
+      .eq("kode_template", KODE_REKAP)
+      .is("perjadin_id", null)
+      .order("generated_at", { ascending: false })
+      .limit(1);
+    if (dokErr) throw new Error(dokErr.message);
+    const dok = (dokData as { drive_pdf_id: string | null; drive_docx_id: string | null; generated_at: string | null; pembuat_daftar_id: string | null }[] | null)?.[0];
+
+    return NextResponse.json({
+      kegiatan: { kegiatan_id: k.keg.kegiatan_id, kode_kegiatan: k.keg.kode_kegiatan, nama_kegiatan: k.keg.nama_kegiatan },
+      hak: { bisaUbah: true, bisa_buat: !k.arsip },
+      template_siap: !!(await bacaTemplateId(KODE_REKAP)),
+      siap: { ppk: !!d.ppk, bendahara: !!d.bendahara, pembuat: !!d.pembuat },
+      ringkasan: {
+        jumlah_baris: d.hasil.baris.length,
+        total_biaya: d.hasil.total,
+        belum_disetujui: d.hasil.belumDisetujui,
+        dilewati: d.hasil.dilewati.length,
+      },
+      pembuat: { default: d.pembuatId, opsi: d.kandidat },
+      dokumen: dok
+        ? {
+            pdf_url: tautanBerkas(k.userId, dok.drive_pdf_id),
+            docx_url: tautanBerkas(k.userId, dok.drive_docx_id),
+            generated_at: dok.generated_at,
+            pembuat_daftar_id: dok.pembuat_daftar_id,
+          }
+        : null,
+      peringatan: peringatanRekap(d.hasil),
+    });
+  } catch (e) {
+    console.error("[rekap-translok GET]", e);
+    return balasGalat(galat(500, "Gagal membaca data Rekap Translok."));
+  }
+}
+
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  let body: { pembuat_daftar_id?: unknown; format?: unknown };
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    body = {};
+  }
+  try {
+    const k = await siapkan(id, true);
+    if (k instanceof NextResponse) return k;
+
+    const f = validasiFormatRekap(body?.format);
+    if (f.galat) return balasGalat(galat(422, f.galat));
+    const pembuatId = body?.pembuat_daftar_id === undefined || body?.pembuat_daftar_id === null || body?.pembuat_daftar_id === "" ? null : String(body.pembuat_daftar_id);
+    if (pembuatId && !RE_UUID.test(pembuatId)) return balasGalat(galat(422, "pembuat_daftar_id tidak valid."));
+
+    const m = await muatRekap(k.keg, k.userId, pembuatId);
+    if ("galat" in m) return balasGalat(m.galat);
+    const d = m.data;
+    const tolak = galatSyaratRekap({ jumlahBaris: d.hasil.baris.length, ppk: d.ppk, bendahara: d.bendahara, pembuat: d.pembuat });
+    if (tolak) return balasGalat(galat(409, tolak));
+
+    if (f.format === "XLSX") return berkasXlsx(d);
+
+    const templateId = await bacaTemplateId(KODE_REKAP);
+    if (!templateId) return balasGalat(galat(409, `Template ${KODE_REKAP} belum diisi Admin (menu Admin > Template Docs).`));
+
+    const sb = getSupabaseAdmin();
+    let folderId: string;
+    try {
+      const peta = await ensureDriveFolderTree({
+        tahunAnggaran: k.keg.tahun_anggaran,
+        kodeKegiatan: k.keg.kode_kegiatan,
+        namaKegiatan: k.keg.nama_kegiatan,
+        kegiatanFolderId: k.keg.folder_drive_id ?? undefined,
+      });
+      folderId = peta.subfolders.perjadin;
+      if (peta.kegiatanFolderId && peta.kegiatanFolderId !== k.keg.folder_drive_id) {
+        await sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", k.keg.kegiatan_id);
+      }
+    } catch (e) {
+      console.error("[rekap-translok] drive", e);
+      return balasGalat(galat(502, "Gagal menyiapkan folder Google Drive."));
+    }
+
+    const kolom = await ambilKolomPetugas(sb, d.hasil.baris);
+    const fieldUntuk = pengambilField(sb, k.keg.kegiatan_id);
+    const bangun = bangunDataRekap({
+      kolom,
+      namaKegiatan: d.keg.nama_kegiatan,
+      anggaran: d.anggaran,
+      kabupaten: d.kabupaten,
+      baris: d.hasil.baris,
+      total: d.hasil.total,
+      ppk: d.ppk as PejabatRekap,
+      bendahara: d.bendahara as PejabatRekap,
+      pembuat: d.pembuat as PejabatRekap,
+    });
+    const peringatan = new Set<string>(peringatanRekap(d.hasil));
+    if (!d.anggaran) peringatan.add("Kegiatan belum memiliki anggaran: program, kegiatan, output, komponen, dan akun di Rekap dikosongkan.");
+    if (!String(d.kabupaten ?? "").trim()) peringatan.add("Nama kabupaten belum diatur di Pengaturan Instansi: {{kabupaten}} dikosongkan.");
+
+    const namaBerkas = bersihkanNamaFile(namaBerkasRekap(d.keg.kode_kegiatan), NAMA_REKAP);
+    let rendered: Awaited<ReturnType<typeof renderDocFromTemplate>> | null = null;
+    try {
+      rendered = await renderDocFromTemplate({ templateId, outName: namaBerkas, folderId, ...rakitDokumen({ ...(await fieldUntuk(templateId)), khusus: bangun.dataMap, tables: bangun.tables }) });
+
+      // Satu baris dokumen_spj per kegiatan (perjadin_id NULL): ada -> diperbarui, file lama ke Sampah.
+      const { data: lamaData, error: lamaErr } = await sb
+        .from("dokumen_spj")
+        .select("spj_id, drive_pdf_id, drive_docx_id")
+        .eq("kegiatan_id", k.keg.kegiatan_id)
+        .eq("kode_template", KODE_REKAP)
+        .is("perjadin_id", null);
+      if (lamaErr) throw new Error(lamaErr.message);
+      const lama = (lamaData ?? []) as { spj_id: string; drive_pdf_id: string | null; drive_docx_id: string | null }[];
+      const kolom = { drive_pdf_id: rendered.pdfId, drive_docx_id: rendered.docxId, generated_at: new Date().toISOString(), pembuat_daftar_id: d.pembuatId };
+      if (lama.length > 0) {
+        const { error } = await sb.from("dokumen_spj").update(kolom).eq("spj_id", lama[0].spj_id);
+        if (error) throw new Error(error.message);
+        for (const baris of lama) {
+          for (const fid of [baris.drive_pdf_id, baris.drive_docx_id]) {
+            if (fid) await trashDriveFile(fid).catch((e) => console.error("[rekap-translok] trash lama", e));
+          }
+        }
+      } else {
+        const { error } = await sb.from("dokumen_spj").insert({ perjadin_id: null, kegiatan_id: k.keg.kegiatan_id, kode_template: KODE_REKAP, ...kolom });
+        if (error) throw new Error(error.message);
+      }
+
+      const hilang = (rendered.placeholderTidakDitemukan ?? []).filter((x) => bangun.kunciWajib.includes(x));
+      if (hilang.length) peringatan.add(`Template ${KODE_REKAP} belum memuat placeholder: ${hilang.map((x) => `{{${x}}}`).join(", ")}.`);
+      if (rendered.tabelTidakDitemukan?.length) peringatan.add(`Template ${KODE_REKAP}: baris tabel dengan {{${rendered.tabelTidakDitemukan.join("}}, {{")}}} tidak ditemukan.`);
+    } catch (e) {
+      console.error("[rekap-translok] render", e);
+      if (rendered) {
+        for (const fid of [rendered.pdfId, rendered.docxId]) await trashDriveFile(fid).catch(() => undefined);
+      }
+      return balasGalat(galat(500, `Gagal membuat ${NAMA_REKAP}. Pastikan template ${KODE_REKAP} benar dan dapat diakses akun Drive penyimpan.`));
+    }
+
+    catatAudit(req, { userId: k.userId, aksi: "REKAP_TRANSLOK_CETAK", entitas: "dokumen_spj", entitasId: null, kegiatanId: id, ringkasan: "Cetak rekap translok", metadata: { baris: d.hasil.baris.length, total: d.hasil.total } });
+    return NextResponse.json({
+      ok: true,
+      nama_berkas: namaBerkas,
+      pdf_url: tautanBerkas(k.userId, rendered.pdfId),
+      docx_url: tautanBerkas(k.userId, rendered.docxId),
+      jumlah_baris: d.hasil.baris.length,
+      total_biaya: d.hasil.total,
+      peringatan: Array.from(peringatan),
+    });
+  } catch (e) {
+    console.error("[rekap-translok POST]", e);
+    return balasGalat(galat(500, "Gagal membuat Rekap Translok."));
+  }
+}
+
+===== src/app/api/kegiatan/[id]/pulsa/route.ts =====
+// PL.1 — Bukti transfer pulsa.
+// GET -> {aktif, saya, monitoring?}   GET ?lihat=bukti_id -> isi gambar (lewat API agar tidak kena 429 Google)
+// POST multipart {file, termin} (milik sendiri, maks 3)
+// PUT {termin, user_id, ikut: true|false|null} (pengelola)   PATCH {termin, dikirim: boolean} (pengelola)   DELETE ?bukti_id= (pengelola)
+import { kirimFoto } from "@/lib/foto-respons";
+import { NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
+import { ambilSemua } from "@/lib/supabase-util";
+import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { periksaFileFoto } from "@/lib/sampel-foto";
+import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID } from "@/lib/validators";
+import { MAKS_FOTO_PULSA, TERMIN_PULSA, dikirimPada, hitungWajib, kolomDikirim, pengaturanTermin, type TerminPulsa } from "@/lib/pulsa";
+import { catatAudit } from "@/lib/audit";
+
+type Ctx = { params: Promise<{ id: string }> };
+type Bukti = { bukti_id: string; user_id: string; termin: string; urutan: number; drive_file_id: string; drive_url: string };
+
+const galat = (status: number, error: string) => NextResponse.json({ error }, { status });
+const terminSah = (v: unknown): v is TerminPulsa => (TERMIN_PULSA as readonly unknown[]).includes(v);
+
+async function siap(ctx: Ctx) {
+  const s = await requireSession();
+  const { id } = await ctx.params;
+  const h = RE_UUID.test(id) ? await getKegiatanHak(s.userId, id) : null;
+  if (!h) throw new Error("NOT_FOUND");
+  // Pemantau: Admin, Viewer, Ketua Tim/pembuat, Operator (juga saat ARSIP). Pengawas/Supervisi tidak.
+  const pantau = h.isAdmin || h.isViewer || h.hak.peranSaya.some((p) => ["Ketua Tim", "Pembuat", "Operator"].includes(p));
+  return { id, uid: s.userId, h, pantau, arsip: h.kegiatan.status_kegiatan === "ARSIP", db: getSupabaseAdmin() };
+}
+
+function tangani(e: unknown) {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return galat(401, "Sesi berakhir. Silakan login ulang.");
+  if (m === "MUST_CHANGE_PASSWORD") return galat(403, "Anda wajib mengganti password dulu.");
+  if (m === "FORBIDDEN") return galat(403, "Akses ditolak.");
+  if (m === "NOT_FOUND") return galat(404, "Kegiatan tidak ditemukan.");
+  console.error("[pulsa]", e);
+  return galat(500, "Terjadi kesalahan server.");
+}
+
+/** Penugasan, pegawai, dan pengecualian satu kegiatan (opsional hanya satu user). */
+async function dataWajib(id: string, hanyaUid?: string) {
+  const db = getSupabaseAdmin();
+  const penugasan = await ambilSemua<{ user_id: string; status_tugas: string | null }>((a, b) => {
+    let q = db.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", id);
+    if (hanyaUid) q = q.eq("user_id", hanyaUid);
+    return q.order("tugas_id").range(a, b);
+  });
+  const ids = Array.from(new Set(penugasan.map((p) => p.user_id)));
+  const users = new Map<string, { nama: string; pegawai: string }>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await db.from("users").select("user_id, nama_lengkap, status_pegawai").in("user_id", ids.slice(i, i + 200));
+    if (error) throw error;
+    for (const u of data ?? []) users.set(String(u.user_id), { nama: String(u.nama_lengkap), pegawai: String(u.status_pegawai) });
+  }
+  const { data: manual, error } = await db.from("pulsa_peserta").select("termin, user_id, ikut").eq("kegiatan_id", id);
+  if (error) throw error;
+  const pegawai = new Map([...users].map(([k, v]) => [k, v.pegawai]));
+  const wajib = (k: Record<string, unknown>, t: TerminPulsa) =>
+    hitungWajib(
+      pengaturanTermin(k, t),
+      penugasan,
+      pegawai,
+      new Map((manual ?? []).filter((m) => m.termin === t).map((m) => [String(m.user_id), m.ikut === true])),
+    );
+  return { penugasan, users, manual: manual ?? [], wajib };
+}
+
+const foto = (f: Bukti, kegiatanId: string, userId: string) => ({
+  bukti_id: f.bukti_id,
+  urutan: f.urutan,
+  drive_url: tautanBerkas(userId, f.drive_file_id),
+  thumb_url: `/api/kegiatan/${kegiatanId}/pulsa?lihat=${f.bukti_id}&ukuran=kecil`,
+});
+
+/** Isi satu foto bukti: pemantau semua, selain itu hanya milik sendiri (tidak berhak -> 404). */
+async function kirimGambar(a: Awaited<ReturnType<typeof siap>>, buktiId: string, kecil: boolean) {
+  if (!RE_UUID.test(buktiId)) return galat(422, "bukti_id tidak valid.");
+  let q = a.db.from("pulsa_bukti").select("drive_file_id").eq("bukti_id", buktiId).eq("kegiatan_id", a.id);
+  if (!a.pantau) q = q.eq("user_id", a.uid);
+  const { data, error } = await q.maybeSingle();
+  if (error) throw error;
+  if (!data?.drive_file_id) return galat(404, "Foto tidak ditemukan.");
+  return kirimFoto(String(data.drive_file_id), kecil);
+}
+
+export async function GET(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    const lihat = new URL(req.url).searchParams.get("lihat");
+    if (lihat) return await kirimGambar(a, lihat, new URL(req.url).searchParams.get("ukuran") === "kecil");
+    if (new URL(req.url).searchParams.has("saya")) a.pantau = false; // tampilan HP: data sendiri saja
+    const k = a.h.kegiatan;
+    const aktif = TERMIN_PULSA.filter((t) => pengaturanTermin(k, t).aktif);
+    if (!aktif.length) return NextResponse.json({ aktif, saya: {}, monitoring: null });
+    const d = await dataWajib(a.id, a.pantau ? undefined : a.uid);
+    const bukti = await ambilSemua<Bukti>((x, y) => {
+      let q = a.db.from("pulsa_bukti").select("bukti_id, user_id, termin, urutan, drive_file_id, drive_url").eq("kegiatan_id", a.id);
+      if (!a.pantau) q = q.eq("user_id", a.uid);
+      return q.order("bukti_id").range(x, y);
+    });
+    const milik = (t: string, u: string) => bukti.filter((f) => f.termin === t && f.user_id === u).sort((p, q) => p.urutan - q.urutan).map((f) => foto(f, a.id, a.uid));
+    const saya = Object.fromEntries(aktif.map((t) => [t, { wajib: !!dikirimPada(k, t) && d.wajib(k, t).has(a.uid), foto: milik(t, a.uid) }]));
+    const monitoring = a.pantau
+      ? Object.fromEntries(
+          aktif.map((t) => {
+            const w = d.wajib(k, t);
+            const orang = Array.from(new Set(d.penugasan.map((p) => p.user_id))).map((u) => ({
+              user_id: u,
+              nama: d.users.get(u)?.nama ?? "-",
+              pegawai: d.users.get(u)?.pegawai ?? "-",
+              tugas: Array.from(new Set(d.penugasan.filter((p) => p.user_id === u).map((p) => p.status_tugas))),
+              wajib: w.has(u),
+              manual: d.manual.find((m) => m.termin === t && m.user_id === u)?.ikut ?? null,
+              foto: milik(t, u),
+            }));
+            orang.sort((p, q) => p.nama.localeCompare(q.nama, "id"));
+            return [t, { total: w.size, sudah: orang.filter((o) => o.wajib && o.foto.length).length, orang }];
+          }),
+        )
+      : null;
+    const dikirim = Object.fromEntries(aktif.map((t) => [t, dikirimPada(k, t)]));
+    return NextResponse.json({ aktif, saya, monitoring, dikirim, bisa_kelola: a.h.hak.bisaUbah, arsip: a.arsip, maks: MAKS_FOTO_PULSA });
+  } catch (e) {
+    return tangani(e);
+  }
+}
+
+export async function POST(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    if (a.arsip) return galat(409, "Kegiatan diarsipkan.");
+    const form = await req.formData().catch(() => null);
+    const termin = form?.get("termin");
+    const file = form?.get("file");
+    if (!terminSah(termin)) return galat(422, "Termin tidak valid.");
+    if (!(file instanceof File)) return galat(422, "File foto wajib dikirim.");
+    const pesan = periksaFileFoto(file.name, file.size);
+    if (pesan) return galat(422, pesan);
+  if (!(await isiBerkasCocok(file, file.name))) return galat(422, PESAN_ISI_TIDAK_COCOK);
+    const kg = a.h.kegiatan;
+    if (!dikirimPada(kg, termin)) return galat(409, "Pulsa termin ini belum ditandai dikirim.");
+    const d = await dataWajib(a.id, a.uid);
+    if (!d.wajib(kg, termin).has(a.uid)) return galat(403, "Anda tidak terdaftar sebagai penerima pulsa termin ini.");
+
+    const { data: ada, error: eAda } = await a.db.from("pulsa_bukti").select("urutan").eq("kegiatan_id", a.id).eq("termin", termin).eq("user_id", a.uid);
+    if (eAda) throw eAda;
+    const urutan = [1, 2, 3].find((n) => !(ada ?? []).some((f) => f.urutan === n));
+    if (!urutan) return galat(409, `Foto maksimal ${MAKS_FOTO_PULSA} per termin.`);
+
+    const tree = await ensureDriveFolderTree({
+      tahunAnggaran: kg.tahun_anggaran as number,
+      kodeKegiatan: String(kg.kode_kegiatan),
+      namaKegiatan: String(kg.nama_kegiatan),
+      kegiatanFolderId: (kg.folder_drive_id as string | null) ?? undefined,
+    });
+    if (tree.kegiatanFolderId !== kg.folder_drive_id) {
+      await a.db.from("kegiatan").update({ folder_drive_id: tree.kegiatanFolderId }).eq("kegiatan_id", a.id);
+    }
+    const png = file.name.toLowerCase().endsWith(".png");
+    const up = await uploadFileToDrive({
+      buffer: Buffer.from(await file.arrayBuffer()),
+      fileName: `pulsa_${termin.toLowerCase()}_${a.uid.slice(0, 8)}_${urutan}_${Date.now()}.${png ? "png" : "jpg"}`,
+      mimeType: png ? "image/png" : "image/jpeg",
+      folderId: await ensureSubfolder(tree.kegiatanFolderId, "Bukti Pulsa"),
+    });
+    const { data, error } = await a.db
+      .from("pulsa_bukti")
+      .insert({ kegiatan_id: a.id, user_id: a.uid, termin, urutan, drive_file_id: up.fileId, drive_url: up.url })
+      .select("bukti_id, user_id, termin, urutan, drive_file_id, drive_url")
+      .single();
+    if (error) {
+      await trashDriveFile(up.fileId).catch(() => {});
+      if (error.code === "23505") return galat(409, "Foto bentrok dengan unggahan lain, coba lagi.");
+      throw error;
+    }
+    return NextResponse.json({ item: foto(data as Bukti, a.id, a.uid) }, { status: 201 });
+  } catch (e) {
+    return tangani(e);
+  }
+}
+
+export async function PUT(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    if (!a.h.hak.bisaUbah) return galat(403, "Hanya pengelola kegiatan.");
+    const b = (await req.json().catch(() => null)) as { termin?: unknown; user_id?: unknown; ikut?: unknown } | null;
+    const termin = b?.termin;
+    const uid = String(b?.user_id ?? "");
+    const ikut = b?.ikut;
+    if (!terminSah(termin) || !RE_UUID.test(uid) || !(ikut === null || typeof ikut === "boolean")) return galat(422, "Data tidak valid.");
+    const d = await dataWajib(a.id, uid);
+    if (!d.penugasan.length) return galat(422, "Orang ini tidak punya penugasan di kegiatan ini.");
+    const { error } =
+      ikut === null
+        ? await a.db.from("pulsa_peserta").delete().eq("kegiatan_id", a.id).eq("termin", termin).eq("user_id", uid)
+        : await a.db.from("pulsa_peserta").upsert({ kegiatan_id: a.id, termin, user_id: uid, ikut });
+    if (error) throw error;
+    catatAudit(req, { userId: a.uid, aksi: "PULSA_PESERTA", entitas: "pulsa_peserta", entitasId: uid, kegiatanId: a.id, ringkasan: "Ubah peserta pulsa", metadata: { termin, ikut } });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return tangani(e);
+  }
+}
+
+export async function PATCH(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    if (!a.h.hak.bisaUbah) return galat(403, "Hanya pengelola kegiatan.");
+    const b = (await req.json().catch(() => null)) as { termin?: unknown; dikirim?: unknown } | null;
+    const termin = b?.termin;
+    if (!terminSah(termin) || typeof b?.dikirim !== "boolean") return galat(422, "Data tidak valid.");
+    if (!pengaturanTermin(a.h.kegiatan, termin).aktif) return galat(409, "Pulsa termin ini tidak diaktifkan.");
+    if (!b.dikirim) {
+      const { count, error } = await a.db.from("pulsa_bukti").select("bukti_id", { count: "exact", head: true }).eq("kegiatan_id", a.id).eq("termin", termin);
+      if (error) throw error;
+      if (count) return galat(409, "Sudah ada foto bukti, tanda tidak bisa dibatalkan.");
+    }
+    const { error } = await a.db
+      .from("kegiatan")
+      .update({ [kolomDikirim(termin)]: b.dikirim ? new Date().toISOString() : null })
+      .eq("kegiatan_id", a.id);
+    if (error) throw error;
+    catatAudit(req, { userId: a.uid, aksi: "PULSA_DIKIRIM", entitas: "kegiatan", entitasId: null, kegiatanId: a.id, ringkasan: `${b.dikirim ? "Tandai" : "Batalkan tanda"} pulsa dikirim (${termin})`, metadata: null });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return tangani(e);
+  }
+}
+
+export async function DELETE(req: Request, ctx: Ctx) {
+  try {
+    const a = await siap(ctx);
+    if (!a.h.hak.bisaUbah) return galat(403, "Hanya pengelola kegiatan yang boleh menghapus foto.");
+    const buktiId = new URL(req.url).searchParams.get("bukti_id") ?? "";
+    if (!RE_UUID.test(buktiId)) return galat(422, "bukti_id tidak valid.");
+    const { data, error } = await a.db.from("pulsa_bukti").delete().eq("bukti_id", buktiId).eq("kegiatan_id", a.id).select("drive_file_id");
+    if (error) throw error;
+    if (!data?.length) return galat(404, "Foto tidak ditemukan.");
+    const driveDihapus = await trashDriveFile(String(data[0].drive_file_id)).then(() => true, () => false);
+    catatAudit(req, { userId: a.uid, aksi: "PULSA_BUKTI_HAPUS", entitas: "pulsa_bukti", entitasId: buktiId, kegiatanId: a.id, ringkasan: "Hapus bukti pulsa", metadata: null });
+    return NextResponse.json({ ok: true, driveDihapus });
+  } catch (e) {
+    return tangani(e);
+  }
+}
+
+===== src/app/api/petugas/pulsa/route.ts =====
+// PL.5 — Ringkasan pulsa milik sendiri: {items: [{kegiatan_id, nama_kegiatan, termin, sudah}], perlu}.
+// Item = termin yang sudah ditandai dikirim dan saya penerimanya, atau saya sudah punya foto. ARSIP dilewati.
+import { NextResponse } from "next/server";
+import { requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, potong } from "@/lib/supabase-util";
+import { TERMIN_PULSA, dikirimPada, hitungWajib, pengaturanTermin } from "@/lib/pulsa";
+
+export async function GET() {
+  let userId: string;
+  try {
+    userId = (await requireSession()).userId;
+  } catch {
+    return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  }
+  try {
+    const db = getSupabaseAdmin();
+    const [tugas, { data: saya, error: eSaya }] = await Promise.all([
+      ambilSemua<{ kegiatan_id: string; user_id: string; status_tugas: string | null }>((a, b) =>
+        db.from("penugasan_petugas").select("tugas_id, kegiatan_id, user_id, status_tugas").eq("user_id", userId).order("tugas_id").range(a, b),
+      ),
+      db.from("users").select("status_pegawai").eq("user_id", userId).single(),
+    ]);
+    if (eSaya) throw eSaya;
+    const pegawai = new Map([[userId, String(saya.status_pegawai)]]);
+
+    const items: { kegiatan_id: string; nama_kegiatan: string; termin: string; sudah: boolean }[] = [];
+    for (const bagian of potong(Array.from(new Set(tugas.map((t) => t.kegiatan_id))), 100)) {
+      const [kg, manual, bukti] = await Promise.all([
+        db.from("kegiatan").select("*").in("kegiatan_id", bagian).neq("status_kegiatan", "ARSIP").or("pulsa_pelatihan.eq.true,pulsa_lapangan.eq.true"),
+        db.from("pulsa_peserta").select("kegiatan_id, termin, ikut").eq("user_id", userId).in("kegiatan_id", bagian),
+        db.from("pulsa_bukti").select("kegiatan_id, termin").eq("user_id", userId).in("kegiatan_id", bagian),
+      ]);
+      const error = kg.error ?? manual.error ?? bukti.error;
+      if (error) throw error;
+      for (const k of kg.data ?? []) {
+        for (const termin of TERMIN_PULSA) {
+          const set = pengaturanTermin(k, termin);
+          if (!set.aktif) continue;
+          const id = String(k.kegiatan_id);
+          const sudah = !!bukti.data?.some((f) => f.kegiatan_id === id && f.termin === termin);
+          const m = manual.data?.find((x) => x.kegiatan_id === id && x.termin === termin);
+          const wajib = hitungWajib(set, tugas.filter((t) => t.kegiatan_id === id), pegawai, new Map(m ? [[userId, m.ikut === true]] : []));
+          if (sudah || (dikirimPada(k, termin) && wajib.has(userId))) {
+            items.push({ kegiatan_id: id, nama_kegiatan: String(k.nama_kegiatan), termin, sudah });
+          }
+        }
+      }
+    }
+    return NextResponse.json({ items, perlu: items.filter((i) => !i.sudah).length });
+  } catch (e) {
+    console.error("[petugas/pulsa]", e);
+    return NextResponse.json({ error: "Gagal memuat data pulsa." }, { status: 500 });
+  }
+}
+
+===== src/app/(mobile)/petugas/pulsa/page.tsx =====
+"use client";
+/** PL.5 — Halaman Pulsa: "Perlu dikirim" di atas, riwayat terlipat. */
+import { useState } from "react";
+import { Skeleton } from "@/components/umpan-balik";
+import PulsaKartu from "../../PulsaKartu";
+import { usePulsa, type ItemPulsa } from "../../usePulsa";
+
+function kelompok(items: ItemPulsa[]) {
+  const m = new Map<string, { nama: string; termin: string[] }>();
+  for (const i of items) {
+    const k = m.get(i.kegiatan_id) ?? { nama: i.nama_kegiatan, termin: [] };
+    k.termin.push(i.termin);
+    m.set(i.kegiatan_id, k);
+  }
+  return Array.from(m);
+}
+
+/** Kartu (dan thumbnail Drive) baru dipasang saat baris ini pertama kali dibuka. */
+function Termin({ kegiatanId, nama, termin }: { kegiatanId: string; nama: string; termin: string }) {
+  const [pernahBuka, setPernahBuka] = useState(false);
+  return (
+    <details onToggle={(e) => e.currentTarget.open && setPernahBuka(true)}>
+      <summary className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-700">
+        {termin === "PELATIHAN" ? "Pulsa pelatihan" : "Pulsa lapangan"}
+      </summary>
+      {pernahBuka && (
+        <div className="mt-2">
+          <PulsaKartu kegiatanId={kegiatanId} nama={nama} hanyaTermin={[termin]} />
+        </div>
+      )}
+    </details>
+  );
+}
+
+export default function HalamanPulsa() {
+  const { items, siap, galat } = usePulsa();
+  const perlu = items.filter((i) => !i.sudah);
+  const sudah = items.filter((i) => i.sudah);
+  const kartu = (daftar: ItemPulsa[]) =>
+    kelompok(daftar).map(([id, k]) => <PulsaKartu key={id} kegiatanId={id} judul={k.nama} hanyaTermin={k.termin} />);
+
+  return (
+    <div className="space-y-3">
+      <h1 className="text-lg font-bold text-slate-900">Bukti Pulsa</h1>
+      {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">Gagal memuat data pulsa. Muat ulang halaman.</p>}
+      {!siap && !galat && <Skeleton />}
+      {siap && (
+        <>
+          <h2 className="text-sm font-semibold text-slate-700">Perlu dikirim ({perlu.length})</h2>
+          {perlu.length ? kartu(perlu) : <p className="text-sm text-slate-500">Tidak ada yang perlu dikirim.</p>}
+          {sudah.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-sm font-semibold text-blue-700">Sudah dikirim ({sudah.length})</summary>
+              <div className="mt-2 space-y-3">
+                {kelompok(sudah).map(([id, k]) => (
+                  <div key={id} className="space-y-2">
+                    <h3 className="text-sm font-bold text-slate-900">{k.nama}</h3>
+                    {k.termin.map((t) => (
+                      <Termin key={t} kegiatanId={id} nama={k.nama} termin={t} />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+===== src/app/(mobile)/PulsaBeranda.tsx =====
+"use client";
+/** PL.5 — Satu baris notif pulsa. Dengan `kegiatanId`: hanya kegiatan itu, termasuk tautan riwayat. */
+import Link from "next/link";
+import { usePulsa } from "./usePulsa";
+
+export default function PulsaBeranda({ kegiatanId }: { kegiatanId?: string }) {
+  const { items } = usePulsa();
+  const milik = kegiatanId ? items.filter((i) => i.kegiatan_id === kegiatanId) : items;
+  const perlu = milik.filter((i) => !i.sudah).length;
+  if (!perlu && !(kegiatanId && milik.length)) return null;
+  return (
+    <Link
+      href="/petugas/pulsa"
+      className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-medium ${
+        perlu ? "border-amber-300 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-700"
+      }`}
+    >
+      <span>{perlu ? "Bukti pulsa perlu dikirim" : "Lihat bukti pulsa"}</span>
+      <span className="flex items-center gap-2">
+        {perlu > 0 && <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">{perlu}</span>}
+        <span aria-hidden="true">→</span>
+      </span>
+    </Link>
+  );
+}
+
+===== src/app/(mobile)/PulsaKartu.tsx =====
+"use client";
+/** PL.2/PL.6 — Bukti pulsa milik sendiri: pilih -> pratinjau -> Kirim. Tidak tampil bila bukan penerima. */
+import { useCallback, useEffect, useState } from "react";
+import FotoThumb from "@/app/(main)/kegiatan/[id]/FotoThumb";
+import { siapkanFotoSampel } from "@/lib/foto-client";
+import { PERISTIWA_PULSA } from "./usePulsa";
+import { MemuatPanel, ProgressUpload, Sibuk, toast } from "@/components/umpan-balik";
+import { uploadXhr } from "@/lib/uploadXhr";
+
+interface Foto { bukti_id: string; urutan: number; drive_url: string; thumb_url: string }
+interface Data { saya: Record<string, { wajib: boolean; foto: Foto[] }>; maks?: number; arsip?: boolean }
+
+const NAMA: Record<string, string> = { PELATIHAN: "Pulsa pelatihan", LAPANGAN: "Pulsa lapangan" };
+
+export default function PulsaKartu({ kegiatanId, judul, nama, hanyaTermin }: { kegiatanId: string; judul?: string; nama?: string; hanyaTermin?: string[] }) {
+  const [data, setData] = useState<Data | null>(null);
+  const [sibuk, setSibuk] = useState("");
+  const [galat, setGalat] = useState("");
+  const [unggah, setUnggah] = useState<{ nama: string; persen: number } | null>(null);
+  const [antre, setAntre] = useState<Record<string, { file: File; pratinjau: string }[]>>({});
+  const adaAntre = Object.values(antre).some((a) => a.length);
+  const url = `/api/kegiatan/${kegiatanId}/pulsa`;
+
+  const muat = useCallback(async () => {
+    try {
+      const r = await fetch(`${url}?saya=1`, { cache: "no-store" });
+      if (!r.ok) throw new Error();
+      setData(await r.json());
+    } catch {
+      setGalat("Gagal memuat bukti pulsa. Muat ulang halaman.");
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  // Hanya dipegang di HP sampai "Kirim" ditekan.
+  useEffect(() => {
+    if (!adaAntre) return;
+    const cegah = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", cegah);
+    return () => window.removeEventListener("beforeunload", cegah);
+  }, [adaAntre]);
+
+  function pilih(termin: string, files: File[], sisa: number) {
+    setGalat(files.length > sisa ? `Hanya ${sisa} foto lagi yang bisa dipilih.` : "");
+    const baru = files.slice(0, sisa).map((file) => ({ file, pratinjau: URL.createObjectURL(file) }));
+    setAntre((a) => ({ ...a, [termin]: [...(a[termin] ?? []), ...baru] }));
+  }
+
+  function buang(termin: string, pratinjau: string) {
+    URL.revokeObjectURL(pratinjau);
+    setAntre((a) => ({ ...a, [termin]: (a[termin] ?? []).filter((x) => x.pratinjau !== pratinjau) }));
+  }
+
+  /** Satu per satu; yang gagal tetap di pratinjau, yang berhasil tidak dikirim ulang. */
+  async function kirim(termin: string) {
+    setSibuk(termin);
+    setGalat("");
+    let gagal = "";
+    let terkirim = 0;
+    const daftar = antre[termin] ?? [];
+    for (const [i, item] of daftar.entries()) {
+      try {
+        const form = new FormData();
+        form.set("termin", termin);
+        form.set("file", await siapkanFotoSampel(item.file));
+        const label = `foto ${i + 1} dari ${daftar.length}`;
+        setUnggah({ nama: label, persen: 0 });
+        const r = await uploadXhr(url, form, (persen) => setUnggah({ nama: label, persen }));
+        const j = (await r.json().catch(() => null)) as { error?: string } | null;
+        if (!r.ok) throw new Error(j?.error ?? "Gagal mengirim. Coba foto yang lebih kecil.");
+        buang(termin, item.pratinjau);
+        terkirim++;
+      } catch (e) {
+        gagal = e instanceof TypeError ? "Gagal mengirim. Periksa koneksi Anda." : (e as Error).message;
+      }
+    }
+    await muat();
+    // Daftar di halaman Pulsa baru disegarkan bila semua terkirim, agar pratinjau yang gagal tidak hilang.
+    setUnggah(null);
+    const sasaran = `${(NAMA[termin] ?? termin).toLowerCase()}${nama ?? judul ? ` · ${nama ?? judul}` : ""}`;
+    if (terkirim) toast(`Bukti ${sasaran} terkirim (${terkirim} foto).`);
+    if (gagal) toast(`Bukti ${sasaran}: ${gagal}`, { gagal: true });
+    if (gagal) setGalat(gagal);
+    else window.dispatchEvent(new Event(PERISTIWA_PULSA));
+    setSibuk("");
+  }
+
+  if (!data && !galat) return <MemuatPanel nama="bukti pulsa" baris={2} />;
+
+  const termin = Object.entries(data?.saya ?? {}).filter(([t, v]) => (v.wajib || v.foto.length) && (!hanyaTermin || hanyaTermin.includes(t)));
+  if (!termin.length) return galat ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p> : null;
+  const maks = data?.maks ?? 3;
+
+  return (
+    <section className="space-y-3 rounded-2xl border border-slate-200 bg-white px-3.5 py-3 shadow-sm">
+      <h2 className="text-sm font-bold text-slate-900">Bukti transfer pulsa{judul ? ` · ${judul}` : ""}</h2>
+      {termin.map(([t, v]) => (
+        <div key={t} className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-slate-700">{NAMA[t] ?? t}</span>
+            <span className={v.foto.length ? "font-semibold text-emerald-700" : "font-semibold text-amber-700"}>
+              {v.foto.length ? `Sudah (${v.foto.length}/${maks})` : "Belum diunggah"}
+            </span>
+          </div>
+          {v.foto.length > 0 && (
+            <div className="grid grid-cols-3 gap-2">
+              {v.foto.map((f) => (
+                <FotoThumb key={f.bukti_id} thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Bukti ${NAMA[t]} ${f.urutan}`} label={`Foto ${f.urutan}`} />
+              ))}
+            </div>
+          )}
+          {(antre[t]?.length ?? 0) > 0 && (
+            <div className="space-y-2 rounded-xl border border-dashed border-amber-400 bg-amber-50 p-2.5">
+              <p className="text-xs font-semibold text-amber-900">Belum dikirim</p>
+              <div className="grid grid-cols-3 gap-2">
+                {antre[t].map((x, i) => (
+                  <div key={x.pratinjau} className="space-y-1">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={x.pratinjau} alt={`Pratinjau ${i + 1}`} className="aspect-square w-full rounded-lg border border-slate-200 bg-white object-contain" />
+                    <button type="button" disabled={!!sibuk} onClick={() => buang(t, x.pratinjau)} className="min-h-11 w-full rounded-lg border border-red-200 bg-white text-xs font-medium text-red-700 disabled:opacity-50">
+                      Hapus
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-amber-900">Setelah dikirim, foto tidak bisa dihapus sendiri.</p>
+              <button type="button" disabled={!!sibuk} onClick={() => void kirim(t)} className="w-full rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
+                {sibuk === t ? <Sibuk>Mengirim…</Sibuk> : `Kirim (${antre[t].length})`}
+              </button>
+            </div>
+          )}
+          {v.wajib && !data?.arsip && v.foto.length + (antre[t]?.length ?? 0) < maks && (
+            <label className="block cursor-pointer rounded-xl border border-blue-600 px-3 py-2.5 text-center text-sm font-semibold text-blue-700 focus-within:ring-2 focus-within:ring-blue-300">
+              Pilih foto
+              <input
+                type="file"
+                accept="image/jpeg,image/png"
+                multiple
+                className="sr-only"
+                disabled={!!sibuk}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  if (files.length) pilih(t, files, maks - v.foto.length - (antre[t]?.length ?? 0));
+                }}
+              />
+            </label>
+          )}
+        </div>
+      ))}
+      {galat && <p role="alert" className="text-sm text-red-700">{galat}</p>}
+      {unggah && <ProgressUpload nama={unggah.nama} persen={unggah.persen} />}
+    </section>
+  );
+}
+
+===== src/lib/rekap-translok.ts =====
+/**
+ * P6.5 — Aturan murni Rekap Translok (tanpa server-only, tanpa Supabase/Drive; aman di client & server).
+ * Dipakai route `api/kegiatan/[id]/rekap-translok`. Kontrak placeholder: Bagian 5 roadmap (`REKAP_TRANSLOK`).
+ *
+ *  - Rekap bersifat KUMULATIF per kegiatan (bukan per laporan) dan memuat nominal -> hanya pengelola (Aturan 20f).
+ *  - Hanya laporan berstatus DISETUJUI yang masuk (laporan DIAJUKAN/REVISI/DRAFT belum diverifikasi).
+ *  - Format angka saja ("100.000", tanpa "Rp"); TTD 3 pihak: PPK, Bendahara, Pembuat Daftar (Ketua Tim/Operator).
+ *  - Satu sumber data untuk tiga keluaran: PDF & DOCX (template Google Docs, marker tabel `nama`) dan Excel (`exportRekapTranslokExcel`).
+ */
+import { formatRupiah, nipAtauNik, nominalKwitansi, tglIndo } from "@/lib/spj";
+import { hitungLamaHari } from "@/lib/perjadin";
+import type { RekapTranslokExcelInput } from "@/lib/excel";
+
+export const KODE_REKAP = "REKAP_TRANSLOK" as const;
+export const NAMA_REKAP = "Rekap Translok";
+/** Status laporan yang ikut direkap. */
+export const STATUS_MASUK_REKAP = ["DISETUJUI"] as const;
+/** Batas baris per rekap (tabel dinamis Google Docs dikirim berkelompok; di atas ini dianggap salah pakai). */
+export const MAKS_BARIS_REKAP = 500;
+
+export function masukRekap(status: string | null | undefined): boolean {
+  return (STATUS_MASUK_REKAP as readonly string[]).includes(String(status ?? ""));
+}
+
+// ---------------------------------------------------------------- format keluaran
+
+export type FormatRekap = "DOKUMEN" | "XLSX";
+
+/** undefined/kosong/PDF/DOCX/DOKUMEN -> "DOKUMEN" (PDF + DOCX dibuat bersamaan); XLSX/EXCEL -> "XLSX". */
+export function validasiFormatRekap(x: unknown): { format: FormatRekap; galat: string | null } {
+  if (x === undefined || x === null || String(x).trim() === "") return { format: "DOKUMEN", galat: null };
+  const k = String(x).trim().toUpperCase();
+  if (k === "DOKUMEN" || k === "PDF" || k === "DOCX") return { format: "DOKUMEN", galat: null };
+  if (k === "XLSX" || k === "EXCEL") return { format: "XLSX", galat: null };
+  return { format: "DOKUMEN", galat: `Format tidak dikenal: ${k}. Pilih PDF, DOCX, atau XLSX.` };
+}
+
+export function namaBerkasRekap(kodeKegiatan: string): string {
+  return `Rekap Translok - ${kodeKegiatan}`;
+}
+export function namaBerkasRekapXlsx(kodeKegiatan: string): string {
+  return `${namaBerkasRekap(kodeKegiatan)}.xlsx`;
+}
+
+// ---------------------------------------------------------------- baris rekap
+
+export interface LaporanRekap {
+  perjadin_id: string;
+  perjadin_ke: number;
+  user_id: string;
+  tugas_id: string;
+  tgl_berangkat: string;
+  tgl_kembali?: string | null;
+  lama_hari: number | string | null;
+  kec_asal_id: string | null;
+  kec_tujuan_id: string | null;
+  total_biaya: number | string | null;
+  status_laporan: string;
+}
+
+export interface PelaksanaRekap {
+  nama_lengkap: string;
+  id_pegawai?: string | null;
+  nik?: string | null;
+  status_pegawai?: string | null;
+}
+
+export interface BarisRekap {
+  tugas_id: string;
+  user_id: string;
+  nama: string;
+  nik_nip: string;
+  asal_tujuan: string;
+  /** "25 November 2026" */
+  tgl_berangkat: string;
+  lama: number;
+  /** Angka murni (bilangan bulat). */
+  biaya: number;
+}
+
+export interface HasilBarisRekap {
+  baris: BarisRekap[];
+  /** Laporan DISETUJUI yang tidak bisa direkap (nominal/lama kosong) beserta alasannya. */
+  dilewati: { perjadin_ke: number; nama: string; alasan: string }[];
+  /** Laporan non-DISETUJUI (belum diverifikasi) yang tidak ikut. */
+  belumDisetujui: number;
+  total: number;
+}
+
+const tgl10 = (x: unknown) => String(x ?? "").slice(0, 10);
+
+/**
+ * Susun baris rekap dari laporan satu kegiatan. Urutan: nama petugas (A-Z, locale id), tgl berangkat, perjadin_ke.
+ * Laporan DISETUJUI tanpa nominal (null/0/bukan angka) atau tanpa lama hari yang valid dilewati dan dilaporkan.
+ */
+export function susunBarisRekap(
+  laporan: LaporanRekap[],
+  ref: { pelaksana: Map<string, PelaksanaRekap>; namaKec: Map<string, string>; kecAsalDefaultId?: string | null },
+): HasilBarisRekap {
+  const baris: (BarisRekap & { _iso: string; _ke: number })[] = [];
+  const dilewati: HasilBarisRekap["dilewati"] = [];
+  let belumDisetujui = 0;
+  let total = 0;
+  for (const l of laporan) {
+    if (!masukRekap(l.status_laporan)) {
+      belumDisetujui++;
+      continue;
+    }
+    const p = ref.pelaksana.get(l.user_id);
+    const nama = String(p?.nama_lengkap ?? "").trim() || "(nama tidak ditemukan)";
+    const nominal = nominalKwitansi(l.total_biaya);
+    if (nominal === null) {
+      dilewati.push({ perjadin_ke: l.perjadin_ke, nama, alasan: "nominal biaya kosong atau nol" });
+      continue;
+    }
+    let lama = Number(l.lama_hari);
+    if (!Number.isFinite(lama) || lama < 1) {
+      const hitung = hitungLamaHari(tgl10(l.tgl_berangkat), tgl10(l.tgl_kembali));
+      if (hitung === null) {
+        dilewati.push({ perjadin_ke: l.perjadin_ke, nama, alasan: "lama perjalanan tidak valid" });
+        continue;
+      }
+      lama = hitung;
+    }
+    lama = Math.round(lama);
+    const asalId = l.kec_asal_id ?? ref.kecAsalDefaultId ?? null;
+    const asal = (asalId && ref.namaKec.get(asalId)) || "-";
+    const tujuan = (l.kec_tujuan_id && ref.namaKec.get(l.kec_tujuan_id)) || "-";
+    total += nominal;
+    baris.push({
+      tugas_id: l.tugas_id,
+      user_id: l.user_id,
+      nama,
+      nik_nip: p ? nipAtauNik(p) : "-",
+      asal_tujuan: `${asal} - ${tujuan}`,
+      tgl_berangkat: tglIndo(tgl10(l.tgl_berangkat)) || "-",
+      lama,
+      biaya: nominal,
+      _iso: tgl10(l.tgl_berangkat),
+      _ke: Number(l.perjadin_ke) || 0,
+    });
+  }
+  baris.sort((a, b) => a.nama.localeCompare(b.nama, "id") || a._iso.localeCompare(b._iso) || a._ke - b._ke);
+  return {
+    baris: baris.map(({ _iso, _ke, ...b }) => {
+      void _iso;
+      void _ke;
+      return b;
+    }),
+    dilewati,
+    belumDisetujui,
+    total,
+  };
+}
+
+// ---------------------------------------------------------------- pembuat daftar
+
+export interface KandidatPembuat {
+  user_id: string;
+  nama_lengkap: string;
+  peran: "KETUA_TIM" | "OPERATOR";
+}
+
+/** Default Pembuat Daftar: pemanggil bila ia Ketua Tim/Operator kegiatan ini, kalau tidak Ketua Tim kegiatan, kalau tidak kandidat pertama. */
+export function pilihPembuatDefault(i: { pemanggilId: string; ketuaTimId: string | null; kandidat: KandidatPembuat[] }): string | null {
+  const ada = (id: string | null) => !!id && i.kandidat.some((k) => k.user_id === id);
+  if (ada(i.pemanggilId)) return i.pemanggilId;
+  if (ada(i.ketuaTimId)) return i.ketuaTimId;
+  return i.kandidat[0]?.user_id ?? null;
+}
+
+/** Pembuat Daftar yang dipilih harus Ketua Tim/Operator kegiatan ini (aktif). null = lolos. */
+export function periksaPembuat(id: string, kandidat: KandidatPembuat[]): string | null {
+  return kandidat.some((k) => k.user_id === id) ? null : "Pembuat Daftar harus Ketua Tim atau Operator kegiatan ini.";
+}
+
+// ---------------------------------------------------------------- syarat & data
+
+export interface PejabatRekap {
+  nama_lengkap: string;
+  id_pegawai?: string | null;
+  nik?: string | null;
+  status_pegawai?: string | null;
+}
+
+export interface AnggaranRekap {
+  program: string | null;
+  kegiatan_anggaran: string | null;
+  output: string | null;
+  komponen: string | null;
+  akun: string | null;
+}
+
+/** Pesan 409 bila rekap belum dapat dibuat; null = siap. */
+export function galatSyaratRekap(i: { jumlahBaris: number; ppk: PejabatRekap | null; bendahara: PejabatRekap | null; pembuat: PejabatRekap | null }): string | null {
+  if (i.jumlahBaris === 0) return "Belum ada laporan perjalanan dinas berstatus Disetujui. Setujui laporan petugas terlebih dahulu.";
+  if (i.jumlahBaris > MAKS_BARIS_REKAP) return `Rekap memuat ${i.jumlahBaris} baris (maksimal ${MAKS_BARIS_REKAP}).`;
+  if (!i.ppk) return "PPK belum diatur di Pengaturan Instansi (menu Admin > Instansi).";
+  if (!i.bendahara) return "Bendahara belum diatur di Pengaturan Instansi (menu Admin > Instansi).";
+  if (!i.pembuat) return "Pembuat Daftar belum ada: kegiatan ini belum memiliki Ketua Tim atau Operator aktif.";
+  return null;
+}
+
+/** Peringatan (bukan galat) untuk hasil susunan baris. */
+export function peringatanRekap(h: HasilBarisRekap): string[] {
+  const p: string[] = [];
+  if (h.belumDisetujui > 0) p.push(`${h.belumDisetujui} laporan belum berstatus Disetujui sehingga tidak ikut direkap.`);
+  if (h.dilewati.length > 0) {
+    const daftar = h.dilewati
+      .slice(0, 5)
+      .map((d) => `${d.nama} (ke-${d.perjadin_ke}: ${d.alasan})`)
+      .join("; ");
+    const sisa = h.dilewati.length > 5 ? `; dan ${h.dilewati.length - 5} lainnya` : "";
+    p.push(`${h.dilewati.length} laporan Disetujui dilewati: ${daftar}${sisa}.`);
+  }
+  return p;
+}
+
+export interface HasilRekap {
+  dataMap: Record<string, string>;
+  tables: { marker: string; rows: Record<string, string>[] }[];
+  /** Kunci dataMap yang wajib ada di template (untuk peringatan). */
+  kunciWajib: string[];
+  excel: RekapTranslokExcelInput;
+}
+
+const s = (v: string | null | undefined) => String(v ?? "").trim();
+
+export const KUNCI_WAJIB_REKAP = [
+  "program",
+  "kegiatan_anggaran",
+  "output",
+  "komponen",
+  "akun",
+  "kabupaten",
+  "total_biaya",
+  "nama_ppk",
+  "nip_ppk",
+  "nama_bendahara",
+  "nip_bendahara",
+  "nama_pembuat_daftar",
+  "nip_pembuat_daftar",
+] as const;
+
+/** Satu pembangun untuk PDF/DOCX (dataMap + tabel `nama`) dan Excel (kunci sama, `biaya`/`lama` angka murni). */
+export function bangunDataRekap(i: {
+  namaKegiatan: string;
+  anggaran: AnggaranRekap | null;
+  kabupaten: string | null;
+  baris: BarisRekap[];
+  total: number;
+  ppk: PejabatRekap;
+  bendahara: PejabatRekap;
+  pembuat: PejabatRekap;
+  /** Kolom petugas global per tugas_id untuk baris tabel; kolom rekap menang bila namanya sama. */
+  kolom?: Map<string, Record<string, string>>;
+}): HasilRekap {
+  const a = i.anggaran;
+  const kepala = {
+    program: s(a?.program),
+    kegiatan_anggaran: s(a?.kegiatan_anggaran),
+    output: s(a?.output),
+    komponen: s(a?.komponen),
+    akun: s(a?.akun),
+    kabupaten: s(i.kabupaten),
+  };
+  const ttd = {
+    nama_ppk: s(i.ppk.nama_lengkap),
+    nip_ppk: nipAtauNik(i.ppk),
+    nama_bendahara: s(i.bendahara.nama_lengkap),
+    nip_bendahara: nipAtauNik(i.bendahara),
+    nama_pembuat_daftar: s(i.pembuat.nama_lengkap),
+    nip_pembuat_daftar: nipAtauNik(i.pembuat),
+  };
+  return {
+    dataMap: {
+      ...kepala,
+      total_biaya: formatRupiah(i.total),
+      ...ttd,
+      nama_kegiatan: s(i.namaKegiatan), // kunci tambahan non-wajib (tidak ada di kontrak Bagian 5)
+    },
+    tables: [
+      {
+        marker: "nama",
+        rows: i.baris.map((b) => ({
+          ...i.kolom?.get(b.tugas_id),
+          nama: b.nama,
+          nik_nip: b.nik_nip,
+          asal_tujuan: b.asal_tujuan,
+          tgl_berangkat: b.tgl_berangkat,
+          lama: String(b.lama),
+          biaya: formatRupiah(b.biaya),
+        })),
+      },
+    ],
+    kunciWajib: [...KUNCI_WAJIB_REKAP],
+    excel: {
+      ...kepala,
+      rows: i.baris.map(({ nama, nik_nip, asal_tujuan, tgl_berangkat, lama, biaya }) => ({ nama, nik_nip, asal_tujuan, tgl_berangkat, lama, biaya })),
+      ...ttd,
+    },
+  };
+}
+
+===== src/lib/pulsa.ts =====
+/** PL.1 — Aturan bukti pulsa (murni). Penerima HANYA dari penugasan_petugas. */
+export const TERMIN_PULSA = ["PELATIHAN", "LAPANGAN"] as const;
+export type TerminPulsa = (typeof TERMIN_PULSA)[number];
+export const MAKS_FOTO_PULSA = 3;
+
+export function pengaturanTermin(k: Record<string, unknown>, termin: TerminPulsa) {
+  const a = termin === "PELATIHAN" ? "pulsa_pelatihan" : "pulsa_lapangan";
+  return {
+    aktif: k[a] === true,
+    tugas: (k[`${a}_tugas`] as string[] | null) ?? [],
+    pegawai: (k[`${a}_pegawai`] as string[] | null) ?? [],
+  };
+}
+
+export const kolomDikirim = (t: TerminPulsa) => (t === "PELATIHAN" ? "pulsa_pelatihan_dikirim_at" : "pulsa_lapangan_dikirim_at");
+
+/** Waktu pengelola menekan "Pulsa sudah dikirim"; null = petugas belum boleh unggah. */
+export const dikirimPada = (k: Record<string, unknown>, t: TerminPulsa) => (k[kolomDikirim(t)] as string | null) ?? null;
+
+/**
+ * user_id yang wajib unggah. Orang dengan beberapa tugas cukup satu yang cocok.
+ * Pengecualian hanya berlaku bagi orang yang punya penugasan.
+ */
+export function hitungWajib(
+  set: { aktif: boolean; tugas: string[]; pegawai: string[] },
+  penugasan: { user_id: string; status_tugas: string | null }[],
+  statusPegawai: Map<string, string>,
+  pengecualian: Map<string, boolean>,
+): Set<string> {
+  const hasil = new Set<string>();
+  if (!set.aktif) return hasil;
+  for (const p of penugasan) {
+    const manual = pengecualian.get(p.user_id);
+    if (manual === false) continue;
+    const cocok = set.tugas.includes(p.status_tugas ?? "") && set.pegawai.includes(statusPegawai.get(p.user_id) ?? "");
+    if (manual === true || cocok) hasil.add(p.user_id);
+  }
+  return hasil;
+}

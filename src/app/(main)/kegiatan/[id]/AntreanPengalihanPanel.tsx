@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { MODE_GLOBAL_KAB } from "@/lib/sampel-alih";
 import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
+import { KeadaanGagal } from "@/components/ui";
 
 /**
  * P5.4c — Antrean "Perlu pengalihan" (Aturan 15, mode `GLOBAL_KAB`) di tab Tahap 3, dirender oleh `SampelTugasPanel`.
@@ -128,9 +129,10 @@ export default function AntreanPengalihanPanel({
       setTerbuka(null);
       setCadId("");
       toast(`Slot "${it.utama.nama_responden}" dialihkan ke cadangan ${c.nama_responden}.`);
-      await muatData();
       window.dispatchEvent(new Event("pengalihan-berubah"));
-      onUbah?.();
+      // Induk menaikkan `versi` sehingga antrean dimuat ulang sekali saja; tanpa induk, muat sendiri.
+      if (onUbah) onUbah();
+      else await muatData();
     } catch {
       setGalatForm("Pengalihan gagal. Periksa koneksi lalu coba lagi.");
     } finally {
@@ -141,9 +143,7 @@ export default function AntreanPengalihanPanel({
   if (sembunyi || (sembunyiKosong && data?.total === 0 && !galat)) return null;
   if (!data) {
     if (!galat) return <Skeleton />;
-    return galat ? (
-      <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">{galat}</p>
-    ) : null;
+    return <KeadaanGagal pesan={galat} onCobaLagi={() => void muatData()} />;
   }
 
   return (
@@ -161,7 +161,11 @@ export default function AntreanPengalihanPanel({
         Sampel utama non-respon yang petugasnya sudah tidak punya cadangan. Pilih cadangan milik petugas lain sebagai pengganti slot (cadangan tetap milik petugas tersebut).
       </details>
 
-      {galat && <p className="mt-2.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+      {galat && (
+        <div className="mt-2.5">
+          <KeadaanGagal pesan={galat} onCobaLagi={() => void muatData()} />
+        </div>
+      )}
       {data.total === 0 && <p className="mt-2.5 text-xs text-amber-900/70">Tidak ada sampel yang perlu dialihkan.</p>}
       {data.total > data.items.length && (
         <p className="mt-2.5 text-xs text-gray-600">

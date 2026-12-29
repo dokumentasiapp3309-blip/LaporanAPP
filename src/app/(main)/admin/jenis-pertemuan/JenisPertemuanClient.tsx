@@ -65,7 +65,7 @@ export default function JenisPertemuanClient() {
       sesudah?.();
       const b = body as { nama?: string; jenis_pertemuan_id?: string } | undefined;
       const nama = b?.nama ?? items.find((x) => x.jenis_pertemuan_id === b?.jenis_pertemuan_id)?.nama ?? "";
-      toast(`Jenis pertemuan ${nama} ${method === "DELETE" ? "dihapus" : "tersimpan"}`);
+      toast(`Jenis pertemuan ${nama} tersimpan`);
       await muat();
     } catch (e) {
       toast(e instanceof Error ? e.message : "Gagal menyimpan.", { gagal: true });

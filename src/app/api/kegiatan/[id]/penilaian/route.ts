@@ -5,6 +5,7 @@ import { ambilSesi, galat } from "@/lib/perjadin-akses";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { daftarPetugasDinilai } from "@/lib/progres";
 import {
+  MAKS_SEKALI,
   TARGET_PERAN,
   cocokIndikator,
   rataRata,
@@ -12,6 +13,7 @@ import {
   validatePenilaianInput,
   type DataPenilaian,
   type IndikatorNilai,
+  type InputNilai,
   type KategoriNilai,
   type TargetNilai,
 } from "@/lib/penilaian";
@@ -21,6 +23,8 @@ import { catatAudit } from "@/lib/audit";
 /**
  * P7.1 — GET: daftar orang yang boleh dilihat/dinilai + indikator aktif + nilai.
  * POST {dinilai_id, kategori, skor[{indikator_id, skor}], catatan_umum?}: simpan/ubah nilai milik pemanggil.
+ * POST {kategori, daftar[{dinilai_id, skor[]}]}: "Nilai semua"; yang tidak berhak dikembalikan di `ditolak`.
+ * Simpan lewat RPC `simpan_penilaian` (p8-26): header + rincian satu transaksi.
  */
 type Params = { params: Promise<{ id: string }> };
 
@@ -157,6 +161,7 @@ export async function GET(req: Request, { params }: Params) {
     const target: TargetNilai[] = [...sasaran.values()].map((t) => {
       const terkait = header.filter((h) => h.dinilai_id === t.dinilai_id && h.kategori === t.kategori);
       const saya = terkait.find((h) => h.penilai_id === s.uid);
+      const pmlId = tugas.find((x) => x.user_id === t.dinilai_id && x.pengawas_id)?.pengawas_id ?? null;
       return {
         dinilai_id: t.dinilai_id,
         kategori: t.kategori,
@@ -164,7 +169,8 @@ export async function GET(req: Request, { params }: Params) {
         dinilai_pml: header.some((h) => h.dinilai_id === t.dinilai_id && h.kategori === "PENILAIAN" && tugas.some((x) => x.user_id === t.dinilai_id && x.pengawas_id === h.penilai_id)),
         // Di halaman Pengawasan (?lapangan=1) pencarian berlaku juga bagi pengelola yang menjadi Supervisor.
         cari: t.cari && (new URL(req.url).searchParams.has("lapangan") || !lihatSemua),
-        pml: nama.get(tugas.find((x) => x.user_id === t.dinilai_id && x.pengawas_id)?.pengawas_id ?? "") ?? null,
+        pml: nama.get(pmlId ?? "") ?? null,
+        pml_id: pmlId,
         kec: kec.get(tugas.find((x) => x.user_id === t.dinilai_id && x.kec_id)?.kec_id ?? "") ?? null,
         dinilai_ketua: terkait.some((h) => idKetua.has(h.penilai_id)),
         nama: nama.get(t.dinilai_id) ?? "(tanpa nama)",
@@ -201,62 +207,63 @@ export async function POST(req: Request, { params }: Params) {
     const s = await ambilSesi();
     if ("res" in s) return s.res;
     const { id } = await params;
-    const v = validatePenilaianInput(await req.json().catch(() => null));
-    if ("error" in v) return galat(422, v.error);
-    const input = v.data;
+    const body = (await req.json().catch(() => null)) as { kategori?: unknown; daftar?: unknown } | null;
+    const massal = Array.isArray(body?.daftar);
+    const mentah: unknown[] = massal ? (body!.daftar as unknown[]).map((o) => ({ ...(o as object), kategori: body!.kategori })) : [body];
+    if (mentah.length === 0 || mentah.length > MAKS_SEKALI) return galat(422, `Kirim 1 sampai ${MAKS_SEKALI} orang.`);
+    const inputs: InputNilai[] = [];
+    for (const m of mentah) {
+      const v = validatePenilaianInput(m);
+      if ("error" in v) return galat(422, v.error);
+      inputs.push(v.data);
+    }
+    if (new Set(inputs.map((i) => i.dinilai_id)).size !== inputs.length) return galat(422, "Ada orang yang dikirim dua kali.");
+    const kategori = inputs[0].kategori;
 
     const k = await konteks(s.uid, id);
     if ("res" in k) return k.res;
     if (k.arsip) return galat(409, "Kegiatan sudah diarsipkan.");
-    const t = k.sasaran.get(`${input.kategori}:${input.dinilai_id}`);
-    if (!t || !t.boleh) return galat(403, "Anda tidak berhak menilai orang ini.");
+    const boleh = (i: InputNilai) => !!k.sasaran.get(`${kategori}:${i.dinilai_id}`)?.boleh;
+    const sah = inputs.filter(boleh);
+    const ditolak = inputs.filter((i) => !boleh(i)).map((i) => i.dinilai_id);
+    if (!massal && ditolak.length) return galat(403, "Anda tidak berhak menilai orang ini.");
 
-    const aktif = await ambilIndikator(input.kategori);
-    if (!cocokIndikator(input, aktif)) return galat(409, "Daftar indikator berubah atau belum lengkap. Muat ulang lalu isi semua pertanyaan.");
+    const aktif = await ambilIndikator(kategori);
+    if (!inputs.every((i) => cocokIndikator(i, aktif))) return galat(409, "Daftar indikator berubah atau belum lengkap. Periksa dan isi semua pertanyaan, lalu simpan lagi.");
 
-    const { sb } = k;
-    const nilaiId = idNilai(id, s.uid, input.dinilai_id, input.kategori);
-    const header = {
-      nilai_id: nilaiId,
+    const tanggal = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
+    const baris = sah.map((input) => ({
+      nilai_id: idNilai(id, s.uid, input.dinilai_id, kategori),
       kegiatan_id: id,
       penilai_id: s.uid,
       dinilai_id: input.dinilai_id,
-      peran_penilai: t.peran,
-      kategori: input.kategori,
-      tgl_nilai: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date()),
+      peran_penilai: k.sasaran.get(`${kategori}:${input.dinilai_id}`)!.peran,
+      kategori,
+      tgl_nilai: tanggal,
       catatan_umum: input.catatan_umum || null,
       skor_rata_rata: rataRata(input.skor.map((x) => x.skor)),
-    };
+      skor: input.skor,
+    }));
 
-    const lama = await sb.from("penilaian_header").select("nilai_id").eq("nilai_id", nilaiId).maybeSingle();
-    if (lama.error) throw lama.error;
-    if (!lama.data) {
-      const baru = await sb.from("penilaian_header").upsert(header, { onConflict: "nilai_id" });
-      if (baru.error) throw baru.error;
+    if (baris.length) {
+      const simpan = await k.sb.rpc("simpan_penilaian", { p_data: baris });
+      if (simpan.error) throw simpan.error;
+      const satu = massal ? null : baris[0];
+      catatAudit(req, {
+        userId: s.uid,
+        aksi: "PENILAIAN_SIMPAN",
+        entitas: "penilaian_header",
+        entitasId: satu?.nilai_id ?? null,
+        kegiatanId: id,
+        ringkasan: `Simpan ${kategori.toLowerCase()}${satu ? "" : ` (${baris.length} orang)`}`,
+        metadata: { dinilai_id: satu ? satu.dinilai_id : baris.map((b) => b.dinilai_id) },
+        maksMetadata: 4000,
+      });
     }
 
-    const det = await sb
-      .from("penilaian_detail")
-      .upsert(input.skor.map((x) => ({ nilai_id: nilaiId, indikator_id: x.indikator_id, skor: x.skor })), { onConflict: "nilai_id,indikator_id" });
-    if (det.error) {
-      // Header tanpa rincian tidak boleh terhitung sebagai "sudah dinilai".
-      if (!lama.data) await sb.from("penilaian_header").delete().eq("nilai_id", nilaiId);
-      throw det.error;
-    }
-
-    // Buang rincian indikator yang sudah dinonaktifkan, agar cocok dengan rata-rata baru.
-    const buang = await sb
-      .from("penilaian_detail")
-      .delete()
-      .eq("nilai_id", nilaiId)
-      .not("indikator_id", "in", `(${input.skor.map((x) => x.indikator_id).join(",")})`);
-    if (buang.error) throw buang.error;
-
-    const ubah = await sb.from("penilaian_header").update(header).eq("nilai_id", nilaiId);
-    if (ubah.error) throw ubah.error;
-
-    catatAudit(req, { userId: s.uid, aksi: "PENILAIAN_SIMPAN", entitas: "penilaian_header", entitasId: nilaiId, kegiatanId: id, ringkasan: `Simpan ${input.kategori.toLowerCase()}`, metadata: { dinilai_id: input.dinilai_id } });
-    return NextResponse.json({ ok: true, penilaian: { nilai_id: nilaiId, skor_rata_rata: header.skor_rata_rata, tgl_nilai: header.tgl_nilai } });
+    if (massal) return NextResponse.json({ ok: true, tersimpan: baris.length, ditolak });
+    const { nilai_id, skor_rata_rata, tgl_nilai } = baris[0];
+    return NextResponse.json({ ok: true, penilaian: { nilai_id, skor_rata_rata, tgl_nilai } });
   } catch (e) {
     console.error("POST penilaian:", e);
     return galat(500, "Gagal menyimpan penilaian.");

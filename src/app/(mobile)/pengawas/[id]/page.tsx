@@ -3,13 +3,15 @@
 import DokumentasiUmumPanel from "@/components/DokumentasiUmumPanel";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NAMA_STATUS_SAMPEL } from "@/lib/sampel-status";
 import { hariIniWib, INTERVAL_REFRESH_MS, statusTempo } from "@/lib/monitoring";
 import type { HasilTempo } from "@/lib/monitoring";
 import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
 import { BadgeTempo, BarPersen, BarSebaran, DonutSampel, LegendaDonut } from "@/app/(main)/kegiatan/MonitoringChart";
 import AntreanPengalihanPanel from "@/app/(main)/kegiatan/[id]/AntreanPengalihanPanel";
+import { konfirmasi, toast } from "@/components/umpan-balik";
+import { KeadaanGagal } from "@/components/ui";
 
 /**
  * P5.3c — /pengawas/[id]: monitoring satu kegiatan (Aturan 17, 18, 19).
@@ -74,6 +76,7 @@ interface ItemSampel {
   nama_desa?: string | null;
   titipan_dari?: string | null;
   dialihkan_ke?: string | null;
+  bisa_batal_alih?: boolean;
   alasan_non_respon?: string | null;
 }
 interface Riwayat {
@@ -150,23 +153,27 @@ export default function MonitoringPengawas() {
     void muat();
   }, [muat]);
 
+  // 274: hanya jawaban permintaan rincian TERAKHIR yang dipakai.
+  const urutanRinci = useRef(0);
+  const terpilihRef = useRef<string | null>(null);
   const muatDetail = useCallback(
     async (tugasId: string) => {
+      const n = ++urutanRinci.current;
       setMuatRinci(true);
       setGalatRinci(null);
       try {
         const res = await fetch(`${base}?lihat=monitoring&tugas=${tugasId}`, { cache: "no-store" });
         const j = await res.json().catch(() => null);
+        if (n !== urutanRinci.current) return;
         if (!res.ok || !j) {
           setGalatRinci(j?.error ?? "Gagal memuat rincian petugas.");
-          setRinci(null);
         } else {
           setRinci(j as Rinci);
         }
       } catch {
-        setGalatRinci("Gagal memuat rincian petugas.");
+        if (n === urutanRinci.current) setGalatRinci("Gagal memuat rincian petugas.");
       } finally {
-        setMuatRinci(false);
+        if (n === urutanRinci.current) setMuatRinci(false);
       }
     },
     [base],
@@ -174,10 +181,13 @@ export default function MonitoringPengawas() {
 
   function bukaPetugas(tugasId: string) {
     if (terpilih === tugasId) {
+      urutanRinci.current++;
+      terpilihRef.current = null;
       setTerpilih(null);
       setRinci(null);
       return;
     }
+    terpilihRef.current = tugasId;
     setTerpilih(tugasId);
     setRinci(null);
     void muatDetail(tugasId);
@@ -186,14 +196,33 @@ export default function MonitoringPengawas() {
   async function setelahAlih() {
     setVersi((v) => v + 1);
     await muat();
-    if (terpilih) await muatDetail(terpilih);
+    if (terpilihRef.current) await muatDetail(terpilihRef.current);
+  }
+
+  const [membatalkan, setMembatalkan] = useState(false);
+  async function batalAlih(i: ItemSampel) {
+    if (!(await konfirmasi({ judul: `Batalkan pengalihan "${i.nama_responden}"?`, pesan: "Cadangan kembali tersedia bagi pemiliknya, dan sampel utama kembali ke antrean.", labelYa: "Batalkan pengalihan" }))) return;
+    setMembatalkan(true);
+    try {
+      const res = await fetch(`${base}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aksi: "BATAL_GANTI", utama_id: i.sampel_id }) });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j?.ok) toast(j?.error ?? "Pembatalan gagal disimpan.", { gagal: true });
+      else {
+        toast("Pengalihan dibatalkan.");
+        window.dispatchEvent(new Event("pengalihan-berubah"));
+      }
+    } catch {
+      toast("Pembatalan gagal. Periksa koneksi lalu coba lagi.", { gagal: true });
+    }
+    await setelahAlih(); // muat ulang juga saat gagal: keadaan mungkin sudah berubah
+    setMembatalkan(false);
   }
 
   // P5.3h: penyegaran otomatis; rincian petugas ikut dimuat ulang HANYA bila sedang terbuka.
   const segarkanOtomatis = useCallback(async () => {
     await muat();
-    if (terpilih) await muatDetail(terpilih);
-  }, [muat, muatDetail, terpilih]);
+    if (terpilihRef.current) await muatDetail(terpilihRef.current);
+  }, [muat, muatDetail]);
   useRefreshOtomatis({ muat: segarkanOtomatis, memuat, galat: !!galat, diperbarui, aktif: !tidakAda });
 
   const hariIni = hariIniWib();
@@ -306,14 +335,14 @@ export default function MonitoringPengawas() {
                     setHalaman(0);
                   }}
                 />
-                Tertinggal saja
+                Belum selesai saja
               </label>
             </div>
           )}
 
           {data.per_petugas.length > 0 && petugasTampil.length === 0 && (
             <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
-              {hanyaTertinggal && !qn ? "Tidak ada petugas yang tertinggal." : "Tidak ada petugas yang cocok dengan filter."}
+              {hanyaTertinggal && !qn ? "Semua petugas sudah selesai." : "Tidak ada petugas yang cocok dengan filter."}
             </p>
           )}
 
@@ -341,7 +370,10 @@ export default function MonitoringPengawas() {
                       aktif={terpilih === p.tugas_id}
                       onKlik={() => bukaPetugas(p.tugas_id)}
                       rinci={terpilih === p.tugas_id ? rinci : null}
+                      onBatalAlih={(i) => void batalAlih(i)}
+                      membatalkan={membatalkan}
                       muat={terpilih === p.tugas_id && muatRinci}
+                      onCobaLagi={() => void muatDetail(p.tugas_id)}
                       galat={terpilih === p.tugas_id ? galatRinci : null}
                     />
                   ))}
@@ -390,7 +422,12 @@ function FragmenBaris({
   rinci,
   muat,
   galat,
+  onCobaLagi,
+  onBatalAlih,
+  membatalkan,
 }: {
+  onBatalAlih: (i: ItemSampel) => void;
+  membatalkan: boolean;
   p: BarisPetugas;
   tempo: HasilTempo | null;
   aktif: boolean;
@@ -398,6 +435,7 @@ function FragmenBaris({
   rinci: Rinci | null;
   muat: boolean;
   galat: string | null;
+  onCobaLagi: () => void;
 }) {
   return (
     <>
@@ -423,8 +461,8 @@ function FragmenBaris({
         <tr>
           <td colSpan={8} className="bg-slate-50 px-3 py-3">
             {muat && <p className="text-sm text-slate-500">Memuat rincian…</p>}
-            {galat && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{galat}</p>}
-            {rinci && <Rincian rinci={rinci} />}
+            {galat && <KeadaanGagal pesan={galat} onCobaLagi={onCobaLagi} />}
+            {rinci && <Rincian rinci={rinci} onBatalAlih={onBatalAlih} membatalkan={membatalkan} />}
           </td>
         </tr>
       )}
@@ -432,7 +470,7 @@ function FragmenBaris({
   );
 }
 
-function Rincian({ rinci }: { rinci: Rinci }) {
+function Rincian({ rinci, onBatalAlih, membatalkan }: { rinci: Rinci; onBatalAlih: (i: ItemSampel) => void; membatalkan: boolean }) {
   const lokasi = (i: ItemSampel) => [i.alamat, i.nama_desa, i.nama_kec].filter(Boolean).join(", ");
   return (
     <div className="space-y-3 text-sm">
@@ -482,6 +520,11 @@ function Rincian({ rinci }: { rinci: Rinci }) {
               </p>
               {i.titipan_dari && <p className="text-xs font-medium text-indigo-700">Titipan dari {i.titipan_dari}</p>}
               {i.dialihkan_ke && <p className="text-xs text-purple-700">Slot dialihkan ke cadangan milik: {i.dialihkan_ke}</p>}
+              {i.bisa_batal_alih && (
+                <button type="button" disabled={membatalkan} onClick={() => onBatalAlih(i)} className="ui-btn ui-btn-sekunder mt-1.5 min-h-11">
+                  Batalkan pengalihan
+                </button>
+              )}
               {i.alasan_non_respon && <p className="text-xs text-amber-700">Alasan: {i.alasan_non_respon}</p>}
             </li>
           ))}

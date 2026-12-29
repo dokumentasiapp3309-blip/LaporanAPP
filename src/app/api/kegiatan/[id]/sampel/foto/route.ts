@@ -1,7 +1,8 @@
 import { kirimFoto } from "@/lib/foto-respons";
+import { catatAudit } from "@/lib/audit";
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
-import { ensureDriveFolderTree, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { pastikanSubfolder, pesanGalatDrive, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { tautanBerkas } from "@/lib/berkas";
 import { idPengguna } from "@/lib/supabase-util";
@@ -89,7 +90,13 @@ async function ambilKonteks(userId: string, id: string, sampelId: string): Promi
     binaan = t?.pengawas_id === userId;
   }
   const lihatSemua = k.isAdmin || k.isViewer || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p));
-  if (!lihatSemua && !milik && !binaan) return { res: galat("Sampel tidak ditemukan.", 404) };
+  let supervisi = false;
+  if (!lihatSemua && !milik && !binaan) {
+    const { data: sv, error: e3 } = await sb.from("penugasan_petugas").select("tugas_id").eq("kegiatan_id", id).eq("user_id", userId).eq("status_tugas", "SUPERVISI").limit(1);
+    if (e3) throw new Error(e3.message);
+    supervisi = !!sv?.length;
+  }
+  if (!lihatSemua && !milik && !binaan && !supervisi) return { res: galat("Sampel tidak ditemukan.", 404) };
 
   const arsip = k.kegiatan.status_kegiatan === "ARSIP";
   const bisaUbah = bolehUbahSampel({
@@ -106,6 +113,9 @@ function tolakBilaTidakBisaUbah(arsip: boolean, bisaUbah: boolean): NextResponse
   if (arsip) return galat("Kegiatan sudah diarsipkan (hanya-lihat). Foto tidak dapat diubah.", 409);
   return galat("Anda tidak berhak mengubah foto sampel ini.", 403);
 }
+
+/** 254 — foto sampel DIGANTI / TIDAK_DIGUNAKAN hanya boleh diubah pengelola. */
+const terkunciBagiPetugas = (c: KonteksOk) => !c.k.hak.bisaUbah && ["DIGANTI", "TIDAK_DIGUNAKAN"].includes(c.sampel.status_sampel);
 
 interface FotoRow {
   foto_id: string;
@@ -145,7 +155,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     return NextResponse.json({
       items: ((data ?? []) as FotoRow[]).map((f) => bentukFoto(f, id, c.sampel.sampel_id, sesi.userId)),
       maks: FOTO_MAKS_PER_SAMPEL,
-      bisa_ubah: c.bisaUbah,
+      bisa_ubah: c.bisaUbah && !terkunciBagiPetugas(c),
       wajib_foto: c.wajibFoto,
     });
   } catch (e) {
@@ -195,12 +205,15 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     try {
       const kg = c.k.kegiatan;
       const folderLama = (kg.folder_drive_id as string | null) ?? null;
-      const peta = await ensureDriveFolderTree({
-        tahunAnggaran: Number(kg.tahun_anggaran),
-        kodeKegiatan: String(kg.kode_kegiatan ?? ""),
-        namaKegiatan: String(kg.nama_kegiatan ?? ""),
-        kegiatanFolderId: folderLama ?? undefined,
-      });
+      const peta = await pastikanSubfolder(
+        {
+          tahunAnggaran: Number(kg.tahun_anggaran),
+          kodeKegiatan: String(kg.kode_kegiatan ?? ""),
+          namaKegiatan: String(kg.nama_kegiatan ?? ""),
+          kegiatanFolderId: folderLama ?? undefined,
+        },
+        "lapangan",
+      );
       if (peta.kegiatanFolderId !== folderLama) {
         const { error: fErr } = await c.sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
         if (fErr) console.error("[sampel foto POST] simpan folder_drive_id:", fErr.message);
@@ -209,13 +222,13 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         buffer: Buffer.from(await berkas.arrayBuffer()),
         fileName: namaFile,
         mimeType: mime,
-        folderId: peta.subfolders.lapangan,
+        folderId: peta.subfolderId,
       });
       fileId = hasil.fileId;
       url = hasil.url;
     } catch (e) {
       console.error("[sampel foto POST] Drive:", e);
-      return galat("Gagal mengunggah ke Google Drive. Coba lagi beberapa saat.", 502);
+      return galat(pesanGalatDrive(e, "Gagal mengunggah ke Google Drive. Coba lagi beberapa saat."), 502);
     }
 
     const { data: baris, error: iErr } = await c.sb
@@ -232,6 +245,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       }
       return galat("Foto terunggah tetapi gagal dicatat. Silakan coba lagi.", 500);
     }
+    catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_FOTO_TAMBAH", entitas: "sampel_lapangan", entitasId: c.sampel.sampel_id, kegiatanId: id, ringkasan: "Unggah foto sampel", metadata: null });
     return NextResponse.json({ ok: true, item: bentukFoto(baris as FotoRow, id, c.sampel.sampel_id, sesi.userId), jumlah: (count ?? 0) + 1 }, { status: 201 });
   } catch (e) {
     console.error("[sampel foto POST]", e);
@@ -257,6 +271,8 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     const tolakUbah = tolakBilaTidakBisaUbah(c.arsip, c.bisaUbah);
     if (tolakUbah) return tolakUbah;
 
+    if (terkunciBagiPetugas(c)) return galat("Sampel ini sudah diganti atau tidak digunakan. Fotonya tidak dapat dihapus.", 409);
+
     const { count, error: cErr } = await c.sb.from("sampel_foto").select("foto_id", { count: "exact", head: true }).eq("sampel_id", c.sampel.sampel_id);
     if (cErr) throw new Error(cErr.message);
     const tolak = periksaHapusFoto({ wajibFoto: c.wajibFoto, statusSampel: c.sampel.status_sampel, jumlahFoto: count ?? 0 });
@@ -278,6 +294,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
         console.error("[sampel foto DELETE] Drive:", e);
       }
     }
+    catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_FOTO_HAPUS", entitas: "sampel_lapangan", entitasId: c.sampel.sampel_id, kegiatanId: id, ringkasan: "Hapus foto sampel", metadata: null });
     return NextResponse.json({ ok: true, driveDihapus, jumlah: Math.max(0, (count ?? 1) - 1) });
   } catch (e) {
     console.error("[sampel foto DELETE]", e);

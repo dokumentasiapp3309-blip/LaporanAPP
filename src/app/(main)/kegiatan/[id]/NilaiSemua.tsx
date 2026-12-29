@@ -1,10 +1,11 @@
 "use client";
-/** Ketua Tim: satu nilai dasar untuk semua yang belum dinilai; tiap orang bisa dibedakan atau dilewati. Disimpan satu per satu. */
+/** Ketua Tim: satu nilai dasar untuk semua yang belum dinilai; tiap orang bisa dibedakan atau dilewati. Disimpan per kelompok dalam satu transaksi. */
 import { useState } from "react";
 import BintangPilih from "./BintangPilih";
 import { Modal } from "./PenilaianPanel";
 import { TombolProses, konfirmasi, toast } from "@/components/umpan-balik";
-import { SKOR_MAKS, type IndikatorNilai, type KategoriNilai, type TargetNilai } from "@/lib/penilaian";
+import { useLapis } from "@/components/tombolKembali";
+import { MAKS_SEKALI, SKOR_MAKS, type IndikatorNilai, type KategoriNilai, type TargetNilai } from "@/lib/penilaian";
 
 const LEWATI = "lewati";
 
@@ -31,11 +32,14 @@ export default function NilaiSemua({
   const lengkap = indikator.every((i) => dasar[i.indikator_id]);
   const dipilih = orang.filter((o) => khusus[o.dinilai_id] !== LEWATI);
 
+  // Tombol Kembali HP menutup dialog (dengan konfirmasi), bukan meninggalkan halaman.
+  const lepasLapis = useLapis(true, () => void tutup());
+
   async function tutup() {
     if (jalan) return;
     const terisi = Object.keys(dasar).length + Object.keys(khusus).length > 0;
     if (terisi && !(await konfirmasi({ judul: "Buang isian nilai?", labelYa: "Buang", bahaya: true }))) return;
-    onTutup();
+    lepasLapis(onTutup);
   }
 
   async function simpan() {
@@ -43,32 +47,41 @@ export default function NilaiSemua({
     const daftar = [...dipilih];
     const gagal: string[] = [];
     let pesan = "";
-    for (const [n, o] of daftar.entries()) {
-      setJalan({ ke: n + 1, dari: daftar.length });
-      const sama = Number(khusus[o.dinilai_id] || 0);
+    for (let n = 0; n < daftar.length; n += MAKS_SEKALI) {
+      const bagian = daftar.slice(n, n + MAKS_SEKALI);
+      setJalan({ ke: n + bagian.length, dari: daftar.length });
       try {
         const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            dinilai_id: o.dinilai_id,
             kategori,
-            skor: indikator.map((i) => ({ indikator_id: i.indikator_id, skor: sama || dasar[i.indikator_id] })),
-            catatan_umum: "",
+            daftar: bagian.map((o) => {
+              const sama = Number(khusus[o.dinilai_id] || 0);
+              return { dinilai_id: o.dinilai_id, skor: indikator.map((i) => ({ indikator_id: i.indikator_id, skor: sama || dasar[i.indikator_id] })) };
+            }),
           }),
         });
+        const json = (await res.json().catch(() => null)) as { error?: string; ditolak?: string[] } | null;
         if (!res.ok) {
-          gagal.push(o.nama);
-          pesan = ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "";
+          pesan = json?.error ?? "";
+          // 409: indikator/kegiatan berubah, kelompok berikutnya pasti ditolak juga.
+          const sisa = res.status === 409 ? daftar.slice(n) : bagian;
+          gagal.push(...sisa.map((o) => o.nama));
+          if (res.status === 409) break;
+        } else if (json?.ditolak?.length) {
+          const ditolak = new Set(json.ditolak);
+          gagal.push(...bagian.filter((o) => ditolak.has(o.dinilai_id)).map((o) => o.nama));
+          pesan = "Anda tidak berhak menilai orang tersebut.";
         }
       } catch {
-        gagal.push(o.nama);
+        gagal.push(...bagian.map((o) => o.nama));
         pesan = "Gagal terhubung ke server.";
       }
     }
     if (daftar.length > gagal.length) toast(`Nilai ${daftar.length - gagal.length} orang disimpan`);
     if (gagal.length) toast(`${gagal.length} orang gagal disimpan. ${pesan}`, { gagal: true, daftar: gagal });
-    await onSelesai();
+    lepasLapis(() => void onSelesai());
   }
 
   return (

@@ -1,0 +1,1999 @@
+# S24 Mitra & impor mitra
+
+===== src/app/(main)/mitra/MitraClient.tsx =====
+"use client";
+
+import { useEffect, useState } from "react";
+import Bintang from "../Bintang";
+import MitraModal from "./MitraModal";
+import { PENDIDIKAN, type NilaiMitra, type Pendidikan } from "@/lib/mitra";
+
+interface Baris {
+  user_id: string;
+  id_pegawai?: string; // hanya Admin
+  nama: string;
+  umur: number | null;
+  jenis_kelamin: string | null;
+  pendidikan: Pendidikan | null;
+  kab_nama: string | null;
+  kec_nama: string | null;
+  desa_nama: string | null;
+  sedang_bertugas: number;
+  nilai: NilaiMitra;
+}
+interface Wilayah {
+  kode: string;
+  nama: string;
+}
+
+const AWAL = { q: "", dalam: "", kec: "", desa: "", jk: "", umur_min: "", umur_max: "", bebas: "", urut: "nama", pendidikan: "", nilai: "" };
+const UKURAN = 25;
+const KOTAK = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-400";
+
+async function ambilWilayah(query: string): Promise<Wilayah[]> {
+  const res = await fetch(`/api/mitra/wilayah${query}`);
+  const j = await res.json();
+  if (!res.ok) throw new Error(j.error);
+  return j.items;
+}
+
+export default function MitraClient({ admin }: { admin: boolean }) {
+  const [f, setF] = useState(AWAL);
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<{ items: Baris[]; total: number } | null>(null);
+  const [memuat, setMemuat] = useState(true);
+  const [galat, setGalat] = useState("");
+  const [ulang, setUlang] = useState(0);
+  const [filter, setFilter] = useState(false);
+  const [buka, setBuka] = useState<string | null>(null);
+  const [kec, setKec] = useState<Wilayah[]>([]);
+  const [desa, setDesa] = useState<Wilayah[]>([]);
+  const kecKode = kec.find((k) => k.nama.toUpperCase() === f.kec)?.kode;
+
+  const ubah = (baru: Partial<typeof AWAL>) => {
+    setF((lama) => ({ ...lama, ...baru }));
+    setPage(1);
+  };
+
+  useEffect(() => {
+    ambilWilayah("").then(setKec).catch(() => setKec([]));
+  }, []);
+
+  useEffect(() => {
+    let batal = false;
+    setDesa([]);
+    if (kecKode) ambilWilayah(`?kec=${kecKode}`).then((d) => !batal && setDesa(d)).catch(() => {});
+    return () => {
+      batal = true;
+    };
+  }, [kecKode]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    setMemuat(true);
+    const timer = setTimeout(async () => {
+      const sp = new URLSearchParams({ page: String(page), pageSize: String(UKURAN) });
+      for (const [k, v] of Object.entries(f)) if (v) sp.set(k, v);
+      try {
+        const res = await fetch(`/api/mitra?${sp}`, { signal: ac.signal, cache: "no-store" });
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error);
+        setData(j);
+        setGalat("");
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        setGalat(e instanceof Error ? e.message : "Gagal memuat daftar mitra.");
+      }
+      setMemuat(false);
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      ac.abort();
+    };
+  }, [f, page, ulang]);
+
+  const didik = f.pendidikan ? f.pendidikan.split(",") : [];
+  const halaman = Math.max(1, Math.ceil((data?.total ?? 0) / UKURAN));
+
+  const pilih = (label: string, k: keyof typeof AWAL, opsi: [string, string][], lain?: Partial<typeof AWAL>, mati = false) => (
+    <label className="text-xs text-gray-600">
+      {label}
+      <select className={KOTAK} disabled={mati} value={f[k]} onChange={(e) => ubah({ ...lain, [k]: e.target.value })}>
+        {opsi.map(([v, t]) => (
+          <option key={v} value={v}>{t}</option>
+        ))}
+      </select>
+    </label>
+  );
+  const angka = (label: string, k: "umur_min" | "umur_max") => (
+    <label className="text-xs text-gray-600">
+      {label}
+      <input type="number" min={15} max={90} className={KOTAK} value={f[k]} onChange={(e) => ubah({ [k]: e.target.value })} />
+    </label>
+  );
+
+  const namaDidik = PENDIDIKAN as Record<string, string>;
+  const aktif: [string, Partial<typeof AWAL>][] = [];
+  if (f.dalam) aktif.push([f.dalam === "ya" ? "Dalam Boyolali" : "Luar Boyolali", { dalam: "", kec: "", desa: "" }]);
+  if (f.kec) aktif.push([`Kec. ${f.kec}`, { kec: "", desa: "" }]);
+  if (f.desa) aktif.push([`Desa ${f.desa}`, { desa: "" }]);
+  if (f.jk) aktif.push([f.jk === "L" ? "Laki-laki" : "Perempuan", { jk: "" }]);
+  if (f.umur_min) aktif.push([`Umur minimal ${f.umur_min}`, { umur_min: "" }]);
+  if (f.umur_max) aktif.push([`Umur maksimal ${f.umur_max}`, { umur_max: "" }]);
+  if (f.nilai) aktif.push([f.nilai === "belum" ? "Belum dinilai" : `Nilai ${f.nilai} ke atas`, { nilai: "" }]);
+  if (f.bebas) aktif.push(["Tidak sedang bertugas", { bebas: "" }]);
+  for (const k of didik) aktif.push([namaDidik[k] ?? k, { pendidikan: didik.filter((x) => x !== k).join(",") }]);
+
+  const unduh = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
+
+  return (
+    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold">Cari Mitra</h1>
+        {admin && !!data?.total && (
+          <a href={`/api/mitra/unduh?${unduh}`} download className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm">
+            Unduh Excel
+          </a>
+        )}
+      </div>
+
+      <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">
+        <div className="flex flex-wrap gap-2">
+          <input
+            className={`${KOTAK} min-h-11 basis-full sm:flex-1 sm:basis-0`}
+            placeholder={admin ? "Cari nama atau SOBAT ID" : "Cari nama"}
+            aria-label="Cari mitra"
+            value={f.q}
+            onChange={(e) => ubah({ q: e.target.value })}
+          />
+          <select aria-label="Urutkan" className={`${KOTAK} min-h-11 !w-auto flex-1 sm:flex-none`} value={f.urut} onChange={(e) => ubah({ urut: e.target.value })}>
+            <option value="nama">Urut nama</option>
+            <option value="nilai">Nilai tertinggi</option>
+          </select>
+          <button type="button" aria-expanded={filter} onClick={() => setFilter((v) => !v)} className="min-h-11 rounded-lg border border-gray-300 px-4 text-sm font-medium">
+            Filter{aktif.length ? ` (${aktif.length})` : ""}
+          </button>
+        </div>
+        {aktif.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {aktif.map(([label, hapus]) => (
+              <button key={label} type="button" aria-label={`Hapus filter ${label}`} onClick={() => ubah(hapus)} className="min-h-11 rounded-full bg-blue-50 px-3 text-xs font-medium text-blue-800 sm:min-h-8">
+                {label} ×
+              </button>
+            ))}
+            <button type="button" className="min-h-11 text-sm text-blue-700 hover:underline sm:min-h-8" onClick={() => ubah({ ...AWAL, q: f.q, urut: f.urut })}>
+              Hapus semua
+            </button>
+          </div>
+        )}
+        {filter && (
+          <div className="space-y-3 border-t border-gray-100 pt-3">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {pilih("Domisili", "dalam", [["", "Semua"], ["ya", "Dalam Boyolali"], ["tidak", "Luar Boyolali"]], { kec: "", desa: "" })}
+          {pilih("Kecamatan", "kec", [["", "Semua"], ...kec.map((k): [string, string] => [k.nama.toUpperCase(), `(${k.kode}) ${k.nama}`])], { desa: "", dalam: "ya" }, f.dalam === "tidak")}
+          {pilih("Desa", "desa", [["", "Semua"], ...desa.map((d): [string, string] => [d.nama.toUpperCase(), `(${d.kode}) ${d.nama}`])], {}, !f.kec)}
+          {pilih("Jenis kelamin", "jk", [["", "Semua"], ["L", "Laki-laki"], ["P", "Perempuan"]])}
+          {angka("Umur minimal", "umur_min")}
+          {angka("Umur maksimal", "umur_max")}
+          {pilih("Nilai minimal", "nilai", [["", "Semua"], ["5", "5 ke atas"], ["7", "7 ke atas"], ["8", "8 ke atas"], ["9", "9 ke atas"], ["belum", "Belum dinilai"]])}
+          {pilih("Penugasan hari ini", "bebas", [["", "Semua"], ["1", "Tidak sedang bertugas"]])}
+        </div>
+        <fieldset className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <legend className="text-xs text-gray-600">Pendidikan</legend>
+          {Object.entries(PENDIDIKAN).map(([k, t]) => (
+            <label key={k} className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={didik.includes(k)}
+                onChange={(e) => ubah({ pendidikan: (e.target.checked ? [...didik, k] : didik.filter((x) => x !== k)).join(",") })}
+              />
+              {t}
+            </label>
+          ))}
+        </fieldset>
+          </div>
+        )}
+      </div>
+
+      {galat && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {galat}{" "}
+          <button type="button" className="underline" onClick={() => setUlang((n) => n + 1)}>Coba lagi</button>
+        </div>
+      )}
+
+      <p className="text-sm text-gray-600" aria-live="polite">
+        {memuat ? "Memuat..." : galat ? "" : `${data?.total ?? 0} mitra`}
+      </p>
+
+      <ul className={`divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white md:hidden ${memuat ? "opacity-50" : ""}`}>
+        {data?.items.map((m) => (
+          <li key={m.user_id}>
+            <button type="button" onClick={() => setBuka(m.user_id)} className="flex w-full items-start justify-between gap-3 p-3 text-left">
+              <span className="min-w-0">
+                <span className="block break-words font-medium text-gray-900">{m.nama}</span>
+                <span className="block text-xs text-gray-600">
+                  {[m.umur != null && `${m.umur} th`, m.jenis_kelamin, m.desa_nama, m.kec_nama].filter(Boolean).join(", ")}
+                </span>
+                <span className="block text-xs text-gray-500">{m.sedang_bertugas ? `Bertugas di ${m.sedang_bertugas} kegiatan` : "Tidak sedang bertugas"}</span>
+              </span>
+              <span className="shrink-0 text-right">
+                <Bintang nilai={m.nilai.gabungan?.rata ?? null} />
+                {m.nilai.gabungan && <span className="block text-[11px] text-gray-500">dari {m.nilai.gabungan.jumlah_kegiatan} kegiatan</span>}
+              </span>
+            </button>
+          </li>
+        ))}
+        {data && !data.items.length && <li className="p-6 text-center text-sm text-gray-500">Tidak ada mitra yang cocok. Longgarkan filter.</li>}
+      </ul>
+
+      <div className="hidden overflow-x-auto rounded-xl border border-gray-200 bg-white md:block">
+        <table className="w-full min-w-[720px] text-left text-sm">
+          <thead className="border-b border-gray-200 bg-gray-50 text-gray-600">
+            <tr>
+              {["Nama", "Umur", "JK", "Pendidikan", "Domisili", "Nilai rata-rata", "Tugas berjalan"].map((t) => (
+                <th key={t} className="px-3 py-2 font-medium">{t}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className={`divide-y divide-gray-100 ${memuat ? "opacity-50" : ""}`}>
+            {data?.items.map((m) => (
+              <tr key={m.user_id} className="cursor-pointer align-top hover:bg-blue-50/40" onClick={() => setBuka(m.user_id)}>
+                <td className="px-3 py-2">
+                  <button type="button" className="text-left font-medium text-blue-700 hover:underline" onClick={() => setBuka(m.user_id)}>
+                    {m.nama}
+                  </button>
+                  {admin && <p className="text-xs text-gray-500">{m.id_pegawai}</p>}
+                </td>
+                <td className="px-3 py-2">{m.umur ?? "-"}</td>
+                <td className="px-3 py-2">{m.jenis_kelamin ?? "-"}</td>
+                <td className="px-3 py-2">{m.pendidikan ? PENDIDIKAN[m.pendidikan] : "-"}</td>
+                <td className="px-3 py-2">{[m.desa_nama, m.kec_nama, m.kab_nama].filter(Boolean).join(", ") || "-"}</td>
+                <td className="px-3 py-2">
+                  {m.nilai.gabungan ? (
+                    <>
+                      <Bintang nilai={m.nilai.gabungan.rata} />
+                      <p className="text-xs text-gray-500">dari {m.nilai.gabungan.jumlah_kegiatan} kegiatan</p>
+                    </>
+                  ) : (
+                    <Bintang nilai={null} />
+                  )}
+                </td>
+                <td className="px-3 py-2">{m.sedang_bertugas ? `${m.sedang_bertugas} kegiatan` : "Tidak ada"}</td>
+              </tr>
+            ))}
+            {data && !data.items.length && (
+              <tr>
+                <td colSpan={7} className="px-3 py-8 text-center text-gray-500">Tidak ada mitra yang cocok. Longgarkan filter.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex items-center justify-end gap-3 text-sm">
+        <button type="button" className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+          Sebelumnya
+        </button>
+        <span>Halaman {page} dari {halaman}</span>
+        <button type="button" className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 disabled:opacity-40" disabled={page >= halaman} onClick={() => setPage(page + 1)}>
+          Berikutnya
+        </button>
+      </div>
+      {buka && <MitraModal id={buka} admin={admin} onClose={() => setBuka(null)} onUbah={() => setUlang((n) => n + 1)} />}
+    </main>
+  );
+}
+
+===== src/app/(main)/mitra/MitraModal.tsx =====
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Bintang from "../Bintang";
+import ProfilForm from "@/app/(mobile)/profil/ProfilForm";
+import { JENIS_KELAMIN, PENDIDIKAN, STATUS_KAWIN, type NilaiMitra, type ProfilMitra, type RiwayatTahun } from "@/lib/mitra";
+
+interface Kegiatan {
+  kegiatan_id: string;
+  nama_kegiatan: string;
+  tahun_anggaran: number;
+  status_tugas: string[];
+  nilai: NilaiMitra;
+  berjalan?: boolean;
+  tgl_selesai?: string | null;
+}
+interface Detail {
+  mitra: { nama: string; id_pegawai?: string; is_aktif: boolean };
+  profil: Partial<ProfilMitra> | null;
+  umur: number | null;
+  nilai: NilaiMitra;
+  riwayat: RiwayatTahun<Kegiatan>[];
+}
+
+const LABEL_TUGAS: Record<string, string> = { PENDATAAN: "Pencacah", PENGAWASAN: "Pengawas", SUPERVISI: "Supervisor" };
+const ya = (v: boolean | null | undefined) => (v == null ? null : v ? "Ya" : "Tidak");
+
+/** 08xx / 8xx / +62xx menjadi tautan wa.me; null bila nomor tidak wajar. */
+function tautanWa(telp: string | null | undefined) {
+  const n = (telp ?? "").replace(/\D/g, "").replace(/^0/, "62").replace(/^8/, "628");
+  return n.length >= 10 && n.length <= 15 ? `https://wa.me/${n}` : null;
+}
+
+const inisial = (nama: string) => nama.trim().split(/\s+/).slice(0, 2).map((k) => k[0]).join("").toUpperCase();
+
+function Angka({ label, nilai, ket }: { label: string; nilai: React.ReactNode; ket?: string }) {
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white px-3 py-2">
+      <p className="text-[11px] text-gray-500">{label}</p>
+      <p className="text-lg font-semibold tabular-nums text-gray-900">{nilai}</p>
+      {ket && <p className="text-[11px] text-gray-500">{ket}</p>}
+    </div>
+  );
+}
+
+export default function MitraModal({ id, admin, onClose, onUbah }: { id: string; admin: boolean; onClose: () => void; onUbah: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [d, setD] = useState<Detail | null>(null);
+  const [galat, setGalat] = useState("");
+  const [ubah, setUbah] = useState(false);
+  const [versi, setVersi] = useState(0);
+
+  useEffect(() => {
+    if (!ref.current?.open) ref.current?.showModal();
+  }, []);
+
+  useEffect(() => {
+    let batal = false;
+    fetch(`/api/mitra/${id}`, { cache: "no-store" })
+      .then(async (r) => {
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error);
+        if (!batal) setD(j);
+      })
+      .catch((e) => !batal && setGalat(e.message || "Gagal memuat data mitra."));
+    return () => {
+      batal = true;
+    };
+  }, [id, versi]);
+
+  const p = d?.profil;
+  const wa = tautanWa(p?.no_telp); // Viewer tidak menerima no_telp
+  // Kolom yang tidak dikirim server (Viewer) tidak ditampilkan sama sekali.
+  const biodata: [string, unknown][] = p
+    ? (
+        [
+          ["Domisili", [p.desa_nama, p.kec_nama, p.kab_nama, p.prov_nama].filter(Boolean).join(", ")],
+          ["alamat_detail", "Alamat detail"],
+          ["Umur", d?.umur],
+          ["tempat_lahir", "Tempat lahir"],
+          ["tgl_lahir", "Tanggal lahir"],
+          ["Jenis kelamin", p.jenis_kelamin && JENIS_KELAMIN[p.jenis_kelamin]],
+          ["Status kawin", p.status_kawin && STATUS_KAWIN[p.status_kawin]],
+          ["Pendidikan", p.pendidikan && PENDIDIKAN[p.pendidikan]],
+          ["Pekerjaan", p.pekerjaan],
+          ["no_telp", "No. telepon"],
+          ["email", "Email"],
+          ["Posisi", p.posisi],
+          ["Punya motor", ya(p.punya_motor)],
+          ["Bisa naik motor", ya(p.bisa_motor)],
+          ["HP Android", ya(p.punya_hp_android)],
+          ["Laptop", ya(p.punya_laptop)],
+          ["Pengalaman CAPI", ya(p.pengalaman_capi)],
+        ] as [string, unknown][]
+      ).flatMap(([a, b]): [string, unknown][] => {
+        if (!/^[a-z_]+$/.test(a)) return [[a, b]];
+        if (!(a in p)) return [];
+        const v = p[a as keyof ProfilMitra];
+        return [[b as string, a === "tgl_lahir" && v ? String(v).split("-").reverse().join("-") : v]];
+      })
+    : [];
+
+  const berjalan = d?.riwayat.flatMap((t) => t.kegiatan).filter((k) => k.berjalan) ?? [];
+  const domisili = p ? [p.desa_nama, p.kec_nama, p.kab_nama].filter(Boolean).join(", ") : "";
+  const ringkas = (
+    p
+      ? [
+          ["Umur", d?.umur != null ? `${d.umur} tahun` : null],
+          ["Jenis kelamin", p.jenis_kelamin && JENIS_KELAMIN[p.jenis_kelamin]],
+          ["Pendidikan", p.pendidikan && PENDIDIKAN[p.pendidikan]],
+          ["Pekerjaan", p.pekerjaan],
+        ]
+      : []
+  ).filter((x): x is [string, string] => !!x[1]);
+  const bekal = p
+    ? ([["Punya motor", p.punya_motor], ["Bisa naik motor", p.bisa_motor], ["HP Android", p.punya_hp_android], ["Laptop", p.punya_laptop], ["Pengalaman CAPI", p.pengalaman_capi]] as const).filter(([, v]) => v != null)
+    : [];
+
+  return (
+    <dialog ref={ref} onClose={onClose} aria-label="Detail mitra" style={{ width: "min(42rem, 96vw)", maxWidth: "96vw", maxHeight: "88vh", marginTop: "6vh", marginBottom: "auto" }} className="ui-dialog mx-auto flex-col overflow-hidden rounded-2xl p-0 text-slate-900 backdrop:bg-black/40 open:flex">
+      <div className="flex items-start gap-3 border-b border-gray-200 p-4 sm:p-5">
+        <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-100 text-base font-semibold text-blue-800">
+          {d ? inisial(d.mitra.nama) : ""}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="break-words text-lg font-semibold leading-snug">{d?.mitra.nama ?? "Detail mitra"}</h2>
+          {d?.mitra.id_pegawai && <p className="text-xs tabular-nums text-gray-500">{d.mitra.id_pegawai}</p>}
+          {domisili && <p className="text-sm text-gray-600">{domisili}</p>}
+          {d && !d.mitra.is_aktif && <span className="mt-1 inline-block rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">Nonaktif</span>}
+        </div>
+        <button type="button" aria-label="Tutup" className="h-11 w-11 shrink-0 rounded-lg text-xl text-gray-500 hover:bg-gray-100" onClick={() => ref.current?.close()}>×</button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5" style={{ scrollbarGutter: "stable" }}>
+        {galat && <p role="alert" className="text-sm text-red-700">{galat}</p>}
+        {!d && !galat && <p className="text-sm text-gray-500">Memuat...</p>}
+
+        {d && ubah && (
+          <div className="space-y-3">
+            <button type="button" className="min-h-11 text-sm text-blue-700 hover:underline" onClick={() => setUbah(false)}>Batal ubah</button>
+            <ProfilForm
+              awal={d.profil as ProfilMitra | null}
+              url={`/api/mitra/${id}`}
+              onTersimpan={() => {
+                setUbah(false);
+                setVersi((n) => n + 1);
+                onUbah();
+              }}
+            />
+          </div>
+        )}
+
+        {d && !ubah && (
+          <div className="flex flex-col gap-5 text-sm">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Angka label="Nilai rata-rata" nilai={<Bintang nilai={d.nilai.gabungan?.rata ?? null} />} ket={d.nilai.gabungan ? `dari ${d.nilai.gabungan.jumlah_kegiatan} kegiatan` : "belum dinilai"} />
+              <Angka label="Sebagai pencacah" nilai={<Bintang nilai={d.nilai.pencacah?.rata ?? null} />} ket={d.nilai.pencacah ? `dari ${d.nilai.pencacah.jumlah_kegiatan} kegiatan` : "belum dinilai"} />
+              <Angka label="Sebagai pengawas" nilai={<Bintang nilai={d.nilai.pengawas?.rata ?? null} />} ket={d.nilai.pengawas ? `dari ${d.nilai.pengawas.jumlah_kegiatan} kegiatan` : "belum dinilai"} />
+              <Angka label="Tugas berjalan" nilai={berjalan.length} />
+            </div>
+
+            {berjalan.length > 0 && (
+              <section className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
+                <h3 className="text-xs font-medium text-blue-800">Sedang dikerjakan</h3>
+                <ul className="divide-y divide-blue-100">
+                  {berjalan.map((k) => (
+                    <li key={k.kegiatan_id} className="py-1.5">
+                      <span className="block break-words font-medium">{k.nama_kegiatan}</span>
+                      <span className="block text-xs text-gray-600">
+                        {k.status_tugas.map((x) => LABEL_TUGAS[x] ?? x).join(", ")}
+                        {k.tgl_selesai ? `, sampai ${k.tgl_selesai.split("-").reverse().join("-")}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {(wa || admin) && (
+              <div className="flex flex-wrap gap-2">
+                {wa && (
+                  <a href={wa} target="_blank" rel="noopener noreferrer" className="flex min-h-11 flex-1 items-center justify-center rounded-lg bg-green-700 px-4 font-semibold text-white hover:bg-green-800">
+                    Chat WhatsApp
+                  </a>
+                )}
+                {admin && (
+                  <button type="button" className="min-h-11 rounded-lg border border-gray-300 px-4 font-medium hover:bg-gray-50" onClick={() => setUbah(true)}>Ubah profil</button>
+                )}
+              </div>
+            )}
+
+            {(ringkas.length > 0 || bekal.length > 0) && (
+              <div className="flex flex-col gap-3">
+                {ringkas.length > 0 && (
+                  <dl className="grid grid-cols-2 gap-3">
+                    {ringkas.map(([label, v]) => (
+                      <div key={label}>
+                        <dt className="text-xs text-gray-500">{label}</dt>
+                        <dd className="break-words font-semibold text-gray-900">{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                <ul className="flex flex-wrap gap-2">
+                  {bekal.map(([nama, v]) => (
+                    <li key={nama} className={`rounded-full px-2.5 py-1 text-xs ${v ? "bg-blue-50 font-medium text-blue-800" : "bg-gray-100 text-gray-500 line-through"}`}>
+                      {nama}
+                      <span className="sr-only">: {v ? "ya" : "tidak"}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <section>
+              <h3 className="font-semibold">Riwayat kegiatan</h3>
+              {!d.riwayat.length && <p className="mt-1 text-gray-500">Belum ada riwayat.</p>}
+              {d.riwayat.map((t) => (
+                <div key={t.tahun} className="mt-3">
+                  <h4 className="text-xs font-medium text-gray-500">{t.tahun}{t.terdaftar ? ", terdaftar sebagai mitra" : ""}</h4>
+                  <ul className="mt-1 divide-y divide-gray-100 border-l-2 border-blue-200 pl-3">
+                    {t.kegiatan.map((k) => (
+                      <li key={k.kegiatan_id} className="flex items-start justify-between gap-3 py-2">
+                        <span className="min-w-0">
+                          <span className="block break-words font-medium">{k.nama_kegiatan}</span>
+                          {k.berjalan && <span className="mr-1.5 inline-block rounded bg-blue-100 px-1.5 text-[11px] font-medium text-blue-800">Berjalan</span>}
+                          <span className="text-xs text-gray-500">{k.status_tugas.map((x) => LABEL_TUGAS[x] ?? x).join(", ")}</span>
+                        </span>
+                        <span className="shrink-0 text-right tabular-nums">
+                          {k.nilai.gabungan ? <Bintang nilai={k.nilai.gabungan.rata} /> : <span className="text-xs text-gray-400">Belum dinilai</span>}
+                        </span>
+                      </li>
+                    ))}
+                    {!t.kegiatan.length && <li className="py-2 text-gray-500">Tidak ada kegiatan</li>}
+                  </ul>
+                </div>
+              ))}
+            </section>
+
+            {biodata.length ? (
+              <details className="ui-lipat rounded-lg border border-gray-200">
+                <summary className="min-h-11 cursor-pointer px-3 py-3 font-semibold">Biodata lengkap</summary>
+                <dl className="grid grid-cols-1 gap-x-4 gap-y-3 border-t border-gray-200 p-3 sm:grid-cols-2">
+                  {biodata.map(([k, v]) => (
+                    <div key={k}>
+                      <dt className="text-xs text-gray-500">{k}</dt>
+                      <dd className="break-words">{v == null || v === "" ? "-" : String(v)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            ) : (
+              <p className="text-gray-500">Biodata belum diisi.</p>
+            )}
+          </div>
+        )}
+      </div>
+    </dialog>
+  );
+}
+
+===== src/app/(main)/mitra/page.tsx =====
+import { Suspense } from "react";
+import { notFound, redirect } from "next/navigation";
+import { verifySession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { bolehCariMitra } from "@/lib/mitra-data";
+import MitraClient from "./MitraClient";
+
+async function Isi() {
+  const s = await verifySession();
+  if (!s) redirect("/api/auth/sesi-habis");
+  if (s.mustChange) redirect("/ganti-password");
+  // Peran diambil dari DB, bukan cookie, agar pencabutan hak langsung berlaku.
+  const { data, error } = await getSupabaseAdmin()
+    .from("users")
+    .select("role_global, status_pegawai, is_aktif")
+    .eq("user_id", s.userId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  const role = String(data?.role_global);
+  if (!data?.is_aktif || !bolehCariMitra({ userId: s.userId, role, status_pegawai: String(data.status_pegawai) })) notFound();
+  return <MitraClient admin={role === "ADMIN"} />;
+}
+
+export default function MitraPage() {
+  return (
+    <Suspense fallback={<main className="p-6 text-sm text-gray-500">Memuat daftar mitra...</main>}>
+      <Isi />
+    </Suspense>
+  );
+}
+
+===== src/app/api/mitra/[id]/route.ts =====
+import { NextResponse } from "next/server";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, potong } from "@/lib/supabase-util";
+import { RE_UUID } from "@/lib/validators";
+import { hariIni, hitungNilaiMitra, hitungUmur, KOLOM_PRIBADI, susunRiwayatTahun, validasiProfil, type SkorMitra } from "@/lib/mitra";
+import { akunMitraApi, ambilProfil, bolehCariMitra, galat, simpanProfil } from "@/lib/mitra-data";
+import { catatAudit } from "@/lib/audit";
+import { verifySession } from "@/lib/auth";
+
+type Ctx = { params: Promise<{ id: string }> };
+
+async function ambilMitra(id: string) {
+  if (!RE_UUID.test(id)) return null;
+  const { data, error } = await getSupabaseAdmin()
+    .from("users")
+    .select("user_id, id_pegawai, nama_lengkap, status_pegawai, is_aktif")
+    .eq("user_id", id)
+    .eq("status_pegawai", "MITRA")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+/**
+ * GET: biodata + nilai + riwayat per tahun (ADMIN, VIEWER, KETUA_TIM). Viewer tanpa data pribadi.
+ * Mitra nonaktif dan SOBAT ID hanya untuk Admin.
+ */
+export async function GET(_req: Request, { params }: Ctx) {
+  const akun = await akunMitraApi();
+  if (akun instanceof NextResponse) return akun;
+  if (!bolehCariMitra(akun)) return galat(403, "Akses ditolak.");
+
+  try {
+    const { id } = await params;
+    const mitra = await ambilMitra(id);
+    const admin = akun.role === "ADMIN";
+    if (!mitra || (!mitra.is_aktif && !admin)) return galat(404, "Mitra tidak ditemukan.");
+    const db = getSupabaseAdmin();
+
+    const profil = await ambilProfil(id);
+    const umur = hitungUmur(profil?.tgl_lahir ?? null);
+    const tampil: Record<string, unknown> | null = profil ? { ...profil } : null;
+    if (tampil && akun.role === "VIEWER") for (const k of KOLOM_PRIBADI) delete tampil[k];
+
+    const tugas = await ambilSemua<{ kegiatan_id: string; status_tugas: string }>((a, b) =>
+      db.from("penugasan_petugas").select("kegiatan_id, status_tugas").eq("user_id", id).order("tugas_id").range(a, b),
+    );
+    const skor = await ambilSemua<SkorMitra>((a, b) =>
+      db.from("penilaian_header").select("kegiatan_id, kategori, skor_rata_rata").eq("dinilai_id", id).order("nilai_id").range(a, b),
+    );
+
+    const kegiatan: { kegiatan_id: string; nama_kegiatan: string; tahun_anggaran: number; tgl_mulai: string | null; tgl_selesai: string | null; tipe_kegiatan: string; status_kegiatan: string }[] = [];
+    for (const ids of potong([...new Set(tugas.map((t) => t.kegiatan_id))], 50)) {
+      const { data, error } = await db
+        .from("kegiatan")
+        .select("kegiatan_id, nama_kegiatan, tahun_anggaran, tgl_mulai, tgl_selesai, tipe_kegiatan, status_kegiatan")
+        .in("kegiatan_id", ids);
+      if (error) throw new Error(error.message);
+      kegiatan.push(...(data ?? []));
+    }
+    const hari = hariIni();
+    const riwayat = kegiatan
+      .map((k) => ({
+        ...k,
+        berjalan: k.tipe_kegiatan === "LAPANGAN" && k.status_kegiatan !== "ARSIP" && !!k.tgl_mulai && !!k.tgl_selesai && k.tgl_mulai <= hari && k.tgl_selesai >= hari,
+        status_tugas: [...new Set(tugas.filter((t) => t.kegiatan_id === k.kegiatan_id).map((t) => t.status_tugas))],
+        nilai: hitungNilaiMitra(skor.filter((s) => s.kegiatan_id === k.kegiatan_id)),
+      }))
+      .sort((a, b) => b.tahun_anggaran - a.tahun_anggaran || (b.tgl_mulai ?? "").localeCompare(a.tgl_mulai ?? ""));
+
+    const th = await db.from("mitra_tahun").select("tahun").eq("user_id", id).order("tahun");
+    if (th.error) throw new Error(th.error.message);
+
+    return NextResponse.json({
+      ok: true,
+      mitra: { user_id: mitra.user_id, ...(admin ? { id_pegawai: mitra.id_pegawai } : {}), nama: mitra.nama_lengkap, is_aktif: mitra.is_aktif },
+      profil: tampil,
+      umur,
+      nilai: hitungNilaiMitra(skor),
+      riwayat: susunRiwayatTahun((th.data ?? []).map((t) => Number(t.tahun)), riwayat),
+    });
+  } catch (e) {
+    console.error("[api/mitra/id]", e);
+    return galat(500, "Gagal memuat data mitra.");
+  }
+}
+
+/** PUT: Admin mengubah profil mitra mana pun. */
+export async function PUT(req: Request, { params }: Ctx) {
+  const akun = await akunMitraApi();
+  if (akun instanceof NextResponse) return akun;
+  if (akun.role !== "ADMIN") return galat(403, "Khusus Admin.");
+
+  try {
+    const { id } = await params;
+    if (!(await ambilMitra(id))) return galat(404, "Mitra tidak ditemukan.");
+    const v = validasiProfil(await req.json().catch(() => null));
+    if (!v.ok) return galat(400, v.errors.join(" "));
+    const salah = await simpanProfil(id, v.data, false);
+    if (salah) return galat(400, salah);
+    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "MITRA_UBAH", entitas: "users", entitasId: id, kegiatanId: null, ringkasan: "Ubah data mitra", metadata: null });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    console.error("[api/mitra/id PUT]", e);
+    return galat(500, "Gagal menyimpan profil.");
+  }
+}
+
+===== src/app/api/mitra/impor/pratinjau/route.ts =====
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { galat } from "@/lib/mitra-data";
+import { IMPOR_MAKS_BYTES, uraiImporMitra } from "@/lib/mitra-impor";
+import { buatPratinjau } from "@/lib/mitra-impor-data";
+
+export const maxDuration = 60;
+
+/** POST multipart: file (.xlsx), tahun. Admin. Tidak menulis apa pun. */
+export async function POST(req: Request) {
+  try {
+    await requireAdmin();
+    const form = await req.formData().catch(() => null);
+    const file = form?.get("file");
+    const tahun = Number(form?.get("tahun"));
+    if (!(file instanceof File)) return galat(400, "File Excel wajib diunggah.");
+    if (!Number.isInteger(tahun) || tahun < 2000 || tahun > 2100) return galat(400, "Tahun tidak valid.");
+    if (file.size > IMPOR_MAKS_BYTES) return galat(413, "Ukuran file melebihi 4 MB.");
+
+    const hasil = uraiImporMitra(await file.arrayBuffer());
+    const tolak = hasil.galat.find((g) => g.baris === 0);
+    if (tolak) return galat(422, tolak.pesan);
+
+    return NextResponse.json({ ok: true, pratinjau: await buatPratinjau(hasil, tahun) });
+  } catch (e) {
+    const p = e instanceof Error ? e.message : "";
+    if (p === "UNAUTHORIZED") return galat(401, "Silakan login kembali.");
+    if (p === "FORBIDDEN" || p === "MUST_CHANGE_PASSWORD") return galat(403, "Akses ditolak.");
+    console.error("[mitra/impor/pratinjau]", e);
+    return galat(500, "Gagal membuat pratinjau.");
+  }
+}
+
+===== src/app/api/mitra/impor/template/route.ts =====
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { EXCEL_MIME_TYPE } from "@/lib/excel";
+import { templateMitra } from "@/lib/mitra-impor";
+
+/** GET: unduh template Excel import mitra (.xlsx), Admin. */
+export async function GET() {
+  try {
+    await requireAdmin();
+    const buf = templateMitra();
+    return new NextResponse(new Uint8Array(buf), {
+      status: 200,
+      headers: {
+        "Content-Type": EXCEL_MIME_TYPE,
+        "Content-Disposition": `attachment; filename="template-mitra.xlsx"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "";
+    if (msg === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+    if (msg === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Ganti password terlebih dahulu." }, { status: 403 });
+    if (msg === "FORBIDDEN") return NextResponse.json({ error: "Hanya Admin yang dapat mengakses." }, { status: 403 });
+    console.error("[mitra/impor/template]", e);
+    return NextResponse.json({ error: "Gagal membuat template." }, { status: 500 });
+  }
+}
+
+===== src/app/api/mitra/impor/terapkan/route.ts =====
+import { NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
+import { DEFAULT_PASSWORD, requireAdmin } from "@/lib/auth";
+import { galat } from "@/lib/mitra-data";
+import { IMPOR_MAKS_BYTES, uraiImporMitra } from "@/lib/mitra-impor";
+import { PerluKonfirmasi, terapkanImpor, type PilihanImpor } from "@/lib/mitra-impor-data";
+import { catatAudit } from "@/lib/audit";
+
+export const maxDuration = 60;
+
+function bacaPilihan(v: FormDataEntryValue | null | undefined): PilihanImpor | null {
+  let x: unknown;
+  try {
+    x = JSON.parse(typeof v === "string" && v ? v : "{}");
+  } catch {
+    return null;
+  }
+  const obj = (o: unknown): Record<string, unknown> => (o && typeof o === "object" ? (o as Record<string, unknown>) : {});
+  const p = obj(x);
+  return {
+    kecualikanNonaktif: Array.isArray(p.kecualikanNonaktif) ? p.kecualikanNonaktif.filter((s): s is string => typeof s === "string") : [],
+    pilihField: obj(p.pilihField) as PilihanImpor["pilihField"],
+    gantiId: Array.isArray(p.gantiId)
+      ? p.gantiId.map(obj).filter((g) => typeof g.userId === "string" && typeof g.idBaru === "string") as PilihanImpor["gantiId"]
+      : [],
+    konfirmasiNonaktif: p.konfirmasiNonaktif === true,
+  };
+}
+
+/** POST multipart: file (.xlsx), tahun, pilihan (JSON, opsional). Admin. */
+export async function POST(req: Request) {
+  try {
+    const admin = await requireAdmin();
+    const form = await req.formData().catch(() => null);
+    const file = form?.get("file");
+    const tahun = Number(form?.get("tahun"));
+    if (!(file instanceof File)) return galat(400, "File Excel wajib diunggah.");
+    if (!Number.isInteger(tahun) || tahun < 2000 || tahun > 2100) return galat(400, "Tahun tidak valid.");
+    if (file.size > IMPOR_MAKS_BYTES) return galat(413, "Ukuran file melebihi 4 MB.");
+    const pilihan = bacaPilihan(form?.get("pilihan"));
+    if (!pilihan) return galat(400, "Pilihan tidak valid.");
+
+    const hasil = uraiImporMitra(await file.arrayBuffer());
+    const tolak = hasil.galat.find((g) => g.baris === 0);
+    if (tolak) return galat(422, tolak.pesan);
+    // Tanpa satu pun baris sah, impor hanya akan menonaktifkan semua mitra.
+    if (!hasil.baris.length) return galat(422, "Tidak ada baris yang bisa diimpor.");
+
+    const ringkasan = await terapkanImpor(hasil, tahun, pilihan, () => bcrypt.hash(DEFAULT_PASSWORD, 10));
+    catatAudit(req, { userId: admin.userId, aksi: "MITRA_IMPOR", entitas: "users", entitasId: null, ringkasan: `Terapkan impor mitra tahun ${tahun}`, metadata: ringkasan });
+    return NextResponse.json({ ok: true, ringkasan });
+  } catch (e) {
+    if (e instanceof PerluKonfirmasi) return galat(409, e.message);
+    const p = e instanceof Error ? e.message : "";
+    if (p === "UNAUTHORIZED") return galat(401, "Silakan login kembali.");
+    if (p === "FORBIDDEN" || p === "MUST_CHANGE_PASSWORD") return galat(403, "Akses ditolak.");
+    console.error("[mitra/impor/terapkan]", e);
+    return galat(500, "Impor terhenti di tengah proses. Unggah ulang file yang sama; data tidak akan ganda.");
+  }
+}
+
+===== src/app/api/mitra/profil/route.ts =====
+import { NextResponse } from "next/server";
+import { kolomBelumLengkap, validasiProfil } from "@/lib/mitra";
+import { akunMitraApi, ambilProfil, galat, simpanProfil, type Akun } from "@/lib/mitra-data";
+
+/** "Profil Saya": user_id SELALU dari sesi, hanya status_pegawai MITRA. */
+async function akunMitra(): Promise<Akun | NextResponse> {
+  const a = await akunMitraApi();
+  if (a instanceof NextResponse) return a;
+  return a.status_pegawai === "MITRA" ? a : galat(403, "Profil hanya untuk Mitra.");
+}
+
+export async function GET() {
+  const akun = await akunMitra();
+  if (akun instanceof NextResponse) return akun;
+  try {
+    const profil = await ambilProfil(akun.userId);
+    return NextResponse.json({ ok: true, profil, belum_lengkap: kolomBelumLengkap(profil) });
+  } catch (e) {
+    console.error("[api/mitra/profil]", e);
+    return galat(500, "Gagal memuat profil.");
+  }
+}
+
+export async function PUT(req: Request) {
+  const akun = await akunMitra();
+  if (akun instanceof NextResponse) return akun;
+  try {
+    const v = validasiProfil(await req.json().catch(() => null));
+    if (!v.ok) return galat(400, v.errors.join(" "));
+    const salah = await simpanProfil(akun.userId, v.data, true);
+    if (salah) return galat(400, salah);
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    console.error("[api/mitra/profil PUT]", e);
+    return galat(500, "Gagal menyimpan profil.");
+  }
+}
+
+===== src/app/api/mitra/route.ts =====
+import { NextResponse, type NextRequest } from "next/server";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, potong } from "@/lib/supabase-util";
+import { hariIni, hitungNilaiMitra, hitungUmur, type ProfilMitra, type SkorMitra } from "@/lib/mitra";
+import { akunMitraApi, bolehCariMitra, galat } from "@/lib/mitra-data";
+
+type Profil = Pick<
+  ProfilMitra,
+  "domisili_dalam" | "kec_nama" | "desa_nama" | "kab_nama" | "tgl_lahir" | "jenis_kelamin" | "pendidikan" | "posisi"
+> & { user_id: string };
+
+/**
+ * GET /api/mitra — "Cari Mitra" (ADMIN, VIEWER, KETUA_TIM). Hanya mitra aktif.
+ * SOBAT ID (id_pegawai) hanya dikirim dan dicari untuk Admin.
+ * ?q= &dalam=ya|tidak &kec= &desa= &pendidikan=S1,SMA &jk=L|P &umur_min= &umur_max= &posisi=
+ * &nilai=5|7|8|9 (rata-rata minimal) |belum &bebas=1 (tidak sedang bertugas) &urut=nama|nilai &page= &pageSize= &semua=1 (tanpa paging; khusus Admin, untuk unduh)
+ */
+export async function GET(req: NextRequest) {
+  const akun = await akunMitraApi();
+  if (akun instanceof NextResponse) return akun;
+  if (!bolehCariMitra(akun)) return galat(403, "Akses ditolak.");
+
+  const sp = req.nextUrl.searchParams;
+  const admin = akun.role === "ADMIN";
+  const semua = sp.get("semua") === "1";
+  if (semua && !admin) return galat(403, "Unduh data hanya untuk Admin.");
+
+  try {
+    const db = getSupabaseAdmin();
+    // Beban: kegiatan lapangan yang sedang berjalan hari ini.
+    const hari = hariIni();
+    const muatTugas = async () => {
+      const berjalan = await ambilSemua<{ kegiatan_id: string }>((a, b) =>
+        db
+          .from("kegiatan")
+          .select("kegiatan_id")
+          .eq("tipe_kegiatan", "LAPANGAN")
+          .neq("status_kegiatan", "ARSIP")
+          .lte("tgl_mulai", hari)
+          .gte("tgl_selesai", hari)
+          .order("kegiatan_id")
+          .range(a, b),
+      );
+      const tugas = new Map<string, Set<string>>();
+      for (const ids of potong(berjalan.map((k) => k.kegiatan_id), 50)) {
+        const baris = await ambilSemua<{ user_id: string; kegiatan_id: string }>((a, b) =>
+          db.from("penugasan_petugas").select("user_id, kegiatan_id").in("kegiatan_id", ids).order("tugas_id").range(a, b),
+        );
+        for (const t of baris) tugas.set(t.user_id, (tugas.get(t.user_id) ?? new Set()).add(t.kegiatan_id));
+      }
+      return tugas;
+    };
+
+    // Keempatnya tidak saling bergantung: jalankan bersamaan.
+    const [users, profil, skor, tugas] = await Promise.all([
+      ambilSemua<{ user_id: string; id_pegawai: string; nama_lengkap: string }>((a, b) =>
+        db
+          .from("users")
+          .select("user_id, id_pegawai, nama_lengkap")
+          .eq("status_pegawai", "MITRA")
+          .eq("is_aktif", true)
+          .order("nama_lengkap")
+          .order("user_id")
+          .range(a, b),
+      ),
+      // Hanya profil mitra aktif.
+      ambilSemua<Profil>((a, b) =>
+        db
+          .from("mitra_profil")
+          .select("user_id, domisili_dalam, kec_nama, desa_nama, kab_nama, tgl_lahir, jenis_kelamin, pendidikan, posisi, users!inner(user_id)")
+          .eq("users.status_pegawai", "MITRA")
+          .eq("users.is_aktif", true)
+          .order("user_id")
+          .range(a, b),
+      ),
+      ambilSemua<SkorMitra & { dinilai_id: string }>((a, b) =>
+        db.from("penilaian_header").select("kegiatan_id, dinilai_id, kategori, skor_rata_rata").order("nilai_id").range(a, b),
+      ),
+      muatTugas(),
+    ]);
+
+    const petaProfil = new Map(profil.map((p) => [p.user_id, p]));
+    const petaSkor = new Map<string, SkorMitra[]>();
+    for (const s of skor) petaSkor.set(s.dinilai_id, [...(petaSkor.get(s.dinilai_id) ?? []), s]);
+
+    const q = (sp.get("q") ?? "").trim().toLowerCase();
+    const dalam = sp.get("dalam");
+    const kec = sp.get("kec")?.toUpperCase();
+    const desa = sp.get("desa")?.toUpperCase();
+    const didik = sp.get("pendidikan")?.split(",").filter(Boolean);
+    const jk = sp.get("jk");
+    const posisi = sp.get("posisi");
+    const min = Number(sp.get("umur_min")) || null;
+    const maks = Number(sp.get("umur_max")) || null;
+    const bebas = sp.get("bebas") === "1";
+    const nilai = sp.get("nilai");
+
+    const hasil = users.flatMap((u) => {
+      const p = petaProfil.get(u.user_id);
+      const umur = hitungUmur(p?.tgl_lahir ?? null, hari);
+      const bertugas = tugas.get(u.user_id)?.size ?? 0;
+      if (q && !u.nama_lengkap.toLowerCase().includes(q) && !(admin && u.id_pegawai.toLowerCase().includes(q))) return [];
+      if (dalam === "ya" && p?.domisili_dalam !== true) return [];
+      if (dalam === "tidak" && p?.domisili_dalam !== false) return [];
+      if (kec && p?.kec_nama !== kec) return [];
+      if (desa && p?.desa_nama !== desa) return [];
+      if (didik?.length && !(p?.pendidikan && didik.includes(p.pendidikan))) return [];
+      if (jk && p?.jenis_kelamin !== jk) return [];
+      if (posisi && !p?.posisi?.toLowerCase().includes(posisi.toLowerCase())) return [];
+      if (min !== null && (umur === null || umur < min)) return [];
+      if (maks !== null && (umur === null || umur > maks)) return [];
+      if (bebas && bertugas > 0) return [];
+      const nilaiMitra = hitungNilaiMitra(petaSkor.get(u.user_id) ?? []);
+      if (nilai === "belum" && nilaiMitra.gabungan) return [];
+      if (Number(nilai) > 0 && !(nilaiMitra.gabungan && nilaiMitra.gabungan.rata >= Number(nilai))) return [];
+      return [{
+        user_id: u.user_id,
+        ...(admin ? { id_pegawai: u.id_pegawai } : {}),
+        nama: u.nama_lengkap,
+        umur,
+        jenis_kelamin: p?.jenis_kelamin ?? null,
+        pendidikan: p?.pendidikan ?? null,
+        kab_nama: p?.kab_nama ?? null,
+        kec_nama: p?.kec_nama ?? null,
+        desa_nama: p?.desa_nama ?? null,
+        posisi: p?.posisi ?? null,
+        sedang_bertugas: bertugas,
+        nilai: nilaiMitra,
+      }];
+    });
+
+    if (sp.get("urut") === "nilai") {
+      hasil.sort((a, b) => (b.nilai.gabungan?.rata ?? -1) - (a.nilai.gabungan?.rata ?? -1) || (b.nilai.gabungan?.jumlah_kegiatan ?? 0) - (a.nilai.gabungan?.jumlah_kegiatan ?? 0) || a.nama.localeCompare(b.nama, "id"));
+    }
+
+    const page = Math.max(1, Number(sp.get("page")) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(sp.get("pageSize")) || 25));
+    const items = semua ? hasil : hasil.slice((page - 1) * pageSize, page * pageSize);
+    return NextResponse.json({ ok: true, items, total: hasil.length, page, pageSize });
+  } catch (e) {
+    console.error("[api/mitra]", e);
+    return galat(500, "Gagal memuat daftar mitra.");
+  }
+}
+
+===== src/app/api/mitra/unduh/route.ts =====
+import { NextResponse, NextRequest } from "next/server";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { potong } from "@/lib/supabase-util";
+import { EXCEL_MIME_TYPE, exportMitraExcel } from "@/lib/excel";
+import { hariIni, PENDIDIKAN, type NilaiMitra, type Pendidikan } from "@/lib/mitra";
+import { akunMitraApi, galat } from "@/lib/mitra-data";
+import { catatAudit } from "@/lib/audit";
+import { GET as cariMitra } from "../route";
+
+interface Baris {
+  user_id: string;
+  id_pegawai: string;
+  nama: string;
+  umur: number | null;
+  jenis_kelamin: string | null;
+  pendidikan: Pendidikan | null;
+  kab_nama: string | null;
+  kec_nama: string | null;
+  desa_nama: string | null;
+  posisi: string | null;
+  sedang_bertugas: number;
+  nilai: NilaiMitra;
+}
+type Kontak = { user_id: string; no_telp: string | null; email: string | null; alamat_detail: string | null; tgl_lahir: string | null };
+
+/** GET: Excel hasil filter Cari Mitra (filter sama dengan /api/mitra). Khusus Admin. */
+export async function GET(req: NextRequest) {
+  const akun = await akunMitraApi();
+  if (akun instanceof NextResponse) return akun;
+  if (akun.role !== "ADMIN") return galat(403, "Unduh data hanya untuk Admin.");
+
+  try {
+    const url = new URL(req.url);
+    url.searchParams.set("semua", "1");
+    const res = await cariMitra(new NextRequest(url, { headers: req.headers }));
+    if (!res.ok) return res;
+    const { items } = (await res.json()) as { items: Baris[] };
+    const kontak: Kontak[] = [];
+    for (const ids of potong(items.map((m) => m.user_id), 100)) {
+      const { data, error } = await getSupabaseAdmin().from("mitra_profil").select("user_id, no_telp, email, alamat_detail, tgl_lahir").in("user_id", ids);
+      if (error) throw new Error(error.message);
+      kontak.push(...((data ?? []) as Kontak[]));
+    }
+    const peta = new Map(kontak.map((k) => [k.user_id, k]));
+    const file = exportMitraExcel(
+      ["SOBAT ID", "Nama", "Umur", "Tanggal lahir", "JK", "Pendidikan", "Desa", "Kecamatan", "Kabupaten", "Alamat detail", "No. telepon", "Email", "Posisi", "Nilai rata-rata", "Nilai Pencacah", "Nilai Pengawas", "Tugas berjalan"],
+      items.map((m) => {
+        const k = peta.get(m.user_id);
+        return [m.id_pegawai, m.nama, m.umur, k?.tgl_lahir, m.jenis_kelamin, m.pendidikan && PENDIDIKAN[m.pendidikan], m.desa_nama, m.kec_nama, m.kab_nama,
+          k?.alamat_detail, k?.no_telp, k?.email, m.posisi, m.nilai.gabungan?.rata, m.nilai.pencacah?.rata, m.nilai.pengawas?.rata, m.sedang_bertugas];
+      }),
+    );
+    catatAudit(req, { userId: akun.userId, aksi: "MITRA_UNDUH", entitas: "users", entitasId: null, kegiatanId: null, ringkasan: `Unduh data mitra: ${items.length} baris`, metadata: null });
+    return new NextResponse(new Uint8Array(file), {
+      headers: {
+        "Content-Type": EXCEL_MIME_TYPE,
+        "Content-Disposition": `attachment; filename="mitra-${hariIni()}.xlsx"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (e) {
+    console.error("[api/mitra/unduh]", e);
+    return galat(500, "Gagal membuat file Excel.");
+  }
+}
+
+===== src/app/api/mitra/wilayah/route.ts =====
+import { NextResponse, type NextRequest } from "next/server";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua } from "@/lib/supabase-util";
+import { akunMitraApi, galat } from "@/lib/mitra-data";
+
+/** GET: daftar kecamatan + nama kabupaten instansi; ?kec=060 -> daftar desa. Sumber: master Sub SLS. */
+export async function GET(req: NextRequest) {
+  const akun = await akunMitraApi();
+  if (akun instanceof NextResponse) return akun;
+  try {
+    const db = getSupabaseAdmin();
+    const kode = req.nextUrl.searchParams.get("kec");
+    if (!kode) {
+      const [{ data, error }, instansi] = await Promise.all([
+        db.from("master_kecamatan").select("kode_kec, nama_kec").eq("is_aktif", true).order("kode_kec"),
+        db.from("pengaturan_instansi").select("nama_kabupaten").eq("id", 1).maybeSingle(),
+      ]);
+      if (error) throw new Error(error.message);
+      const kabupaten = String(instansi.data?.nama_kabupaten ?? "").replace(/^kab(upaten|\.)?\s+/i, "");
+      return NextResponse.json({ ok: true, kabupaten, items: (data ?? []).map((k) => ({ kode: k.kode_kec, nama: k.nama_kec })) });
+    }
+    const kec = await db.from("master_kecamatan").select("kec_id").eq("kode_kec", kode).eq("is_aktif", true).limit(1);
+    if (kec.error) throw new Error(kec.error.message);
+    if (!kec.data?.[0]) return galat(404, "Kecamatan tidak ditemukan.");
+    const desa = await ambilSemua<{ kode_desa: string; nama_desa: string }>((a, b) =>
+      db.from("master_desa").select("kode_desa, nama_desa").eq("kec_id", kec.data[0].kec_id).order("kode_desa").range(a, b),
+    );
+    return NextResponse.json({ ok: true, items: desa.map((d) => ({ kode: d.kode_desa, nama: d.nama_desa })) });
+  } catch (e) {
+    console.error("[api/mitra/wilayah]", e);
+    return galat(500, "Gagal memuat wilayah.");
+  }
+}
+
+===== src/lib/mitra.ts =====
+/** Backlog 06 (MT.1) — logika murni profil mitra. Aman di client & server. */
+
+export const PROV_DALAM = "33";
+export const KAB_DALAM = "09";
+export const NAMA_PROV_DALAM = "JAWA TENGAH";
+export const NAMA_KAB_DALAM = "BOYOLALI";
+
+export const PENDIDIKAN = {
+  TIDAK_TAMAT_SD: "Tidak tamat SD",
+  SD: "Tamat SD/Sederajat",
+  SMP: "Tamat SMP/Sederajat",
+  SMA: "Tamat SMA/Sederajat",
+  DIPLOMA: "Tamat D1/D2/D3",
+  S1: "Tamat D4/S1",
+  S2: "Tamat S2",
+  S3: "Tamat S3",
+} as const;
+export type Pendidikan = keyof typeof PENDIDIKAN;
+
+export const STATUS_KAWIN = {
+  BELUM_KAWIN: "Belum Kawin",
+  KAWIN: "Kawin",
+  CERAI_HIDUP: "Cerai Hidup",
+  CERAI_MATI: "Cerai Mati",
+} as const;
+export type StatusKawin = keyof typeof STATUS_KAWIN;
+
+export const JENIS_KELAMIN = { L: "Laki-laki", P: "Perempuan" } as const;
+export type JenisKelamin = keyof typeof JENIS_KELAMIN;
+
+export interface ProfilMitra {
+  domisili_dalam: boolean | null;
+  prov_kode: string | null;
+  kab_kode: string | null;
+  kec_kode: string | null;
+  desa_kode: string | null;
+  prov_nama: string | null;
+  kab_nama: string | null;
+  kec_nama: string | null;
+  desa_nama: string | null;
+  alamat_detail: string | null;
+  tempat_lahir: string | null;
+  tgl_lahir: string | null; // YYYY-MM-DD
+  jenis_kelamin: JenisKelamin | null;
+  status_kawin: StatusKawin | null;
+  pendidikan: Pendidikan | null;
+  pekerjaan: string | null;
+  no_telp: string | null;
+  email: string | null;
+  posisi: string | null;
+  punya_motor: boolean | null;
+  bisa_motor: boolean | null;
+  punya_hp_android: boolean | null;
+  punya_laptop: boolean | null;
+  pengalaman_capi: boolean | null;
+}
+
+export const KOLOM_PROFIL =
+  "domisili_dalam, prov_kode, kab_kode, kec_kode, desa_kode, prov_nama, kab_nama, kec_nama, desa_nama, alamat_detail, tempat_lahir, tgl_lahir, jenis_kelamin, status_kawin, pendidikan, pekerjaan, no_telp, email, posisi, punya_motor, bisa_motor, punya_hp_android, punya_laptop, pengalaman_capi";
+
+/** Disembunyikan dari Viewer. */
+export const KOLOM_PRIBADI = ["alamat_detail", "tempat_lahir", "tgl_lahir", "no_telp", "email"] as const;
+
+/** Tanggal hari ini (WIB) sebagai YYYY-MM-DD. */
+export function hariIni(sekarang = new Date()): string {
+  return new Date(sekarang.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** true bila YYYY-MM-DD benar-benar ada di kalender. */
+export function tanggalValid(t: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return false;
+  const d = new Date(`${t}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t;
+}
+
+export function hitungUmur(tglLahir: string | null, per = hariIni()): number | null {
+  if (!tglLahir || !tanggalValid(tglLahir)) return null;
+  const umur = Number(per.slice(0, 4)) - Number(tglLahir.slice(0, 4)) - (per.slice(5) < tglLahir.slice(5) ? 1 : 0);
+  return umur >= 0 ? umur : null;
+}
+
+/** Kolom wajib yang masih kosong (label untuk ditampilkan). */
+export function kolomBelumLengkap(p: Partial<ProfilMitra> | null): string[] {
+  const wajib: [keyof ProfilMitra, string][] = [
+    ["prov_nama", "Provinsi"],
+    ["kab_nama", "Kabupaten/Kota"],
+    ["kec_nama", "Kecamatan"],
+    ["desa_nama", "Desa/Kelurahan"],
+    ["tgl_lahir", "Tanggal lahir"],
+    ["jenis_kelamin", "Jenis kelamin"],
+    ["status_kawin", "Status kawin"],
+    ["pendidikan", "Pendidikan"],
+    ["pekerjaan", "Pekerjaan"],
+    ["no_telp", "No. telepon"],
+  ];
+  return wajib.filter(([k]) => !p?.[k]).map(([, label]) => label);
+}
+
+const teks = (v: unknown, maks: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, maks) : "");
+
+export type IsianProfil = Pick<
+  ProfilMitra,
+  "alamat_detail" | "tgl_lahir" | "jenis_kelamin" | "status_kawin" | "pendidikan" | "pekerjaan" | "no_telp"
+> & {
+  tempat_lahir?: string | null;
+  wilayah:
+    | { dalam: true; kec_kode: string; desa_kode: string }
+    | { dalam: false; prov_nama: string; kab_nama: string; kec_nama: string; desa_nama: string };
+};
+
+/** Validasi isian "Profil Saya" / ubah oleh Admin. Nama wilayah dalam Boyolali diisi server dari master. */
+export function validasiProfil(body: unknown): { ok: true; data: IsianProfil } | { ok: false; errors: string[] } {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const errors: string[] = [];
+
+  let wilayah: IsianProfil["wilayah"];
+  if (b.domisili_dalam === true) {
+    wilayah = { dalam: true, kec_kode: teks(b.kec_kode, 3), desa_kode: teks(b.desa_kode, 3) };
+    if (!wilayah.kec_kode || !wilayah.desa_kode) errors.push("Pilih kecamatan dan desa.");
+  } else {
+    if (b.domisili_dalam !== false) errors.push("Pilih domisili dalam atau luar Boyolali.");
+    wilayah = {
+      dalam: false,
+      prov_nama: teks(b.prov_nama, 60).toUpperCase(),
+      kab_nama: teks(b.kab_nama, 60).toUpperCase(),
+      kec_nama: teks(b.kec_nama, 60).toUpperCase(),
+      desa_nama: teks(b.desa_nama, 60).toUpperCase(),
+    };
+    if (b.domisili_dalam === false && !(wilayah.prov_nama && wilayah.kab_nama && wilayah.kec_nama && wilayah.desa_nama))
+      errors.push("Provinsi, kabupaten, kecamatan, dan desa wajib diisi.");
+  }
+
+  const tgl_lahir = teks(b.tgl_lahir, 10);
+  const umur = hitungUmur(tgl_lahir);
+  if (umur === null || umur < 15 || umur > 90) errors.push("Tanggal lahir tidak valid (umur 15–90 tahun).");
+  const jk = teks(b.jenis_kelamin, 1);
+  if (!(jk in JENIS_KELAMIN)) errors.push("Pilih jenis kelamin.");
+  const kawin = teks(b.status_kawin, 20);
+  if (!(kawin in STATUS_KAWIN)) errors.push("Pilih status kawin.");
+  const didik = teks(b.pendidikan, 20);
+  if (!(didik in PENDIDIKAN)) errors.push("Pilih pendidikan.");
+  const pekerjaan = teks(b.pekerjaan, 100).toUpperCase();
+  if (!pekerjaan) errors.push("Pekerjaan wajib diisi.");
+  const no_telp = teks(b.no_telp, 25).replace(/[^\d+]/g, "");
+  if (!/^\+?\d{8,15}$/.test(no_telp)) errors.push("No. telepon harus 8–15 angka.");
+
+  if (errors.length) return { ok: false, errors };
+  return {
+    ok: true,
+    data: {
+      wilayah,
+      alamat_detail: teks(b.alamat_detail, 200).toUpperCase() || null,
+      // undefined = tidak dikirim, nilai lama dipertahankan
+      tempat_lahir: b.tempat_lahir === undefined ? undefined : teks(b.tempat_lahir, 60).toUpperCase() || null,
+      tgl_lahir,
+      jenis_kelamin: jk as JenisKelamin,
+      status_kawin: kawin as StatusKawin,
+      pendidikan: didik as Pendidikan,
+      pekerjaan,
+      no_telp,
+    },
+  };
+}
+
+/* ---------- Nilai & beban tugas ---------- */
+
+export interface SkorMitra {
+  kegiatan_id: string;
+  kategori: string; // PENILAIAN (sebagai Pencacah) | SUPERVISI (sebagai Pengawas)
+  skor_rata_rata: number | string;
+}
+
+export interface Nilai {
+  rata: number;
+  jumlah_kegiatan: number;
+}
+
+export interface NilaiMitra {
+  gabungan: Nilai | null;
+  pencacah: Nilai | null;
+  pengawas: Nilai | null;
+}
+
+/** Rata-rata per kegiatan dulu, lalu antar kegiatan (tiap kegiatan berbobot sama). */
+function rataPerKegiatan(skor: SkorMitra[]): Nilai | null {
+  const per = new Map<string, number[]>();
+  for (const s of skor) {
+    const n = Number(s.skor_rata_rata);
+    if (n > 0) per.set(s.kegiatan_id, [...(per.get(s.kegiatan_id) ?? []), n]);
+  }
+  if (!per.size) return null;
+  const rata = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+  return { rata: Math.round(rata([...per.values()].map(rata)) * 100) / 100, jumlah_kegiatan: per.size };
+}
+
+export function hitungNilaiMitra(skor: SkorMitra[]): NilaiMitra {
+  return {
+    gabungan: rataPerKegiatan(skor),
+    pencacah: rataPerKegiatan(skor.filter((s) => s.kategori === "PENILAIAN")),
+    pengawas: rataPerKegiatan(skor.filter((s) => s.kategori === "SUPERVISI")),
+  };
+}
+
+export interface RiwayatTahun<T> {
+  tahun: number;
+  /** true bila tercatat sebagai mitra diterima pada tahun itu (mitra_tahun). */
+  terdaftar: boolean;
+  kegiatan: T[];
+}
+
+/** Gabungan tahun terdaftar dan tahun kegiatan, terbaru dulu. Urutan kegiatan dipertahankan. */
+export function susunRiwayatTahun<T extends { tahun_anggaran: number }>(tahunDaftar: number[], kegiatan: T[]): RiwayatTahun<T>[] {
+  return [...new Set([...tahunDaftar, ...kegiatan.map((k) => k.tahun_anggaran)])]
+    .sort((a, b) => b - a)
+    .map((tahun) => ({
+      tahun,
+      terdaftar: tahunDaftar.includes(tahun),
+      kegiatan: kegiatan.filter((k) => k.tahun_anggaran === tahun),
+    }));
+}
+
+===== src/lib/mitra-data.ts =====
+import "server-only";
+import { NextResponse } from "next/server";
+import { requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import {
+  KAB_DALAM, KOLOM_PROFIL, NAMA_KAB_DALAM, NAMA_PROV_DALAM, PROV_DALAM,
+  type IsianProfil, type ProfilMitra,
+} from "@/lib/mitra";
+
+export interface Akun {
+  userId: string;
+  role: string;
+  status_pegawai: string;
+}
+
+export function galat(status: number, error: string) {
+  return NextResponse.json({ ok: false, error }, { status });
+}
+
+/** Sesi + akun aktif menurut DB. Mengembalikan NextResponse bila ditolak. */
+export async function akunMitraApi(): Promise<Akun | NextResponse> {
+  let userId: string;
+  try {
+    userId = (await requireSession()).userId;
+  } catch (e) {
+    const p = e instanceof Error ? e.message : "";
+    if (p === "FORBIDDEN" || p === "MUST_CHANGE_PASSWORD") return galat(403, "Akses ditolak.");
+    return galat(401, "Silakan login kembali.");
+  }
+  const { data, error } = await getSupabaseAdmin()
+    .from("users")
+    .select("role_global, status_pegawai, is_aktif")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) return galat(500, "Gagal memeriksa hak akses.");
+  if (!data || !data.is_aktif) return galat(403, "Akses ditolak.");
+  return { userId, role: String(data.role_global), status_pegawai: String(data.status_pegawai) };
+}
+
+export const bolehCariMitra = (a: Akun) => ["ADMIN", "VIEWER", "KETUA_TIM"].includes(a.role);
+
+/** Hak menu "Cari Mitra". Peran dari DB, bukan cookie: sesi 90 hari bisa menyimpan role lama. */
+export async function bolehMenuCariMitra(userId: string): Promise<boolean> {
+  const { data, error } = await getSupabaseAdmin().from("users").select("role_global, status_pegawai, is_aktif").eq("user_id", userId).maybeSingle();
+  if (error) throw new Error(error.message);
+  return !!data?.is_aktif && bolehCariMitra({ userId, role: String(data.role_global), status_pegawai: String(data.status_pegawai) });
+}
+
+/** Akun aktif berstatus MITRA (dipakai halaman & ikon "Profil Saya"). */
+export async function adalahMitra(userId: string): Promise<boolean> {
+  const { data, error } = await getSupabaseAdmin().from("users").select("status_pegawai, is_aktif").eq("user_id", userId).maybeSingle();
+  if (error) throw new Error(error.message);
+  return !!data?.is_aktif && data.status_pegawai === "MITRA";
+}
+
+export async function ambilProfil(userId: string): Promise<ProfilMitra | null> {
+  const { data, error } = await getSupabaseAdmin().from("mitra_profil").select(KOLOM_PROFIL).eq("user_id", userId).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as ProfilMitra | null;
+}
+
+/**
+ * Simpan isian profil. `olehMitra` menandai diubah_mitra_at (dipakai perbandingan impor tahunan).
+ * Mengembalikan pesan galat bila kecamatan/desa tidak ada di master.
+ */
+export async function simpanProfil(userId: string, isian: IsianProfil, olehMitra: boolean): Promise<string | null> {
+  const db = getSupabaseAdmin();
+  const { wilayah: w, tempat_lahir, ...sisa } = isian;
+  let lokasi: Partial<ProfilMitra>;
+
+  if (w.dalam) {
+    const kec = await db.from("master_kecamatan").select("kec_id, nama_kec").eq("kode_kec", w.kec_kode).eq("is_aktif", true).limit(1);
+    if (kec.error) throw new Error(kec.error.message);
+    const k = kec.data?.[0];
+    if (!k) return "Kecamatan tidak ada di master.";
+    const desa = await db.from("master_desa").select("nama_desa").eq("kec_id", k.kec_id).eq("kode_desa", w.desa_kode).limit(1);
+    if (desa.error) throw new Error(desa.error.message);
+    if (!desa.data?.[0]) return "Desa tidak ada di master kecamatan tersebut.";
+    lokasi = {
+      domisili_dalam: true,
+      prov_kode: PROV_DALAM,
+      kab_kode: KAB_DALAM,
+      kec_kode: w.kec_kode,
+      desa_kode: w.desa_kode,
+      prov_nama: NAMA_PROV_DALAM,
+      kab_nama: NAMA_KAB_DALAM,
+      kec_nama: String(k.nama_kec).toUpperCase(),
+      desa_nama: String(desa.data[0].nama_desa).toUpperCase(),
+    };
+  } else {
+    lokasi = {
+      domisili_dalam: false,
+      prov_kode: null,
+      kab_kode: null,
+      kec_kode: null,
+      desa_kode: null,
+      prov_nama: w.prov_nama,
+      kab_nama: w.kab_nama,
+      kec_nama: w.kec_nama,
+      desa_nama: w.desa_nama,
+    };
+  }
+
+  const kini = new Date().toISOString();
+  const { error } = await db.from("mitra_profil").upsert(
+    {
+      user_id: userId,
+      ...sisa,
+      ...lokasi,
+      ...(tempat_lahir === undefined ? {} : { tempat_lahir }),
+      ...(olehMitra ? { diubah_mitra_at: kini } : {}),
+      updated_at: kini,
+    },
+    { onConflict: "user_id" },
+  );
+  if (error) throw new Error(error.message);
+  return null;
+}
+
+===== src/lib/mitra-impor.ts =====
+import { namaProper } from "@/lib/nama";
+import "server-only";
+import * as XLSX from "xlsx";
+import {
+  JENIS_KELAMIN, KAB_DALAM, PENDIDIKAN, PROV_DALAM, STATUS_KAWIN, hitungUmur, tanggalValid,
+  type JenisKelamin, type Pendidikan, type ProfilMitra, type StatusKawin,
+} from "@/lib/mitra";
+
+/** Backlog 06 (MT.2b) — pengurai Excel mitra + template. Tidak menyentuh database. */
+
+export const IMPOR_MAKS_BYTES = 4 * 1024 * 1024;
+const MAKS_BARIS = 20000;
+
+/** null = sel kosong / kolom tidak ada (tidak boleh menimpa data lama). */
+export type BarisMitra = ProfilMitra & { baris: number; id_pegawai: string; nama_lengkap: string };
+
+export interface HasilImporMitra {
+  baris: BarisMitra[];
+  /** baris 0 = galat tingkat file (file ditolak). id_pegawai/nama dipakai agar baris galat tidak dianggap "tak ada di file". */
+  galat: { baris: number; pesan: string; id_pegawai?: string; nama?: string }[];
+  idDilewati: string[];
+  dilewati: number; // Status Seleksi bukan "Diterima"
+}
+
+/** [judul di template, contoh, alias judul lain]. Urutan = urutan kolom template. */
+const KOLOM = {
+  id: ["SOBAT ID", "330900000001", ["ID Sobat", "ID SobatKu"]],
+  nama: ["Nama Lengkap", "CONTOH NAMA", ["Nama"]],
+  status: ["Status Seleksi", "Diterima", []],
+  prov: ["Alamat Provinsi", "(33) JAWA TENGAH", []],
+  kab: ["Alamat Kab/Kota", "(09) BOYOLALI", []],
+  kec: ["Alamat Kecamatan", "(060) MOJOSONGO", []],
+  desa: ["Alamat Desa/Kel", "(008) BUTUH", []],
+  domisili: ["", "", ["Alamat Domisili", "Domisili"]], // bentuk satu kolom; tidak ada di template
+  alamat: ["Alamat Detail", "Dk. Contoh RT 01/02", ["Alamat"]],
+  tempat: ["", "", ["Tempat Lahir"]],
+  tgl: ["", "", ["Tanggal Lahir", "Tgl Lahir"]],
+  ttl: ["Tempat, Tanggal Lahir", "BOYOLALI, 17 Agustus 1995", ["TTL"]],
+  jk: ["Jenis Kelamin", "Pr", ["JK"]],
+  kawin: ["Status Kawin", "(2) Kawin", ["Status Perkawinan"]],
+  pendidikan: ["Pendidikan", "Tamat D4/S1", ["Pendidikan Terakhir"]],
+  pekerjaan: ["Pekerjaan", "Wiraswasta", []],
+  telp: ["No Telp", "081200000000", ["No Telepon", "Nomor Telepon", "No HP", "Nomor HP"]],
+  email: ["Email", "contoh@example.com", []],
+  posisi: ["Posisi", "Mitra Pendataan", ["Posisi Daftar"]],
+  punya_motor: ["Punya Kendaraan Bermotor", "Ya", ["Punya Motor"]],
+  bisa_motor: ["Bisa Mengendarai Motor", "Ya", ["Bisa Motor", "Bisa Mengendarai Sepeda Motor"]],
+  punya_hp_android: ["Memiliki HP Android", "Ya", ["HP Android", "Punya HP Android"]],
+  punya_laptop: ["Memiliki Laptop", "Tidak", ["Laptop", "Punya Laptop"]],
+  pengalaman_capi: ["Berpengalaman CAPI", "Tidak", ["Pengalaman CAPI"]],
+} as const satisfies Record<string, readonly [string, string, readonly string[]]>;
+
+type Kunci = keyof typeof KOLOM;
+const WAJIB: Kunci[] = ["id", "nama", "status"];
+const rapi = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+export function templateMitra(): Buffer {
+  const kolom = Object.values(KOLOM).filter((k) => k[0]);
+  const data = XLSX.utils.aoa_to_sheet([kolom.map((k) => k[0])]);
+  // Format Teks agar SOBAT ID, tanggal, dan no. telp tidak diubah Excel.
+  for (let r = 1; r <= 1000; r++) kolom.forEach((_, c) => (data[XLSX.utils.encode_cell({ r, c })] = { t: "s", v: "", z: "@" }));
+  data["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: 1000, c: kolom.length - 1 } });
+  data["!cols"] = kolom.map((k) => ({ wch: Math.max(16, k[0].length + 2) }));
+  const petunjuk = XLSX.utils.aoa_to_sheet([
+    ['Isi sheet "Data" mulai baris 2. Jangan ubah judul kolom. SOBAT ID harus 12 digit (format Teks).'],
+    ['Wajib: SOBAT ID, Nama Lengkap, Status Seleksi. Hanya "Diterima" yang diimpor. Sel kosong tidak menimpa data lama.'],
+    [],
+    ["Kolom", "Contoh"],
+    ...kolom.map((k) => [k[0], k[1]]),
+  ]);
+  petunjuk["!cols"] = [{ wch: 28 }, { wch: 70 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, data, "Data");
+  XLSX.utils.book_append_sheet(wb, petunjuk, "Petunjuk");
+  return XLSX.write(wb, { bookType: "xlsx", type: "buffer" }) as Buffer;
+}
+
+const BULAN = ["januari", "februari", "maret", "april", "mei", "juni", "juli", "agustus", "september", "oktober", "november", "desember"];
+
+/** Menerima tanggal serial Excel, YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY, atau "17 Agustus 1995". */
+function uraiTanggal(v: unknown): string | null {
+  let t: string;
+  if (typeof v === "number") {
+    t = new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400_000).toJSON()?.slice(0, 10) ?? "";
+  } else {
+    const s = String(v).replace(/\(.*?\)/g, "").trim();
+    let m: RegExpMatchArray | null;
+    const jadi = (y: string, b: number | string, h: string) => `${y}-${String(b).padStart(2, "0")}-${h.padStart(2, "0")}`;
+    if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) t = jadi(m[1], m[2], m[3]);
+    else if ((m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/))) t = jadi(m[3], m[2], m[1]);
+    else if ((m = s.match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/i))) t = jadi(m[3], BULAN.indexOf(m[2].toLowerCase()) + 1, m[1]);
+    else return null;
+  }
+  const umur = tanggalValid(t) ? hitungUmur(t) : null;
+  return umur !== null && umur >= 15 && umur <= 90 ? t : null;
+}
+
+type Domisili = Pick<ProfilMitra, "domisili_dalam" | "prov_kode" | "kab_kode" | "kec_kode" | "desa_kode" | "prov_nama" | "kab_nama" | "kec_nama" | "desa_nama">;
+
+/** "(33) JAWA TENGAH, (09) BOYOLALI, (060) MOJOSONGO, (008) BUTUH". Luar Boyolali: nama saja, tanpa kode. */
+function uraiDomisili(s: string): Domisili | null {
+  const m = s.match(/^\((\d{2})\)([^,]+),\s*\((\d{2})\)([^,]+),\s*\((\d{3})\)([^,]+),\s*\((\d{3})\)([^,]+)$/);
+  if (!m) return null;
+  const dalam = m[1] === PROV_DALAM && m[3] === KAB_DALAM;
+  const nama = (x: string) => x.replace(/\s+/g, " ").trim().toUpperCase();
+  return {
+    domisili_dalam: dalam,
+    prov_kode: dalam ? m[1] : null, kab_kode: dalam ? m[3] : null, kec_kode: dalam ? m[5] : null, desa_kode: dalam ? m[7] : null,
+    prov_nama: nama(m[2]), kab_nama: nama(m[4]), kec_nama: nama(m[6]), desa_nama: nama(m[8]),
+  };
+}
+const DOMISILI_KOSONG: Domisili = {
+  domisili_dalam: null, prov_kode: null, kab_kode: null, kec_kode: null, desa_kode: null,
+  prov_nama: null, kab_nama: null, kec_nama: null, desa_nama: null,
+};
+
+/** Cocokkan teks dengan kode atau label pilihan (abaikan awalan "(1)", spasi, tanda baca). */
+function pilih<K extends string>(s: string, label: Record<K, string>, alias: Record<string, K>): K | null {
+  const x = rapi(s.replace(/^\(\d+\)/, ""));
+  const cocok = (Object.keys(label) as K[]).find((k) => rapi(k) === x || rapi(label[k]) === x);
+  return cocok ?? alias[x] ?? null;
+}
+const ALIAS_JK: Record<string, JenisKelamin> = { laki: "L", lakilaki: "L", lk: "L", pr: "P", wanita: "P", pria: "L" };
+const ALIAS_KAWIN: Record<string, StatusKawin> = { belummenikah: "BELUM_KAWIN", menikah: "KAWIN", sudahkawin: "KAWIN" };
+function uraiPendidikan(s: string): Pendidikan | null {
+  const tepat = pilih<Pendidikan>(s, PENDIDIKAN, {});
+  if (tepat) return tepat;
+  const x = rapi(s);
+  if (/tidaktamatsd|belumtamatsd/.test(x)) return "TIDAK_TAMAT_SD";
+  if (/s3|doktor/.test(x)) return "S3";
+  if (/s2|magister/.test(x)) return "S2";
+  if (/s1|d4|divsarjana|sarjana/.test(x)) return "S1";
+  if (/d1|d2|d3|diploma/.test(x)) return "DIPLOMA";
+  if (/sma|smk|slta|aliyah/.test(x)) return "SMA";
+  if (/smp|sltp|tsanawiyah/.test(x)) return "SMP";
+  return /sd|ibtidaiyah/.test(x) ? "SD" : null;
+}
+
+export function uraiImporMitra(file: ArrayBuffer | Uint8Array): HasilImporMitra {
+  const hasil: HasilImporMitra = { baris: [], galat: [], idDilewati: [], dilewati: 0 };
+  const tolak = (pesan: string) => ({ ...hasil, galat: [{ baris: 0, pesan }] });
+
+  if (!file.byteLength) return tolak("File kosong.");
+  if (file.byteLength > IMPOR_MAKS_BYTES) return tolak("Ukuran file melebihi 4 MB.");
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(new Uint8Array(file), { type: "array" });
+  } catch {
+    return tolak("File tidak dapat dibaca. Gunakan file .xlsx.");
+  }
+  const ws = wb.Sheets[wb.SheetNames.find((n) => n.trim().toLowerCase() === "data") ?? wb.SheetNames[0]];
+  if (!ws?.["!ref"]) return tolak("Sheet kosong.");
+  const rentang = XLSX.utils.decode_range(ws["!ref"]);
+  if (rentang.e.r - rentang.s.r > MAKS_BARIS) return tolak(`Jumlah baris melebihi ${MAKS_BARIS}.`);
+
+  const sel = (r: number, c: number): XLSX.CellObject | undefined => ws[XLSX.utils.encode_cell({ r, c })];
+  const idx: Partial<Record<Kunci, number>> = {};
+  for (let c = rentang.s.c; c <= rentang.e.c; c++) {
+    const judul = rapi(String(sel(rentang.s.r, c)?.v ?? ""));
+    if (!judul) continue;
+    const k = (Object.keys(KOLOM) as Kunci[]).find((k) => [KOLOM[k][0], ...KOLOM[k][2]].some((a) => rapi(a) === judul));
+    if (k) idx[k] ??= c;
+  }
+  const hilang = WAJIB.filter((k) => idx[k] === undefined).map((k) => KOLOM[k][0]);
+  if (hilang.length) return tolak(`Judul kolom wajib tidak ditemukan: ${hilang.join(", ")}.`);
+
+  const terlihat = new Map<string, number>();
+  for (let r = rentang.s.r + 1; r <= rentang.e.r; r++) {
+    const no = r + 1;
+    const ambil = (k: Kunci) => (idx[k] === undefined ? undefined : sel(r, idx[k]));
+    const teks = (k: Kunci) => String(ambil(k)?.v ?? "").replace(/\s+/g, " ").trim();
+    if (!(Object.keys(idx) as Kunci[]).some((k) => teks(k))) continue;
+    if (rapi(teks("status")) !== "diterima") {
+      hasil.dilewati++;
+      if (teks("id")) hasil.idDilewati.push(teks("id"));
+      continue;
+    }
+
+    const salah: string[] = [];
+    const id = teks("id");
+    const selId = ambil("id");
+    // Sel angka yang tampil ilmiah (3,3E+11) ditolak: digitnya tidak bisa dipercaya.
+    if ((selId?.t === "n" && /e\+/i.test(selId.w ?? "")) || !/^\d{12}$/.test(id))
+      salah.push("SOBAT ID harus 12 digit berformat Teks");
+    const nama = teks("nama");
+    if (!nama) salah.push("Nama Lengkap kosong");
+
+    const isi = <T,>(k: Kunci, urai: (s: string) => T | null): T | null => {
+      const s = teks(k);
+      if (!s || s === "-") return null;
+      const v = urai(s);
+      if (v === null) salah.push(`${KOLOM[k][0]} tidak dikenali ("${s}")`);
+      return v;
+    };
+    const bebas = (k: Kunci, maks: number) => {
+      const s = teks(k);
+      return s && s !== "-" ? s.slice(0, maks) : null;
+    };
+    const yaTidak = (s: string) => (/^(ya|y|true|1|ada|punya|bisa|pernah)$/i.test(s) ? true : /^(tidak|t|n|false|0)$/i.test(s) ? false : null);
+
+    let tempat = bebas("tempat", 60);
+    let tglMentah: unknown = ambil("tgl")?.v;
+    const ttl = teks("ttl");
+    if (ttl && !tglMentah) {
+      const koma = ttl.indexOf(",");
+      tempat ??= koma > 0 ? ttl.slice(0, koma).trim().slice(0, 60) : null;
+      tglMentah = ttl.slice(koma + 1);
+    }
+    let tgl: string | null = null;
+    if (tglMentah !== undefined && String(tglMentah).trim() !== "" && String(tglMentah).trim() !== "-") {
+      tgl = uraiTanggal(tglMentah);
+      if (!tgl) salah.push(`Tanggal lahir tidak valid ("${String(tglMentah).trim()}")`);
+    }
+
+    let telp = bebas("telp", 25)?.replace(/[^\d+]/g, "") || null;
+    if (telp?.startsWith("8")) telp = `0${telp}`; // nol depan hilang bila sel berupa angka
+    if (telp && !/^\+?\d{8,15}$/.test(telp)) salah.push("No Telp harus 8–15 angka");
+
+    // File asli memakai 4 kolom wilayah; digabung agar memakai pengurai yang sama.
+    const wilayah = (["prov", "kab", "kec", "desa"] as const).map((k) => teks(k).replace(/,/g, " "));
+    const gabung = wilayah.some((w) => w && w !== "-") ? wilayah.join(", ") : teks("domisili");
+    const domisili = (gabung && gabung !== "-" ? uraiDomisili(gabung) : null) ?? DOMISILI_KOSONG;
+    if (gabung && gabung !== "-" && domisili === DOMISILI_KOSONG) salah.push(`Alamat wilayah tidak dikenali ("${gabung}")`);
+    const row: BarisMitra = {
+      baris: no,
+      id_pegawai: id,
+      nama_lengkap: namaProper(nama),
+      ...domisili,
+      alamat_detail: bebas("alamat", 200)?.toUpperCase() ?? null,
+      tempat_lahir: tempat?.toUpperCase() ?? null,
+      tgl_lahir: tgl,
+      jenis_kelamin: isi("jk", (s) => pilih<JenisKelamin>(s, JENIS_KELAMIN, ALIAS_JK)),
+      status_kawin: isi("kawin", (s) => pilih<StatusKawin>(s, STATUS_KAWIN, ALIAS_KAWIN)),
+      pendidikan: isi("pendidikan", uraiPendidikan),
+      pekerjaan: bebas("pekerjaan", 100)?.toUpperCase() ?? null,
+      no_telp: telp,
+      email: bebas("email", 100),
+      posisi: bebas("posisi", 100),
+      punya_motor: isi("punya_motor", yaTidak),
+      bisa_motor: isi("bisa_motor", yaTidak),
+      punya_hp_android: isi("punya_hp_android", yaTidak),
+      punya_laptop: isi("punya_laptop", yaTidak),
+      pengalaman_capi: isi("pengalaman_capi", yaTidak),
+    };
+
+    const pertama = terlihat.get(id);
+    if (pertama !== undefined) salah.push(`SOBAT ID ganda dengan baris ${pertama}`);
+    else if (id) terlihat.set(id, no);
+
+    if (salah.length) hasil.galat.push({ baris: no, pesan: `${id || nama}: ${salah.join("; ")}.`, id_pegawai: id, nama });
+    else hasil.baris.push(row);
+  }
+  return hasil;
+}
+
+===== src/lib/mitra-impor-data.ts =====
+import "server-only";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, potong } from "@/lib/supabase-util";
+import { JENIS_KELAMIN, KOLOM_PROFIL, PENDIDIKAN, STATUS_KAWIN, type ProfilMitra } from "@/lib/mitra";
+import type { BarisMitra, HasilImporMitra } from "@/lib/mitra-impor";
+
+/** Backlog 06 — pratinjau impor mitra (MT.2c, hanya membaca) dan terapkan (MT.2d, menulis). */
+
+/** Bagian mitra aktif yang akan dinonaktifkan; di atas ini perlu konfirmasi. */
+export const AMBANG_NONAKTIF = 0.3;
+
+export interface BedaImpor {
+  field: string; // nama kolom profil, "nama_lengkap", atau "domisili" (satu kelompok wilayah)
+  lama: string | null;
+  file: string;
+  pakaiDefault: "lama" | "file";
+}
+interface Orang { userId: string; id_pegawai: string; nama_lengkap: string }
+
+export interface PratinjauImpor {
+  tahun: number;
+  baru: { baris: number; id_pegawai: string; nama_lengkap: string }[];
+  diperbarui: (Orang & { beda: BedaImpor[] })[];
+  nonaktif: (Orang & { masihBertugas: number; alasan: "tidak ada di file" | "status bukan Diterima" })[];
+  aktifKembali: (Orang & { beda: BedaImpor[] })[];
+  kandidatGantiId: { userId: string; nama_lengkap: string; idLama: string; idBaru: string; baris: number; tgl_lahir: string }[];
+  galat: HasilImporMitra["galat"];
+  peringatan: string[];
+  perluKonfirmasi: boolean; // nonaktif melebihi ambang
+  tetap: number; // ada di file, aktif, tanpa beda
+  tertahanGalat: number; // tidak dinonaktifkan karena barisnya galat
+  dilewati: number;
+}
+
+type Akun = { user_id: string; id_pegawai: string; nama_lengkap: string; status_pegawai: string; is_aktif: boolean };
+type Profil = ProfilMitra & { user_id: string; diubah_mitra_at: string | null };
+
+const rapi = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+const telp = (v: string) => v.replace(/\D/g, "").replace(/^62/, "0");
+const LABEL: Partial<Record<keyof ProfilMitra, Record<string, string>>> = {
+  jenis_kelamin: JENIS_KELAMIN, status_kawin: STATUS_KAWIN, pendidikan: PENDIDIKAN,
+};
+const WILAYAH = new Set(["domisili_dalam", "prov_kode", "kab_kode", "kec_kode", "desa_kode", "prov_nama", "kab_nama", "kec_nama", "desa_nama"]);
+const BIDANG = (KOLOM_PROFIL.split(", ") as (keyof ProfilMitra)[]).filter((k) => !WILAYAH.has(k));
+
+const tampil = (k: keyof ProfilMitra, v: string | boolean) =>
+  typeof v === "boolean" ? (v ? "Ya" : "Tidak") : (LABEL[k]?.[v] ?? v);
+const alamat = (p: ProfilMitra) =>
+  p.domisili_dalam === null ? null : [p.desa_nama, p.kec_nama, p.kab_nama, p.prov_nama].filter(Boolean).join(", ");
+const kunciAlamat = (p: ProfilMitra) =>
+  p.domisili_dalam ? `${p.kec_kode}-${p.desa_kode}` : rapi(alamat(p) ?? "");
+
+/** Sel file kosong tidak pernah menjadi beda (tidak menimpa). */
+function bandingkan(akun: Akun, p: Profil | undefined, b: BarisMitra): BedaImpor[] {
+  const beda: BedaImpor[] = [];
+  const tambah = (field: string, lama: string | null, file: string) =>
+    beda.push({ field, lama, file, pakaiDefault: lama && p?.diubah_mitra_at ? "lama" : "file" });
+  if (rapi(akun.nama_lengkap) !== rapi(b.nama_lengkap)) tambah("nama_lengkap", akun.nama_lengkap, b.nama_lengkap);
+  if (b.domisili_dalam !== null && (!p || p.domisili_dalam !== b.domisili_dalam || kunciAlamat(p) !== kunciAlamat(b)))
+    tambah("domisili", p ? alamat(p) : null, alamat(b) ?? "");
+  for (const k of BIDANG) {
+    const file = b[k];
+    if (file === null) continue;
+    const lama = p?.[k] ?? null;
+    const norm = (v: string | boolean) => (typeof v === "boolean" ? String(v) : k === "no_telp" ? telp(v) : rapi(v));
+    if (lama === null || norm(lama) !== norm(file)) tambah(k, lama === null ? null : tampil(k, lama), tampil(k, file));
+  }
+  return beda;
+}
+
+/** userId -> jumlah kegiatan lapangan yang sedang berjalan (definisi sama dengan Cari Mitra). */
+async function sedangBertugas(userIds: string[]): Promise<Map<string, number>> {
+  const hasil = new Map<string, Set<string>>();
+  if (!userIds.length) return new Map();
+  const db = getSupabaseAdmin();
+  const hari = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
+  const berjalan = await ambilSemua<{ kegiatan_id: string }>((a, b) =>
+    db.from("kegiatan").select("kegiatan_id").eq("tipe_kegiatan", "LAPANGAN").neq("status_kegiatan", "ARSIP")
+      .lte("tgl_mulai", hari).gte("tgl_selesai", hari).order("kegiatan_id").range(a, b),
+  );
+  const dicari = new Set(userIds);
+  for (const ids of potong(berjalan.map((k) => k.kegiatan_id), 50)) {
+    const tugas = await ambilSemua<{ user_id: string; kegiatan_id: string }>((a, b) =>
+      db.from("penugasan_petugas").select("user_id, kegiatan_id").in("kegiatan_id", ids).order("tugas_id").range(a, b),
+    );
+    for (const t of tugas)
+      if (dicari.has(t.user_id)) hasil.set(t.user_id, (hasil.get(t.user_id) ?? new Set()).add(t.kegiatan_id));
+  }
+  return new Map([...hasil].map(([u, s]) => [u, s.size]));
+}
+
+export async function buatPratinjau(file: HasilImporMitra, tahun: number): Promise<PratinjauImpor> {
+  const db = getSupabaseAdmin();
+  const [users, profil] = await Promise.all([
+    ambilSemua<Akun>((a, b) =>
+      db.from("users").select("user_id, id_pegawai, nama_lengkap, status_pegawai, is_aktif").order("user_id").range(a, b)),
+    ambilSemua<Profil>((a, b) =>
+      db.from("mitra_profil").select(`user_id, diubah_mitra_at, ${KOLOM_PROFIL}`).order("user_id").range(a, b)),
+  ]);
+  const perId = new Map(users.map((u) => [u.id_pegawai, u]));
+  const perUser = new Map(profil.map((p) => [p.user_id, p]));
+
+  const h: PratinjauImpor = {
+    tahun, baru: [], diperbarui: [], nonaktif: [], aktifKembali: [], kandidatGantiId: [],
+    galat: [...file.galat], peringatan: [], perluKonfirmasi: false, tetap: 0, tertahanGalat: 0, dilewati: file.dilewati,
+  };
+  const orang = (u: Akun): Orang => ({ userId: u.user_id, id_pegawai: u.id_pegawai, nama_lengkap: u.nama_lengkap });
+
+  const adaDiFile = new Set<string>();
+  const barisBaru: BarisMitra[] = [];
+  for (const b of file.baris) {
+    const u = perId.get(b.id_pegawai);
+    if (!u) {
+      barisBaru.push(b);
+      h.baru.push({ baris: b.baris, id_pegawai: b.id_pegawai, nama_lengkap: b.nama_lengkap });
+      continue;
+    }
+    if (u.status_pegawai !== "MITRA") {
+      h.galat.push({ baris: b.baris, pesan: `${b.id_pegawai}: ID dipakai akun bukan mitra, tidak diubah.`, id_pegawai: b.id_pegawai, nama: b.nama_lengkap });
+      continue;
+    }
+    adaDiFile.add(u.user_id);
+    const beda = bandingkan(u, perUser.get(u.user_id), b);
+    if (!u.is_aktif) h.aktifKembali.push({ ...orang(u), beda });
+    else if (beda.length) h.diperbarui.push({ ...orang(u), beda });
+    else h.tetap++;
+  }
+
+  // Baris galat: cocokkan lewat ID; bila ID rusak, lewat nama.
+  const idGalat = new Set(file.galat.map((g) => g.id_pegawai).filter(Boolean));
+  const namaGalat = new Set(
+    file.galat.filter((g) => !/^\d{12}$/.test(g.id_pegawai ?? "")).map((g) => rapi(g.nama ?? "")).filter(Boolean),
+  );
+  const dilewati = new Set(file.idDilewati);
+  const takAda = users.filter((u) => u.status_pegawai === "MITRA" && !adaDiFile.has(u.user_id));
+  const bebasGalat = takAda.filter((u) => !idGalat.has(u.id_pegawai) && !namaGalat.has(rapi(u.nama_lengkap)));
+  h.tertahanGalat = takAda.filter((u) => u.is_aktif).length - bebasGalat.filter((u) => u.is_aktif).length;
+
+  const calon = bebasGalat.filter((u) => u.is_aktif);
+  const bertugas = await sedangBertugas(calon.map((u) => u.user_id));
+  h.nonaktif = calon.map((u) => ({
+    ...orang(u),
+    masihBertugas: bertugas.get(u.user_id) ?? 0,
+    alasan: dilewati.has(u.id_pegawai) ? "status bukan Diterima" : "tidak ada di file",
+  }));
+
+  for (const b of barisBaru) {
+    if (!b.tgl_lahir) continue;
+    for (const u of bebasGalat) {
+      if (perUser.get(u.user_id)?.tgl_lahir !== b.tgl_lahir || rapi(u.nama_lengkap) !== rapi(b.nama_lengkap)) continue;
+      h.kandidatGantiId.push({
+        userId: u.user_id, nama_lengkap: u.nama_lengkap, idLama: u.id_pegawai,
+        idBaru: b.id_pegawai, baris: b.baris, tgl_lahir: b.tgl_lahir,
+      });
+    }
+  }
+
+  const aktif = users.filter((u) => u.status_pegawai === "MITRA" && u.is_aktif).length;
+  const sibuk = h.nonaktif.filter((n) => n.masihBertugas > 0).length;
+  h.perluKonfirmasi = aktif > 0 && h.nonaktif.length / aktif > AMBANG_NONAKTIF;
+  if (h.perluKonfirmasi)
+    h.peringatan.push(`${h.nonaktif.length} dari ${aktif} mitra aktif akan dinonaktifkan (lebih dari ${AMBANG_NONAKTIF * 100}%). Periksa apakah file sudah lengkap.`);
+  if (sibuk) h.peringatan.push(`${sibuk} mitra yang akan dinonaktifkan masih sedang bertugas.`);
+  if (file.galat.length)
+    h.peringatan.push(`${file.galat.length} baris galat tidak diimpor. Bila ID atau nama di baris itu salah, pemiliknya bisa masuk daftar nonaktif; periksa dulu.`);
+  if (!file.baris.length) h.peringatan.push("Tidak ada baris yang bisa diimpor dari file ini.");
+  return h;
+}
+
+export interface PilihanImpor {
+  kecualikanNonaktif: string[]; // userId
+  pilihField: Record<string, Record<string, "lama" | "file">>; // userId -> field beda -> pilihan
+  gantiId: { userId: string; idBaru: string }[];
+  konfirmasiNonaktif: boolean; // wajib bila nonaktif melebihi ambang
+}
+export interface RingkasanImpor {
+  idDiganti: number; akunBaru: number; diperbarui: number; aktifKembali: number;
+  dinonaktifkan: number; dikecualikan: number; tercatatTahun: number; galat: number; dilewati: number;
+}
+export class PerluKonfirmasi extends Error {}
+
+const BATCH = 500;
+const PARALEL = 20;
+const KOLOM = KOLOM_PROFIL.split(", ") as (keyof ProfilMitra)[];
+
+function cek<T extends { error: { message: string } | null }>(r: T, tahap: string): T {
+  if (r.error) throw new Error(`${tahap}: ${r.error.message}`);
+  return r;
+}
+async function paralel<T>(arr: T[], fn: (x: T) => Promise<void>) {
+  for (const p of potong(arr, PARALEL)) await Promise.all(p.map(fn));
+}
+
+/**
+ * Pratinjau dihitung ulang di server; pilihan klien hanya dipakai bila cocok dengan hasilnya.
+ * Aman diulang: bila terhenti di tengah, unggah file yang sama sekali lagi.
+ * `passwordHash` dipanggil hanya bila ada akun baru.
+ */
+export async function terapkanImpor(
+  file: HasilImporMitra, tahun: number, pilihan: PilihanImpor, passwordHash: () => Promise<string>,
+): Promise<RingkasanImpor> {
+  const db = getSupabaseAdmin();
+  let p = await buatPratinjau(file, tahun);
+
+  const dipakai = new Set<string>();
+  const ganti = pilihan.gantiId.filter((g) => {
+    const sah = p.kandidatGantiId.some((k) => k.userId === g.userId && k.idBaru === g.idBaru);
+    if (!sah || dipakai.has(g.userId) || dipakai.has(g.idBaru)) return false;
+    dipakai.add(g.userId).add(g.idBaru);
+    return true;
+  });
+  const kecuali = new Set(pilihan.kecualikanNonaktif);
+
+  // Diperiksa sebelum menulis apa pun.
+  const akanNonaktif = p.nonaktif.filter((n) => !kecuali.has(n.userId) && !dipakai.has(n.userId));
+  if (p.perluKonfirmasi && akanNonaktif.length && !pilihan.konfirmasiNonaktif)
+    throw new PerluKonfirmasi(`${akanNonaktif.length} mitra akan dinonaktifkan. Konfirmasi diperlukan.`);
+
+  for (const g of ganti) cek(await db.from("users").update({ id_pegawai: g.idBaru }).eq("user_id", g.userId), "ganti ID");
+  if (ganti.length) p = await buatPratinjau(file, tahun); // pemilik ID baru kini cocok sebagai mitra lama
+
+  const perId = new Map(file.baris.map((b) => [b.id_pegawai, b]));
+  const kini = new Date().toISOString();
+
+  // Akun baru + profilnya.
+  if (p.baru.length) {
+    const password_hash = await passwordHash();
+    for (const bagian of potong(p.baru, BATCH)) {
+      const r = cek(await db.from("users").insert(bagian.map((b) => ({
+        id_pegawai: b.id_pegawai, nama_lengkap: b.nama_lengkap, status_pegawai: "MITRA",
+        nik: "-", pangkat: "-", golongan: "-", jabatan: "Mitra Statistik",
+        role_global: "USER", password_hash, must_change_password: true, is_aktif: true,
+      }))).select("user_id, id_pegawai"), "akun baru");
+      const profil = ((r.data ?? []) as { user_id: string; id_pegawai: string }[]).map((u) => {
+        const b = perId.get(u.id_pegawai)!;
+        return { user_id: u.user_id, ...Object.fromEntries(KOLOM.map((k) => [k, b[k]])), updated_at: kini };
+      });
+      cek(await db.from("mitra_profil").upsert(profil, { onConflict: "user_id" }), "profil akun baru");
+    }
+  }
+
+  // Perbarui mitra lama (termasuk yang akan aktif kembali).
+  const ubah = [...p.diperbarui, ...p.aktifKembali]
+    .map((o) => ({
+      o,
+      field: o.beda.filter((d) => (pilihan.pilihField[o.userId]?.[d.field] ?? d.pakaiDefault) === "file").map((d) => d.field),
+    }))
+    .filter((x) => x.field.length);
+
+  const lama = new Map<string, Profil>();
+  for (const ids of potong(ubah.map((x) => x.o.userId), 200)) {
+    const r = cek(await db.from("mitra_profil").select(`user_id, diubah_mitra_at, ${KOLOM_PROFIL}`).in("user_id", ids), "baca profil");
+    for (const x of (r.data ?? []) as unknown as Profil[]) lama.set(x.user_id, x);
+  }
+  // Baris utuh (kolom seragam) agar upsert massal tidak mengosongkan kolom lain.
+  const barisProfil = ubah.filter((x) => x.field.some((f) => f !== "nama_lengkap")).map(({ o, field }) => {
+    const b = perId.get(o.id_pegawai)!;
+    const ada = lama.get(o.userId);
+    const dipilih = (k: keyof ProfilMitra) => field.includes(WILAYAH.has(k) ? "domisili" : k);
+    return {
+      user_id: o.userId,
+      diubah_mitra_at: ada?.diubah_mitra_at ?? null,
+      ...Object.fromEntries(KOLOM.map((k) => [k, dipilih(k) ? b[k] : (ada?.[k] ?? null)])),
+      updated_at: kini,
+    };
+  });
+  for (const bagian of potong(barisProfil, BATCH))
+    cek(await db.from("mitra_profil").upsert(bagian, { onConflict: "user_id" }), "perbarui profil");
+  await paralel(ubah.filter((x) => x.field.includes("nama_lengkap")), async ({ o }) => {
+    cek(await db.from("users").update({ nama_lengkap: perId.get(o.id_pegawai)!.nama_lengkap }).eq("user_id", o.userId), "perbarui nama");
+  });
+
+  const setAktif = async (ids: string[], is_aktif: boolean, tahap: string) => {
+    for (const bagian of potong(ids, 200)) cek(await db.from("users").update({ is_aktif }).in("user_id", bagian), tahap);
+  };
+  await setAktif(p.aktifKembali.map((o) => o.userId), true, "aktifkan kembali");
+  const nonaktif = p.nonaktif.filter((n) => !kecuali.has(n.userId)).map((n) => n.userId);
+  await setAktif(nonaktif, false, "nonaktifkan");
+
+  // Catat tahun untuk semua mitra yang ada di file.
+  const semua = await ambilSemua<{ user_id: string; id_pegawai: string; status_pegawai: string }>((a, b) =>
+    db.from("users").select("user_id, id_pegawai, status_pegawai").order("user_id").range(a, b));
+  const catat = semua.filter((u) => u.status_pegawai === "MITRA" && perId.has(u.id_pegawai)).map((u) => ({ user_id: u.user_id, tahun }));
+  for (const bagian of potong(catat, BATCH))
+    cek(await db.from("mitra_tahun").upsert(bagian, { onConflict: "user_id,tahun", ignoreDuplicates: true }), "catat tahun");
+
+  return {
+    idDiganti: ganti.length,
+    akunBaru: p.baru.length,
+    diperbarui: ubah.length,
+    aktifKembali: p.aktifKembali.length,
+    dinonaktifkan: nonaktif.length,
+    dikecualikan: p.nonaktif.length - nonaktif.length,
+    tercatatTahun: catat.length,
+    galat: p.galat.length,
+    dilewati: p.dilewati,
+  };
+}

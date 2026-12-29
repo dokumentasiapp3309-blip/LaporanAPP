@@ -80,14 +80,14 @@ export async function GET() {
       kegiatan.push(...((data ?? []) as BarisKegiatan[]));
     }
 
-    const items = [];
-    for (const k of kegiatan) {
+    // 275: beberapa kegiatan diproses bersamaan (dibatasi agar database tidak dibanjiri).
+    const hitungKegiatan = async (k: BarisKegiatan) => {
       const peranSupervisi = supervisi.some((t) => t.kegiatan_id === k.kegiatan_id);
       const tugasBinaan = binaan.filter((t) => t.kegiatan_id === k.kegiatan_id && t.user_id !== userId);
       const peran: string[] = [];
       if (tugasBinaan.length > 0 || milikSaya.some((t) => t.kegiatan_id === k.kegiatan_id && t.status_tugas === "PENGAWASAN")) peran.push("PENGAWAS");
       if (peranSupervisi) peran.push("SUPERVISI");
-      if (peran.length === 0) continue;
+      if (peran.length === 0) return null;
 
       let sampel: BarisSampel[];
       let jumlahPetugas: number;
@@ -132,7 +132,7 @@ export async function GET() {
         (k as { mode_cadangan?: string }).mode_cadangan === "GLOBAL_KAB"
           ? antreanPengalihan(sampel as unknown as SampelAlih[]).filter((u) => u.tugas_id !== null && idBinaan.has(u.tugas_id)).length
           : 0;
-      items.push({
+      return {
         kegiatan_id: k.kegiatan_id,
         nama_kegiatan: String(k.nama_kegiatan ?? ""),
         tgl_mulai: k.tgl_mulai,
@@ -143,7 +143,13 @@ export async function GET() {
         perlu_alih: perluAlih,
         jumlah_petugas: jumlahPetugas,
         progres: { ditangani: a.ditangani, utama: a.totalUtama, persen: persenDitangani(a.ditangani, a.totalUtama) },
-      });
+      };
+    };
+    const items: NonNullable<Awaited<ReturnType<typeof hitungKegiatan>>>[] = [];
+    for (const kelompok of potong(kegiatan, 5)) {
+      for (const hasil of await Promise.all(kelompok.map(hitungKegiatan))) {
+        if (hasil) items.push(hasil);
+      }
     }
 
     items.sort((a, b) => String(b.tgl_mulai ?? "").localeCompare(String(a.tgl_mulai ?? "")) || a.nama_kegiatan.localeCompare(b.nama_kegiatan, "id"));

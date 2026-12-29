@@ -1,5 +1,6 @@
 "use client";
 
+import { KeadaanGagal } from "@/components/ui";
 import { useEffect, useState } from "react";
 import { toast, TombolProses, MemuatPanel } from "@/components/umpan-balik";
 
@@ -10,6 +11,7 @@ import { toast, TombolProses, MemuatPanel } from "@/components/umpan-balik";
  */
 
 interface Data {
+  sembunyi?: boolean;
   hak: { bisaUbah: boolean };
   template_siap: boolean;
   maks_peserta: number;
@@ -49,35 +51,40 @@ export default function DaftarHadir({
   const [proses, setProses] = useState<"TERISI" | "KOSONG" | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
   const [hasil, setHasil] = useState<Hasil | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  const [ulang, setUlang] = useState(0);
 
   useEffect(() => {
     let batal = false;
     (async () => {
       try {
-        const res = await fetch(url, { cache: "no-store" });
+        const res = await fetch(sesiId ? url : `${url}?kartu=1`, { cache: "no-store" });
         const json = await res.json();
         if (batal) return;
-        if (!res.ok) return setGalat(json.error ?? "Gagal memuat daftar hadir.");
+        if (!res.ok) return setGalatMuat(json.error ?? "Gagal memuat daftar hadir.");
         setData(json);
+        setGalatMuat(null);
+        if (json.sembunyi) return;
         setBaris(String(json.baris_kosong.default));
         setUbahan(null);
         setHasil(null);
       } catch {
-        if (!batal) setGalat("Gagal terhubung ke server.");
+        if (!batal) setGalatMuat("Gagal terhubung ke server.");
       }
     })();
     return () => {
       batal = true;
     };
-  }, [url, versi]);
+  }, [url, sesiId, versi, ulang]);
 
-  if (!data) return galat ? (
-    <p role="alert" className="w-full text-xs text-red-600">{galat}</p>
+  if (!data) return galatMuat ? (
+    <div className="w-full"><KeadaanGagal pesan={galatMuat} onCobaLagi={() => setUlang((v) => v + 1)} /></div>
   ) : sesiId ? (
     <div className="w-full border-l-2 border-blue-200 pl-3">
       <MemuatPanel nama="daftar hadir" />
     </div>
   ) : null;
+  if (data.sembunyi) return null;
   const daftarSesi = data.sesi.filter((x) => x.kategori === kategori);
   const sesi = daftarSesi.find((x) => x.sesi_id === sesiId);
   if (!data.hak.bisaUbah || (sesiId ? !sesi : daftarSesi.length > 0)) return null;

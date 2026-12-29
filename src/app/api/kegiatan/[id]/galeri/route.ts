@@ -49,6 +49,13 @@ interface Umum {
 
 const urlFoto = (kegiatanId: string, f: Foto) => `/api/kegiatan/${kegiatanId}/sampel/foto?sampel_id=${f.sampel_id}&lihat=${f.foto_id}`;
 
+/** Jalankan per potongan secara paralel, paling banyak 6 permintaan bersamaan. */
+async function paralel<T, R>(daftar: T[], jalan: (x: T) => PromiseLike<R>): Promise<R[]> {
+  const hasil: R[] = [];
+  for (const kelompok of potong(daftar, 6)) hasil.push(...(await Promise.all(kelompok.map(jalan))));
+  return hasil;
+}
+
 export async function GET(req: NextRequest, ctx: Ctx) {
   let userId: string | null;
   try {
@@ -89,8 +96,9 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
     const foto: Foto[] = [];
     // Maks 5 foto per sampel: 100 sampel -> <= 500 baris per potongan.
-    for (const bagian of potong([...petaSampel.keys()], 100)) {
-      const { data, error } = await sb.from("sampel_foto").select("foto_id, sampel_id, drive_url, uploaded_at").in("sampel_id", bagian);
+    for (const { data, error } of await paralel(potong([...petaSampel.keys()], 100), (bagian) =>
+      sb.from("sampel_foto").select("foto_id, sampel_id, drive_url, uploaded_at").in("sampel_id", bagian),
+    )) {
       if (error) throw new Error(error.message);
       foto.push(...((data ?? []) as Foto[]));
     }
@@ -112,8 +120,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
     const nama = new Map<string, string>();
     const userIds = Array.from(new Set([...lengkap, ...lengkapUmum].flatMap((x) => [x.petugas, x.pengawas]).filter((x) => x !== "tanpa")));
-    for (const bagian of potong(userIds, 100)) {
-      const { data, error } = await sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian);
+    for (const { data, error } of await paralel(potong(userIds, 100), (bagian) => sb.from("users").select("user_id, nama_lengkap").in("user_id", bagian))) {
       if (error) throw new Error(error.message);
       for (const u of (data ?? []) as { user_id: string; nama_lengkap: string }[]) nama.set(u.user_id, u.nama_lengkap);
     }
@@ -125,8 +132,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     if (req.nextUrl.searchParams.has("semua")) {
       const sls = new Map<string, string>();
       const slsIds = Array.from(new Set(lengkap.map((x) => x.s.id_sub_sls).filter((x): x is string => !!x)));
-      for (const bagian of potong(slsIds, 100)) {
-        const { data, error } = await sb.from("master_sub_sls").select("id_sub_sls, nama_sls").in("id_sub_sls", bagian);
+      for (const { data, error } of await paralel(potong(slsIds, 100), (bagian) => sb.from("master_sub_sls").select("id_sub_sls, nama_sls").in("id_sub_sls", bagian))) {
         if (error) throw new Error(error.message);
         for (const x of (data ?? []) as { id_sub_sls: string; nama_sls: string | null }[]) sls.set(x.id_sub_sls, x.nama_sls ?? "");
       }

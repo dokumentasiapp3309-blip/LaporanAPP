@@ -42,6 +42,8 @@ export interface TargetNilai {
   /** PN.2: hanya terjangkau lewat peran Supervisi; disembunyikan sampai dicari. */
   cari: boolean;
   pml: string | null;
+  /** Kunci pengelompokan & saringan PML (nama bisa kembar). */
+  pml_id: string | null;
   /** PN.3: PML binaannya sendiri sudah memberi nilai. */
   dinilai_pml: boolean;
   /** Ketua Tim kegiatan sudah memberi nilai. */
@@ -104,6 +106,25 @@ export function cocokIndikator(input: InputNilai, aktif: IndikatorNilai[]): bool
   const ids = new Set(aktif.map((i) => i.indikator_id));
   return input.skor.every((s) => ids.has(s.indikator_id));
 }
+
+/** pml_id -> label tampilan; nama kembar diberi nomor agar tetap terbedakan. Urut nama. */
+export function labelPml(target: TargetNilai[]): Map<string, string> {
+  const nama = new Map<string, string>();
+  for (const t of target) if (t.pml_id) nama.set(t.pml_id, t.pml ?? "(tanpa nama)");
+  const ke = new Map<string, number>();
+  return new Map(
+    [...nama]
+      .sort((a, b) => a[1].localeCompare(b[1], "id") || a[0].localeCompare(b[0]))
+      .map(([id, n]) => {
+        const k = (ke.get(n) ?? 0) + 1;
+        ke.set(n, k);
+        return [id, k > 1 ? `${n} (${k})` : n] as const;
+      }),
+  );
+}
+
+/** Jumlah orang per permintaan pada "Nilai semua". */
+export const MAKS_SEKALI = 50;
 
 /** Bobot sama; dibulatkan 2 desimal (kolom NUMERIC(4,2)). */
 export function rataRata(skor: number[]): number {

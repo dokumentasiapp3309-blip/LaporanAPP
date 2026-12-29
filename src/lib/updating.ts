@@ -37,12 +37,13 @@ export interface EntriBagi {
   teks: string;
 }
 
-export type KetBagi = "BARU" | "SAMA" | "PINDAH" | "FORMAT" | "TIDAK_ADA" | "GANDA";
+export type KetBagi = "BARU" | "SAMA" | "PINDAH" | "TERKUNCI" | "FORMAT" | "TIDAK_ADA" | "GANDA";
 
 export const LABEL_KET_BAGI: Record<KetBagi, string> = {
   BARU: "Baru",
   SAMA: "Sudah miliknya",
   PINDAH: "Dipegang orang lain",
+  TERKUNCI: "Sudah ada sampel, tidak bisa dipindah",
   FORMAT: "Bukan 16 digit",
   TIDAK_ADA: "Tidak ada di master / nonaktif",
   GANDA: "Ditulis untuk dua petugas",
@@ -60,9 +61,9 @@ export const pecahSls = (teks: string): string[] => teks.split(/[\s,;]+/).filter
 
 /**
  * Menilai tiap pasangan (petugas, SLS). `sah` = ID aktif di master; `pemilik` = id_sub_sls -> tugas_id saat ini.
- * ID yang sama untuk petugas yang sama cukup muncul sekali.
+ * ID yang sama untuk petugas yang sama cukup muncul sekali. `bersampel` = SLS yang sudah punya sampel.
  */
-export function nilaiBagi(entri: EntriBagi[], sah: Set<string>, pemilik: Map<string, string | null>): BarisBagi[] {
+export function nilaiBagi(entri: EntriBagi[], sah: Set<string>, pemilik: Map<string, string | null>, bersampel: Set<string> = new Set()): BarisBagi[] {
   const tujuan = new Map<string, Set<string>>();
   for (const e of entri) {
     for (const id of pecahSls(e.teks)) {
@@ -83,7 +84,9 @@ export function nilaiBagi(entri: EntriBagi[], sah: Set<string>, pemilik: Map<str
             : lama === tugas_id
               ? "SAMA"
               : lama
-                ? "PINDAH"
+                ? bersampel.has(id)
+                  ? "TERKUNCI"
+                  : "PINDAH"
                 : "BARU"; // termasuk SLS yang petugasnya sudah dihapus
       hasil.push({ id_sub_sls: id, tugas_id, ket });
     }

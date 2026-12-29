@@ -5,6 +5,7 @@ import { siapkanFotoSampel } from "@/lib/foto-client";
 import FotoThumb from "./FotoThumb";
 import { konfirmasi, toast, MemuatPanel, Sibuk, ProgressUpload } from "@/components/umpan-balik";
 import { uploadXhr } from "@/lib/uploadXhr";
+import { KeadaanGagal } from "@/components/ui";
 import { FOTO_MAKS_BYTE, FOTO_MAKS_PER_SAMPEL, periksaFileFoto } from "@/lib/sampel-foto";
 
 /**
@@ -29,9 +30,11 @@ interface Props {
   /** true = tombol besar untuk layar sentuh (tampilan mobile). */
   besar?: boolean;
   onJumlah?: (n: number) => void;
+  /** true selama foto diunggah/dihapus, agar pemanggil tidak menutup panel. */
+  onSibuk?: (sibuk: boolean) => void;
 }
 
-export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar, onJumlah }: Props) {
+export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar, onJumlah, onSibuk }: Props) {
   const base = `/api/kegiatan/${kegiatanId}/sampel/foto`;
   const [items, setItems] = useState<Foto[]>([]);
   const [maks, setMaks] = useState(FOTO_MAKS_PER_SAMPEL);
@@ -39,6 +42,7 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
   const [muat, setMuat] = useState(true);
   const [proses, setProses] = useState<string | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
   const [naik, setNaik] = useState<{ nama: string; persen: number } | null>(null);
   const kameraRef = useRef<HTMLInputElement>(null);
   const galeriRef = useRef<HTMLInputElement>(null);
@@ -50,17 +54,17 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
       const res = await fetch(`${base}?sampel_id=${sampelId}`, { cache: "no-store" });
       const j = await res.json().catch(() => null);
       if (!res.ok || !j) {
-        setGalat(j?.error ?? "Gagal memuat foto.");
+        setGalatMuat(j?.error ?? "Gagal memuat foto.");
         return;
       }
       const daftar = (j.items as Foto[]) ?? [];
       setItems(daftar);
       setMaks(Number(j.maks) || FOTO_MAKS_PER_SAMPEL);
       setBisaDiubah(!!j.bisa_ubah && bisaUbah);
-      setGalat(null);
+      setGalatMuat(null);
       onJumlahRef.current?.(daftar.length);
     } catch {
-      setGalat("Gagal memuat foto. Periksa koneksi Anda.");
+      setGalatMuat("Gagal memuat foto. Periksa koneksi Anda.");
     } finally {
       setMuat(false);
     }
@@ -70,15 +74,26 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
     void muatFoto();
   }, [muatFoto]);
 
+  const onSibukRef = useRef(onSibuk);
+  onSibukRef.current = onSibuk;
+  useEffect(() => {
+    onSibukRef.current?.(!!proses);
+    return () => onSibukRef.current?.(false);
+  }, [proses]);
+
   async function unggah(daftar: FileList | null) {
     const files = daftar ? Array.from(daftar) : [];
     if (files.length === 0) return;
+    // Dikosongkan sejak awal agar berkas yang sama bisa dipilih lagi.
+    if (kameraRef.current) kameraRef.current.value = "";
+    if (galeriRef.current) galeriRef.current.value = "";
     if (items.length + files.length > maks) {
       setGalat(`Maksimal ${maks} foto per sampel (sudah ada ${items.length}).`);
       return;
     }
     setGalat(null);
     let gagal: string | null = null;
+    let masuk = 0;
     for (let n = 0; n < files.length; n++) {
       const label = files.length > 1 ? ` ${n + 1}/${files.length}` : "";
       try {
@@ -100,6 +115,7 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
           gagal = j?.error ?? (res.status === 413 ? `Foto terlalu besar (maks ${Math.round(FOTO_MAKS_BYTE / 1048576)} MB).` : "Foto gagal diunggah.");
           break;
         }
+        masuk++;
       } catch (e) {
         gagal = e instanceof Error && e.message ? e.message : "Foto gagal diunggah. Periksa koneksi lalu coba lagi.";
         break;
@@ -108,10 +124,8 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
     setProses(null);
     setNaik(null);
     await muatFoto();
-    if (gagal) setGalat(gagal);
+    if (gagal) setGalat(files.length > 1 ? `${masuk} dari ${files.length} foto terunggah, sisanya dibatalkan. ${gagal}` : gagal);
     else toast(`${files.length} foto diunggah`);
-    if (kameraRef.current) kameraRef.current.value = "";
-    if (galeriRef.current) galeriRef.current.value = "";
   }
 
   async function hapus(f: Foto) {
@@ -136,11 +150,20 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
   return (
     <div className="space-y-2">
       <p className={`${besar ? "text-sm" : "text-xs"} font-medium text-slate-700`}>
-        Foto sampel ({items.length} / {maks})
+        Foto sampel{galatMuat ? "" : ` (${items.length} / ${maks})`}
       </p>
       {muat && <MemuatPanel nama="foto" baris={2} />}
       {naik && <ProgressUpload nama={naik.nama} persen={naik.persen} />}
-      {!muat && items.length === 0 && <p className="text-xs text-slate-500">Belum ada foto.</p>}
+      {galatMuat && (
+        <KeadaanGagal
+          pesan={galatMuat}
+          onCobaLagi={() => {
+            setMuat(true);
+            void muatFoto();
+          }}
+        />
+      )}
+      {!muat && !galatMuat && items.length === 0 && <p className="text-xs text-slate-500">Belum ada foto.</p>}
 
       {items.length > 0 && (
         <ul className="grid grid-cols-3 gap-2">
@@ -163,7 +186,7 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
         </ul>
       )}
 
-      {bisaDiubah && (
+      {bisaDiubah && !muat && !galatMuat && (
         <div className="flex flex-wrap gap-2">
           <input ref={kameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => void unggah(e.target.files)} />
           <input ref={galeriRef} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => void unggah(e.target.files)} />

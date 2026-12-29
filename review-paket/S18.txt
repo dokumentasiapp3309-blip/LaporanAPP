@@ -1,0 +1,1287 @@
+# S18 Layar pengawas (mobile)
+
+===== src/app/(mobile)/pengawas/[id]/page.tsx =====
+"use client";
+
+import DokumentasiUmumPanel from "@/components/DokumentasiUmumPanel";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { NAMA_STATUS_SAMPEL } from "@/lib/sampel-status";
+import { hariIniWib, INTERVAL_REFRESH_MS, statusTempo } from "@/lib/monitoring";
+import type { HasilTempo } from "@/lib/monitoring";
+import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
+import { BadgeTempo, BarPersen, BarSebaran, DonutSampel, LegendaDonut } from "@/app/(main)/kegiatan/MonitoringChart";
+import AntreanPengalihanPanel from "@/app/(main)/kegiatan/[id]/AntreanPengalihanPanel";
+import { konfirmasi, toast } from "@/components/umpan-balik";
+
+/**
+ * P5.3c — /pengawas/[id]: monitoring satu kegiatan (Aturan 17, 18, 19).
+ * Sumber data: `GET /api/kegiatan/[id]/sampel?lihat=monitoring[&tugas=<id>]` (hak dinilai server).
+ *  - Supervisi: tabel SEMUA petugas se-kabupaten urut persen terendah, klik = breakdown + riwayat (hanya-lihat).
+ *  - Pengawas: ringkasan binaan + breakdown + antrean pengalihan (`AntreanPengalihanPanel`, hanya GLOBAL_KAB).
+ * `persen` per petugas = ditangani sendiri / utama (petugas yang slotnya dialihkan tetap tampak tertinggal).
+ * P5.3h: tampilan command center (donut/bar/badge tempo/sebaran dari `MonitoringChart.tsx`, Aturan 18d), cari nama + "hanya yang tertinggal" +
+ * maks 25 petugas per halaman; penyegaran otomatis tiap `INTERVAL_REFRESH_MS` (hanya tab terlihat, berhenti saat galat) termasuk rincian petugas yang terbuka.
+ */
+
+const MAKS_PER_HALAMAN = 25;
+const MENIT_REFRESH = Math.round(INTERVAL_REFRESH_MS / 60000);
+
+function fmtJam(d: Date): string {
+  return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).replace(".", ":");
+}
+
+interface SebaranBaris {
+  rentang: string;
+  jumlah: number;
+}
+interface BarisPetugas {
+  tugas_id: string;
+  user_id: string;
+  nama: string;
+  pengawas_nama?: string | null;
+  utama: number;
+  ditangani_sendiri: number;
+  dialihkan: number;
+  non_respon: number;
+  diganti: number;
+  belum: number;
+  persen: number;
+}
+interface Global {
+  utama: number;
+  ditangani: number;
+  persen: number;
+  non_respon: number;
+  dialihkan: number;
+  diganti: number;
+}
+interface Ringkasan {
+  kegiatan: { nama_kegiatan: string; mode_cadangan: string; status_kegiatan?: string | null; tgl_mulai?: string | null; tgl_selesai?: string | null };
+  peran: { pengelola: boolean; supervisi: boolean; pengawas: boolean; viewer: boolean };
+  hanya_lihat: boolean;
+  arsip: boolean;
+  global: Global;
+  per_petugas: BarisPetugas[];
+  sebaran?: SebaranBaris[];
+}
+interface ItemSampel {
+  sampel_id: string;
+  nama_responden: string;
+  jenis_sampel: string;
+  status_sampel: string;
+  alamat?: string | null;
+  nks?: string | null;
+  no_urut_ruta?: string | null;
+  nama_kec?: string | null;
+  nama_desa?: string | null;
+  titipan_dari?: string | null;
+  dialihkan_ke?: string | null;
+  bisa_batal_alih?: boolean;
+  alasan_non_respon?: string | null;
+}
+interface Riwayat {
+  utama: string;
+  pengganti: string;
+  status_pengganti: string;
+  alasan: string | null;
+  dialihkan_dari: string | null;
+  arah: "SENDIRI" | "DIALIHKAN_KELUAR" | "TITIPAN_MASUK";
+}
+interface Rinci {
+  petugas: BarisPetugas;
+  items: ItemSampel[];
+  total_items?: number;
+  riwayat: Riwayat[];
+}
+
+const WARNA_STATUS: Record<string, string> = {
+  BELUM: "bg-slate-100 text-slate-700",
+  BERHASIL: "bg-emerald-100 text-emerald-800",
+  NON_RESPON: "bg-amber-100 text-amber-800",
+  DIGANTI: "bg-purple-100 text-purple-800",
+  TIDAK_DIGUNAKAN: "bg-slate-100 text-slate-400",
+};
+const NAMA_ARAH: Record<string, string> = {
+  SENDIRI: "Diganti sendiri",
+  DIALIHKAN_KELUAR: "Slot dialihkan ke petugas lain",
+  TITIPAN_MASUK: "Cadangan dipakai untuk petugas lain",
+};
+
+export default function MonitoringPengawas() {
+  const params = useParams<{ id: string }>();
+  const id = String(params?.id ?? "");
+  const base = `/api/kegiatan/${id}/sampel`;
+
+  const [data, setData] = useState<Ringkasan | null>(null);
+  const [tidakAda, setTidakAda] = useState<string | null>(null);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [versi, setVersi] = useState(0);
+  const [terpilih, setTerpilih] = useState<string | null>(null);
+  const [rinci, setRinci] = useState<Rinci | null>(null);
+  const [muatRinci, setMuatRinci] = useState(false);
+  const [galatRinci, setGalatRinci] = useState<string | null>(null);
+  const [memuat, setMemuat] = useState(false);
+  const [diperbarui, setDiperbarui] = useState<Date | null>(null);
+  const [qNama, setQNama] = useState("");
+  const [hanyaTertinggal, setHanyaTertinggal] = useState(false);
+  const [halaman, setHalaman] = useState(0);
+
+  const muat = useCallback(async () => {
+    setMemuat(true);
+    try {
+      const res = await fetch(`${base}?lihat=monitoring`, { cache: "no-store" });
+      const j = await res.json().catch(() => null);
+      if (res.status === 403 || res.status === 404 || res.status === 409) {
+        setTidakAda(j?.error ?? "Kegiatan tidak ditemukan atau Anda tidak berhak melihat monitoring.");
+        return;
+      }
+      if (!res.ok || !j) {
+        setGalat(j?.error ?? "Gagal memuat monitoring.");
+        return;
+      }
+      setData(j as Ringkasan);
+      setGalat(null);
+      setDiperbarui(new Date());
+    } catch {
+      setGalat("Gagal memuat monitoring. Periksa koneksi Anda.");
+    } finally {
+      setMemuat(false);
+    }
+  }, [base]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  const muatDetail = useCallback(
+    async (tugasId: string) => {
+      setMuatRinci(true);
+      setGalatRinci(null);
+      try {
+        const res = await fetch(`${base}?lihat=monitoring&tugas=${tugasId}`, { cache: "no-store" });
+        const j = await res.json().catch(() => null);
+        if (!res.ok || !j) {
+          setGalatRinci(j?.error ?? "Gagal memuat rincian petugas.");
+          setRinci(null);
+        } else {
+          setRinci(j as Rinci);
+        }
+      } catch {
+        setGalatRinci("Gagal memuat rincian petugas.");
+      } finally {
+        setMuatRinci(false);
+      }
+    },
+    [base],
+  );
+
+  function bukaPetugas(tugasId: string) {
+    if (terpilih === tugasId) {
+      setTerpilih(null);
+      setRinci(null);
+      return;
+    }
+    setTerpilih(tugasId);
+    setRinci(null);
+    void muatDetail(tugasId);
+  }
+
+  async function setelahAlih() {
+    setVersi((v) => v + 1);
+    await muat();
+    if (terpilih) await muatDetail(terpilih);
+  }
+
+  const [membatalkan, setMembatalkan] = useState(false);
+  async function batalAlih(i: ItemSampel) {
+    if (!(await konfirmasi({ judul: `Batalkan pengalihan "${i.nama_responden}"?`, pesan: "Cadangan kembali tersedia bagi pemiliknya, dan sampel utama kembali ke antrean.", labelYa: "Batalkan pengalihan" }))) return;
+    setMembatalkan(true);
+    try {
+      const res = await fetch(`${base}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aksi: "BATAL_GANTI", utama_id: i.sampel_id }) });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j?.ok) toast(j?.error ?? "Pembatalan gagal disimpan.", { gagal: true });
+      else {
+        toast("Pengalihan dibatalkan.");
+        window.dispatchEvent(new Event("pengalihan-berubah"));
+      }
+    } catch {
+      toast("Pembatalan gagal. Periksa koneksi lalu coba lagi.", { gagal: true });
+    }
+    await setelahAlih(); // muat ulang juga saat gagal: keadaan mungkin sudah berubah
+    setMembatalkan(false);
+  }
+
+  // P5.3h: penyegaran otomatis; rincian petugas ikut dimuat ulang HANYA bila sedang terbuka.
+  const segarkanOtomatis = useCallback(async () => {
+    await muat();
+    if (terpilih) await muatDetail(terpilih);
+  }, [muat, muatDetail, terpilih]);
+  useRefreshOtomatis({ muat: segarkanOtomatis, memuat, galat: !!galat, diperbarui, aktif: !tidakAda });
+
+  const hariIni = hariIniWib();
+  const tempoDari = (persen: number, utama: number): HasilTempo | null => {
+    if (!data || utama <= 0 || data.arsip || String(data.kegiatan.status_kegiatan ?? "") === "ARSIP") return null;
+    return statusTempo({ persen, tglMulai: data.kegiatan.tgl_mulai, tglSelesai: data.kegiatan.tgl_selesai, hariIni });
+  };
+
+  const qn = qNama.trim().toLowerCase();
+  const petugasTampil = useMemo(
+    () =>
+      (data?.per_petugas ?? [])
+        .filter((p) => !qn || p.nama.toLowerCase().includes(qn))
+        .filter((p) => !hanyaTertinggal || (p.utama > 0 && p.ditangani_sendiri < p.utama)),
+    [data, qn, hanyaTertinggal],
+  );
+  const jumlahHal = Math.max(1, Math.ceil(petugasTampil.length / MAKS_PER_HALAMAN));
+  const hal = Math.min(halaman, jumlahHal - 1);
+  const awal = hal * MAKS_PER_HALAMAN;
+  const potong = petugasTampil.slice(awal, awal + MAKS_PER_HALAMAN);
+
+  if (tidakAda) {
+    return (
+      <div className="space-y-3">
+        <Link href="/pengawas" className="text-sm font-medium text-blue-700">← Monitoring</Link>
+        <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">{tidakAda}</p>
+      </div>
+    );
+  }
+
+  const g = data?.global;
+  const sebagaiSupervisi = !!data?.peran.supervisi && !data.peran.pengawas && !data.peran.pengelola;
+  const bisaAlih = !!data && !data.hanya_lihat && (data.peran.pengawas || data.peran.pengelola);
+
+  return (
+    <div className="space-y-3">
+      <Link href="/pengawas" className="inline-block text-sm font-medium text-blue-700">← Monitoring</Link>
+
+      <div>
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {data?.peran.pengawas && <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-800">Pengawas</span>}
+          {data?.peran.supervisi && <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-medium text-indigo-800">Supervisi (hanya-lihat)</span>}
+        </div>
+        <h1 className="mt-1 text-base font-bold leading-snug text-slate-900">{data?.kegiatan.nama_kegiatan || "Memuat…"}</h1>
+        {g && (
+          <div className="mt-2">
+            <div className="flex items-center gap-4">
+              <DonutSampel utama={g.utama} ditangani={g.ditangani} nonRespon={g.non_respon} persen={g.persen} ukuran={96} tebal={11} judul={data?.kegiatan.nama_kegiatan ?? "Kegiatan"} />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <LegendaDonut />
+                <p className="text-xs tabular-nums text-slate-700">{g.utama > 0 ? `Selesai ${g.ditangani} / ${g.utama} sampel (termasuk non-respon)` : "Belum ada sampel"}</p>
+                <BadgeTempo tempo={tempoDari(g.persen, g.utama)} />
+              </div>
+            </div>
+            <p className="mt-2 text-xs text-slate-600">
+              Non-respon {g.non_respon} · Dialihkan {g.dialihkan} · Diganti {g.diganti}
+            </p>
+            <details className="mt-1 text-[11px] text-slate-500"><summary className="min-h-11 cursor-pointer content-center">Mengapa angka petugas bisa berbeda?</summary>Donut menghitung sampel yang dialihkan sebagai selesai; bar petugas memakai selesai sendiri.</details>
+            {data?.arsip && <p className="mt-2 text-xs text-amber-700">Kegiatan diarsipkan: hanya-lihat.</p>}
+          </div>
+        )}
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
+          <span>
+            {diperbarui ? `Diperbarui pukul ${fmtJam(diperbarui)} WIB · ${galat ? "penyegaran otomatis berhenti" : `otomatis tiap ${MENIT_REFRESH} menit`}` : "Memuat…"}
+          </span>
+          <button type="button" onClick={() => void setelahAlih()} disabled={memuat} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40">
+            {memuat ? "Memuat…" : "Segarkan"}
+          </button>
+        </div>
+      </div>
+
+      </div>
+
+      {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {!data && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
+
+      {bisaAlih && <AntreanPengalihanPanel sembunyiKosong kegiatanId={id} versi={versi} onUbah={() => void setelahAlih()} />}
+
+      <DokumentasiUmumPanel kegiatanId={id} />
+
+      {data && (
+        <section className="space-y-2">
+          <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            {sebagaiSupervisi ? "Semua petugas (persen terendah dulu)" : "Pencacah Anda (persen terendah dulu)"}
+          </h2>
+
+          {data.per_petugas.length === 0 && (
+            <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">Belum ada petugas dengan sampel pada kegiatan ini.</p>
+          )}
+
+          {data.per_petugas.length > 0 && (
+            <div className="flex items-center gap-3 px-1">
+              <input
+                value={qNama}
+                onChange={(e) => {
+                  setQNama(e.target.value);
+                  setHalaman(0);
+                }}
+                placeholder="Cari nama petugas…"
+                aria-label="Cari nama petugas"
+                className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 lg:max-w-80"
+              />
+              <label className="flex min-h-11 shrink-0 items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={hanyaTertinggal}
+                  onChange={(e) => {
+                    setHanyaTertinggal(e.target.checked);
+                    setHalaman(0);
+                  }}
+                />
+                Tertinggal saja
+              </label>
+            </div>
+          )}
+
+          {data.per_petugas.length > 0 && petugasTampil.length === 0 && (
+            <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
+              {hanyaTertinggal && !qn ? "Tidak ada petugas yang tertinggal." : "Tidak ada petugas yang cocok dengan filter."}
+            </p>
+          )}
+
+          {petugasTampil.length > 0 && (
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <table className="min-w-full text-left text-xs lg:text-sm">
+                <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Petugas</th>
+                    <th className="hidden px-2 py-2 lg:table-cell">Progres</th>
+                    <th className="hidden px-2 py-2 lg:table-cell">Status jadwal</th>
+                    <th className="px-2 py-2 text-right">Selesai</th>
+                    <th className="hidden px-2 py-2 text-right lg:table-cell">Non-respon</th>
+                    <th className="hidden px-2 py-2 text-right lg:table-cell">Dialihkan</th>
+                    <th className="hidden px-2 py-2 text-right lg:table-cell">Diganti</th>
+                    <th className="px-3 py-2 text-right">%</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {potong.map((p) => (
+                    <FragmenBaris
+                      key={p.tugas_id}
+                      p={p}
+                      tempo={tempoDari(p.persen, p.utama)}
+                      aktif={terpilih === p.tugas_id}
+                      onKlik={() => bukaPetugas(p.tugas_id)}
+                      rinci={terpilih === p.tugas_id ? rinci : null}
+                      onBatalAlih={(i) => void batalAlih(i)}
+                      membatalkan={membatalkan}
+                      muat={terpilih === p.tugas_id && muatRinci}
+                      galat={terpilih === p.tugas_id ? galatRinci : null}
+                    />
+                  ))}
+                </tbody>
+              </table>
+              {jumlahHal > 1 && (
+                <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-3 py-2 text-xs text-slate-600">
+                  <span className="tabular-nums">
+                    Petugas {awal + 1}–{awal + potong.length} dari {petugasTampil.length}
+                  </span>
+                  <span className="flex gap-2">
+                    <button type="button" onClick={() => setHalaman(Math.max(0, hal - 1))} disabled={hal <= 0} className="rounded-lg border border-slate-300 px-3 py-1.5 disabled:opacity-40">
+                      Sebelumnya
+                    </button>
+                    <button type="button" onClick={() => setHalaman(Math.min(jumlahHal - 1, hal + 1))} disabled={hal >= jumlahHal - 1} className="rounded-lg border border-slate-300 px-3 py-1.5 disabled:opacity-40">
+                      Berikutnya
+                    </button>
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {data?.sebaran && data.per_petugas.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <BarSebaran
+            sebaran={data.sebaran}
+            keterangan="Termasuk non-respon. Ketuk batang untuk melihat petugas."
+            petugas={data.per_petugas
+              .filter((p) => p.utama > 0)
+              .map((p) => ({ id: p.tugas_id, nama: p.nama, pengawas: p.pengawas_nama, persen: p.persen, selesai: p.ditangani_sendiri, total: p.utama }))}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FragmenBaris({
+  p,
+  tempo,
+  aktif,
+  onKlik,
+  rinci,
+  muat,
+  galat,
+  onBatalAlih,
+  membatalkan,
+}: {
+  onBatalAlih: (i: ItemSampel) => void;
+  membatalkan: boolean;
+  p: BarisPetugas;
+  tempo: HasilTempo | null;
+  aktif: boolean;
+  onKlik: () => void;
+  rinci: Rinci | null;
+  muat: boolean;
+  galat: string | null;
+}) {
+  return (
+    <>
+      <tr onClick={onKlik} className={`cursor-pointer active:bg-slate-50 ${aktif ? "bg-blue-50/50" : ""}`}>
+        <td className="px-3 py-3 text-sm font-medium text-slate-900">
+          <button type="button" aria-expanded={aktif} className="text-left">{p.nama}</button>
+          <div className="mt-1 lg:hidden"><BarPersen persen={p.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} tanpaAngka label={`Progres ${p.nama}`} /></div>
+          <div className="mt-1 flex flex-wrap gap-1 text-[11px] font-medium lg:hidden">
+            {p.non_respon > 0 && <span className="rounded bg-amber-100 px-1.5 text-amber-800">Non-respon {p.non_respon}</span>}
+            {p.dialihkan > 0 && <span className="rounded bg-purple-100 px-1.5 text-purple-800">Dialihkan {p.dialihkan}</span>}
+            {p.diganti > 0 && <span className="rounded bg-purple-100 px-1.5 text-purple-800">Diganti {p.diganti}</span>}
+          </div>
+        </td>
+        <td className="hidden w-64 px-2 py-3 lg:table-cell"><BarPersen persen={p.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} tanpaAngka label={`Progres ${p.nama}`} /></td>
+        <td className="hidden px-2 py-3 lg:table-cell">{tempo ? <BadgeTempo tempo={tempo} /> : <span className="text-slate-400">-</span>}</td>
+        <td className="px-2 py-3 text-right tabular-nums">{p.ditangani_sendiri}/{p.utama}</td>
+        <td className="hidden px-2 py-3 text-right tabular-nums text-amber-700 lg:table-cell">{p.non_respon}</td>
+        <td className="hidden px-2 py-3 text-right tabular-nums text-purple-700 lg:table-cell">{p.dialihkan}</td>
+        <td className="hidden px-2 py-3 text-right tabular-nums text-purple-700 lg:table-cell">{p.diganti}</td>
+        <td className="px-3 py-3 text-right text-sm font-semibold tabular-nums">{p.persen}%</td>
+      </tr>
+      {aktif && (
+        <tr>
+          <td colSpan={8} className="bg-slate-50 px-3 py-3">
+            {muat && <p className="text-sm text-slate-500">Memuat rincian…</p>}
+            {galat && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{galat}</p>}
+            {rinci && <Rincian rinci={rinci} onBatalAlih={onBatalAlih} membatalkan={membatalkan} />}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function Rincian({ rinci, onBatalAlih, membatalkan }: { rinci: Rinci; onBatalAlih: (i: ItemSampel) => void; membatalkan: boolean }) {
+  const lokasi = (i: ItemSampel) => [i.alamat, i.nama_desa, i.nama_kec].filter(Boolean).join(", ");
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-xs text-slate-600">
+        Belum {rinci.petugas.belum} · Non-respon {rinci.petugas.non_respon} · Dialihkan {rinci.petugas.dialihkan} · Diganti {rinci.petugas.diganti}
+      </p>
+
+      {rinci.riwayat.length > 0 && (
+        <div>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Riwayat pergantian</h3>
+          <ul className="mt-1 space-y-1.5">
+            {rinci.riwayat.map((r, k) => (
+              <li key={k} className="rounded-lg border border-purple-200 bg-white p-2 text-xs">
+                <span className="font-medium text-purple-800">{NAMA_ARAH[r.arah] ?? r.arah}</span>
+                <p className="text-slate-700">
+                  {r.utama} → {r.pengganti} ({NAMA_STATUS_SAMPEL[r.status_pengganti] ?? r.status_pengganti})
+                </p>
+                {r.dialihkan_dari && <p className="text-slate-500">Dari petugas: {r.dialihkan_dari}</p>}
+                {r.alasan && <p className="text-slate-500">Alasan: {r.alasan}</p>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Sampel{typeof rinci.total_items === "number" && rinci.total_items > rinci.items.length ? ` (menampilkan ${rinci.items.length} dari ${rinci.total_items})` : ` (${rinci.items.length})`}
+        </h3>
+        {rinci.items.length === 0 && <p className="mt-1 text-xs text-slate-500">Tidak ada sampel.</p>}
+        <ul className="mt-1 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white lg:grid lg:grid-cols-2 lg:divide-y-0 lg:gap-px lg:overflow-hidden lg:bg-slate-200">
+          {rinci.items.map((i) => (
+            <li key={i.sampel_id} className="p-2.5 lg:bg-white">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-sm font-semibold text-slate-900">{i.nama_responden}</span>
+                <span className={`rounded px-1.5 py-0.5 text-[11px] ${i.jenis_sampel === "UTAMA" ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-700"}`}>
+                  {i.jenis_sampel === "UTAMA" ? "Utama" : "Cadangan"}
+                </span>
+                <span className={`rounded px-1.5 py-0.5 text-[11px] ${WARNA_STATUS[i.status_sampel] ?? "bg-slate-100 text-slate-700"}`}>
+                  {NAMA_STATUS_SAMPEL[i.status_sampel] ?? i.status_sampel}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                {lokasi(i) || "-"}
+                {i.nks ? ` · NKS ${i.nks}` : ""}
+                {i.no_urut_ruta ? ` · Ruta ${i.no_urut_ruta}` : ""}
+              </p>
+              {i.titipan_dari && <p className="text-xs font-medium text-indigo-700">Titipan dari {i.titipan_dari}</p>}
+              {i.dialihkan_ke && <p className="text-xs text-purple-700">Slot dialihkan ke cadangan milik: {i.dialihkan_ke}</p>}
+              {i.bisa_batal_alih && (
+                <button type="button" disabled={membatalkan} onClick={() => onBatalAlih(i)} className="ui-btn ui-btn-sekunder mt-1.5 min-h-11">
+                  Batalkan pengalihan
+                </button>
+              )}
+              {i.alasan_non_respon && <p className="text-xs text-amber-700">Alasan: {i.alasan_non_respon}</p>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+===== src/app/(mobile)/pengawas/bertingkat.tsx =====
+"use client";
+/** Daftar bertingkat Pengawas: daftar kegiatan berprogres, lalu rincian satu kegiatan (?kegiatan=…). */
+import { useSearchParams } from "next/navigation";
+import { useRef, type ReactNode } from "react";
+import { Skeleton } from "@/components/umpan-balik";
+import type { Hitung } from "@/lib/ringkasan-pengawas";
+
+/** Pilihan disimpan di alamat halaman agar tombol Kembali di HP berfungsi. Wajib di dalam <Suspense>. */
+export function useKegiatanTerpilih() {
+  const id = useSearchParams().get("kegiatan");
+  const didorong = useRef(false);
+  return {
+    id,
+    buka(baru: string) {
+      didorong.current = true;
+      window.history.pushState(null, "", `?kegiatan=${encodeURIComponent(baru)}`);
+      window.scrollTo(0, 0);
+    },
+    kembali() {
+      if (didorong.current) window.history.back();
+      else window.history.replaceState(null, "", window.location.pathname);
+      didorong.current = false;
+    },
+  };
+}
+
+export function TombolKembali({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="-ml-1 flex min-h-11 items-center gap-1 px-1 text-sm font-semibold text-blue-700">
+      ← Daftar kegiatan
+    </button>
+  );
+}
+
+export interface BarisProgres {
+  id: string;
+  nama: string;
+  hitung: Hitung;
+  /** Contoh: "petugas dinilai". */
+  satuan: string;
+  keterangan?: string;
+  revisi?: number;
+}
+
+const lengkap = (h: Hitung) => h.total > 0 && h.selesai >= h.total;
+
+export function DaftarProgres({ baris, kosong, onBuka }: { baris: BarisProgres[] | null; kosong: string; onBuka: (id: string) => void }) {
+  if (!baris) return <Skeleton baris={4} />;
+  if (!baris.length) return <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-600">{kosong}</p>;
+  const belum = baris.filter((b) => !lengkap(b.hitung) || b.revisi);
+  const beres = baris.filter((b) => lengkap(b.hitung) && !b.revisi);
+  const kartu = (b: BarisProgres): ReactNode => (
+    <li key={b.id}>
+      <button
+        type="button"
+        onClick={() => onBuka(b.id)}
+        className="block w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)] active:bg-blue-50"
+      >
+        <span className="block text-sm font-semibold leading-snug text-slate-900">{b.nama}</span>
+        {b.keterangan && <span className="mt-0.5 block text-xs text-slate-500">{b.keterangan}</span>}
+        {!!b.revisi && <span className="mt-1.5 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">{b.revisi} perlu direvisi</span>}
+        <span className="mt-3 block h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+          <span
+            className={`block h-full rounded-full ${lengkap(b.hitung) ? "bg-emerald-500" : "bg-blue-500"}`}
+            style={{ width: `${b.hitung.total ? Math.min(100, Math.round((b.hitung.selesai / b.hitung.total) * 100)) : 0}%` }}
+          />
+        </span>
+        <span className="mt-1 block text-xs font-medium text-slate-700">
+          {b.hitung.total ? `${b.hitung.selesai} dari ${b.hitung.total} ${b.satuan}` : `Belum ada yang harus ${b.satuan.includes("dinilai") ? "dinilai" : "dilaporkan"}`}
+        </span>
+      </button>
+    </li>
+  );
+  return (
+    <div className="space-y-3">
+      {belum.length ? <ul className="space-y-3">{belum.map(kartu)}</ul> : <p className="rounded-xl bg-green-50 p-3 text-sm font-medium text-green-800">Semua sudah lengkap.</p>}
+      {beres.length > 0 && (
+        <details>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-blue-700">Sudah lengkap ({beres.length})</summary>
+          <ul className="mt-1 space-y-3">{beres.map(kartu)}</ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+===== src/app/(mobile)/pengawas/laporan/page.tsx =====
+"use client";
+// P6.5b — /pengawas/laporan : daftar kegiatan berprogres, lalu laporan satu kegiatan (binaan hanya lihat sejak PN.1).
+import { Suspense, useState } from "react";
+import LaporanKegiatan from "@/app/(mobile)/petugas/laporan/LaporanKegiatan";
+import VerifikasiPanel from "@/app/(main)/kegiatan/[id]/VerifikasiPanel";
+import { Skeleton } from "@/components/umpan-balik";
+import { useDesktop } from "../../useDesktop";
+import { useRingkasanPengawas } from "../../usePerluAlih";
+import { DaftarProgres, TombolKembali, useKegiatanTerpilih, type BarisProgres } from "../bertingkat";
+
+export default function LaporanPengawasPage() {
+  return (
+    <Suspense fallback={<Skeleton baris={4} />}>
+      <Isi />
+    </Suspense>
+  );
+}
+
+function Isi() {
+  const desktop = useDesktop();
+  const { items, galat, muat } = useRingkasanPengawas(true);
+  const pilih = useKegiatanTerpilih();
+  const [tab, setTab] = useState<"petugas" | "saya">("saya");
+  const [formTerbuka, setFormTerbuka] = useState(false);
+  const k = items?.find((x) => x.kegiatan_id === pilih.id);
+
+  if (pilih.id) {
+    return (
+      <div className="space-y-2">
+        {!formTerbuka && <TombolKembali onClick={pilih.kembali} />}
+        {tab === "petugas" ? (
+          <VerifikasiPanel key={pilih.id} lipatSelesai lebar={desktop === true} kegiatanId={pilih.id} judul={k?.nama_kegiatan ?? "Laporan pencacah"} />
+        ) : (
+          <LaporanKegiatan key={pilih.id} id={pilih.id} gabungan hanyaMilik onForm={setFormTerbuka} onPindah={pilih.kembali} />
+        )}
+      </div>
+    );
+  }
+
+  const baris: BarisProgres[] | null =
+    items &&
+    items.flatMap((x) => {
+      const h = tab === "saya" ? x.laporan_saya : x.laporan_binaan;
+      if (!h) return [];
+      return [{ id: x.kegiatan_id, nama: x.nama_kegiatan, hitung: h, satuan: "laporan disetujui", revisi: tab === "saya" ? x.laporan_saya?.revisi : 0 }];
+    });
+  baris?.sort((a, b) => (b.revisi ?? 0) - (a.revisi ?? 0));
+  const jumlahRevisi = items?.reduce((a, x) => a + (x.laporan_saya?.revisi ?? 0), 0) ?? 0;
+
+  return (
+    <div className="space-y-3">
+      <h1 className="text-lg font-semibold text-slate-900">Laporan</h1>
+      <div className="flex gap-2">
+        {([["saya", "Laporan saya"], ["petugas", "Laporan pencacah"]] as const).map(([kode, label]) => (
+          <button
+            key={kode}
+            type="button"
+            aria-pressed={tab === kode}
+            onClick={() => setTab(kode)}
+            className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-sm font-medium lg:flex-none ${tab === kode ? "bg-blue-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}
+          >
+            {label}
+            {kode === "saya" && jumlahRevisi > 0 && <span className="ml-2 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">{jumlahRevisi}</span>}
+          </button>
+        ))}
+      </div>
+      {galat && (
+        <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+          {galat}{" "}
+          <button type="button" onClick={muat} className="font-semibold underline">
+            Coba lagi
+          </button>
+        </p>
+      )}
+      {!(galat && !items) && <DaftarProgres onBuka={pilih.buka} baris={baris} kosong={tab === "saya" ? "Tidak ada kegiatan yang memerlukan laporan Anda." : "Tidak ada laporan pencacah."} />}
+    </div>
+  );
+}
+
+===== src/app/(mobile)/pengawas/page.tsx =====
+"use client";
+
+import SuratTugasSaya from "../SuratTugasSaya";
+import Link from "next/link";
+import PulsaBeranda from "../PulsaBeranda";
+import { useEffect, useState } from "react";
+import { useRingkasanPengawas } from "../usePerluAlih";
+
+/** P5.3c — /pengawas: kegiatan Lapangan tempat saya Pengawas (binaan) dan/atau Supervisi (semua petugas), dengan progres pendataan. */
+
+interface ItemKegiatan {
+  kegiatan_id: string;
+  nama_kegiatan: string;
+  tgl_mulai: string | null;
+  tgl_selesai: string | null;
+  status_kegiatan: string;
+  peran: string[];
+  jumlah_petugas: number;
+  perlu_alih?: number;
+  progres: { ditangani: number; utama: number; persen: number };
+}
+
+function tgl(v: string | null): string {
+  if (!v) return "";
+  const d = new Date(`${v.slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? v : d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+}
+
+const urutan = (p: { utama: number; persen: number }) => (p.utama <= 0 ? 200 : p.persen);
+
+export default function PengawasBeranda() {
+  const [items, setItems] = useState<ItemKegiatan[] | null>(null);
+  const [galat, setGalat] = useState<string | null>(null);
+
+  const { items: ringkasan } = useRingkasanPengawas(true);
+  const perluNilai = ringkasan?.reduce((a, k) => a + k.perlu_nilai, 0) ?? 0;
+  const perluRevisi = ringkasan?.reduce((a, k) => a + (k.laporan_saya?.revisi ?? 0), 0) ?? 0;
+
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/pengawas/kegiatan", { cache: "no-store" });
+        const j = await res.json().catch(() => null);
+        if (batal) return;
+        if (!res.ok) setGalat(j?.error ?? "Gagal memuat daftar kegiatan.");
+        else setItems((j?.items as ItemKegiatan[]) ?? []);
+      } catch {
+        if (!batal) setGalat("Gagal memuat daftar kegiatan. Periksa koneksi Anda.");
+      }
+    })();
+    return () => {
+      batal = true;
+    };
+  }, []);
+
+  return (
+    <div className="space-y-3">
+      <div className="lg:col-span-2">
+        <h1 className="text-lg font-bold text-slate-900">Monitoring Kegiatan</h1>
+        <p className="text-xs text-slate-500">Pilih kegiatan untuk melihat progres pendataan petugas.</p>
+      </div>
+
+      {(
+        [
+          [perluNilai, "/pengawas/penilaian", "Penilaian belum diisi"],
+          [perluRevisi, "/pengawas/laporan", "Laporan Anda perlu direvisi"],
+        ] as const
+      ).map(([n, href, teks]) =>
+        n > 0 ? (
+          <Link key={href} href={href} className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-900">
+            <span>{teks}</span>
+            <span className="flex items-center gap-2">
+              <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">{n}</span>
+              <span aria-hidden="true">→</span>
+            </span>
+          </Link>
+        ) : null,
+      )}
+
+      {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {!items && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
+      {items && items.length === 0 && (
+        <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
+          Belum ada kegiatan lapangan yang Anda awasi atau supervisi.
+        </p>
+      )}
+
+      {/* Persen terendah dulu; yang selesai atau belum ada sampel di bawah. */}
+      {[...(items ?? [])].sort((a, b) => urutan(a.progres) - urutan(b.progres)).map((k) => {
+        const p = k.progres;
+        const selesai = p.utama > 0 && p.persen === 100;
+        // Pengawas tanpa pencacah belum punya monitoring (API menolak); arahkan ke laporannya sendiri.
+        if (k.jumlah_petugas === 0 && !k.peran.includes("SUPERVISI")) {
+          return (
+            <Link key={k.kegiatan_id} href={`/pengawas/laporan?kegiatan=${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm active:bg-slate-50 lg:hover:border-blue-300">
+              <p className="text-base font-semibold leading-snug text-slate-900">{k.nama_kegiatan}</p>
+              <p className="mt-0.5 text-xs text-slate-500">Belum ada pencacah yang ditugaskan kepada Anda.</p>
+              <p className="mt-2 text-right text-sm font-medium text-blue-700">Buka laporan saya →</p>
+            </Link>
+          );
+        }
+        return (
+          <Link key={k.kegiatan_id} href={`/pengawas/${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm active:bg-slate-50 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_200px] lg:items-center lg:gap-8 lg:hover:border-blue-300">
+            <div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {k.peran.map((r) => (
+                <span key={r} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${r === "SUPERVISI" ? "bg-indigo-100 text-indigo-800" : "bg-blue-100 text-blue-800"}`}>
+                  {r === "SUPERVISI" ? "Supervisor" : "Pengawas"}
+                </span>
+              ))}
+            </div>
+            <p className="mt-1 text-base font-semibold leading-snug text-slate-900">{k.nama_kegiatan}</p>
+            {!!k.perlu_alih && <p className="mt-1 inline-block rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">{k.perlu_alih} sampel perlu dialihkan</p>}
+            <p className="mt-0.5 text-xs text-slate-500">
+              {[tgl(k.tgl_mulai), tgl(k.tgl_selesai)].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" – ") || "Tanggal belum diisi"}
+              {" · "}
+              {k.jumlah_petugas} petugas
+            </p>
+            </div>
+            <div className="mt-3 lg:mt-0">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-700">{p.utama > 0 ? `Selesai ${p.ditangani} / ${p.utama} sampel (termasuk non-respon)` : "Belum ada sampel"}</span>
+                <span className="font-semibold text-slate-900">{p.persen}%</span>
+              </div>
+              <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div className={`h-full rounded-full ${selesai ? "bg-emerald-500" : "bg-blue-500"}`} style={{ width: `${p.persen}%` }} />
+              </div>
+            </div>
+            <p className="mt-3 text-right text-sm font-medium text-blue-700 lg:mt-0">Lihat monitoring →</p>
+          </Link>
+        );
+      })}
+
+      <SuratTugasSaya />
+      <PulsaBeranda />
+    </div>
+  );
+}
+
+===== src/app/(mobile)/pengawas/penilaian/page.tsx =====
+"use client";
+
+import { Suspense } from "react";
+import PenilaianPanel from "@/app/(main)/kegiatan/[id]/PenilaianPanel";
+import { Skeleton } from "@/components/umpan-balik";
+import { formatTanggalKegiatan } from "@/lib/format-tanggal";
+import { useDesktop } from "../../useDesktop";
+import { useRingkasanPengawas } from "../../usePerluAlih";
+import { DaftarProgres, TombolKembali, useKegiatanTerpilih } from "../bertingkat";
+
+/** P7.1 — Menu Penilaian: daftar kegiatan berprogres, lalu penilaian satu kegiatan. */
+export default function PenilaianPengawasPage() {
+  return (
+    <Suspense fallback={<Skeleton baris={4} />}>
+      <Isi />
+    </Suspense>
+  );
+}
+
+function Isi() {
+  const desktop = useDesktop();
+  const { items, galat, muat } = useRingkasanPengawas(true);
+  const pilih = useKegiatanTerpilih();
+  const k = items?.find((x) => x.kegiatan_id === pilih.id);
+  const peran = (p: string[]) => `Anda ${p.map((x) => (x === "SUPERVISI" ? "Supervisor" : "Pengawas")).join(" dan ")}`;
+
+  if (pilih.id) {
+    return (
+      <div className="space-y-2">
+        <TombolKembali onClick={pilih.kembali} />
+        <PenilaianPanel lapangan lipatSelesai key={pilih.id} lebar={desktop === true} kegiatanId={pilih.id} judul={k ? `${k.nama_kegiatan} · ${peran(k.peran)}` : "Penilaian"} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <h1 className="text-lg font-semibold text-slate-900">Penilaian</h1>
+      {galat && (
+        <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+          {galat}{" "}
+          <button type="button" onClick={muat} className="font-semibold underline">
+            Coba lagi
+          </button>
+        </p>
+      )}
+      {!(galat && !items) && (
+        <DaftarProgres
+          onBuka={pilih.buka}
+          kosong="Belum ada kegiatan tempat Anda menjadi Pengawas atau Supervisi."
+          baris={
+            items &&
+            [...items]
+              .filter((x) => x.nilai.total > 0)
+              .sort((a, b) => String(a.tgl_selesai ?? "9").localeCompare(String(b.tgl_selesai ?? "9")))
+              .map((x) => ({
+                id: x.kegiatan_id,
+                nama: x.nama_kegiatan,
+                hitung: x.nilai,
+                satuan: x.peran.includes("SUPERVISI") ? "orang dinilai" : "petugas dinilai",
+                keterangan: [peran(x.peran), x.tgl_selesai ? `selesai ${formatTanggalKegiatan(x.tgl_selesai, x.tgl_selesai)}` : ""].filter(Boolean).join(" · "),
+              }))
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+===== src/app/api/pengawas/kegiatan/route.ts =====
+import { NextResponse } from "next/server";
+import { getAkunAktif, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { analisisSampel } from "@/lib/progres";
+import { antreanPengalihan, type SampelAlih } from "@/lib/sampel-alih";
+import { persenDitangani } from "@/lib/sampel-mobile";
+
+/**
+ * P5.3c — Daftar kegiatan Lapangan (bukan ARSIP) tempat pengguna login menjadi Pengawas (penugasan.pengawas_id = saya)
+ * dan/atau Supervisi (penugasan milik saya berstatus SUPERVISI), untuk tampilan mobile /pengawas (Aturan 17, 19b).
+ *  GET -> { items[{ kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, status_kegiatan, peran[("PENGAWAS"|"SUPERVISI")],
+ *                   jumlah_petugas, progres{ ditangani, utama, persen } }] }   (urut tgl_mulai terbaru)
+ * Cakupan progres: Supervisi = seluruh sampel kegiatan; Pengawas saja = sampel binaan (+ pengganti utama binaan, selaras `ambilSampelLingkup`).
+ * Detail & aturan hak tetap dinilai `GET .../sampel?lihat=monitoring` (cookie/tampilan BUKAN kontrol akses).
+ */
+const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+
+interface BarisKegiatan {
+  ada_translok?: boolean;
+  kegiatan_id: string;
+  nama_kegiatan: string;
+  tgl_mulai: string | null;
+  tgl_selesai: string | null;
+  status_kegiatan: string;
+}
+interface BarisTugas {
+  tugas_id: string;
+  kegiatan_id: string;
+  user_id: string;
+  pengawas_id: string | null;
+  status_tugas: string;
+}
+interface BarisSampel {
+  sampel_id: string;
+  kegiatan_id: string;
+  tugas_id: string | null;
+  jenis_sampel: string;
+  status_sampel: string;
+  menggantikan_sampel_id: string | null;
+}
+
+const KOLOM_SAMPEL = "sampel_id, kegiatan_id, tugas_id, jenis_sampel, status_sampel, menggantikan_sampel_id";
+
+export async function GET() {
+  let userId: string | null;
+  try {
+    userId = idPengguna(await requireSession());
+  } catch (e) {
+    if (e instanceof Error && e.message === "MUST_CHANGE_PASSWORD") return galat("Anda harus mengganti password terlebih dahulu.", 403);
+    if (e instanceof Error && e.message === "FORBIDDEN") return galat("Akses ditolak.", 403);
+    return galat("Sesi berakhir. Silakan login ulang.", 401);
+  }
+  if (!userId) return galat("Sesi tidak valid.", 401);
+
+  try {
+    if (!(await getAkunAktif(userId))) return galat("Akun tidak aktif.", 403);
+    const sb = getSupabaseAdmin();
+
+    const kolomTugas = "tugas_id, kegiatan_id, user_id, pengawas_id, status_tugas";
+    const [binaan, milikSaya] = await Promise.all([
+      ambilSemua<BarisTugas>((a, b) => sb.from("penugasan_petugas").select(kolomTugas).eq("pengawas_id", userId).order("tugas_id").range(a, b)),
+      ambilSemua<BarisTugas>((a, b) =>
+        sb.from("penugasan_petugas").select(kolomTugas).eq("user_id", userId).in("status_tugas", ["SUPERVISI", "PENGAWASAN"]).order("tugas_id").range(a, b),
+      ),
+    ]);
+    const supervisi = milikSaya.filter((t) => t.status_tugas === "SUPERVISI");
+    const idKegiatan = Array.from(new Set([...binaan, ...milikSaya].map((t) => t.kegiatan_id)));
+    if (idKegiatan.length === 0) return NextResponse.json({ items: [] });
+
+    const kegiatan: BarisKegiatan[] = [];
+    for (const bagian of potong(idKegiatan, 100)) {
+      const { data, error } = await sb
+        .from("kegiatan")
+        .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, status_kegiatan, ada_translok, mode_cadangan")
+        .in("kegiatan_id", bagian)
+        .eq("tipe_kegiatan", "LAPANGAN")
+        .neq("status_kegiatan", "ARSIP");
+      if (error) throw new Error(error.message);
+      kegiatan.push(...((data ?? []) as BarisKegiatan[]));
+    }
+
+    const items = [];
+    for (const k of kegiatan) {
+      const peranSupervisi = supervisi.some((t) => t.kegiatan_id === k.kegiatan_id);
+      const tugasBinaan = binaan.filter((t) => t.kegiatan_id === k.kegiatan_id && t.user_id !== userId);
+      const peran: string[] = [];
+      if (tugasBinaan.length > 0 || milikSaya.some((t) => t.kegiatan_id === k.kegiatan_id && t.status_tugas === "PENGAWASAN")) peran.push("PENGAWAS");
+      if (peranSupervisi) peran.push("SUPERVISI");
+      if (peran.length === 0) continue;
+
+      let sampel: BarisSampel[];
+      let jumlahPetugas: number;
+      if (peranSupervisi) {
+        sampel = await ambilSemua<BarisSampel>((a, b) =>
+          sb.from("sampel_lapangan").select(KOLOM_SAMPEL).eq("kegiatan_id", k.kegiatan_id).order("sampel_id").range(a, b),
+        );
+        const { data, error } = await sb
+          .from("penugasan_petugas")
+          .select("tugas_id")
+          .eq("kegiatan_id", k.kegiatan_id)
+          .neq("status_tugas", "SUPERVISI");
+        if (error) throw new Error(error.message);
+        jumlahPetugas = data?.length ?? 0;
+      } else {
+        jumlahPetugas = tugasBinaan.length;
+        const tugasIds = tugasBinaan.map((t) => t.tugas_id);
+        const milik: BarisSampel[] = [];
+        for (const bagian of potong(tugasIds, 100)) {
+          milik.push(
+            ...(await ambilSemua<BarisSampel>((a, b) =>
+              sb.from("sampel_lapangan").select(KOLOM_SAMPEL).eq("kegiatan_id", k.kegiatan_id).in("tugas_id", bagian).order("sampel_id").range(a, b),
+            )),
+          );
+        }
+        const ada = new Set(milik.map((s) => s.sampel_id));
+        const utamaIds = milik.filter((s) => s.jenis_sampel === "UTAMA").map((s) => s.sampel_id);
+        const pengganti: BarisSampel[] = [];
+        for (const bagian of potong(utamaIds, 100)) {
+          const rows = await ambilSemua<BarisSampel>((a, b) =>
+            sb.from("sampel_lapangan").select(KOLOM_SAMPEL).eq("kegiatan_id", k.kegiatan_id).in("menggantikan_sampel_id", bagian).order("sampel_id").range(a, b),
+          );
+          pengganti.push(...rows.filter((r) => !ada.has(r.sampel_id)));
+        }
+        sampel = [...milik, ...pengganti];
+      }
+
+      const a = analisisSampel(sampel);
+      // Sama dengan antrean "Perlu pengalihan", dibatasi binaan sendiri (yang memang harus ditindaklanjuti).
+      const idBinaan = new Set(tugasBinaan.map((t) => t.tugas_id));
+      const perluAlih =
+        (k as { mode_cadangan?: string }).mode_cadangan === "GLOBAL_KAB"
+          ? antreanPengalihan(sampel as unknown as SampelAlih[]).filter((u) => u.tugas_id !== null && idBinaan.has(u.tugas_id)).length
+          : 0;
+      items.push({
+        kegiatan_id: k.kegiatan_id,
+        nama_kegiatan: String(k.nama_kegiatan ?? ""),
+        tgl_mulai: k.tgl_mulai,
+        tgl_selesai: k.tgl_selesai,
+        status_kegiatan: String(k.status_kegiatan ?? ""),
+          ada_translok: k.ada_translok !== false,
+        peran,
+        perlu_alih: perluAlih,
+        jumlah_petugas: jumlahPetugas,
+        progres: { ditangani: a.ditangani, utama: a.totalUtama, persen: persenDitangani(a.ditangani, a.totalUtama) },
+      });
+    }
+
+    items.sort((a, b) => String(b.tgl_mulai ?? "").localeCompare(String(a.tgl_mulai ?? "")) || a.nama_kegiatan.localeCompare(b.nama_kegiatan, "id"));
+    return NextResponse.json({ items });
+  } catch (e) {
+    console.error("[pengawas/kegiatan GET]", e);
+    return galat("Gagal memuat daftar kegiatan.", 500);
+  }
+}
+
+===== src/app/api/pengawas/ringkasan/route.ts =====
+import { NextResponse } from "next/server";
+import { getAkunAktif, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { antreanPengalihan, type SampelAlih } from "@/lib/sampel-alih";
+import { hitungLaporan, sasaranWajib, type RingkasanKegiatan, type TugasRingkas } from "@/lib/ringkasan-pengawas";
+import { hariIniWIB } from "@/lib/tanggal";
+
+/**
+ * Ringkasan hanya-baca untuk Pengawas/Supervisor: daftar bertingkat Laporan & Penilaian serta angka merah menu.
+ * Sengaja hanya mengambil kolom ID/status agar hemat egress; rincian dimuat saat satu kegiatan dibuka.
+ */
+const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+
+type Tugas = TugasRingkas & { kegiatan_id: string };
+interface Keg {
+  kegiatan_id: string;
+  nama_kegiatan: string;
+  tgl_mulai: string | null;
+  tgl_selesai: string | null;
+  ada_translok: boolean | null;
+  mode_cadangan: string | null;
+}
+
+export async function GET() {
+  let userId: string | null;
+  try {
+    userId = idPengguna(await requireSession());
+  } catch (e) {
+    if (e instanceof Error && e.message === "MUST_CHANGE_PASSWORD") return galat("Anda harus mengganti password terlebih dahulu.", 403);
+    if (e instanceof Error && e.message === "FORBIDDEN") return galat("Akses ditolak.", 403);
+    return galat("Sesi berakhir. Silakan login ulang.", 401);
+  }
+  if (!userId) return galat("Sesi tidak valid.", 401);
+  const uid = userId;
+
+  try {
+    if (!(await getAkunAktif(uid))) return galat("Akun tidak aktif.", 403);
+    const sb = getSupabaseAdmin();
+
+    const [binaan, milikSaya] = await Promise.all([
+      ambilSemua<{ kegiatan_id: string }>((a, b) => sb.from("penugasan_petugas").select("kegiatan_id").eq("pengawas_id", uid).neq("user_id", uid).order("tugas_id").range(a, b)),
+      ambilSemua<{ kegiatan_id: string }>((a, b) => sb.from("penugasan_petugas").select("kegiatan_id").eq("user_id", uid).in("status_tugas", ["SUPERVISI", "PENGAWASAN"]).order("tugas_id").range(a, b)),
+    ]);
+    const idSemua = Array.from(new Set([...binaan, ...milikSaya].map((t) => t.kegiatan_id)));
+
+    const kegiatan: Keg[] = (
+      await Promise.all(
+        potong(idSemua, 100).map(async (bagian) => {
+          const { data, error } = await sb
+            .from("kegiatan")
+            .select("kegiatan_id, nama_kegiatan, tgl_mulai, tgl_selesai, ada_translok, mode_cadangan")
+            .in("kegiatan_id", bagian)
+            .eq("tipe_kegiatan", "LAPANGAN")
+            .neq("status_kegiatan", "ARSIP");
+          if (error) throw new Error(error.message);
+          return (data ?? []) as Keg[];
+        }),
+      )
+    ).flat();
+    if (kegiatan.length === 0) return NextResponse.json({ items: [] });
+    const idKeg = kegiatan.map((k) => k.kegiatan_id);
+
+    type Laporan = { tugas_id: string; status_laporan: string };
+    type Nilai = { kegiatan_id: string; dinilai_id: string; kategori: string };
+    const bagianKeg = potong(idKeg, 50);
+    // A3: penugasan, laporan, nilai, dan indikator diambil bersamaan.
+    const [tugasBagian, laporanBagian, nilaiBagian, ind] = await Promise.all([
+      Promise.all(
+        bagianKeg.map((bagian) =>
+          ambilSemua<Tugas>((a, b) =>
+            sb.from("penugasan_petugas").select("tugas_id, kegiatan_id, user_id, pengawas_id, status_tugas, max_perjadin, sisa_ditutup_at").in("kegiatan_id", bagian).order("tugas_id").range(a, b),
+          ),
+        ),
+      ),
+      Promise.all(
+        bagianKeg.map((bagian) =>
+          ambilSemua<Laporan>((a, b) => sb.from("laporan_perjadin").select("tugas_id, status_laporan").in("kegiatan_id", bagian).order("perjadin_id").range(a, b)),
+        ),
+      ),
+      Promise.all(
+        bagianKeg.map((bagian) =>
+          ambilSemua<Nilai>((a, b) => sb.from("penilaian_header").select("kegiatan_id, dinilai_id, kategori").eq("penilai_id", uid).in("kegiatan_id", bagian).order("nilai_id").range(a, b)),
+        ),
+      ),
+      sb.from("master_indikator_nilai").select("kategori, target_peran").is("kegiatan_id", null).eq("is_aktif", true),
+    ]);
+    const tugas = tugasBagian.flat();
+    const laporan = laporanBagian.flat();
+    const nilai = nilaiBagian.flat();
+
+    // Sama dengan panel Penilaian: tanpa indikator aktif belum bisa dinilai; ASN tidak dinilai.
+    if (ind.error) throw new Error(ind.error.message);
+    const aktif = new Set(
+      (ind.data ?? [])
+        .filter((x) => x.target_peran === (x.kategori === "SUPERVISI" ? "PENGAWAS" : "PETUGAS"))
+        .map((x) => String(x.kategori)),
+    );
+    const asn = new Set<string>();
+    const idOrang = Array.from(new Set(tugas.flatMap((t) => [t.user_id, t.pengawas_id]).filter((x): x is string => !!x)));
+    for (const bagian of potong(idOrang, 100)) {
+      const { data, error } = await sb.from("users").select("user_id").eq("status_pegawai", "ASN").in("user_id", bagian);
+      if (error) throw new Error(error.message);
+      for (const u of data ?? []) asn.add(String(u.user_id));
+    }
+
+    const status = new Map<string, string[]>();
+    for (const l of laporan) status.set(l.tugas_id, [...(status.get(l.tugas_id) ?? []), l.status_laporan]);
+    const sudah = new Set(nilai.map((n) => `${n.kegiatan_id}:${n.kategori}:${n.dinilai_id}`));
+    const hariIni = hariIniWIB();
+
+    const items: RingkasanKegiatan[] = [];
+    for (const k of kegiatan) {
+      const milikKeg = tugas.filter((t) => t.kegiatan_id === k.kegiatan_id);
+      const tugasBinaan = milikKeg.filter((t) => t.pengawas_id === uid && t.user_id !== uid);
+      const peran: RingkasanKegiatan["peran"] = [];
+      if (tugasBinaan.length || milikKeg.some((t) => t.user_id === uid && t.status_tugas === "PENGAWASAN")) peran.push("PENGAWAS");
+      if (milikKeg.some((t) => t.user_id === uid && t.status_tugas === "SUPERVISI")) peran.push("SUPERVISI");
+      if (!peran.length) continue;
+
+      const wajib = sasaranWajib(uid, milikKeg, asn, aktif);
+      const dinilai = wajib.filter((x) => sudah.has(`${k.kegiatan_id}:${x}`)).length;
+      const selesaiKegiatan = !!k.tgl_selesai && hariIni > k.tgl_selesai.slice(0, 10);
+      const translok = k.ada_translok !== false;
+      const punyaSaya = translok ? hitungLaporan(milikKeg.filter((t) => t.user_id === uid), status) : null;
+      const punyaBinaan = translok ? hitungLaporan(tugasBinaan, status) : null;
+
+      // Antrean pengalihan hanya ada pada mode cadangan global; cukup sampel binaan sendiri.
+      let perluAlih = 0;
+      if (k.mode_cadangan === "GLOBAL_KAB" && tugasBinaan.length) {
+        const sampel: SampelAlih[] = [];
+        for (const bagian of potong(tugasBinaan.map((t) => t.tugas_id), 100)) {
+          sampel.push(
+            ...((await ambilSemua((a, b) =>
+              sb.from("sampel_lapangan").select("sampel_id, tugas_id, jenis_sampel, status_sampel, menggantikan_sampel_id").eq("kegiatan_id", k.kegiatan_id).in("tugas_id", bagian).order("sampel_id").range(a, b),
+            )) as unknown as SampelAlih[]),
+          );
+        }
+        perluAlih = antreanPengalihan(sampel).length;
+      }
+
+      items.push({
+        kegiatan_id: k.kegiatan_id,
+        nama_kegiatan: String(k.nama_kegiatan ?? ""),
+        tgl_mulai: k.tgl_mulai,
+        tgl_selesai: k.tgl_selesai,
+        peran,
+        nilai: { selesai: dinilai, total: wajib.length },
+        laporan_saya: punyaSaya,
+        laporan_binaan: punyaBinaan,
+        perlu_nilai: selesaiKegiatan ? wajib.length - dinilai : 0,
+        perlu_alih: perluAlih,
+      });
+    }
+    return NextResponse.json({ items });
+  } catch (e) {
+    console.error("[pengawas/ringkasan GET]", e);
+    return galat("Gagal memuat ringkasan.", 500);
+  }
+}
+
+===== src/lib/ringkasan-pengawas.ts =====
+/** Hitungan ringkasan Pengawas (murni): penilaian, laporan, dan status "lengkap" per kegiatan. */
+import { hitungRekapPerjalanan } from "./perjadin";
+import { daftarPetugasDinilai } from "./progres";
+
+export interface TugasRingkas {
+  tugas_id: string;
+  user_id: string;
+  pengawas_id: string | null;
+  status_tugas: string;
+  max_perjadin: number | null;
+  sisa_ditutup_at: string | null;
+}
+
+export interface Hitung {
+  selesai: number;
+  total: number;
+}
+export interface RingkasanKegiatan {
+  kegiatan_id: string;
+  nama_kegiatan: string;
+  tgl_mulai: string | null;
+  tgl_selesai: string | null;
+  peran: ("PENGAWAS" | "SUPERVISI")[];
+  nilai: Hitung;
+  /** null = translok nonaktif atau tidak ada jatah. */
+  laporan_saya: (Hitung & { revisi: number }) | null;
+  laporan_binaan: Hitung | null;
+  perlu_nilai: number;
+  perlu_alih: number;
+}
+
+/** Orang yang memang harus dinilai pemanggil: petugas binaan, ditambah pengawas bila ia Supervisor. Kunci "KATEGORI:user_id". */
+export function sasaranWajib(uid: string, tugas: TugasRingkas[], asn: Set<string>, aktif: Set<string>): string[] {
+  const hasil: string[] = [];
+  if (aktif.has("PENILAIAN")) {
+    const binaan = new Set(tugas.filter((t) => t.pengawas_id === uid).map((t) => t.user_id));
+    for (const id of daftarPetugasDinilai(tugas.map((t) => ({ ...t, asn: asn.has(t.user_id) })))) {
+      if (id !== uid && binaan.has(id)) hasil.push(`PENILAIAN:${id}`);
+    }
+  }
+  if (aktif.has("SUPERVISI") && tugas.some((t) => t.user_id === uid && t.status_tugas === "SUPERVISI")) {
+    const pengawas = new Set(tugas.map((t) => t.pengawas_id).filter((x): x is string => !!x && x !== uid && !asn.has(x)));
+    for (const id of pengawas) hasil.push(`SUPERVISI:${id}`);
+  }
+  return hasil;
+}
+
+/** Jatah dikurangi yang ditandai tidak terealisasi; selesai = DISETUJUI. */
+export function hitungLaporan(tugas: TugasRingkas[], status: Map<string, string[]>): (Hitung & { revisi: number }) | null {
+  let total = 0;
+  let selesai = 0;
+  let revisi = 0;
+  for (const t of tugas) {
+    const milik = status.get(t.tugas_id) ?? [];
+    const r = hitungRekapPerjalanan(Number(t.max_perjadin ?? 0), milik, !!t.sisa_ditutup_at);
+    total += r.jatah - r.tidak;
+    selesai += milik.filter((s) => s === "DISETUJUI").length;
+    revisi += milik.filter((s) => s === "REVISI").length;
+  }
+  return total > 0 || revisi > 0 ? { selesai, total, revisi } : null;
+}

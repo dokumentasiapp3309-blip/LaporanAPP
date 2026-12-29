@@ -2,7 +2,7 @@ import { ambilKolomPetugas } from "@/lib/data-kolom-petugas";
 import { Readable } from "node:stream";
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
-import { ensureDriveFolderTree, getDriveClient, trashDriveFile } from "@/lib/drive";
+import { ensureDriveFolderTree, getDriveClient, trashDriveFile, pesanGalatDrive } from "@/lib/drive";
 import { renderDocFromTemplate } from "@/lib/docgen";
 import { pengambilField } from "@/lib/data-field-dokumen";
 import { rakitDokumen } from "@/lib/field-dokumen";
@@ -446,7 +446,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       }
     } catch (e) {
       console.error("[spj] drive", e);
-      return NextResponse.json({ ok: false, error: "Gagal menyiapkan folder Google Drive." }, { status: 502 });
+      return NextResponse.json({ ok: false, error: pesanGalatDrive(e, "Gagal menyiapkan folder Google Drive.") }, { status: 502 });
     }
 
     const berhasil: { kode: KodeSpj; nama: string; pdf_url: string; docx_url: string }[] = [];

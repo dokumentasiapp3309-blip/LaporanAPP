@@ -2,7 +2,7 @@
 //  GET  -> template Excel (satu baris per Pencacah, terisi SLS yang sudah dipegang)
 //  POST multipart { file }                        -> pratinjau { entri, baris, galat_berkas }
 //  POST json { entri[] }                          -> pratinjau
-//  POST json { entri[], simpan: true, pindahkan } -> { ok, disimpan, dilewati }
+//  POST json { entri[], simpan: true, pindahkan, dilihat{id:tugas_id} } -> { ok, disimpan, dilewati, terkunci }
 import { NextRequest, NextResponse } from "next/server";
 import { teksDomisili, type ProfilDomisili } from "@/lib/domisili";
 import { EXCEL_MAX_FILE_BYTES, EXCEL_MIME_TYPE } from "@/lib/excel";
@@ -10,7 +10,7 @@ import { galat } from "@/lib/perjadin-akses";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, potong } from "@/lib/supabase-util";
 import { ketGalat, MAKS_MASSAL, nilaiBagi, pecahSls, type EntriBagi } from "@/lib/updating";
-import { ambilTugas, periksaUpdating, petaBaris, tolakKelola, type CtxUpdating } from "@/lib/updating-akses";
+import { ambilTugas, periksaUpdating, petaBaris, slsBersampel, tolakKelola, type CtxUpdating } from "@/lib/updating-akses";
 import { bacaTemplateUpdating, buatTemplateUpdating } from "@/lib/updating-excel";
 import { catatAudit } from "@/lib/audit";
 
@@ -77,6 +77,7 @@ export async function POST(req: NextRequest, ctx: CtxUpdating) {
     let galatBerkas: string[] = [];
     let simpan = false;
     let pindahkan = false;
+    let dilihat: Record<string, unknown> = {};
 
     if (req.headers.get("content-type")?.startsWith("multipart/form-data")) {
       const berkas = (await req.formData()).get("file");
@@ -86,26 +87,35 @@ export async function POST(req: NextRequest, ctx: CtxUpdating) {
       entri = h.entri;
       galatBerkas = h.galat.slice(0, 50);
     } else {
-      const b = (await req.json().catch(() => null)) as { entri?: unknown; simpan?: unknown; pindahkan?: unknown } | null;
+      const b = (await req.json().catch(() => null)) as { entri?: unknown; simpan?: unknown; pindahkan?: unknown; dilihat?: unknown } | null;
       const daftar = Array.isArray(b?.entri) ? (b.entri as Partial<EntriBagi>[]) : [];
       if (!daftar.length || !daftar.every((e) => typeof e?.tugas_id === "string" && typeof e.teks === "string")) return galat(400, "Daftar SLS tidak valid.");
       entri = daftar as EntriBagi[];
       simpan = b?.simpan === true;
       pindahkan = b?.pindahkan === true;
+      if (b?.dilihat && typeof b.dilihat === "object") dilihat = b.dilihat as Record<string, unknown>;
       if (!entri.every((e) => nama.has(e.tugas_id))) return galat(400, "SLS hanya dapat dibagi ke Pencacah kegiatan ini.");
     }
 
     const ids = Array.from(new Set(entri.flatMap((e) => pecahSls(e.teks))));
-    if (ids.length > MAKS_MASSAL) return galat(400, `Maksimal ${MAKS_MASSAL} SLS sekali proses.`);
+    // Batas kasar saja; batas MAKS_MASSAL dikenakan pada yang benar-benar baru/pindah.
+    if (ids.length > 20000) return galat(400, "Daftar SLS terlalu panjang.");
     const master = await petaBaris("master_sub_sls", "id_sub_sls", "nama_sls, kec_id, desa_id, is_aktif", ids.filter((x) => /^\d{16}$/.test(x)));
     // is_aktif boolean dari DB; petaBaris bertipe teks, jadi bandingkan sebagai unknown.
     const sah = new Set(Array.from(master).filter(([, w]) => (w.is_aktif as unknown) !== false).map(([id]) => id));
     const pemilik = await pemilikSls(c.id);
-    const nilai = nilaiBagi(entri, sah, pemilik);
+    const bersampel = await slsBersampel(c.id, ids.filter((x) => pemilik.get(x)));
+    const nilai = nilaiBagi(entri, sah, pemilik, bersampel);
+    if (nilai.filter((x) => x.ket === "BARU" || x.ket === "PINDAH").length > MAKS_MASSAL) {
+      return galat(400, `Maksimal ${MAKS_MASSAL} SLS baru atau pindah sekali proses.`);
+    }
 
     if (simpan) {
       if (nilai.some((x) => ketGalat(x.ket))) return galat(422, "Masih ada ID bermasalah. Periksa ulang daftar.");
       const masuk = nilai.filter((x) => x.ket === "BARU" || (pindahkan && x.ket === "PINDAH"));
+      if (masuk.some((x) => pemilik.get(x.id_sub_sls) && pemilik.get(x.id_sub_sls) !== dilihat[x.id_sub_sls])) {
+        return galat(409, "Pembagian SLS berubah sejak pratinjau. Periksa ulang daftar.");
+      }
       const sb = getSupabaseAdmin();
       for (const bagian of potong(masuk, 500)) {
         // Status tidak dikirim: baris baru memakai default BELUM, pindah petugas mempertahankan status.
@@ -115,8 +125,8 @@ export async function POST(req: NextRequest, ctx: CtxUpdating) {
         );
         if (error) throw new Error(error.message);
       }
-      catatAudit(req, { userId: c.uid, aksi: "UPDATING_MASSAL", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Pembagian massal ${masuk.length} SLS`, metadata: null });
-      return NextResponse.json({ ok: true, disimpan: masuk.length, dilewati: pindahkan ? 0 : nilai.filter((x) => x.ket === "PINDAH").length });
+      catatAudit(req, { userId: c.uid, aksi: "UPDATING_MASSAL", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Pembagian massal ${masuk.length} SLS`, metadata: { bagi: masuk.map((x) => [x.id_sub_sls, x.tugas_id]) }, maksMetadata: 200000 });
+      return NextResponse.json({ ok: true, disimpan: masuk.length, dilewati: pindahkan ? 0 : nilai.filter((x) => x.ket === "PINDAH").length, terkunci: nilai.filter((x) => x.ket === "TERKUNCI").length });
     }
 
     const [kec, desa] = await Promise.all([
@@ -131,6 +141,7 @@ export async function POST(req: NextRequest, ctx: CtxUpdating) {
         nama_sls: w?.nama_sls ?? "",
         nama_desa: desa.get(w?.desa_id ?? "")?.nama_desa ?? "",
         nama_kec: kec.get(w?.kec_id ?? "")?.nama_kec ?? "",
+        pemilik_id: lama ?? null,
         pemilik_lama: lama ? (nama.get(lama) ?? "") : "",
       };
     });

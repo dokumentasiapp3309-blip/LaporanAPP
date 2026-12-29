@@ -2,14 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
-import { RE_UUID } from "@/lib/validators";
+import { RE_UUID, tanggalValid } from "@/lib/validators";
 import { catatAudit } from "@/lib/audit";
-import { verifySession } from "@/lib/auth";
 
 /**
  * 11.2a — Sesi pertemuan (kelas pelatihan, rapat evaluasi), kegiatan LAPANGAN.
  *  GET ?kategori=  POST { kategori, ..., kelas: "A, B" }  PUT { sesi_id, ... }  DELETE ?sesi_id=
- *  11.2b: GET ?peserta=1&kategori=   PATCH { sesi_id, user_ids[] } (daftar lengkap peserta sesi itu)
+ *  11.2b: GET ?peserta=1&kategori=   PATCH { sesi_id, tambah[], keluar[] } (hanya perubahan; RPC p8-24, satu transaksi)
  * Tanpa baris sesi, atau sesi tunggal yang kosong = mengikuti kegiatan.
  */
 
@@ -31,7 +30,7 @@ async function akses(ctx: Ctx) {
   if (!k) return galat("Kegiatan tidak ditemukan.", 404);
   if (!k.hak.bisaUbah) return galat("Anda tidak berhak mengelola sesi kegiatan ini.", 403);
   if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return galat("Sesi hanya untuk kegiatan Lapangan.", 409);
-  return { id, kg: k.kegiatan };
+  return { id, kg: k.kegiatan, userId };
 }
 
 async function daftarSesi(kegiatanId: string, kategori: string) {
@@ -52,18 +51,19 @@ async function idPetugas(kegiatanId: string) {
 
 async function bacaPeserta(kegiatanId: string, kategori: string) {
   const sb = getSupabaseAdmin();
-  const tugas = await idPetugas(kegiatanId);
-  const petugas: { user_id: string; nama: string; peran: string; pegawai: string }[] = [];
-  for (const bagian of potong([...tugas.keys()], 100)) {
+  const [tugas, rows] = await Promise.all([
+    idPetugas(kegiatanId),
+    ambilSemua<{ sesi_id: string; user_id: string }>((x, y) =>
+      sb.from("sesi_peserta").select("sesi_id, user_id").eq("kegiatan_id", kegiatanId).eq("kategori", kategori)
+        .order("sesi_id").order("user_id").range(x, y)),
+  ]);
+  const hasil = await Promise.all(potong([...tugas.keys()], 100).map(async (bagian) => {
     const { data, error } = await sb.from("users").select("user_id, nama_lengkap, status_pegawai").in("user_id", bagian);
     if (error) throw error;
-    for (const u of data ?? [])
-      petugas.push({ user_id: u.user_id, nama: u.nama_lengkap, peran: tugas.get(u.user_id)!, pegawai: u.status_pegawai });
-  }
+    return data ?? [];
+  }));
+  const petugas = hasil.flat().map((u) => ({ user_id: String(u.user_id), nama: String(u.nama_lengkap), peran: tugas.get(u.user_id)!, pegawai: String(u.status_pegawai) }));
   petugas.sort((x, y) => x.nama.localeCompare(y.nama, "id"));
-  const rows = await ambilSemua<{ sesi_id: string; user_id: string }>((x, y) =>
-    sb.from("sesi_peserta").select("sesi_id, user_id").eq("kegiatan_id", kegiatanId).eq("kategori", kategori)
-      .order("sesi_id").order("user_id").range(x, y));
   return { petugas, peserta: rows.filter((r) => tugas.has(r.user_id)) };
 }
 
@@ -75,36 +75,23 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     const b = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     const sesiId = teks(b.sesi_id, 36);
     if (!RE_UUID.test(sesiId)) return galat("Sesi tidak ditemukan.", 404);
+    // Layar lama (mengirim daftar penuh) harus dimuat ulang dulu.
+    if (!Array.isArray(b.tambah) || !Array.isArray(b.keluar)) return galat("Muat ulang halaman lalu coba lagi.", 409);
+    const tambah = Array.from(new Set(b.tambah.map(String)));
+    const keluar = Array.from(new Set(b.keluar.map(String)));
+    if ([...tambah, ...keluar].some((u) => !RE_UUID.test(u))) return galat("Peserta tidak valid.");
+
+    const tugas = await idPetugas(a.id);
+    if (tambah.some((u) => !tugas.has(u))) return galat("Ada peserta yang bukan petugas kegiatan ini. Muat ulang halaman.", 409);
+
     const sb = getSupabaseAdmin();
-    const { data: sesi, error: e0 } = await sb.from("sesi").select("kategori")
-      .eq("sesi_id", sesiId).eq("kegiatan_id", a.id).maybeSingle();
+    const { data: sesi, error: e0 } = await sb.from("sesi").select("sesi_id").eq("sesi_id", sesiId).eq("kegiatan_id", a.id).maybeSingle();
     if (e0) throw e0;
     if (!sesi) return galat("Sesi tidak ditemukan.", 404);
 
-    const tugas = await idPetugas(a.id);
-    const ids = Array.from(new Set(Array.isArray(b.user_ids) ? b.user_ids.map(String) : []));
-    if (ids.some((u) => !tugas.has(u))) return galat("Ada peserta yang bukan petugas kegiatan ini. Muat ulang halaman.", 409);
-
-    const lama = await ambilSemua<{ user_id: string }>((x, y) =>
-      sb.from("sesi_peserta").select("user_id").eq("sesi_id", sesiId).order("user_id").range(x, y));
-    for (const bagian of potong(ids, 100)) {
-      // Pelatihan: satu kelas per peserta, jadi yang dipilih dipindahkan dari kelas lain.
-      if (sesi.kategori === "PELATIHAN") {
-        const { error } = await sb.from("sesi_peserta").delete()
-          .eq("kegiatan_id", a.id).eq("kategori", "PELATIHAN").neq("sesi_id", sesiId).in("user_id", bagian);
-        if (error) throw error;
-      }
-      const { error } = await sb.from("sesi_peserta").upsert(
-        bagian.map((user_id) => ({ sesi_id: sesiId, user_id, kegiatan_id: a.id, kategori: sesi.kategori })),
-        { onConflict: "sesi_id,user_id" });
-      if (error) throw error;
-    }
-    const pilih = new Set(ids);
-    for (const bagian of potong(lama.map((r) => r.user_id).filter((u) => !pilih.has(u)), 100)) {
-      const { error } = await sb.from("sesi_peserta").delete().eq("sesi_id", sesiId).in("user_id", bagian);
-      if (error) throw error;
-    }
-    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SESI_PESERTA", entitas: "sesi", entitasId: sesiId, kegiatanId: a.id, ringkasan: "Ubah peserta sesi", metadata: null });
+    const { error } = await sb.rpc("ubah_peserta_sesi", { p_sesi: sesiId, p_tambah: tambah, p_keluar: keluar });
+    if (error) throw error;
+    catatAudit(req, { userId: a.userId, aksi: "SESI_PESERTA", entitas: "sesi", entitasId: sesiId, kegiatanId: a.id, ringkasan: `Ubah peserta sesi (+${tambah.length}, -${keluar.length})`, metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("sesi peserta", e);
@@ -120,19 +107,21 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     if (kategori === "PELATIHAN" && !a.kg.ada_pelatihan) return NextResponse.json({ ok: true, aktif: false });
     if (req.nextUrl.searchParams.has("peserta"))
       return NextResponse.json({ ok: true, ...(await bacaPeserta(a.id, kategori)) });
-    const { data: jenis, error } = await getSupabaseAdmin()
-      .from("jenis_pertemuan").select("jenis_pertemuan_id, nama, is_aktif").eq("kategori", kategori).order("created_at");
-    if (error) throw error;
+    const sb = getSupabaseAdmin();
     // Pilihan dropdown lokasi: lokasi kegiatan + semua sesi (pelatihan & evaluasi), ejaan apa adanya.
-    const { data: semua, error: e2 } = await getSupabaseAdmin()
-      .from("sesi").select("lokasi").eq("kegiatan_id", a.id).order("created_at");
+    const [{ data: jenis, error }, { data: semua, error: e2 }, items] = await Promise.all([
+      sb.from("jenis_pertemuan").select("jenis_pertemuan_id, nama, is_aktif").eq("kategori", kategori).order("created_at"),
+      sb.from("sesi").select("lokasi").eq("kegiatan_id", a.id).order("created_at"),
+      daftarSesi(a.id, kategori),
+    ]);
+    if (error) throw error;
     if (e2) throw e2;
     const daftar_lokasi = Array.from(new Set([a.kg.lokasi_pelatihan, ...(semua ?? []).map((x) => x.lokasi)].filter(Boolean)));
     return NextResponse.json({
       ok: true,
       daftar_lokasi,
       aktif: true,
-      items: await daftarSesi(a.id, kategori),
+      items,
       jenis,
       kegiatan: { tgl_mulai: a.kg.tgl_mulai, tgl_selesai: a.kg.tgl_selesai, lokasi: a.kg.lokasi_pelatihan },
     });
@@ -156,8 +145,7 @@ async function simpan(req: NextRequest, ctx: Ctx, ubah: boolean) {
     if (!RE_UUID.test(jenisId)) return galat("Pilih jenis pertemuan.");
     const mulai = teks(b.tgl_mulai, 10) || null;
     const selesai = teks(b.tgl_selesai, 10) || mulai;
-    const tglSah = (t: string) => /^\d{4}-\d{2}-\d{2}$/.test(t) && !Number.isNaN(Date.parse(t));
-    if ((mulai && !tglSah(mulai)) || (selesai && (!tglSah(selesai) || !mulai || selesai < mulai)))
+    if ((mulai && !tanggalValid(mulai)) || (selesai && (!tanggalValid(selesai) || !mulai || selesai < mulai)))
       return galat("Tanggal tidak sah.");
     const lokasi = teks(b.lokasi, 200);
     const kelas = Array.from(new Set(String(b.kelas ?? "").split(",").map((x) => teks(x, 30)).filter(Boolean)));
@@ -166,6 +154,13 @@ async function simpan(req: NextRequest, ctx: Ctx, ubah: boolean) {
 
     const ada = await daftarSesi(a.id, kategori);
     if (ubah && !ada.some((s) => s.sesi_id === sesiId)) return galat("Sesi tidak ditemukan.", 404);
+    const { data: jenis, error: ej } = await getSupabaseAdmin()
+      .from("jenis_pertemuan").select("kategori, is_aktif").eq("jenis_pertemuan_id", jenisId).maybeSingle();
+    if (ej) throw ej;
+    if (!jenis || jenis.kategori !== kategori) return galat("Jenis pertemuan tidak sesuai. Muat ulang halaman.");
+    // Jenis nonaktif hanya boleh dipertahankan pada sesi yang sudah memakainya.
+    const tetap = ubah && ada.some((s) => s.sesi_id === sesiId && s.jenis_pertemuan_id === jenisId);
+    if (!jenis.is_aktif && !tetap) return galat("Jenis pertemuan sudah nonaktif. Pilih yang lain.");
     const lain = ada.filter((s) => !ubah || s.sesi_id !== sesiId);
     const wajib = kategori === "EVALUASI" || lain.length + kelas.length > 1;
     if (wajib && (!mulai || !lokasi)) return galat("Tanggal dan lokasi wajib diisi.");
@@ -175,16 +170,16 @@ async function simpan(req: NextRequest, ctx: Ctx, ubah: boolean) {
     const isi = { jenis_pertemuan_id: jenisId, gelombang: teks(b.gelombang, 30), lokasi, tgl_mulai: mulai, tgl_selesai: selesai };
     const sb = getSupabaseAdmin();
     const kini = Date.now();
-    const { error } = ubah
+    const { data: tersimpan, error } = ubah
       ? await sb.from("sesi").update({ ...isi, kelas: kelas[0], updated_at: new Date(kini).toISOString() })
-          .eq("sesi_id", sesiId).eq("kegiatan_id", a.id)
+          .eq("sesi_id", sesiId).eq("kegiatan_id", a.id).select("sesi_id")
       : // created_at berurutan supaya urutan kelas tetap (sesi pertama = paling awal).
         await sb.from("sesi").insert(kelas.map((x, i) => ({
           ...isi, kelas: x, kategori, kegiatan_id: a.id, created_at: new Date(kini + i).toISOString(),
-        })));
+        }))).select("sesi_id");
     if (error?.code === "23505") return galat("Gelombang + lokasi + kelas itu sudah ada.", 409);
     if (error) throw error;
-    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SESI_SIMPAN", entitas: "sesi", entitasId: null, kegiatanId: a.id, ringkasan: ubah ? "Ubah sesi" : "Tambah sesi", metadata: null });
+    catatAudit(req, { userId: a.userId, aksi: "SESI_SIMPAN", entitas: "sesi", entitasId: String(tersimpan?.[0]?.sesi_id ?? sesiId), kegiatanId: a.id, ringkasan: `${ubah ? "Ubah sesi" : "Tambah sesi"}: ${[isi.gelombang && `Gel ${isi.gelombang}`, kelas.filter(Boolean).join("/"), lokasi].filter(Boolean).join(" ")}`, metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("sesi simpan", e);
@@ -217,7 +212,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     const { error } = await sb.from("sesi").delete().eq("sesi_id", sesiId).eq("kegiatan_id", a.id);
     if (error?.code === "23503") return galat("Sesi sudah punya dokumen, tidak bisa dihapus.", 409);
     if (error) throw error;
-    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SESI_HAPUS", entitas: "sesi", entitasId: null, kegiatanId: a.id, ringkasan: "Hapus sesi", metadata: null });
+    catatAudit(req, { userId: a.userId, aksi: "SESI_HAPUS", entitas: "sesi", entitasId: sesiId, kegiatanId: a.id, ringkasan: "Hapus sesi", metadata: null });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("sesi DELETE", e);

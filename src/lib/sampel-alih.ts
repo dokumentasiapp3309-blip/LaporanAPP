@@ -93,6 +93,7 @@ export function periksaAlihkan(
   if (utama.tugas_id === null) return "Sampel utama ini belum punya petugas.";
   if (cadangan.jenis_sampel !== "CADANGAN") return "Pengganti harus sampel cadangan.";
   if (cadangan.status_sampel !== "BELUM" || cadangan.menggantikan_sampel_id) return "Sampel cadangan ini sudah dipakai.";
+  if (cadangan.tugas_id === null) return "Cadangan ini belum punya petugas. Alokasikan dulu ke Pencacah.";
   if (cadangan.tugas_id === utama.tugas_id) return "Cadangan milik petugas yang sama: gunakan Ganti biasa.";
   return null;
 }
@@ -200,7 +201,7 @@ export function rekomendasiPetugasTujuan<C extends SampelAlih>(
 ): RekomendasiTujuan<C>[] {
   const grup = new Map<string, C[]>();
   for (const c of cadanganBebas) {
-    if (c.tugas_id !== null && c.tugas_id === utama.tugas_id) continue;
+    if (c.tugas_id === null || c.tugas_id === utama.tugas_id) continue;
     const kunci = c.tugas_id ?? "";
     const arr = grup.get(kunci) ?? [];
     arr.push(c);

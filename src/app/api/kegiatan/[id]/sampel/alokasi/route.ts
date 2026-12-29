@@ -109,6 +109,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       petaNama(sb, "master_desa", "desa_id", "kode_desa", rows.map((r) => r.desa_id)),
     ]);
 
+    const aktif = await petaNama(sb, "users", "user_id", "is_aktif", tugas.map((t) => t.user_id));
     const jumlah = new Map<string, number>();
     for (const r of rows) if (r.tugas_id) jumlah.set(r.tugas_id, (jumlah.get(r.tugas_id) ?? 0) + 1);
 
@@ -149,7 +150,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
         status_tugas: t.status_tugas,
         nama_pengawas: t.pengawas_id ? user.get(t.pengawas_id) ?? "" : "",
         jumlah: jumlah.get(t.tugas_id) ?? 0,
-        bisa_menerima: t.status_tugas === "PENDATAAN",
+        bisa_menerima: t.status_tugas === "PENDATAAN" && String(aktif.get(t.user_id)) !== "false",
       }))
       .sort((a, b) => a.nama.localeCompare(b.nama, "id"));
 
@@ -187,13 +188,17 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const sb = getSupabaseAdmin();
     const { data: tugas, error: galatTugas } = await sb
       .from("penugasan_petugas")
-      .select("tugas_id, status_tugas")
+      .select("tugas_id, user_id, status_tugas")
       .eq("kegiatan_id", id)
       .eq("tugas_id", tujuan)
       .maybeSingle();
     if (galatTugas) throw new Error(galatTugas.message);
     if (!tugas) return galat(400, "Petugas tujuan tidak ada di Penugasan kegiatan ini.");
     if (tugas.status_tugas !== "PENDATAAN") return galat(400, "Sampel hanya dapat dialokasikan ke Pencacah.");
+
+    const { data: akun, error: galatAkun } = await sb.from("users").select("is_aktif").eq("user_id", tugas.user_id).maybeSingle();
+    if (galatAkun) throw new Error(galatAkun.message);
+    if (akun?.is_aktif === false) return galat(400, "Petugas tujuan nonaktif.");
 
     let ditemukan = 0;
     let sudahDiTujuan = 0;

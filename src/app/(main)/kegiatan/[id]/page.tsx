@@ -1,3 +1,4 @@
+import { LencanaKegiatan } from "@/components/ui";
 import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { bolehKegiatanDesktop, getKegiatanHak, verifySession } from "@/lib/auth";
@@ -19,13 +20,6 @@ function formatTanggal(v: unknown): string {
   if (!m) return "-";
   return `${Number(m[3])} ${BULAN[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
 }
-
-const BADGE_STATUS: Record<string, string> = {
-  DRAFT: "bg-gray-100 text-gray-700",
-  AKTIF: "bg-green-100 text-green-700",
-  SELESAI: "bg-blue-100 text-blue-700",
-  ARSIP: "bg-amber-100 text-amber-800",
-};
 
 export default function KegiatanDetailPage({ params }: { params: Promise<{ id: string }> }) {
   return (
@@ -84,8 +78,8 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
 
       <section className="mt-2 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <h1 className="text-lg font-semibold text-gray-900 sm:text-xl">{String(kegiatan.nama_kegiatan ?? "")}</h1>
-          <span className={`rounded px-2 py-0.5 text-xs font-medium ${BADGE_STATUS[status] ?? "bg-gray-100 text-gray-700"}`}>{status || "-"}</span>
+          <h1 className="text-xl font-semibold text-slate-900">{String(kegiatan.nama_kegiatan ?? "")}</h1>
+          <LencanaKegiatan status={status || "-"} />
         </div>
         <p className="mt-1 text-sm text-gray-600">
           {periode} · Ketua Tim: {ketuaNama}

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AlokasiSampelModal, { type SaringanAwal } from "./AlokasiSampelModal";
 import { konfirmasi, toast, TombolProses, Skeleton, ProgressUpload } from "@/components/umpan-balik";
 import { uploadXhr } from "@/lib/uploadXhr";
+import { KeadaanGagal } from "@/components/ui";
 
 /**
  * P4.4 — Panel Sampel Lapangan di tab Tahap 2 (hanya Lapangan; hanya pengelola).
@@ -44,11 +45,12 @@ interface HasilImport {
 const TAMPIL_GALAT = 50;
 
 /** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
-export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, adaUpdating = false }: { kegiatanId: string; onUbah?: () => void; bisaUbah?: boolean; adaUpdating?: boolean }) {
+export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, adaUpdating = false, versi = 0 }: { kegiatanId: string; onUbah?: () => void; bisaUbah?: boolean; adaUpdating?: boolean; versi?: number }) {
   const [data, setData] = useState<DataPanel | null>(null);
   const [sembunyi, setSembunyi] = useState(false);
   const [muat, setMuat] = useState(true);
   const [pesanGalat, setPesanGalat] = useState<string | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
   const [mode, setMode] = useState<"TAMBAH" | "GANTI">("TAMBAH");
   const [berkas, setBerkas] = useState<File | null>(null);
   const [kirim, setKirim] = useState(false);
@@ -74,7 +76,7 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
 
   useEffect(() => {
     void muatSls();
-  }, [muatSls]);
+  }, [muatSls, versi]);
 
   const base = `/api/kegiatan/${kegiatanId}/sampel`;
 
@@ -88,13 +90,13 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
       }
       const j = await res.json();
       if (!res.ok) {
-        setPesanGalat(j?.error ?? "Gagal memuat ringkasan sampel.");
+        setGalatMuat(j?.error ?? "Gagal memuat ringkasan sampel.");
         return;
       }
       setData(j as DataPanel);
-      setPesanGalat(null);
+      setGalatMuat(null);
     } catch {
-      setPesanGalat("Gagal memuat ringkasan sampel.");
+      setGalatMuat("Gagal memuat ringkasan sampel.");
     } finally {
       setMuat(false);
     }
@@ -102,14 +104,18 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
 
   useEffect(() => {
     void muatData();
-  }, [muatData]);
+  }, [muatData, versi]);
 
   async function unggah() {
     if (!berkas) {
       setPesanGalat("Pilih file Excel (.xlsx) terlebih dahulu.");
       return;
     }
-    if (mode === "GANTI" && !(await konfirmasi({ judul: "Ganti semua sampel?", pesan: `Semua sampel kegiatan ini${adaUpdating ? ", termasuk dari SLS lain," : ""} akan diganti dengan isi file.`, labelYa: "Ganti semua", bahaya: true }))) return;
+    if (data && berkas.size > data.maks_byte) {
+      setPesanGalat(`File terlalu besar (maks ${Math.round(data.maks_byte / 1024 / 1024)} MB). Pecah menjadi beberapa file.`);
+      return;
+    }
+    if (mode === "GANTI" && !(await konfirmasi({ judul: "Ganti semua sampel?", pesan: `${data?.ringkasan.total ?? 0} sampel kegiatan ini${adaUpdating ? ", termasuk dari SLS lain," : ""} akan diganti dengan isi file.`, labelYa: "Ganti semua", bahaya: true }))) return;
     setKirim(true);
     setPesanGalat(null);
     setErrors([]);
@@ -140,8 +146,11 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
       setMode("TAMBAH");
       await muatData();
       onUbah?.();
-    } catch {
-      setPesanGalat("Impor gagal. Periksa koneksi lalu coba lagi.");
+    } catch (e) {
+      // Jawaban hilang: data mungkin sudah tersimpan, jadi ringkasan dimuat ulang.
+      setPesanGalat(e instanceof Error && !(e instanceof TypeError) && e.message ? e.message : "Koneksi terputus. Periksa jumlah sampel dulu sebelum mengimpor ulang.");
+      await muatData();
+      onUbah?.();
     } finally {
       setKirim(false);
     }
@@ -166,6 +175,11 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
       </div>
 
       {muat && !data && <Skeleton />}
+      {galatMuat && (
+        <div className="mb-3">
+          <KeadaanGagal pesan={galatMuat} onCobaLagi={() => void muatData()} />
+        </div>
+      )}
       {kirim && berkas && <ProgressUpload nama={berkas.name} persen={persen} />}
 
       {r && (
@@ -218,7 +232,7 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
       )}
 
       {bisaUbah && data && (
-        <details key={r?.total ? "ada" : "kosong"} open={!r?.total}>
+        <details key={r?.total ? "ada" : "kosong"} open={!r?.total} onToggle={(e) => e.currentTarget.open && void muatSls()}>
           <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-slate-800">Impor sampel</summary>
         <div className="space-y-3">
           {sls && (
@@ -283,7 +297,7 @@ export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahIndu
               Impor
             </TombolProses>
           </div>
-          {!data.bisa_ganti && <p className="text-xs text-slate-500">&quot;Ganti semua&quot; dinonaktifkan karena sudah ada sampel yang diproses petugas.</p>}
+          {!data.bisa_ganti && <p className="text-xs text-slate-500">&quot;Ganti semua&quot; dinonaktifkan karena sudah ada sampel yang diproses petugas atau berfoto.</p>}
           <p className="text-xs text-slate-500">
             Maks {Math.round(data.maks_byte / 1024 / 1024)} MB & {data.maks_baris.toLocaleString("id-ID")} baris. Semua baris harus valid; bila ada yang salah, tidak ada data yang disimpan.
           </p>

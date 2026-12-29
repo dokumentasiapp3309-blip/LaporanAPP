@@ -69,10 +69,14 @@ export default function PetugasUpdating({ kegiatanId }: { kegiatanId: string }) 
     } catch {
       pesan = "Status gagal disimpan. Periksa koneksi lalu coba lagi.";
     }
-    // Selalu muat ulang: pembagian bisa saja sudah dipindah pengelola.
-    await muat();
-    if (pesan) toast(`${nama}: ${pesan}`, { gagal: true });
-    else toast(`${nama}: ${LABEL_STATUS_UPDATING[status]}.`);
+    if (pesan) {
+      // Muat ulang hanya bila gagal: pembagian bisa saja sudah dipindah pengelola.
+      await muat();
+      toast(`${nama}: ${pesan}`, { gagal: true });
+    } else {
+      setItems((lama) => lama.map((i) => (i.id_sub_sls === x.id_sub_sls ? { ...i, status } : i)));
+      toast(`${nama}: ${LABEL_STATUS_UPDATING[status]}.`);
+    }
     setSibuk(null);
   }
 

@@ -1,3 +1,4 @@
+import { JudulHalaman } from "@/components/ui";
 import { Suspense } from "react";
 import Link from "next/link";
 import { bolehBuatKegiatan, verifySession } from "@/lib/auth";
@@ -33,14 +34,11 @@ async function Isi() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-[1440px] space-y-6 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
-      <header>
-        <h1 className="text-xl font-semibold">Halo, {s?.nama ?? "Pengguna"}</h1>
-        <p className="text-sm text-gray-600">
-          {namaInstansi ? `${namaInstansi} · ` : ""}
-          Tahun aktif {tahunAktif ?? "—"}
-        </p>
-      </header>
+    <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+      <JudulHalaman
+        judul={`Halo, ${s?.nama ?? "Pengguna"}`}
+        keterangan={`${namaInstansi ? `${namaInstansi} · ` : ""}Tahun aktif ${tahunAktif ?? "—"}`}
+      />
 
       <DashboardClient tahunAktif={tahunAktif} bolehBuat={bolehBuat} />
 
@@ -75,7 +73,7 @@ export default function DashboardPage() {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto w-full max-w-[1440px] space-y-6 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+        <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
           <div className="h-12 w-1/3 animate-pulse rounded bg-gray-100" />
           <div className="h-64 animate-pulse rounded-lg bg-gray-100" />
         </main>

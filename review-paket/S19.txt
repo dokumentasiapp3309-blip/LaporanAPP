@@ -1,0 +1,2408 @@
+# S19 Monitoring & grafik
+
+===== src/app/(main)/kegiatan/[id]/MonitoringKegiatanClient.tsx =====
+"use client";
+
+import Link from "next/link";
+import PilihCari from "@/components/PilihCari";
+import { Spinner } from "@/components/umpan-balik";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { hariIniWib, INTERVAL_REFRESH_MS, statusTempo } from "@/lib/monitoring";
+import type { HasilTempo, PengawasMon, PetugasMon, RiwayatPergantian, SebaranItem } from "@/lib/monitoring";
+import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
+import { BadgeTempo, BarPersen, BarSebaran, BarTumpukSeratus, DonutSampel, LegendaDonut } from "../MonitoringChart";
+import { MemuatPanel } from "@/components/umpan-balik";
+import type { ItemTumpukSeratus } from "../MonitoringChart";
+
+const KUNCI_TANPA = "__tanpa__";
+const MAKS_PER_HALAMAN = 25;
+const MENIT_REFRESH = Math.round(INTERVAL_REFRESH_MS / 60000);
+
+interface RingkasGlobal {
+  utama: number;
+  ditangani: number;
+  persen: number;
+  non_respon: number;
+  dialihkan: number;
+  diganti: number;
+  belum: number;
+}
+
+interface ResponsKegiatan {
+  kegiatan: {
+    kegiatan_id: string;
+    nama_kegiatan: string;
+    status_kegiatan: string;
+    mode_cadangan: string;
+    tgl_mulai?: string | null;
+    tgl_selesai?: string | null;
+  };
+  hanya_lihat: boolean;
+  arsip: boolean;
+  global: RingkasGlobal;
+  per_petugas: PetugasMon[];
+  per_pengawas: PengawasMon[];
+  sebaran: SebaranItem[];
+}
+
+interface ItemSampel {
+  sampel_id: string;
+  jenis_sampel: string;
+  status_sampel: string;
+  nama_responden: string | null;
+  nama_kec: string;
+  nama_desa: string;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  alasan_non_respon: string | null;
+  ditandai_habis: boolean;
+  diganti_oleh: string | null;
+  pengganti_untuk: string | null;
+  titipan_dari: string | null;
+  dialihkan_ke: string | null;
+}
+
+interface ResponsPetugas {
+  petugas: PetugasMon;
+  items: ItemSampel[];
+  total_items: number;
+  riwayat: RiwayatPergantian[];
+}
+
+const BADGE_STATUS_KEGIATAN: Record<string, string> = {
+  DRAFT: "bg-gray-100 text-gray-700",
+  AKTIF: "bg-green-100 text-green-700",
+  SELESAI: "bg-blue-100 text-blue-700",
+  ARSIP: "bg-amber-100 text-amber-800",
+};
+
+const NAMA_STATUS_SAMPEL: Record<string, string> = {
+  BELUM: "Belum",
+  BERHASIL: "Berhasil",
+  NON_RESPON: "Non-respon",
+  DIGANTI: "Diganti",
+  TIDAK_DIGUNAKAN: "Tidak digunakan",
+};
+
+const KELAS_STATUS_SAMPEL: Record<string, string> = {
+  BELUM: "bg-gray-100 text-gray-700",
+  BERHASIL: "bg-green-50 text-green-700",
+  NON_RESPON: "bg-amber-50 text-amber-700",
+  DIGANTI: "bg-blue-50 text-blue-700",
+  TIDAK_DIGUNAKAN: "bg-gray-100 text-gray-500",
+};
+
+const KETERANGAN_ARAH: Record<string, string> = {
+  SENDIRI: "Diganti sendiri",
+  DIALIHKAN_KELUAR: "Dialihkan ke petugas lain",
+  TITIPAN_MASUK: "Titipan dari petugas lain",
+};
+
+function fmtTgl(s: string | null | undefined): string {
+  if (!s) return "-";
+  const d = new Date(String(s).slice(0, 10) + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return String(s);
+  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function rentang(a: string | null | undefined, b: string | null | undefined): string {
+  if (!a && !b) return "-";
+  return String(a ?? "").slice(0, 10) === String(b ?? "").slice(0, 10) ? fmtTgl(a) : `${fmtTgl(a)} – ${fmtTgl(b)}`;
+}
+
+function fmtJam(d: Date): string {
+  return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).replace(".", ":");
+}
+
+function kunciPengawas(id: string | null | undefined): string {
+  return id ?? KUNCI_TANPA;
+}
+
+async function panggil(url: string) {
+  const r = await fetch(url, { cache: "no-store" });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let j: any = null;
+  try {
+    j = await r.json();
+  } catch {
+    /* body kosong */
+  }
+  if (r.status === 401) window.location.href = "/login";
+  return { ok: r.ok, status: r.status, j };
+}
+
+function KartuKpi({
+  judul,
+  nilai,
+  ket,
+  tone = "biasa",
+}: {
+  judul: string;
+  nilai: string;
+  ket?: string;
+  tone?: "biasa" | "bahaya";
+}) {
+  return (
+    <div className="flex h-full flex-col justify-between rounded-lg border border-gray-200 bg-white p-3.5 shadow-sm sm:p-4">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-gray-500">{judul}</p>
+      <p className={`mt-1.5 text-2xl font-semibold tabular-nums ${tone === "bahaya" ? "text-red-600" : "text-gray-900"}`}>
+        {nilai}
+      </p>
+      {ket && <p className="mt-1 text-[11px] text-gray-500">{ket}</p>}
+    </div>
+  );
+}
+
+function BadgeStatusSampel({ status }: { status: string }) {
+  return (
+    <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${KELAS_STATUS_SAMPEL[status] ?? "bg-gray-100 text-gray-700"}`}>
+      {NAMA_STATUS_SAMPEL[status] ?? status}
+    </span>
+  );
+}
+
+function Mini({ judul, nilai }: { judul: string; nilai: number }) {
+  return (
+    <div className="rounded-md border border-gray-200 bg-white px-2 py-1.5 text-center">
+      <p className="text-[10px] uppercase tracking-wide text-gray-500">{judul}</p>
+      <p className="text-sm font-semibold tabular-nums text-gray-900">{nilai}</p>
+    </div>
+  );
+}
+
+function DetailPetugas({ kegiatanId, tugasId }: { kegiatanId: string; tugasId: string }) {
+  const [data, setData] = useState<ResponsPetugas | null>(null);
+  const [memuat, setMemuat] = useState(true);
+  const [galat, setGalat] = useState("");
+  const no = useRef(0);
+
+  const muat = useCallback(async () => {
+    const n = ++no.current;
+    setMemuat(true);
+    setGalat("");
+    try {
+      const r = await panggil(`/api/kegiatan/${kegiatanId}/sampel?lihat=monitoring&tugas=${encodeURIComponent(tugasId)}`);
+      if (n !== no.current) return;
+      if (!r.ok || !r.j) {
+        setGalat(r.j?.error ?? "Gagal memuat rincian petugas.");
+        setMemuat(false);
+        return;
+      }
+      setData(r.j as ResponsPetugas);
+    } catch {
+      if (n !== no.current) return;
+      setGalat("Gagal memuat rincian petugas. Periksa koneksi Anda.");
+    }
+    setMemuat(false);
+  }, [kegiatanId, tugasId]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  return (
+    <div className="space-y-3 border-t border-gray-100 bg-gray-50 px-3 py-3 sm:px-4">
+      {memuat && !data && <MemuatPanel nama="rincian petugas" />}
+      {galat && (
+        <p className="text-xs text-red-700" role="alert">
+          {galat}{" "}
+          <button type="button" onClick={() => void muat()} className="font-medium underline">
+            Coba lagi
+          </button>
+        </p>
+      )}
+      {data && (
+        <>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+            <Mini judul="Utama" nilai={data.petugas.utama} />
+            <Mini judul="Sendiri" nilai={data.petugas.ditangani_sendiri} />
+            <Mini judul="Dialihkan" nilai={data.petugas.dialihkan} />
+            <Mini judul="Non-respon" nilai={data.petugas.non_respon} />
+            <Mini judul="Diganti" nilai={data.petugas.diganti} />
+            <Mini judul="Belum" nilai={data.petugas.belum} />
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-gray-800">Riwayat pergantian ({data.riwayat.length})</p>
+            {data.riwayat.length === 0 ? (
+              <p className="mt-1 text-xs text-gray-500">Belum ada pergantian sampel.</p>
+            ) : (
+              <ul className="mt-1 divide-y divide-gray-200 rounded-md border border-gray-200 bg-white text-xs">
+                {data.riwayat.map((r) => (
+                  <li key={r.pengganti_id} className="space-y-0.5 px-3 py-2">
+                    <p className="text-gray-900">
+                      <span className="font-medium">{r.utama || "-"}</span> →{" "}
+                      <span className="font-medium">{r.pengganti || "-"}</span>{" "}
+                      <BadgeStatusSampel status={r.status_pengganti} />
+                    </p>
+                    <p className="text-gray-500">
+                      {KETERANGAN_ARAH[r.arah] ?? r.arah}
+                      {r.dialihkan_dari ? ` (asal slot: ${r.dialihkan_dari})` : ""}
+                      {r.alasan ? ` · Alasan: ${r.alasan}` : ""}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-gray-800">Sampel ({data.total_items})</p>
+            {data.items.length === 0 ? (
+              <p className="mt-1 text-xs text-gray-500">Belum ada sampel.</p>
+            ) : (
+              <div className="mt-1 max-h-72 overflow-auto rounded-md border border-gray-200 bg-white">
+                <table className="min-w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-gray-100 text-gray-600">
+                    <tr>
+                      <th className="px-2 py-1.5 font-medium">Jenis</th>
+                      <th className="px-2 py-1.5 font-medium">Status</th>
+                      <th className="px-2 py-1.5 font-medium">Responden</th>
+                      <th className="px-2 py-1.5 font-medium">Wilayah</th>
+                      <th className="px-2 py-1.5 font-medium">Keterangan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {data.items.map((it) => {
+                      const ket = [
+                        it.alasan_non_respon ? `Alasan: ${it.alasan_non_respon}` : "",
+                        it.diganti_oleh ? `Diganti oleh ${it.diganti_oleh}` : "",
+                        it.pengganti_untuk ? `Pengganti ${it.pengganti_untuk}` : "",
+                        it.titipan_dari ? `Titipan dari ${it.titipan_dari}` : "",
+                        it.dialihkan_ke ? `Dialihkan ke ${it.dialihkan_ke}` : "",
+                        it.ditandai_habis ? "Cadangan habis" : "",
+                      ].filter(Boolean);
+                      return (
+                        <tr key={it.sampel_id} className="transition-colors even:bg-gray-50/60 hover:bg-blue-50/40">
+                          <td className="px-2 py-1.5 text-gray-600">{it.jenis_sampel === "CADANGAN" ? "Cadangan" : "Utama"}</td>
+                          <td className="px-2 py-1.5">
+                            <BadgeStatusSampel status={it.status_sampel} />
+                          </td>
+                          <td className="px-2 py-1.5 text-gray-900">{it.nama_responden || "-"}</td>
+                          <td className="px-2 py-1.5 text-gray-600">{[it.nama_desa, it.nama_kec].filter(Boolean).join(", ") || "-"}</td>
+                          <td className="px-2 py-1.5 text-gray-600">{ket.join(" · ") || "-"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {data.total_items > data.items.length && (
+              <p className="mt-1 text-[11px] text-gray-500">
+                Menampilkan {data.items.length} dari {data.total_items} sampel.
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function MonitoringKegiatanClient({ kegiatanId }: { kegiatanId: string }) {
+  const [data, setData] = useState<ResponsKegiatan | null>(null);
+  const [memuat, setMemuat] = useState(true);
+  const [galat, setGalat] = useState("");
+  const [ditolak, setDitolak] = useState(false);
+  const [diperbarui, setDiperbarui] = useState<Date | null>(null);
+
+  const [modeGrafik, setModeGrafik] = useState<"pengawas" | "petugas">("petugas");
+  const [qNama, setQNama] = useState("");
+  const [pengawas, setPengawas] = useState("");
+  const [hanyaTertinggal, setHanyaTertinggal] = useState(false);
+  const [tertutup, setTertutup] = useState<Record<string, boolean>>({});
+  const [halaman, setHalaman] = useState<Record<string, number>>({});
+  const [petugasTerbuka, setPetugasTerbuka] = useState<string | null>(null);
+
+  const [penuh, setPenuh] = useState(false);
+  const [bisaPenuh, setBisaPenuh] = useState(false);
+  const akar = useRef<HTMLElement>(null);
+  const no = useRef(0);
+
+  const muat = useCallback(async () => {
+    const n = ++no.current;
+    setMemuat(true);
+    setGalat("");
+    setDitolak(false);
+    try {
+      const r = await panggil(`/api/kegiatan/${kegiatanId}/sampel?lihat=monitoring`);
+      if (n !== no.current) return;
+      if (r.status === 403) {
+        setDitolak(true);
+        setGalat(r.j?.error ?? "Anda tidak memiliki akses untuk memantau kegiatan ini.");
+        setData(null);
+        setMemuat(false);
+        return;
+      }
+      if (!r.ok || !r.j) {
+        setGalat(r.j?.error ?? "Gagal memuat data monitoring kegiatan.");
+        setMemuat(false);
+        return;
+      }
+      setData(r.j as ResponsKegiatan);
+      setDiperbarui(new Date());
+    } catch {
+      if (n !== no.current) return;
+      setGalat("Gagal memuat data monitoring kegiatan. Periksa koneksi Anda.");
+    }
+    setMemuat(false);
+  }, [kegiatanId]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  useRefreshOtomatis({ muat, memuat, galat: !!galat || ditolak, diperbarui, aktif: true, elemenRef: akar });
+
+  useEffect(() => {
+    setBisaPenuh(typeof document !== "undefined" && !!document.fullscreenEnabled);
+    const ubah = () => setPenuh(!!akar.current && document.fullscreenElement === akar.current);
+    document.addEventListener("fullscreenchange", ubah);
+    return () => document.removeEventListener("fullscreenchange", ubah);
+  }, []);
+
+  async function ubahLayarPenuh() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await akar.current?.requestFullscreen();
+    } catch {
+      /* ditolak peramban: abaikan */
+    }
+  }
+
+  const hariIni = hariIniWib();
+
+  const tempoDari = useCallback(
+    (persen: number, utama: number): HasilTempo | null => {
+      if (!data || utama <= 0 || data.kegiatan.status_kegiatan === "ARSIP") return null;
+      return statusTempo({
+        persen,
+        tglMulai: data.kegiatan.tgl_mulai,
+        tglSelesai: data.kegiatan.tgl_selesai,
+        hariIni,
+      });
+    },
+    [data, hariIni],
+  );
+
+  const pengawasAktif = data?.per_pengawas.some((g) => kunciPengawas(g.pengawas_id) === pengawas) ? pengawas : "";
+  const qn = qNama.trim().toLowerCase();
+
+  const kelompok = useMemo(() => {
+    if (!data) return [];
+    return data.per_pengawas
+      .filter((g) => !pengawasAktif || kunciPengawas(g.pengawas_id) === pengawasAktif)
+      .map((g) => ({
+        g,
+        petugas: data.per_petugas
+          .filter((p) => (p.pengawas_id ?? null) === g.pengawas_id)
+          .filter((p) => !qn || p.nama.toLowerCase().includes(qn))
+          .filter((p) => !hanyaTertinggal || (p.utama > 0 && p.ditangani_sendiri < p.utama)),
+      }))
+      .filter((x) => x.petugas.length > 0);
+  }, [data, pengawasAktif, qn, hanyaTertinggal]);
+
+  const dataTumpuk = useMemo<ItemTumpukSeratus[]>(() => {
+    if (!data) return [];
+    if (modeGrafik === "pengawas") {
+      return data.per_pengawas.map((g) => {
+        const daftar = data.per_petugas.filter((p) => (p.pengawas_id ?? null) === g.pengawas_id);
+        let selesai = 0;
+        let nonRespon = 0;
+        let belum = 0;
+        for (const p of daftar) {
+          const t = Math.max(0, Math.min(p.ditangani_sendiri, p.utama));
+          const nr = Math.max(0, Math.min(p.non_respon, t));
+          selesai += Math.max(0, t - nr);
+          nonRespon += nr;
+          belum += Math.max(0, p.utama - t);
+        }
+        return {
+          id: kunciPengawas(g.pengawas_id),
+          label: g.pengawas_nama,
+          sublabel: `${g.utama} sampel`,
+          selesai,
+          nonRespon,
+          belum,
+        };
+      });
+    }
+    // Grafik pencacah: hanya yang memegang sampel.
+    const petugasFiltered = data.per_petugas
+      .filter((p) => p.utama > 0)
+      .filter((p) => !pengawasAktif || kunciPengawas(p.pengawas_id) === pengawasAktif)
+      .filter((p) => !qn || p.nama.toLowerCase().includes(qn))
+      .filter((p) => !hanyaTertinggal || (p.utama > 0 && p.ditangani_sendiri < p.utama));
+    return petugasFiltered.map((p) => {
+      const t = Math.max(0, Math.min(p.ditangani_sendiri, p.utama));
+      const nr = Math.max(0, Math.min(p.non_respon, t));
+      return {
+        id: p.tugas_id,
+        label: p.nama || "-",
+        sublabel: `${p.utama} sampel`,
+        selesai: Math.max(0, t - nr),
+        nonRespon: nr,
+        belum: Math.max(0, p.utama - t),
+      };
+    });
+  }, [data, modeGrafik, pengawasAktif, qn, hanyaTertinggal]);
+
+  if (ditolak) {
+    return (
+      <section className="rounded-lg border border-red-200 bg-red-50 p-6 text-center shadow-sm" role="alert">
+        <h1 className="text-base font-semibold text-red-900">Akses ditolak</h1>
+        <p className="mt-1.5 text-sm text-red-700">{galat}</p>
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          <Link
+            href={`/kegiatan/${kegiatanId}`}
+            className="rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 transition-colors hover:bg-red-100"
+          >
+            Kembali ke detail kegiatan
+          </Link>
+          <Link
+            href="/kegiatan"
+            className="rounded-lg bg-red-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-800"
+          >
+            Daftar kegiatan
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  const g0 = data?.global;
+  const tempoGlobal = g0 ? tempoDari(g0.persen, g0.utama) : null;
+  const rasioNonRespon = g0 && g0.utama > 0 ? Math.round((g0.non_respon / g0.utama) * 100) : 0;
+  const petugasPerluPerhatian = data
+    ? data.per_petugas.filter((p) => p.utama > 0 && p.ditangani_sendiri < p.utama).length
+    : 0;
+
+  return (
+    <section ref={akar} className={`space-y-4 ${penuh ? "overflow-y-auto bg-gray-50 p-4 sm:p-6" : ""}`}>
+      {/* Header kegiatan */}
+      <header className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-64">
+            <div className="flex flex-wrap items-center gap-2">
+              {data && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    BADGE_STATUS_KEGIATAN[data.kegiatan.status_kegiatan] ?? "bg-gray-100 text-gray-700"
+                  }`}
+                >
+                  {data.kegiatan.status_kegiatan}
+                </span>
+              )}
+              <BadgeTempo tempo={tempoGlobal} />
+              {data?.hanya_lihat && (
+                <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200">
+                  Hanya-lihat
+                </span>
+              )}
+            </div>
+            <h1 className="mt-2 break-words text-lg font-semibold text-gray-900 sm:text-xl">
+              {data ? data.kegiatan.nama_kegiatan : "Monitoring Kegiatan"}
+            </h1>
+            <p className="mt-0.5 text-xs text-gray-500 sm:text-sm">
+              {data ? `Periode ${rentang(data.kegiatan.tgl_mulai, data.kegiatan.tgl_selesai)}` : "Memuat data kegiatan…"}
+              {data?.kegiatan.mode_cadangan === "GLOBAL_KAB" ? " · Target kabupaten" : data ? " · Cadangan per petugas" : ""}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+            {diperbarui && (
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-gray-50 px-2.5 py-1 ring-1 ring-inset ring-gray-200">
+                <span className={`h-1.5 w-1.5 rounded-full ${galat ? "bg-red-500" : "bg-emerald-500"}`} aria-hidden="true" />
+                {fmtJam(diperbarui)} WIB · {galat ? "otomatis berhenti" : `tiap ${MENIT_REFRESH} mnt`}
+              </span>
+            )}
+            {bisaPenuh && (
+              <button
+                type="button"
+                onClick={() => void ubahLayarPenuh()}
+                aria-pressed={penuh}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 sm:text-sm"
+              >
+                {penuh ? "Keluar layar penuh" : "Layar penuh"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void muat()}
+              disabled={memuat}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-40 sm:text-sm"
+            >
+              {memuat && <span className="mr-1.5 inline-block align-middle"><Spinner /></span>}
+              Segarkan
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {galat && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          <span>{galat}</span>
+          <button type="button" onClick={() => void muat()} className="font-medium underline">
+            Coba lagi
+          </button>
+        </div>
+      )}
+
+      {!data && memuat && (
+        <div className="space-y-4" aria-busy="true">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-24 animate-pulse rounded-lg bg-slate-200" />
+            ))}
+          </div>
+          <div className="h-48 animate-pulse rounded-lg bg-slate-200" />
+        </div>
+      )}
+
+      {data && g0 && (
+        <>
+          {/* 5 KPI */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <KartuKpi
+              judul="Total sampel utama"
+              nilai={g0.utama.toLocaleString("id-ID")}
+              ket={`${g0.belum.toLocaleString("id-ID")} belum selesai`}
+            />
+            <KartuKpi
+              judul="Selesai"
+              nilai={g0.utama > 0 ? `${g0.persen}%` : "—"}
+              ket={g0.utama > 0 ? `${g0.ditangani.toLocaleString("id-ID")} dari ${g0.utama.toLocaleString("id-ID")} · Termasuk non-respon` : "Belum ada sampel"}
+            />
+            <KartuKpi
+              judul="Non-respon"
+              nilai={g0.utama > 0 ? `${rasioNonRespon}%` : "—"}
+              ket={`${g0.non_respon.toLocaleString("id-ID")} sampel`}
+            />
+            <button type="button" onClick={() => setHanyaTertinggal((v) => !v)} aria-pressed={hanyaTertinggal} title="Tampilkan hanya yang tertinggal" className={`rounded-lg text-left hover:ring-2 hover:ring-blue-300 ${hanyaTertinggal ? "ring-2 ring-blue-500" : ""}`}>
+            <KartuKpi
+              judul="Perlu perhatian"
+              nilai={`${petugasPerluPerhatian} petugas`}
+              ket={`dari ${data.per_petugas.length} petugas`}
+              tone={petugasPerluPerhatian > 0 ? "bahaya" : "biasa"}
+            />
+            </button>
+          </div>
+
+
+          {/* Donut + Sebaran */}
+          <div className="grid gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div className="flex flex-wrap items-center gap-5">
+              <DonutSampel
+                utama={g0.utama}
+                ditangani={g0.ditangani}
+                nonRespon={g0.non_respon}
+                persen={g0.persen}
+                ukuran={120}
+                tebal={13}
+                judul={data.kegiatan.nama_kegiatan}
+              />
+              <div className="min-w-[12rem] flex-1 space-y-2">
+                <LegendaDonut />
+                <p className="text-xs tabular-nums text-gray-600">
+                  {g0.utama > 0 ? `${g0.ditangani}/${g0.utama} sampel selesai (termasuk non-respon)` : "Belum ada sampel"} · Non-respon {g0.non_respon} · Dialihkan {g0.dialihkan} · Diganti {g0.diganti}
+                </p>
+                <p className="text-[11px] text-gray-500">
+                  Bar pengawas dan petugas memakai selesai sendiri (tanpa yang dialihkan), sehingga angkanya bisa berbeda dari donut.
+                </p>
+              </div>
+            </div>
+            <div className="border-t border-gray-100 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+              <BarSebaran
+                sebaran={data.sebaran}
+                keterangan="Termasuk non-respon. Klik batang untuk melihat petugas."
+                petugas={data.per_petugas
+                  .filter((p) => p.utama > 0)
+                  .map((p) => ({ id: p.tugas_id, nama: p.nama, pengawas: p.pengawas_nama, persen: p.persen, selesai: p.ditangani_sendiri, total: p.utama }))}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Perbandingan proporsi (100%)</p>
+              <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs" role="tablist" aria-label="Pengelompokan grafik proporsi">
+                {(["petugas", "pengawas"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="tab"
+                    aria-selected={modeGrafik === m}
+                    onClick={() => setModeGrafik(m)}
+                    className={`rounded-full px-3 py-1 font-medium transition-colors ${
+                      modeGrafik === m ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    {m === "pengawas" ? "Pengawas" : "Pencacah"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input type="search" value={qNama} onChange={(e) => setQNama(e.target.value)} placeholder="Cari nama petugas" aria-label="Cari nama petugas" className="min-h-11 w-full rounded-lg border border-gray-300 px-3 text-sm sm:min-h-9 sm:w-48" />
+              <div className="w-full sm:w-52">
+                <PilihCari
+                    label="Filter pengawas"
+                    value={pengawasAktif}
+                    onChange={setPengawas}
+                    kosong="Semua pengawas"
+                    opsi={data.per_pengawas.map((x) => ({ value: kunciPengawas(x.pengawas_id), label: x.pengawas_nama }))}
+                    className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm sm:min-h-9"
+                  />
+              </div>
+              <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 sm:min-h-9">
+                  <input type="checkbox" checked={hanyaTertinggal} onChange={(e) => setHanyaTertinggal(e.target.checked)} />
+                  Hanya yang tertinggal
+                </label>
+            </div>
+            {dataTumpuk.length > 0 ? (
+              <BarTumpukSeratus
+                items={dataTumpuk}
+                judul={
+                  modeGrafik === "pengawas"
+                    ? "Proporsi sampel per pengawas (selesai sendiri, termasuk non-respon)"
+                    : "Proporsi sampel per pencacah (selesai sendiri, termasuk non-respon)"
+                }
+              />
+            ) : (
+              <p className="py-4 text-center text-xs text-gray-500">Belum ada data untuk ditampilkan.</p>
+            )}
+          </div>
+
+          {/* Daftar Pengawas / Petugas */}
+          {kelompok.length === 0 && (
+            <p className="rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-500 shadow-sm">
+              {data.per_petugas.length === 0
+                ? "Belum ada petugas pada kegiatan ini."
+                : hanyaTertinggal && !qn && !pengawasAktif
+                  ? "Tidak ada petugas yang tertinggal."
+                  : "Tidak ada petugas yang cocok dengan filter."}
+            </p>
+          )}
+
+          {kelompok.map(({ g, petugas }) => {
+            const kunci = kunciPengawas(g.pengawas_id);
+            const lipat = tertutup[kunci] === true;
+            const jumlahHal = Math.max(1, Math.ceil(petugas.length / MAKS_PER_HALAMAN));
+            const hal = Math.min(halaman[kunci] ?? 0, jumlahHal - 1);
+            const awal = hal * MAKS_PER_HALAMAN;
+            const potong = petugas.slice(awal, awal + MAKS_PER_HALAMAN);
+            const tg = tempoDari(g.persen, g.utama);
+            return (
+              <section key={kunci} className={`overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm ${!lipat ? "border-l-4 border-l-blue-500" : ""}`}>
+                <button
+                  type="button"
+                  onClick={() => setTertutup((p) => ({ ...p, [kunci]: !lipat }))}
+                  aria-expanded={!lipat}
+                  className={`block w-full px-4 py-3 text-left transition-colors ${!lipat ? "bg-slate-50/70 hover:bg-slate-50" : "hover:bg-gray-50"}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1 basis-48">
+                      <h2 className="break-words text-sm font-semibold text-gray-900">{g.pengawas_nama}</h2>
+                      <p className="text-xs tabular-nums text-gray-500">
+                        {g.jumlah_petugas} petugas · {g.utama > 0 ? `${g.ditangani_sendiri}/${g.utama} sampel selesai sendiri` : "Belum ada sampel"}
+                        {g.tertinggal > 0 && <span className="font-medium text-amber-700"> · {g.tertinggal} tertinggal</span>}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <BadgeTempo tempo={tg} />
+                      <span className="text-xs text-gray-400" aria-hidden="true">
+                        {lipat ? "▸ Buka" : "▾ Lipat"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-2">
+                    <BarPersen persen={g.persen} target={tg?.target ?? null} tempo={tg?.status ?? null} label={`Progres tim ${g.pengawas_nama}`} />
+                  </div>
+                </button>
+
+                {!lipat && (
+                  <div className="border-t border-gray-200">
+                    <ul className="divide-y divide-gray-100">
+                      {potong.map((p) => {
+                        const tp = tempoDari(p.persen, p.utama);
+                        const buka = petugasTerbuka === p.tugas_id;
+                        return (
+                          <li key={p.tugas_id}>
+                            <button
+                              type="button"
+                              onClick={() => setPetugasTerbuka(buka ? null : p.tugas_id)}
+                              aria-expanded={buka}
+                              className={`block w-full px-4 py-2.5 text-left transition-colors ${buka ? "bg-blue-50/40" : "hover:bg-blue-50/30"}`}
+                            >
+                              <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+                                <p className="break-words text-sm text-gray-900">{p.nama || "-"}</p>
+                                <BarPersen persen={p.persen} target={tp?.target ?? null} tempo={tp?.status ?? null} label={`Progres ${p.nama}`} />
+                              </div>
+                              <p className="mt-1 text-xs tabular-nums text-gray-500">
+                                {p.utama > 0 ? `${p.ditangani_sendiri}/${p.utama} sendiri` : "Belum ada sampel"} · Non-respon {p.non_respon} · Dialihkan {p.dialihkan} · Diganti {p.diganti}
+                                <span className="text-gray-400"> · {buka ? "▾ Tutup rincian" : "▸ Rincian"}</span>
+                              </p>
+                            </button>
+                            {buka && <DetailPetugas kegiatanId={kegiatanId} tugasId={p.tugas_id} />}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {jumlahHal > 1 && (
+                      <div className="flex items-center justify-between gap-2 border-t border-gray-100 px-4 py-2 text-xs text-gray-600">
+                        <span className="tabular-nums">
+                          Petugas {awal + 1}–{awal + potong.length} dari {petugas.length}
+                        </span>
+                        <span className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setHalaman((x) => ({ ...x, [kunci]: Math.max(0, hal - 1) }))}
+                            disabled={hal <= 0}
+                            className="rounded-lg border border-gray-300 px-2.5 py-1 hover:bg-gray-50 disabled:opacity-40"
+                          >
+                            Sebelumnya
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setHalaman((x) => ({ ...x, [kunci]: Math.min(jumlahHal - 1, hal + 1) }))}
+                            disabled={hal >= jumlahHal - 1}
+                            className="rounded-lg border border-gray-300 px-2.5 py-1 hover:bg-gray-50 disabled:opacity-40"
+                          >
+                            Berikutnya
+                          </button>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </>
+      )}
+    </section>
+  );
+}
+
+===== src/app/(main)/kegiatan/MonitoringChart.tsx =====
+"use client";
+
+import { useState } from "react";
+import type { HasilTempo, KodeTempo } from "@/lib/monitoring";
+
+/**
+ * P5.3e — Komponen presentasi command center monitoring (Aturan 18d). SVG/CSS murni, TANPA library chart, TANPA fetch.
+ * Dipakai MonitoringTab.tsx (P5.3e, P5.3f) dan nanti /pengawas/[id] (P5.3h).
+ */
+
+const WARNA = {
+  selesai: "#10b981", // emerald-500
+  nonRespon: "#f59e0b", // amber-500
+  belum: "#cbd5e1", // slate-300
+  kosong: "#e5e7eb", // gray-200
+};
+
+/**
+ * Donut sampel: 3 segmen yang jumlahnya = `utama`: Selesai = max(0, ditangani - nonRespon), Non-respon, Belum = max(0, utama - ditangani).
+ * `persen` (di tengah) diberikan pemanggil dari `persenDari(ditangani, utama)` / API; JANGAN dihitung dari persen anak.
+ * `utama = 0` -> cincin abu-abu + "Belum ada sampel".
+ */
+export function DonutSampel({
+  utama,
+  ditangani,
+  nonRespon,
+  persen,
+  ukuran = 128,
+  tebal = 14,
+  judul = "Sampel",
+  namaUtama = "Berhasil",
+  namaTengah = "Non-respon",
+  satuan = "sampel",
+}: {
+  utama: number;
+  ditangani: number;
+  nonRespon: number;
+  persen: number;
+  ukuran?: number;
+  tebal?: number;
+  judul?: string;
+  namaUtama?: string;
+  namaTengah?: string;
+  satuan?: string;
+}) {
+  const r = (ukuran - tebal) / 2;
+  const c = 2 * Math.PI * r;
+  const pusat = ukuran / 2;
+  const kecil = ukuran < 96;
+
+  if (!(utama > 0)) {
+    return (
+      <svg width={ukuran} height={ukuran} viewBox={`0 0 ${ukuran} ${ukuran}`} role="img" aria-label={`${judul}: belum ada ${satuan}`}>
+        <circle cx={pusat} cy={pusat} r={r} fill="none" stroke={WARNA.kosong} strokeWidth={tebal} />
+        <text x={pusat} y={pusat} textAnchor="middle" dominantBaseline="middle" fontSize={kecil ? 8 : 11} fill="#6b7280">
+          Belum ada {satuan}
+        </text>
+      </svg>
+    );
+  }
+
+  const tangani = Math.max(0, Math.min(ditangani, utama));
+  const non = Math.max(0, Math.min(nonRespon, tangani));
+  const selesai = Math.max(0, tangani - non);
+  const belum = Math.max(0, utama - tangani);
+  const segmen = [
+    { n: selesai, warna: WARNA.selesai },
+    { n: non, warna: WARNA.nonRespon },
+    { n: belum, warna: WARNA.belum },
+  ];
+  let geser = 0;
+
+  return (
+    <svg
+      width={ukuran}
+      height={ukuran}
+      viewBox={`0 0 ${ukuran} ${ukuran}`}
+      role="img"
+      aria-label={`${judul}: ${persen} persen. ${namaUtama} ${selesai}, ${namaTengah.toLowerCase()} ${non}, belum ${belum} dari ${utama} ${satuan}.`}
+      className="shrink-0"
+    >
+      <circle cx={pusat} cy={pusat} r={r} fill="none" stroke={WARNA.kosong} strokeWidth={tebal} />
+      {segmen.map((s, i) => {
+        if (s.n <= 0) return null;
+        const panjang = (s.n / utama) * c;
+        const el = (
+          <circle
+            key={i}
+            cx={pusat}
+            cy={pusat}
+            r={r}
+            fill="none"
+            stroke={s.warna}
+            strokeWidth={tebal}
+            strokeDasharray={`${panjang} ${Math.max(0, c - panjang)}`}
+            strokeDashoffset={-geser}
+            transform={`rotate(-90 ${pusat} ${pusat})`}
+            className="ui-grafik-donat transition-all duration-300"
+          />
+        );
+        geser += panjang;
+        return el;
+      })}
+      <text
+        x={pusat}
+        y={pusat}
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fontSize={kecil ? 14 : 21}
+        fontWeight={700}
+        fill="#111827"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {persen}%
+      </text>
+    </svg>
+  );
+}
+
+/** Legenda warna donut (3 segmen). */
+export function LegendaDonut({ namaUtama = "Berhasil", namaTengah = "Non-respon" }: { namaUtama?: string; namaTengah?: string }) {
+  return (
+    <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-600">
+      <li className="flex items-center gap-1">
+        <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: WARNA.selesai }} aria-hidden="true" />
+        {namaUtama}
+      </li>
+      <li className="flex items-center gap-1">
+        <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: WARNA.nonRespon }} aria-hidden="true" />
+        {namaTengah}
+      </li>
+      <li className="flex items-center gap-1">
+        <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: WARNA.belum }} aria-hidden="true" />
+        Belum
+      </li>
+    </ul>
+  );
+}
+
+const WARNA_TEMPO: Record<KodeTempo, { kelas: string; nama: string }> = {
+  AMAN: { kelas: "bg-green-50 text-green-700", nama: "Aman" },
+  WASPADA: { kelas: "bg-amber-50 text-amber-700", nama: "Waspada" },
+  TERTINGGAL: { kelas: "bg-red-50 text-red-700", nama: "Tertinggal" },
+};
+
+/** Badge status tempo; `tempo = null` (tanggal kosong) -> tidak menampilkan apa pun. */
+export function BadgeTempo({ tempo }: { tempo: HasilTempo | null }) {
+  if (!tempo) return null;
+  const g = WARNA_TEMPO[tempo.status];
+  return (
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${g.kelas}`} title={`Target hari ini ${tempo.target}%`}>
+      {g.nama} · target {tempo.target}%
+    </span>
+  );
+}
+
+/**
+ * Bar persen skala tetap 0–100 + garis penanda target (opsional). Angka persen selalu tertulis (bukan hanya warna).
+ * `warna` mengikuti tempo bila ada; jika tidak, biru (hijau saat 100).
+ */
+export function BarPersen({
+  persen,
+  target,
+  tempo,
+  tanpaAngka = false,
+  label = "Progres pendataan",
+}: {
+  persen: number;
+  target?: number | null;
+  tempo?: KodeTempo | null;
+  tanpaAngka?: boolean;
+  label?: string;
+}) {
+  const p = Math.max(0, Math.min(100, persen));
+  const warna =
+    p >= 100 ? "bg-emerald-500" : tempo === "TERTINGGAL" ? "bg-red-400" : tempo === "WASPADA" ? "bg-amber-500" : tempo === "AMAN" ? "bg-emerald-500" : "bg-blue-500";
+  return (
+    <div className="flex items-center gap-2.5">
+      <div
+        className="relative h-2.5 w-full overflow-hidden rounded-full bg-gray-100 ring-1 ring-inset ring-gray-200/70"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={p}
+        aria-label={label}
+      >
+        <div className={`ui-grafik-x h-full rounded-full transition-all duration-300 ${warna}`} style={{ width: `${p}%` }} />
+        {typeof target === "number" && target > 0 && target < 100 && (
+          <div
+            className="absolute inset-y-0 w-[2px] -translate-x-1/2 bg-slate-900/80 ring-1 ring-white/80"
+            style={{ left: `${target}%` }}
+            title={`Target hari ini ${target}%`}
+            aria-hidden="true"
+          />
+        )}
+      </div>
+      {!tanpaAngka && <span className="w-10 shrink-0 text-right text-xs font-semibold tabular-nums text-gray-800">{p}%</span>}
+    </div>
+  );
+}
+
+const WARNA_SEBARAN = ["bg-red-400", "bg-orange-400", "bg-amber-400", "bg-lime-500", "bg-emerald-500"];
+
+export interface PetugasSebaran {
+  id: string;
+  nama: string;
+  pengawas?: string | null;
+  persen: number;
+  selesai: number;
+  total: number;
+}
+
+/** Sama dengan rentang `sebaranPersen` di lib/monitoring. */
+const indeksRentang = (persen: number) => (persen >= 100 ? 4 : persen >= 75 ? 3 : persen >= 50 ? 2 : persen >= 25 ? 1 : 0);
+
+/**
+ * P5.3f — Sebaran jumlah petugas per rentang persen (0–24, 25–49, 50–74, 75–99, 100). Batang horizontal CSS murni;
+ * jumlah selalu tertulis. Batang diklik = daftar petugas di rentang itu (nama, pengawas, persen).
+ * `petugas` hanya berisi petugas yang ikut dihitung di `sebaran`.
+ */
+export function BarSebaran({
+  sebaran,
+  petugas,
+  judul = "Sebaran petugas menurut persen selesai",
+  keterangan,
+}: {
+  sebaran: { rentang: string; jumlah: number }[];
+  petugas: PetugasSebaran[];
+  judul?: string;
+  keterangan?: string;
+}) {
+  const [pilih, setPilih] = useState<number | null>(null);
+  const total = sebaran.reduce((a, s) => a + s.jumlah, 0);
+  const maks = Math.max(1, ...sebaran.map((s) => s.jumlah));
+  const daftar =
+    pilih === null
+      ? []
+      : petugas.filter((p) => indeksRentang(p.persen) === pilih).sort((a, b) => a.persen - b.persen || a.nama.localeCompare(b.nama, "id"));
+  return (
+    <div>
+      <p className="text-xs font-medium text-gray-700">{judul}</p>
+      {keterangan && <p className="text-[11px] text-gray-500">{keterangan}</p>}
+      {total === 0 ? (
+        <p className="mt-1 text-xs text-gray-500">Belum ada petugas dengan sampel utama.</p>
+      ) : (
+        <ul className="mt-2 space-y-1">
+          {sebaran.map((s, i) => (
+            <li key={s.rentang}>
+              <button
+                type="button"
+                disabled={s.jumlah === 0}
+                onClick={() => setPilih(pilih === i ? null : i)}
+                aria-expanded={pilih === i && s.jumlah > 0}
+                aria-label={`${s.rentang} persen: ${s.jumlah} petugas (${Math.round((s.jumlah / total) * 100)}% dari ${total})`}
+                className={`flex min-h-11 w-full items-center gap-2 rounded px-1 text-left text-[11px] text-gray-600 transition-colors enabled:hover:bg-gray-50 sm:min-h-8 ${pilih === i && s.jumlah > 0 ? "bg-blue-50" : ""}`}
+              >
+                <span className="w-12 shrink-0 tabular-nums">{s.rentang}%</span>
+                <span className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-gray-100 ring-1 ring-inset ring-gray-200/60" aria-hidden="true">
+                  {s.jumlah > 0 && (
+                    <span
+                      className={`ui-grafik-x absolute inset-y-0 left-0 rounded-full transition-all duration-300 ${WARNA_SEBARAN[i] ?? "bg-blue-500"}`}
+                      style={{ width: `${(s.jumlah / maks) * 100}%` }}
+                    />
+                  )}
+                </span>
+                <span className="w-8 shrink-0 text-right font-semibold tabular-nums text-gray-800">{s.jumlah}</span>
+              </button>
+              {pilih === i && daftar.length > 0 && (
+                <ul className="my-1 max-h-64 divide-y divide-gray-100 overflow-y-auto rounded-md border border-gray-200 bg-white">
+                  {daftar.map((p) => (
+                    <li key={p.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                      <span className="min-w-0">
+                        <span className="block break-words font-medium text-gray-900">{p.nama || "-"}</span>
+                        <span className="block break-words text-[11px] text-gray-500">Pengawas: {p.pengawas || "Tanpa pengawas"}</span>
+                      </span>
+                      <span className="shrink-0 text-right tabular-nums">
+                        <span className="block font-semibold text-gray-900">{p.persen}%</span>
+                        <span className="block text-[11px] text-gray-500">{p.selesai}/{p.total}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export interface ItemTumpukSeratus {
+  id: string;
+  label: string;
+  sublabel?: string;
+  selesai: number;
+  nonRespon: number;
+  belum: number;
+}
+
+/**
+ * 100% Stacked Column Chart (SVG/CSS murni, tanpa library, tanpa fetch).
+ * Membandingkan proporsi Selesai / Non-respon / Belum antar kegiatan, ketua tim, atau pengawas.
+ */
+export function BarTumpukSeratus({
+  items,
+  judul = "Proporsi sampel (100%)",
+  namaUtama = "Berhasil",
+  namaTengah = "Non-respon",
+  satuan = "sampel",
+}: {
+  items: ItemTumpukSeratus[];
+  judul?: string;
+  namaUtama?: string;
+  namaTengah?: string;
+  satuan?: string;
+}) {
+  if (items.length === 0) return null;
+
+  const ringkas = items
+    .map((it) => {
+      const s = Math.max(0, it.selesai);
+      const n = Math.max(0, it.nonRespon);
+      const b = Math.max(0, it.belum);
+      const tot = s + n + b;
+      if (tot <= 0) return `${it.label}: belum ada ${satuan}`;
+      const pS = Math.round((s / tot) * 100);
+      const pN = Math.round((n / tot) * 100);
+      const pB = Math.max(0, 100 - pS - pN);
+      return `${it.label}: ${namaUtama.toLowerCase()} ${pS}%, ${namaTengah.toLowerCase()} ${pN}%, belum ${pB}%`;
+    })
+    .join("; ");
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-gray-800">{judul}</p>
+        <LegendaDonut namaUtama={namaUtama} namaTengah={namaTengah} />
+      </div>
+
+      <div className="overflow-x-auto pb-1">
+        <div className="flex min-w-max items-stretch gap-3" role="img" aria-label={`${judul}. ${ringkas}.`}>
+          {/* Sumbu Y */}
+          <div className="flex h-40 shrink-0 flex-col justify-between pb-0.5 text-right text-[10px] tabular-nums text-gray-400" aria-hidden="true">
+            <span>100%</span>
+            <span>50%</span>
+            <span>0%</span>
+          </div>
+
+          {/* Area kolom */}
+          <div className="relative flex flex-1 items-end gap-3 border-b border-gray-300 px-1 sm:gap-4">
+            {/* Garis bantu horizontal */}
+            <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-gray-200" aria-hidden="true" />
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-gray-200" aria-hidden="true" />
+
+            {items.map((it) => {
+              const s = Math.max(0, it.selesai);
+              const n = Math.max(0, it.nonRespon);
+              const b = Math.max(0, it.belum);
+              const tot = s + n + b;
+              const pS = tot > 0 ? Math.round((s / tot) * 100) : 0;
+              const pN = tot > 0 ? Math.round((n / tot) * 100) : 0;
+              const pB = tot > 0 ? Math.max(0, 100 - pS - pN) : 0;
+              const tip =
+                tot > 0
+                  ? `${it.label}\n${namaUtama}: ${s} (${pS}%)\n${namaTengah}: ${n} (${pN}%)\nBelum: ${b} (${pB}%)\nTotal: ${tot} ${satuan}`
+                  : `${it.label}\nBelum ada ${satuan}`;
+
+              return (
+                <div key={it.id} className="group flex w-[4.5rem] shrink-0 flex-col items-center sm:w-20" title={tip}>
+                  <div className="ui-grafik-y relative flex h-40 w-10 flex-col overflow-hidden rounded-t-md ring-1 ring-inset ring-black/5 transition-all group-hover:brightness-95 sm:w-12">
+                    {tot <= 0 ? (
+                      <div className="flex h-full w-full items-center justify-center text-[10px] font-medium text-gray-500" style={{ background: WARNA.kosong }}>
+                        0
+                      </div>
+                    ) : (
+                      <>
+                        {b > 0 && (
+                          <div
+                            className="flex items-center justify-center text-[10px] font-semibold tabular-nums text-slate-700 transition-all duration-300"
+                            style={{ height: `${pB}%`, background: WARNA.belum }}
+                          >
+                            {pB >= 18 ? `${pB}%` : ""}
+                          </div>
+                        )}
+                        {n > 0 && (
+                          <div
+                            className="flex items-center justify-center text-[10px] font-semibold tabular-nums text-white transition-all duration-300"
+                            style={{ height: `${pN}%`, background: WARNA.nonRespon }}
+                          >
+                            {pN >= 18 ? `${pN}%` : ""}
+                          </div>
+                        )}
+                        {s > 0 && (
+                          <div
+                            className="flex items-center justify-center text-[10px] font-semibold tabular-nums text-white transition-all duration-300"
+                            style={{ height: `${pS}%`, background: WARNA.selesai }}
+                          >
+                            {pS >= 18 ? `${pS}%` : ""}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Baris label di bawah garis dasar */}
+        <div className="mt-1.5 flex min-w-max items-start gap-3">
+          <div className="w-[26px] shrink-0" aria-hidden="true" />
+          <div className="flex flex-1 gap-3 px-1 sm:gap-4">
+            {items.map((it) => (
+              <div key={it.id} className="w-[4.5rem] shrink-0 text-center sm:w-20" title={it.label}>
+                <p className="line-clamp-3 break-words text-[11px] font-medium leading-tight text-gray-700">{it.label}</p>
+                {it.sublabel && <p className="break-words text-[10px] tabular-nums text-gray-400">{it.sublabel}</p>}
+                <p className="mt-0.5 text-[11px] tabular-nums leading-tight">
+                  <span className="block text-emerald-700">{Math.max(0, it.selesai)} {namaUtama.toLowerCase()}</span>
+                  <span className="block text-amber-700">{Math.max(0, it.nonRespon)} {namaTengah.toLowerCase()}</span>
+                  <span className="block text-slate-600">{Math.max(0, it.belum)} belum</span>
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== src/app/(main)/kegiatan/MonitoringTab.tsx =====
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { hariIniWib, INTERVAL_REFRESH_MS, ringkasKpi, statusTempo } from "@/lib/monitoring";
+import type { HasilTempo, KegiatanMonItem, KelompokKetuaTim } from "@/lib/monitoring";
+import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
+import { BadgeTempo, BarPersen, BarTumpukSeratus, DonutSampel } from "./MonitoringChart";
+import { IkonKeluarPenuh, IkonLayarPenuh, IkonSegarkan } from "@/components/ikon";
+import PilihCari from "@/components/PilihCari";
+import type { ItemTumpukSeratus } from "./MonitoringChart";
+
+/**
+ * P5.3e — Tab "Monitoring" di /kegiatan desktop (Aturan 18a–d): KPI + donut global + kelompok per Ketua Tim + bar per kegiatan.
+ * Data: GET /api/kegiatan/monitoring?tab=aktif|arsip&q= (hanya GET; Viewer hanya-lihat). Fetch HANYA di sini; chart murni presentasi.
+ * 403 dari route (Pengawas/Petugas murni) -> `onDitolak` (sakelar Monitoring disembunyikan oleh pemanggil).
+ * Klik baris kegiatan mengarah ke halaman monitoring khusus `/kegiatan/[id]/monitoring`.
+ */
+
+interface Respons {
+  kelompok: KelompokKetuaTim[];
+  hanya_lihat: boolean;
+  tahun_aktif: number | null;
+  tab: "aktif" | "arsip";
+  total_kegiatan: number;
+}
+
+const MAKS_KEGIATAN = 300; // = MAKS_KEGIATAN di route
+const KUNCI_TANPA = "__tanpa__";
+
+const input =
+  "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+
+const TOMBOL_IKON =
+  "inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 sm:min-h-9 sm:min-w-9";
+
+const MENIT_REFRESH = Math.round(INTERVAL_REFRESH_MS / 60000);
+
+function fmtTgl(s: string | null | undefined): string {
+  if (!s) return "-";
+  const d = new Date(String(s).slice(0, 10) + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return String(s);
+  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+}
+function rentang(a: string | null | undefined, b: string | null | undefined): string {
+  if (!a && !b) return "-";
+  return String(a ?? "").slice(0, 10) === String(b ?? "").slice(0, 10) ? fmtTgl(a) : `${fmtTgl(a)} – ${fmtTgl(b)}`;
+}
+function fmtJam(d: Date): string {
+  return d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).replace(".", ":");
+}
+
+/** Tempo kegiatan; kegiatan ARSIP tidak dinilai tempo. */
+function tempoKegiatan(k: KegiatanMonItem, hariIni: string): HasilTempo | null {
+  if (k.status_kegiatan === "ARSIP") return null;
+  return statusTempo({ persen: k.persen, tglMulai: k.tgl_mulai, tglSelesai: k.tgl_selesai, hariIni });
+}
+
+/** "Tertinggal": tempo TERTINGGAL; bila tanggal kosong (tanpa tempo) -> masih ada petugas yang perlu perhatian. */
+function tertinggal(k: KegiatanMonItem, hariIni: string): boolean {
+  const t = tempoKegiatan(k, hariIni);
+  return t ? t.status === "TERTINGGAL" : k.perlu_perhatian > 0;
+}
+
+async function panggil(url: string) {
+  const r = await fetch(url, { cache: "no-store" });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let j: any = null;
+  try {
+    j = await r.json();
+  } catch {
+    /* body kosong */
+  }
+  if (r.status === 401) window.location.href = "/login";
+  return { ok: r.ok, status: r.status, j };
+}
+
+function KartuKpi({ judul, nilai, ket, tone = "biasa" }: { judul: string; nilai: string; ket?: string; tone?: "biasa" | "bahaya" }) {
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-gray-500">{judul}</p>
+      <p className={`mt-1 text-2xl font-semibold tabular-nums ${tone === "bahaya" ? "text-red-600" : "text-gray-900"}`}>{nilai}</p>
+      {ket && <p className="mt-0.5 text-[11px] text-gray-500">{ket}</p>}
+    </div>
+  );
+}
+
+export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?: () => void; aktif?: boolean }) {
+  const [tab, setTab] = useState<"aktif" | "arsip">("aktif");
+  const [qInput, setQInput] = useState("");
+  const [q, setQ] = useState("");
+  const [ketua, setKetua] = useState("");
+  const [hanyaTertinggal, setHanyaTertinggal] = useState(false);
+  const [data, setData] = useState<Respons | null>(null);
+  const [memuat, setMemuat] = useState(true);
+  const [galat, setGalat] = useState("");
+  const [diperbarui, setDiperbarui] = useState<Date | null>(null);
+  const [tertutup, setTertutup] = useState<Record<string, boolean>>({});
+
+  const [penuh, setPenuh] = useState(false);
+  const [bisaPenuh, setBisaPenuh] = useState(false);
+  const akar = useRef<HTMLElement>(null);
+  const noPermintaan = useRef(0);
+  const tolakRef = useRef(onDitolak);
+  useEffect(() => {
+    tolakRef.current = onDitolak;
+  }, [onDitolak]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setQ(qInput.trim()), 350);
+    return () => clearTimeout(t);
+  }, [qInput]);
+
+  const muat = useCallback(async () => {
+    const no = ++noPermintaan.current;
+    setMemuat(true);
+    setGalat("");
+    try {
+      const p = new URLSearchParams({ tab });
+      if (q) p.set("q", q);
+      const r = await panggil(`/api/kegiatan/monitoring?${p.toString()}`);
+      if (no !== noPermintaan.current) return; // jawaban usang
+      if (r.status === 403) {
+        tolakRef.current?.();
+        setGalat(r.j?.error ?? "Akses ditolak.");
+        setData(null);
+        setMemuat(false);
+        return;
+      }
+      if (!r.ok || !r.j) {
+        setGalat(r.j?.error ?? "Gagal memuat monitoring.");
+        setMemuat(false);
+        return;
+      }
+      setData(r.j as Respons);
+      setDiperbarui(new Date());
+    } catch {
+      if (no !== noPermintaan.current) return;
+      setGalat("Gagal memuat monitoring. Periksa koneksi Anda.");
+    }
+    setMemuat(false);
+  }, [tab, q]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  // P5.3h: penyegaran otomatis (INTERVAL_REFRESH_MS); berhenti saat galat, tab browser tersembunyi, atau tab Monitoring tidak aktif.
+  useRefreshOtomatis({ muat, memuat, galat: !!galat, diperbarui, aktif, elemenRef: akar });
+
+  // P5.3h: layar penuh (Fullscreen API) pada kontainer tab; tombol disembunyikan bila peramban tidak mendukung (mis. iPhone).
+  useEffect(() => {
+    setBisaPenuh(typeof document !== "undefined" && !!document.fullscreenEnabled);
+    const ubah = () => setPenuh(!!akar.current && document.fullscreenElement === akar.current);
+    document.addEventListener("fullscreenchange", ubah);
+    return () => document.removeEventListener("fullscreenchange", ubah);
+  }, []);
+
+  useEffect(() => {
+    // Tab Monitoring ditutup saat layar penuh -> keluar dari layar penuh.
+    if (!aktif && document.fullscreenElement === akar.current) void document.exitFullscreen().catch(() => undefined);
+  }, [aktif]);
+
+  async function ubahLayarPenuh() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await akar.current?.requestFullscreen();
+    } catch {
+      /* ditolak peramban: abaikan */
+    }
+  }
+
+  const hariIni = hariIniWib();
+
+  const opsiKetua = useMemo(
+    () => (data?.kelompok ?? []).map((k) => ({ kunci: k.ketua_tim_id ?? KUNCI_TANPA, nama: k.ketua_tim_nama })),
+    [data],
+  );
+  const ketuaAktif = opsiKetua.some((o) => o.kunci === ketua) ? ketua : "";
+
+  const kelompokTampil = useMemo(() => {
+    const hasil: KelompokKetuaTim[] = [];
+    for (const k of data?.kelompok ?? []) {
+      if (ketuaAktif && (k.ketua_tim_id ?? KUNCI_TANPA) !== ketuaAktif) continue;
+      const kegiatan = hanyaTertinggal ? k.kegiatan.filter((x) => tertinggal(x, hariIni)) : k.kegiatan;
+      if (kegiatan.length > 0) hasil.push({ ...k, kegiatan });
+    }
+    return hasil;
+  }, [data, ketuaAktif, hanyaTertinggal, hariIni]);
+
+  const semuaTampil = useMemo(() => kelompokTampil.flatMap((k) => k.kegiatan), [kelompokTampil]);
+  const kpi = useMemo(() => ringkasKpi(semuaTampil, hariIni), [semuaTampil, hariIni]);
+
+  const dataTumpukGlobal = useMemo<{ judul: string; items: ItemTumpukSeratus[] }>(() => {
+    if (kelompokTampil.length > 1) {
+      return {
+        judul: "Perbandingan proporsi sampel per Ketua Tim",
+        items: kelompokTampil.map((k) => {
+          const rk = ringkasKpi(k.kegiatan, hariIni);
+          const tangani = Math.max(0, Math.min(rk.ditangani, rk.utama));
+          const nonRespon = Math.max(0, Math.min(rk.non_respon, tangani));
+          const selesai = Math.max(0, tangani - nonRespon);
+          const belum = Math.max(0, rk.utama - tangani);
+          return {
+            id: k.ketua_tim_id ?? KUNCI_TANPA,
+            label: k.ketua_tim_nama,
+            sublabel: `${rk.kegiatan} keg · ${rk.utama}`,
+            selesai,
+            nonRespon,
+            belum,
+          };
+        }),
+      };
+    }
+    return {
+      judul: "Perbandingan proporsi sampel per kegiatan",
+      items: semuaTampil.map((x) => {
+        const tangani = Math.max(0, Math.min(x.ditangani, x.utama));
+        const nonRespon = Math.max(0, Math.min(x.non_respon, tangani));
+        const selesai = Math.max(0, tangani - nonRespon);
+        const belum = Math.max(0, x.utama - tangani);
+        return {
+          id: x.kegiatan_id,
+          label: x.nama_kegiatan,
+          sublabel: `${x.utama} sampel`,
+          selesai,
+          nonRespon,
+          belum,
+        };
+      }),
+    };
+  }, [kelompokTampil, semuaTampil, hariIni]);
+
+  return (
+    <section ref={akar} className={`space-y-4 ${penuh ? "overflow-y-auto bg-gray-50 p-4" : ""}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-gray-200 bg-white px-3 py-2.5 shadow-sm sm:px-4 sm:py-3">
+        <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs sm:text-sm">
+          {(["aktif", "arsip"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={`whitespace-nowrap rounded-full px-3 py-1 font-medium transition-colors ${
+                tab === t ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"
+              }`}
+            >
+              {t === "aktif" ? `Kegiatan ${data?.tahun_aktif ?? ""}`.trim() : "Arsip"}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+          {data?.hanya_lihat && (
+            <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200">
+              Hanya-lihat
+            </span>
+          )}
+          {diperbarui && (
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-gray-50 px-2.5 py-0.5 ring-1 ring-inset ring-gray-200">
+              <span className={`h-1.5 w-1.5 rounded-full ${galat ? "bg-red-500" : "bg-emerald-500"}`} aria-hidden="true" />
+              {fmtJam(diperbarui)} WIB · {galat ? "otomatis berhenti" : `tiap ${MENIT_REFRESH} mnt`}
+            </span>
+          )}
+          <button type="button" onClick={() => void muat()} disabled={memuat} aria-label="Segarkan" title="Segarkan" className={TOMBOL_IKON}>
+            <span className={memuat ? "animate-spin" : ""}>
+              <IkonSegarkan />
+            </span>
+          </button>
+          {bisaPenuh && (
+            <button type="button" onClick={() => void ubahLayarPenuh()} aria-pressed={penuh} aria-label={penuh ? "Keluar layar penuh" : "Layar penuh"} title={penuh ? "Keluar layar penuh" : "Layar penuh"} className={TOMBOL_IKON}>
+              {penuh ? <IkonKeluarPenuh /> : <IkonLayarPenuh />}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-gray-200 bg-white px-3 py-2.5 shadow-sm sm:gap-3 sm:px-4 sm:py-3">
+        <div className="relative min-w-0 flex-1 sm:max-w-xs lg:max-w-sm">
+          <input
+            value={qInput}
+            onChange={(e) => setQInput(e.target.value)}
+            placeholder="Cari nama atau kode kegiatan…"
+            className={`${input} w-full pr-8`}
+          />
+          {qInput && (
+            <button
+              type="button"
+              onClick={() => setQInput("")}
+              aria-label="Hapus pencarian kegiatan"
+              className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-gray-400 transition-colors hover:text-gray-700"
+            >
+              ×
+            </button>
+          )}
+        </div>
+        <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
+          <input type="checkbox" checked={hanyaTertinggal} onChange={(e) => setHanyaTertinggal(e.target.checked)} />
+          Hanya yang tertinggal
+        </label>
+        <details className="text-sm">
+          <summary className="flex min-h-11 cursor-pointer items-center px-2 text-blue-700">{ketuaAktif ? "Filter (1)" : "Filter"}</summary>
+          <div className="w-64">
+            <PilihCari label="Filter Ketua Tim" className={`${input} w-full`} value={ketuaAktif} onChange={setKetua} kosong="Semua Ketua Tim" opsi={opsiKetua.map((o) => ({ value: o.kunci, label: o.nama }))} />
+          </div>
+        </details>
+      </div>
+
+      {galat && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          <span>{galat}</span>
+          <button type="button" onClick={() => void muat()} className="font-medium underline">
+            Coba lagi
+          </button>
+        </div>
+      )}
+
+      {data && data.total_kegiatan >= MAKS_KEGIATAN && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Daftar terpotong di {MAKS_KEGIATAN} kegiatan; persempit dengan pencarian agar angka ringkasan sesuai.
+        </div>
+      )}
+
+      {!data && memuat && (
+        <div className="space-y-3" aria-busy="true">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-20 animate-pulse rounded-lg bg-slate-200" />
+            ))}
+          </div>
+          <div className="h-40 animate-pulse rounded-lg bg-slate-200" />
+        </div>
+      )}
+
+      {data && (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <KartuKpi judul="Kegiatan" nilai={String(kpi.kegiatan)} ket={tab === "aktif" ? "Lapangan, tahun aktif" : "Lapangan, arsip"} />
+            <KartuKpi judul="Selesai" nilai={kpi.utama > 0 ? `${kpi.persen}%` : "—"} ket={`${kpi.ditangani.toLocaleString("id-ID")} dari ${kpi.utama.toLocaleString("id-ID")} sampel · Termasuk non-respon`} />
+            <KartuKpi
+              judul="Tertinggal"
+              nilai={`${kpi.kegiatan_tertinggal} kegiatan`}
+              ket={`${kpi.petugas_tertinggal} petugas perlu perhatian`}
+              tone={kpi.kegiatan_tertinggal > 0 ? "bahaya" : "biasa"}
+            />
+            <KartuKpi judul="Non-respon" nilai={kpi.utama > 0 ? `${kpi.rasio_non_respon}%` : "—"} ket={`${kpi.non_respon} sampel`} />
+          </div>
+
+          <div className="grid gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:grid-cols-[auto_minmax(0,1fr)] lg:items-center">
+            <div className="flex flex-col items-center gap-2">
+              <DonutSampel utama={kpi.utama} ditangani={kpi.ditangani} nonRespon={kpi.non_respon} persen={kpi.persen} judul="Seluruh kegiatan yang tampil" />
+              <ul className="flex gap-3 text-sm font-semibold tabular-nums text-gray-900">
+                {[
+                  { teks: "Berhasil", n: Math.max(0, kpi.ditangani - kpi.non_respon), warna: "bg-emerald-500" },
+                  { teks: "Non-respon", n: kpi.non_respon, warna: "bg-amber-500" },
+                  { teks: "Belum", n: Math.max(0, kpi.utama - kpi.ditangani), warna: "bg-slate-300" },
+                ].map((x) => (
+                  <li key={x.teks} title={x.teks} className="flex items-center gap-1">
+                    <span className={`h-2.5 w-2.5 rounded-full ${x.warna}`} aria-hidden="true" />
+                    {x.n.toLocaleString("id-ID")}
+                    <span className="sr-only">{x.teks}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            {dataTumpukGlobal.items.length > 0 && (
+              <div className="min-w-0 border-t border-gray-100 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+                <BarTumpukSeratus items={dataTumpukGlobal.items} judul={dataTumpukGlobal.judul} />
+              </div>
+            )}
+          </div>
+
+          {kelompokTampil.length === 0 && !memuat && (
+            <p className="rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-500 shadow-sm">
+              {hanyaTertinggal && (data.kelompok.length > 0)
+                ? "Tidak ada kegiatan yang tertinggal."
+                : q
+                  ? "Tidak ada kegiatan yang cocok dengan pencarian."
+                  : tab === "aktif"
+                    ? "Belum ada kegiatan Lapangan yang dapat dipantau."
+                    : "Belum ada kegiatan Lapangan di arsip."}
+            </p>
+          )}
+
+          {kelompokTampil.map((k) => {
+            const kunci = k.ketua_tim_id ?? KUNCI_TANPA;
+            const rk = ringkasKpi(k.kegiatan, hariIni);
+            const lipat = tertutup[kunci] ?? (kelompokTampil.length > 1 && rk.kegiatan_tertinggal === 0);
+            return (
+              <section key={kunci} className={`overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm ${!lipat ? "border-l-4 border-l-blue-500" : ""}`}>
+                <button
+                  type="button"
+                  onClick={() => setTertutup((p) => ({ ...p, [kunci]: !lipat }))}
+                  aria-expanded={!lipat}
+                  className={`flex w-full items-center gap-4 px-4 py-3 text-left transition-colors ${!lipat ? "bg-slate-50/70 hover:bg-slate-50" : "hover:bg-gray-50"}`}
+                >
+                  <DonutSampel utama={rk.utama} ditangani={rk.ditangani} nonRespon={rk.non_respon} persen={rk.persen} ukuran={56} tebal={8} judul={k.ketua_tim_nama} />
+                  <div className="min-w-0 flex-1">
+                    <h3 className="break-words text-sm font-semibold text-gray-900">{k.ketua_tim_nama}</h3>
+                    <p className="text-xs text-gray-500">
+                      {rk.kegiatan} kegiatan · {rk.ditangani}/{rk.utama} sampel selesai (termasuk non-respon)
+                      {rk.kegiatan_tertinggal > 0 && <span className="text-red-600"> · {rk.kegiatan_tertinggal} tertinggal</span>}
+                    </p>
+                  </div>
+                  <span className="text-xs text-gray-400" aria-hidden="true">
+                    {lipat ? "▸ Buka" : "▾ Lipat"}
+                  </span>
+                </button>
+
+                {!lipat && (
+                  <ul className="divide-y divide-gray-100 border-t border-gray-200">
+                    {k.kegiatan.map((x) => {
+                      const tempo = tempoKegiatan(x, hariIni);
+                      return (
+                        <li key={x.kegiatan_id}>
+                          <Link
+                            href={`/kegiatan/${x.kegiatan_id}/monitoring`}
+                            className="block w-full px-4 py-3 text-left transition-colors hover:bg-gray-50"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0 flex-1 basis-48">
+                                <p className="break-words text-sm font-medium text-gray-900">{x.nama_kegiatan}</p>
+                                <p className="text-xs text-gray-500">{rentang(x.tgl_mulai, x.tgl_selesai)}</p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {x.status_kegiatan === "ARSIP" && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">ARSIP</span>}
+                                <BadgeTempo tempo={tempo} />
+                                <span className="text-xs font-medium text-blue-700" aria-hidden="true">
+                                  Monitoring →
+                                </span>
+                              </div>
+                            </div>
+                            <div className="mt-2 grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                              <BarPersen persen={x.persen} target={tempo?.target ?? null} tempo={tempo?.status ?? null} label={`Progres ${x.nama_kegiatan}`} />
+                              <p className="text-xs tabular-nums text-gray-600">
+                                {x.utama > 0 ? `${x.ditangani}/${x.utama} sampel` : "Belum ada sampel"} · Non-respon {x.non_respon} · Dialihkan {x.dialihkan} ·{" "}
+                                <span className={x.perlu_perhatian > 0 ? "font-medium text-amber-700" : ""}>{x.perlu_perhatian} petugas perlu perhatian</span>
+                              </p>
+                            </div>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
+        </>
+      )}
+    </section>
+  );
+}
+
+===== src/lib/monitoring.ts =====
+/**
+ * P5.3a — Logika monitoring pendataan per kegiatan (MURNI, tanpa dependensi DB; aman di client & server).
+ * Dipakai `api/kegiatan/[id]/sampel/route.ts` (GET ?lihat=monitoring[&tugas=]) dan UI P5.3c/P5.3e.
+ *
+ * Aturan 8 + 15: penyebut = sampel UTAMA milik petugas (TIDAK_DIGUNAKAN dikecualikan). "Ditangani" memakai
+ * `analisisSampel` (progres.ts) agar angka sama persis dengan bar progres. Yang ditambahkan di sini hanyalah
+ * pemisahan: ditangani SENDIRI vs DIALIHKAN (utama DIGANTI oleh cadangan titipan milik petugas lain / tanpa pemilik,
+ * ditandai `dialihkan_dari_tugas_id`) supaya petugas yang tertinggal tetap terlihat.
+ * Aturan 19a: `periksaPeranGanda` (dipakai api/kegiatan/[id]/penugasan/route.ts).
+ * P5.3d: `kelompokPerKetuaTim` (dipakai api/kegiatan/monitoring/route.ts; Aturan 18c).
+ * P5.3e: `statusTempo`, `ringkasKpi`, `AMBANG_WASPADA`, ekspor `persenDari` (tab Monitoring desktop; Aturan 18d).
+ * P5.3f: `kelompokPerPengawas`, `sebaranPersen` + field opsional `pengawas_id`/`pengawas_nama` (drill-down kegiatan; Aturan 18d).
+ */
+import { analisisSampel } from "@/lib/progres";
+
+const TANGANI = new Set(["BERHASIL", "NON_RESPON"]);
+
+export const STATUS_TUGAS_SUPERVISI = "SUPERVISI";
+
+export interface SampelMon {
+  sampel_id: string;
+  jenis_sampel: string;
+  status_sampel: string;
+  tugas_id: string | null;
+  menggantikan_sampel_id: string | null;
+  dialihkan_dari_tugas_id: string | null;
+  nama_responden?: string | null;
+  alasan_non_respon?: string | null;
+}
+
+export interface TugasMon {
+  tugas_id: string;
+  user_id: string;
+  nama: string;
+  /** P5.3f: pengawas binaan (users.user_id) dan namanya; opsional agar pemanggil lama tetap valid. */
+  pengawas_id?: string | null;
+  pengawas_nama?: string | null;
+}
+
+export interface RingkasMon {
+  /** Jumlah sampel UTAMA (bukan TIDAK_DIGUNAKAN). */
+  utama: number;
+  /** Utama yang sudah ditangani (BERHASIL / NON_RESPON / DIGANTI dengan pengganti yang sudah diproses) = sendiri + dialihkan. */
+  ditangani: number;
+  /** Utama yang slotnya dialihkan ke cadangan titipan (apa pun status penggantinya). */
+  dialihkan: number;
+  /** Utama berstatus NON_RESPON yang belum diganti (subset `ditangani`). */
+  non_respon: number;
+  /** Utama berstatus DIGANTI (termasuk yang dialihkan). */
+  diganti: number;
+  /** Utama yang belum tuntas (BELUM, atau diganti tetapi pengganti belum diproses). */
+  belum: number;
+  /** Persen ditangani 0..100 (global: ditangani/utama). */
+  persen: number;
+}
+
+export interface PetugasMon extends Omit<RingkasMon, "ditangani"> {
+  tugas_id: string;
+  user_id: string;
+  nama: string;
+  /** Ditangani sendiri (tanpa pengalihan). Persen per petugas dihitung dari angka ini. */
+  ditangani_sendiri: number;
+  /** ditangani_sendiri + utama dialihkan yang penggantinya sudah diproses. */
+  ditangani: number;
+  /** P5.3f: null = petugas tanpa pengawas. */
+  pengawas_id?: string | null;
+  pengawas_nama?: string | null;
+}
+
+export interface HasilMonitoring {
+  global: RingkasMon;
+  /** Urut persen naik (terendah dulu); petugas tanpa utama paling akhir; lalu nama. */
+  per_petugas: PetugasMon[];
+}
+
+export function persenDari(selesai: number, total: number): number {
+  if (!(total > 0)) return 0;
+  const f = Math.max(0, Math.min(1, selesai / total));
+  if (f >= 1) return 100;
+  if (f <= 0) return 0;
+  return Math.max(1, Math.min(99, Math.round(f * 100)));
+}
+
+function petaPengganti<S extends SampelMon>(sampel: S[]): Map<string, S[]> {
+  const peta = new Map<string, S[]>();
+  for (const s of sampel) {
+    if (s.jenis_sampel === "CADANGAN" && s.menggantikan_sampel_id) {
+      const arr = peta.get(s.menggantikan_sampel_id) ?? [];
+      arr.push(s);
+      peta.set(s.menggantikan_sampel_id, arr);
+    }
+  }
+  return peta;
+}
+
+function utamaAktif<S extends SampelMon>(sampel: S[]): S[] {
+  return sampel.filter((s) => s.jenis_sampel === "UTAMA" && s.status_sampel !== "TIDAK_DIGUNAKAN");
+}
+
+/** Pengganti titipan: cadangan berpenanda pengalihan yang pemiliknya bukan pemilik utama. */
+function titipanDari<S extends SampelMon>(utama: S, pengganti: Map<string, S[]>): S[] {
+  return (pengganti.get(utama.sampel_id) ?? []).filter((c) => !!c.dialihkan_dari_tugas_id && c.tugas_id !== utama.tugas_id);
+}
+
+function hitungKelompok<S extends SampelMon>(utama: S[], pengganti: Map<string, S[]>) {
+  const lingkup: S[] = [...utama];
+  for (const u of utama) for (const c of pengganti.get(u.sampel_id) ?? []) lingkup.push(c);
+  const a = analisisSampel(lingkup);
+  let dialihkan = 0;
+  let dialihDitangani = 0;
+  let nonRespon = 0;
+  let diganti = 0;
+  for (const u of utama) {
+    if (u.status_sampel === "NON_RESPON") nonRespon++;
+    if (u.status_sampel === "DIGANTI") {
+      diganti++;
+      const titip = titipanDari(u, pengganti);
+      if (titip.length > 0) {
+        dialihkan++;
+        if (titip.some((c) => TANGANI.has(c.status_sampel))) dialihDitangani++;
+      }
+    }
+  }
+  return {
+    utama: a.totalUtama,
+    ditangani: a.ditangani,
+    ditanganiSendiri: Math.max(0, a.ditangani - dialihDitangani),
+    dialihkan,
+    non_respon: nonRespon,
+    diganti,
+    belum: Math.max(0, a.totalUtama - a.ditangani),
+  };
+}
+
+/**
+ * Monitoring satu kegiatan. `sampel` = seluruh sampel dalam cakupan pemanggil (termasuk cadangan pengganti milik petugas lain
+ * agar pengalihan terbaca); `tugas` = petugas yang ditampilkan (BUKAN baris SUPERVISI).
+ */
+export function hitungMonitoring<S extends SampelMon>(sampel: S[], tugas: TugasMon[]): HasilMonitoring {
+  const pengganti = petaPengganti(sampel);
+  const utama = utamaAktif(sampel);
+
+  const g = hitungKelompok(utama, pengganti);
+  const global: RingkasMon = {
+    utama: g.utama,
+    ditangani: g.ditangani,
+    dialihkan: g.dialihkan,
+    non_respon: g.non_respon,
+    diganti: g.diganti,
+    belum: g.belum,
+    persen: persenDari(g.ditangani, g.utama),
+  };
+
+  const perPetugas: PetugasMon[] = tugas.map((t) => {
+    const h = hitungKelompok(
+      utama.filter((u) => u.tugas_id === t.tugas_id),
+      pengganti,
+    );
+    return {
+      tugas_id: t.tugas_id,
+      user_id: t.user_id,
+      nama: t.nama,
+      pengawas_id: t.pengawas_id ?? null,
+      pengawas_nama: t.pengawas_nama ?? null,
+      utama: h.utama,
+      ditangani_sendiri: h.ditanganiSendiri,
+      ditangani: h.ditangani,
+      dialihkan: h.dialihkan,
+      non_respon: h.non_respon,
+      diganti: h.diganti,
+      belum: h.belum,
+      persen: persenDari(h.ditanganiSendiri, h.utama),
+    };
+  });
+
+  perPetugas.sort((a, b) => {
+    if ((a.utama === 0) !== (b.utama === 0)) return a.utama === 0 ? 1 : -1;
+    if (a.persen !== b.persen) return a.persen - b.persen;
+    return a.nama.localeCompare(b.nama, "id") || a.tugas_id.localeCompare(b.tugas_id);
+  });
+
+  return { global, per_petugas: perPetugas };
+}
+
+export type ArahPergantian = "SENDIRI" | "DIALIHKAN_KELUAR" | "TITIPAN_MASUK";
+
+export interface RiwayatPergantian {
+  utama_id: string;
+  utama: string;
+  pengganti_id: string;
+  pengganti: string;
+  status_pengganti: string;
+  alasan: string | null;
+  /** Nama petugas asal slot (hanya pengalihan), selain itu null. */
+  dialihkan_dari: string | null;
+  arah: ArahPergantian;
+}
+
+/**
+ * Riwayat pergantian UTAMA -> CADANGAN milik satu petugas: utama miliknya yang diganti (sendiri / dialihkan keluar)
+ * dan cadangan miliknya yang dititipkan ke utama petugas lain. `namaPetugas` = tugas_id -> nama.
+ */
+export function riwayatPergantian<S extends SampelMon>(sampel: S[], tugasId: string, namaPetugas: ReadonlyMap<string, string>): RiwayatPergantian[] {
+  const idx = new Map(sampel.map((s) => [s.sampel_id, s]));
+  const hasil: RiwayatPergantian[] = [];
+  for (const c of sampel) {
+    if (c.jenis_sampel !== "CADANGAN" || !c.menggantikan_sampel_id) continue;
+    const u = idx.get(c.menggantikan_sampel_id);
+    if (!u) continue;
+    const alih = !!c.dialihkan_dari_tugas_id && c.tugas_id !== u.tugas_id;
+    const keluar = u.tugas_id === tugasId;
+    const masuk = alih && c.tugas_id === tugasId;
+    if (!keluar && !masuk) continue;
+    hasil.push({
+      utama_id: u.sampel_id,
+      utama: String(u.nama_responden ?? ""),
+      pengganti_id: c.sampel_id,
+      pengganti: String(c.nama_responden ?? ""),
+      status_pengganti: c.status_sampel,
+      alasan: u.alasan_non_respon ?? null,
+      dialihkan_dari: alih && c.dialihkan_dari_tugas_id ? namaPetugas.get(c.dialihkan_dari_tugas_id) || null : null,
+      arah: !alih ? "SENDIRI" : keluar ? "DIALIHKAN_KELUAR" : "TITIPAN_MASUK",
+    });
+  }
+  return hasil.sort((a, b) => a.utama.localeCompare(b.utama, "id") || a.utama_id.localeCompare(b.utama_id));
+}
+
+/* ------------------- P5.3d: lintas kegiatan per Ketua Tim ------------------- */
+
+export interface KegiatanMonInput {
+  kegiatan_id: string;
+  nama_kegiatan: string;
+  tipe_kegiatan: string;
+  mode_cadangan?: string | null;
+  ketua_tim_id: string | null;
+  /** P5.3e: tanggal & status ditambahkan oleh route (tidak dihitung di `kelompokPerKetuaTim`). */
+  tgl_mulai?: string | null;
+  tgl_selesai?: string | null;
+  status_kegiatan?: string | null;
+}
+
+export interface KegiatanMonItem {
+  kegiatan_id: string;
+  nama_kegiatan: string;
+  tipe_kegiatan: string;
+  mode_cadangan: string;
+  utama: number;
+  ditangani: number;
+  persen: number;
+  non_respon: number;
+  dialihkan: number;
+  /** Jumlah petugas yang masih tertinggal (punya utama, ditangani sendiri < utama). */
+  perlu_perhatian: number;
+  /** P5.3e: diisi route (YYYY-MM-DD / status_kegiatan); opsional agar kompatibel mundur. */
+  tgl_mulai?: string | null;
+  tgl_selesai?: string | null;
+  status_kegiatan?: string | null;
+}
+
+export interface KelompokKetuaTim {
+  ketua_tim_id: string | null;
+  ketua_tim_nama: string;
+  kegiatan: KegiatanMonItem[];
+}
+
+/**
+ * Ringkasan monitoring banyak kegiatan, dikelompokkan per `ketua_tim_id` (Aturan 18c). Murni.
+ * `sampelPer` / `tugasPer` = kegiatan_id -> sampel / petugas (tanpa baris SUPERVISI); kegiatan tanpa isi dianggap kosong.
+ * Urutan kegiatan dalam kelompok mengikuti urutan `kegiatan`; kelompok diurut nama Ketua Tim (tanpa Ketua Tim di akhir).
+ * Angka tiap kegiatan = `hitungMonitoring(...).global` (identik dengan bar progres & monitoring per kegiatan).
+ */
+export function kelompokPerKetuaTim<S extends SampelMon>(
+  kegiatan: KegiatanMonInput[],
+  sampelPer: ReadonlyMap<string, S[]>,
+  tugasPer: ReadonlyMap<string, TugasMon[]>,
+  namaKetua: ReadonlyMap<string, string>,
+): KelompokKetuaTim[] {
+  const peta = new Map<string, KelompokKetuaTim>();
+  for (const k of kegiatan) {
+    const h = hitungMonitoring(sampelPer.get(k.kegiatan_id) ?? [], tugasPer.get(k.kegiatan_id) ?? []);
+    const kunci = k.ketua_tim_id ?? "";
+    let kel = peta.get(kunci);
+    if (!kel) {
+      kel = {
+        ketua_tim_id: k.ketua_tim_id,
+        ketua_tim_nama: k.ketua_tim_id ? namaKetua.get(k.ketua_tim_id) || "-" : "Tanpa Ketua Tim",
+        kegiatan: [],
+      };
+      peta.set(kunci, kel);
+    }
+    kel.kegiatan.push({
+      kegiatan_id: k.kegiatan_id,
+      nama_kegiatan: k.nama_kegiatan,
+      tipe_kegiatan: k.tipe_kegiatan,
+      mode_cadangan: k.mode_cadangan || "PER_PETUGAS",
+      utama: h.global.utama,
+      ditangani: h.global.ditangani,
+      persen: h.global.persen,
+      non_respon: h.global.non_respon,
+      dialihkan: h.global.dialihkan,
+      perlu_perhatian: h.per_petugas.filter((p) => p.utama > 0 && p.ditangani_sendiri < p.utama).length,
+    });
+  }
+  return [...peta.values()].sort((a, b) => {
+    if ((a.ketua_tim_id === null) !== (b.ketua_tim_id === null)) return a.ketua_tim_id === null ? 1 : -1;
+    return a.ketua_tim_nama.localeCompare(b.ketua_tim_nama, "id") || String(a.ketua_tim_id).localeCompare(String(b.ketua_tim_id));
+  });
+}
+
+/* ------------------- P5.3e: status tempo & KPI (command center) ------------------- */
+
+/** Selisih persen di bawah target yang masih dianggap "Waspada" (Aturan 18d). Ubah di sini bila asumsi linear berubah. */
+export const AMBANG_WASPADA = 10;
+
+export type KodeTempo = "AMAN" | "WASPADA" | "TERTINGGAL";
+
+export interface HasilTempo {
+  status: KodeTempo;
+  /** Target persen 0..100 pada tanggal `hariIni` (progres linear tanggal kalender). */
+  target: number;
+}
+
+const RE_TGL = /^\d{4}-\d{2}-\d{2}$/;
+
+function hariKe(tgl: unknown): number | null {
+  const t = String(tgl ?? "").slice(0, 10);
+  if (!RE_TGL.test(t)) return null;
+  const [y, m, d] = t.split("-").map(Number);
+  const ms = Date.UTC(y, m - 1, d);
+  const cek = new Date(ms);
+  if (cek.getUTCFullYear() !== y || cek.getUTCMonth() !== m - 1 || cek.getUTCDate() !== d) return null;
+  return Math.round(ms / 86400000);
+}
+
+/**
+ * Status tempo satu kegiatan (MURNI; Aturan 18d). Tanggal `YYYY-MM-DD` (nilai lebih panjang dipotong 10 karakter);
+ * `hariIni` diberikan pemanggil (zona WIB) agar mudah diuji. Target linear per hari kalender, inklusif:
+ * sebelum `tglMulai` = 0, hari ke-n dari N hari = round(n/N*100) (hari terakhir = 100), sesudah `tglSelesai` = 100.
+ * AMAN bila persen >= target; WASPADA bila persen >= target - AMBANG_WASPADA; selain itu TERTINGGAL.
+ * Tanggal kosong/tidak valid/terbalik -> null (tanpa badge).
+ */
+export function statusTempo(i: {
+  persen: number;
+  tglMulai: string | null | undefined;
+  tglSelesai: string | null | undefined;
+  hariIni: string;
+}): HasilTempo | null {
+  const a = hariKe(i.tglMulai);
+  const b = hariKe(i.tglSelesai);
+  const h = hariKe(i.hariIni);
+  if (a === null || b === null || h === null || b < a) return null;
+  let target: number;
+  if (h < a) target = 0;
+  else if (h > b) target = 100;
+  else target = Math.max(0, Math.min(100, Math.round(((h - a + 1) / (b - a + 1)) * 100)));
+  const persen = Number.isFinite(i.persen) ? i.persen : 0;
+  const status: KodeTempo = persen >= target ? "AMAN" : persen >= target - AMBANG_WASPADA ? "WASPADA" : "TERTINGGAL";
+  return { status, target };
+}
+
+export interface RingkasKpi {
+  kegiatan: number;
+  utama: number;
+  ditangani: number;
+  non_respon: number;
+  dialihkan: number;
+  /** persenDari(ditangani, utama): TIDAK dirata-rata dari persen kegiatan. */
+  persen: number;
+  /** Persen non-respon terhadap utama (0 bila utama = 0). */
+  rasio_non_respon: number;
+  /** Kegiatan berstatus tempo TERTINGGAL (kegiatan tanpa tanggal tidak dihitung). */
+  kegiatan_tertinggal: number;
+  /** Jumlah petugas tertinggal = jumlah `perlu_perhatian` semua kegiatan. */
+  petugas_tertinggal: number;
+}
+
+/** KPI gabungan beberapa kegiatan (MURNI). `hariIni` = YYYY-MM-DD (WIB). Kegiatan ARSIP tidak dinilai tempo. */
+export function ringkasKpi(kegiatan: KegiatanMonItem[], hariIni: string): RingkasKpi {
+  let utama = 0;
+  let ditangani = 0;
+  let nonRespon = 0;
+  let dialihkan = 0;
+  let tertinggal = 0;
+  let petugas = 0;
+  for (const k of kegiatan) {
+    utama += k.utama;
+    ditangani += k.ditangani;
+    nonRespon += k.non_respon;
+    dialihkan += k.dialihkan;
+    petugas += k.perlu_perhatian;
+    if (k.status_kegiatan !== "ARSIP") {
+      const t = statusTempo({ persen: k.persen, tglMulai: k.tgl_mulai, tglSelesai: k.tgl_selesai, hariIni });
+      if (t?.status === "TERTINGGAL") tertinggal++;
+    }
+  }
+  return {
+    kegiatan: kegiatan.length,
+    utama,
+    ditangani,
+    non_respon: nonRespon,
+    dialihkan,
+    persen: persenDari(ditangani, utama),
+    rasio_non_respon: utama > 0 ? Math.round((nonRespon / utama) * 100) : 0,
+    kegiatan_tertinggal: tertinggal,
+    petugas_tertinggal: petugas,
+  };
+}
+
+/* ------------------- P5.3f: drill-down per pengawas & sebaran ------------------- */
+
+export const NAMA_TANPA_PENGAWAS = "Tanpa Pengawas";
+
+export interface PengawasMon {
+  /** null = kelompok "Tanpa Pengawas". */
+  pengawas_id: string | null;
+  pengawas_nama: string;
+  /** Semua petugas binaan (termasuk yang belum punya sampel utama). */
+  jumlah_petugas: number;
+  utama: number;
+  ditangani_sendiri: number;
+  /** persenDari(sum ditangani_sendiri, sum utama): BUKAN rata-rata persen petugas (Aturan 18d). */
+  persen: number;
+  /** Petugas yang punya utama dan ditangani_sendiri < utama. */
+  tertinggal: number;
+}
+
+/**
+ * Kelompok petugas per pengawas (MURNI). Petugas tanpa `pengawas_id` -> "Tanpa Pengawas".
+ * Urut persen naik; kelompok tanpa sampel utama paling akhir; lalu nama.
+ */
+export function kelompokPerPengawas(petugas: PetugasMon[]): PengawasMon[] {
+  const peta = new Map<string, PengawasMon>();
+  for (const p of petugas) {
+    const id = p.pengawas_id ?? null;
+    const kunci = id ?? "";
+    let g = peta.get(kunci);
+    if (!g) {
+      g = { pengawas_id: id, pengawas_nama: id ? p.pengawas_nama || "-" : NAMA_TANPA_PENGAWAS, jumlah_petugas: 0, utama: 0, ditangani_sendiri: 0, persen: 0, tertinggal: 0 };
+      peta.set(kunci, g);
+    } else if (id && g.pengawas_nama === "-" && p.pengawas_nama) {
+      g.pengawas_nama = p.pengawas_nama;
+    }
+    g.jumlah_petugas++;
+    g.utama += p.utama;
+    g.ditangani_sendiri += p.ditangani_sendiri;
+    if (p.utama > 0 && p.ditangani_sendiri < p.utama) g.tertinggal++;
+  }
+  const hasil = [...peta.values()];
+  for (const g of hasil) g.persen = persenDari(g.ditangani_sendiri, g.utama);
+  return hasil.sort((a, b) => {
+    if ((a.utama === 0) !== (b.utama === 0)) return a.utama === 0 ? 1 : -1;
+    if (a.persen !== b.persen) return a.persen - b.persen;
+    return a.pengawas_nama.localeCompare(b.pengawas_nama, "id") || String(a.pengawas_id).localeCompare(String(b.pengawas_id));
+  });
+}
+
+export interface SebaranItem {
+  rentang: string;
+  jumlah: number;
+}
+
+/** Rentang sebaran persen petugas (Aturan 18d). Urutan = urutan keluaran `sebaranPersen`. */
+export const RENTANG_SEBARAN = ["0–24", "25–49", "50–74", "75–99", "100"] as const;
+
+/** Jumlah petugas per rentang persen; hanya petugas ber-`utama > 0`. Selalu 5 entri (jumlah 0 bila kosong). MURNI. */
+export function sebaranPersen(petugas: { utama: number; persen: number }[]): SebaranItem[] {
+  const jumlah = [0, 0, 0, 0, 0];
+  for (const p of petugas) {
+    if (!(p.utama > 0)) continue;
+    const x = Number.isFinite(p.persen) ? p.persen : 0;
+    jumlah[x >= 100 ? 4 : x >= 75 ? 3 : x >= 50 ? 2 : x >= 25 ? 1 : 0]++;
+  }
+  return RENTANG_SEBARAN.map((rentang, i) => ({ rentang, jumlah: jumlah[i] }));
+}
+
+/* ------------------------------ akses & peran ------------------------------ */
+
+/** Supervisi = penugasan user ini di kegiatan berstatus SUPERVISI (Aturan 17). */
+export function adalahSupervisi(tugas: { user_id: string; status_tugas?: string | null }[], userId: string): boolean {
+  return tugas.some((t) => t.user_id === userId && String(t.status_tugas ?? "").toUpperCase() === STATUS_TUGAS_SUPERVISI);
+}
+
+/**
+ * Cakupan monitoring: SEMUA (pengelola/Admin/Ketua Tim/Operator, Supervisi, Viewer), BINAAN (Pengawas), null = ditolak (403).
+ * `viewer` disiapkan untuk P5.3b (default false).
+ */
+export function cakupanMonitoring(i: { lihatPengelola: boolean; supervisi: boolean; viewer?: boolean; jumlahBinaan: number }): "SEMUA" | "BINAAN" | null {
+  if (i.lihatPengelola || i.supervisi || i.viewer) return "SEMUA";
+  return i.jumlahBinaan > 0 ? "BINAAN" : null;
+}
+
+/* ------------------------- Aturan 19a: peran ganda ------------------------- */
+
+export interface PenugasanLain {
+  user_id: string;
+  status_tugas?: string | null;
+}
+
+/**
+ * Larangan peran ganda di KEGIATAN YANG SAMA (Aturan 19a). `userIds` = petugas yang akan ditugaskan/diubah,
+ * `lain` = penugasan LAIN yang sudah ada di kegiatan itu (tanpa baris yang sedang diubah), `statusTugas` = status baris baru
+ * (null bila tidak diubah). null = boleh. `SAMA` (422): pengawas = petugas yang sama. `GANDA` (409): Petugas + Supervisi.
+ */
+export function periksaPeranGanda(i: {
+  userIds: string[];
+  statusTugas: string | null;
+  pengawasId: string | null;
+  lain: PenugasanLain[];
+  namaDari?: (userId: string) => string;
+}): { kode: "SAMA" | "GANDA"; pesan: string } | null {
+  if (i.pengawasId && i.userIds.includes(i.pengawasId)) {
+    return { kode: "SAMA", pesan: "Pengawas tidak boleh sama dengan petugas yang ditugaskan." };
+  }
+  const baruSupervisi = String(i.statusTugas ?? "").toUpperCase() === STATUS_TUGAS_SUPERVISI;
+  const nama = i.namaDari ?? ((u: string) => u);
+  for (const u of i.userIds) {
+    const ada = i.lain.filter((l) => l.user_id === u);
+    if (ada.length === 0) continue;
+    if (baruSupervisi || ada.some((l) => String(l.status_tugas ?? "").toUpperCase() === STATUS_TUGAS_SUPERVISI)) {
+      return {
+        kode: "GANDA",
+        pesan: `${nama(u)} sudah punya penugasan di kegiatan ini; tidak boleh sekaligus menjadi petugas dan Supervisi pada kegiatan yang sama.`,
+      };
+    }
+  }
+  return null;
+}
+
+/* ------------------- P5.3h: penyegaran otomatis & tanggal WIB ------------------- */
+
+/**
+ * Jeda penyegaran otomatis (ms) untuk tab Monitoring dan `/pengawas/[id]`. SATU angka untuk semua tampilan (juga layar penuh).
+ * Route `?lihat=monitoring` menarik semua baris sampel kegiatan lalu menghitung di JS, jadi tiap penyegaran memakan egress Supabase:
+ * 10 menit. Turunkan (mis. 60_000) HANYA bila agregasi sudah dipindah ke database (RPC/count/group by).
+ */
+export const INTERVAL_REFRESH_MS = 10 * 60 * 1000;
+
+/** Hari ini (YYYY-MM-DD) menurut WIB (UTC+7, tanpa DST). `sekarangMs` opsional agar mudah diuji. */
+export function hariIniWib(sekarangMs: number = Date.now()): string {
+  return new Date(sekarangMs + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+===== src/app/api/kegiatan/monitoring/route.ts =====
+import { NextRequest, NextResponse } from "next/server";
+import { filterCakupanDesktop, getAkunAktif, requireSession } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID, cleanSearchTerm } from "@/lib/validators";
+import { ambilTahunAktif } from "@/lib/kegiatan-baru";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { STATUS_TUGAS_SUPERVISI, kelompokPerKetuaTim, type SampelMon, type TugasMon } from "@/lib/monitoring";
+
+/**
+ * P5.3d — GET /api/kegiatan/monitoring?tab=aktif|arsip&q=&tahun=
+ * -> { kelompok[{ketua_tim_id, ketua_tim_nama, kegiatan[{kegiatan_id, nama_kegiatan, tipe_kegiatan, mode_cadangan,
+ *      utama, ditangani, persen, non_respon, dialihkan, perlu_perhatian, tgl_mulai, tgl_selesai, status_kegiatan}]}],
+ *      hanya_lihat, tahun_aktif, tab, total_kegiatan }  (P5.3e: tgl_mulai, tgl_selesai, status_kegiatan ditambahkan)
+ * Hanya kegiatan LAPANGAN. Admin & Viewer: semua kelompok (Viewer hanya_lihat). Ketua Tim/Operator: hanya kegiatan
+ * miliknya (created_by / ketua_tim_id / kegiatan_role KETUA_TIM|OPERATOR). Pengawas/Petugas (tanpa peran pengelola): 403.
+ * Angka memakai `hitungMonitoring` (sama dengan bar progres & `.../sampel?lihat=monitoring`). Read-only.
+ * (Tanpa `export const dynamic`: lihat catatan cacheComponents, Bagian 10.)
+ */
+
+const MAKS_KEGIATAN = 300;
+const UKURAN_CHUNK = 25;
+const KOLOM = "kegiatan_id, nama_kegiatan, tipe_kegiatan, mode_cadangan, ketua_tim_id, tgl_mulai, tgl_selesai, status_kegiatan, created_at";
+
+/** Potong ke YYYY-MM-DD (kolom date/timestamp); kosong -> null. */
+function tglAtauNull(v: unknown): string | null {
+  const t = String(v ?? "").slice(0, 10);
+  return t ? t : null;
+}
+
+function galatAuth(e: unknown): NextResponse | null {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Anda wajib mengganti password dulu." }, { status: 403 });
+  if (m === "FORBIDDEN") return NextResponse.json({ error: "Akses ditolak." }, { status: 403 });
+  return null;
+}
+
+type Baris = Record<string, unknown>;
+type SampelBaris = SampelMon & { kegiatan_id: string };
+
+export async function GET(req: NextRequest) {
+  try {
+    const s = await requireSession();
+    const userId = idPengguna(s);
+    if (!userId || !RE_UUID.test(userId)) return NextResponse.json({ error: "Sesi tidak valid." }, { status: 401 });
+    const akun = await getAkunAktif(userId);
+    if (!akun) return NextResponse.json({ error: "Akun tidak aktif." }, { status: 401 });
+
+    const db = getSupabaseAdmin();
+    const sp = req.nextUrl.searchParams;
+    const tab = sp.get("tab") === "arsip" ? "arsip" : "aktif";
+    const q = cleanSearchTerm(sp.get("q") ?? "");
+    const tahunQ = Number(sp.get("tahun"));
+    // RL.2: cakupan sama dengan daftar kegiatan (null = semua).
+    const [tahunAktif, scope] = await Promise.all([ambilTahunAktif(), filterCakupanDesktop(userId)]);
+    if (scope !== null) {
+      // 403 hanya bila sama sekali tidak punya peran pengelola di kegiatan Lapangan mana pun (bukan sekadar tab kosong).
+      const { count: punya, error: errPunya } = await db
+        .from("kegiatan")
+        .select("kegiatan_id", { count: "exact", head: true })
+        .eq("tipe_kegiatan", "LAPANGAN")
+        .or(scope);
+      if (errPunya) {
+        console.error("[GET /api/kegiatan/monitoring] cakupan", errPunya);
+        return NextResponse.json({ error: "Gagal memuat monitoring." }, { status: 500 });
+      }
+      if (!punya) return NextResponse.json({ error: "Akses ditolak." }, { status: 403 });
+    }
+
+    // Kegiatan Lapangan sesuai tab (aturan tab/tahun sama dengan GET /api/kegiatan).
+    const kegiatan = await ambilSemua<Baris>((dari, sampai) => {
+      let qy = db.from("kegiatan").select(KOLOM).eq("tipe_kegiatan", "LAPANGAN");
+      if (scope) qy = qy.or(scope);
+      if (tab === "aktif") qy = qy.eq("tahun_anggaran", tahunAktif).neq("status_kegiatan", "ARSIP");
+      else {
+        qy = qy.eq("status_kegiatan", "ARSIP");
+        if (Number.isInteger(tahunQ) && tahunQ >= 2000 && tahunQ <= 2100) qy = qy.eq("tahun_anggaran", tahunQ);
+      }
+      if (q) qy = qy.or(`nama_kegiatan.ilike.%${q}%,kode_kegiatan.ilike.%${q}%`);
+      return qy
+        .order("tgl_mulai", { ascending: false })
+        .order("created_at", { ascending: false })
+        .order("kegiatan_id", { ascending: true })
+        .range(dari, sampai);
+    });
+
+    const dipakai = kegiatan.slice(0, MAKS_KEGIATAN);
+    const kegIds = dipakai.map((r) => String(r.kegiatan_id));
+
+    const sampelPer = new Map<string, SampelBaris[]>();
+    const tugasPer = new Map<string, TugasMon[]>();
+    const namaKetua = new Map<string, string>();
+
+    if (kegIds.length) {
+      const chunks = potong(kegIds, UKURAN_CHUNK);
+      const ketuaIds = Array.from(new Set(dipakai.map((r) => String(r.ketua_tim_id ?? "")).filter(Boolean)));
+      // A3: sampel, penugasan, dan nama Ketua Tim diambil bersamaan.
+      const janjiSampel = Promise.all(
+        chunks.map((ids) =>
+          ambilSemua<Baris>((dari, sampai) =>
+            db
+              .from("sampel_lapangan")
+              .select("sampel_id, kegiatan_id, tugas_id, jenis_sampel, status_sampel, menggantikan_sampel_id, dialihkan_dari_tugas_id")
+              .in("kegiatan_id", ids)
+              .order("sampel_id", { ascending: true })
+              .range(dari, sampai),
+          ),
+        ),
+      );
+      const janjiTugas = Promise.all(
+        chunks.map((ids) =>
+          ambilSemua<Baris>((dari, sampai) =>
+            db
+              .from("penugasan_petugas")
+              .select("tugas_id, kegiatan_id, user_id, status_tugas")
+              .in("kegiatan_id", ids)
+              .order("tugas_id", { ascending: true })
+              .range(dari, sampai),
+          ),
+        ),
+      );
+      const [hasilSampel, hasilTugas, ketua] = await Promise.all([
+        janjiSampel,
+        janjiTugas,
+        ketuaIds.length ? db.from("users").select("user_id, nama_lengkap").in("user_id", ketuaIds) : null,
+      ]);
+      for (const u of ketua?.data ?? []) namaKetua.set(String(u.user_id), String(u.nama_lengkap));
+
+      for (const r of hasilSampel.flat()) {
+        const kid = String(r.kegiatan_id);
+        const arr = sampelPer.get(kid) ?? [];
+        arr.push({
+          kegiatan_id: kid,
+          sampel_id: String(r.sampel_id),
+          jenis_sampel: String(r.jenis_sampel),
+          status_sampel: String(r.status_sampel),
+          tugas_id: r.tugas_id ? String(r.tugas_id) : null,
+          menggantikan_sampel_id: r.menggantikan_sampel_id ? String(r.menggantikan_sampel_id) : null,
+          dialihkan_dari_tugas_id: r.dialihkan_dari_tugas_id ? String(r.dialihkan_dari_tugas_id) : null,
+        });
+        sampelPer.set(kid, arr);
+      }
+
+      for (const r of hasilTugas.flat()) {
+        if (String(r.status_tugas ?? "").toUpperCase() === STATUS_TUGAS_SUPERVISI) continue; // Supervisi bukan petugas
+        const kid = String(r.kegiatan_id);
+        const arr = tugasPer.get(kid) ?? [];
+        // Nama petugas tidak ditampilkan di ringkasan lintas kegiatan: user_id dipakai sebagai pengurut saja.
+        arr.push({ tugas_id: String(r.tugas_id), user_id: String(r.user_id), nama: String(r.user_id) });
+        tugasPer.set(kid, arr);
+      }
+    }
+
+    // P5.3e: tanggal & status ditempel SETELAH pengelompokan agar `kelompokPerKetuaTim` tetap tidak berubah.
+    const meta = new Map(
+      dipakai.map((r) => [
+        String(r.kegiatan_id),
+        { tgl_mulai: tglAtauNull(r.tgl_mulai), tgl_selesai: tglAtauNull(r.tgl_selesai), status_kegiatan: r.status_kegiatan ? String(r.status_kegiatan) : null },
+      ]),
+    );
+    const kelompokDasar = kelompokPerKetuaTim(
+      dipakai.map((r) => ({
+        kegiatan_id: String(r.kegiatan_id),
+        nama_kegiatan: String(r.nama_kegiatan),
+        tipe_kegiatan: String(r.tipe_kegiatan),
+        mode_cadangan: (r.mode_cadangan as string | null) ?? null,
+        ketua_tim_id: r.ketua_tim_id ? String(r.ketua_tim_id) : null,
+      })),
+      sampelPer,
+      tugasPer,
+      namaKetua,
+    );
+    const kelompok = kelompokDasar.map((k) => ({
+      ...k,
+      kegiatan: k.kegiatan.map((x) => ({ ...x, ...(meta.get(x.kegiatan_id) ?? { tgl_mulai: null, tgl_selesai: null, status_kegiatan: null }) })),
+    }));
+
+    return NextResponse.json({
+      kelompok,
+      hanya_lihat: akun.isViewer && !akun.isAdmin,
+      tahun_aktif: tahunAktif,
+      tab,
+      total_kegiatan: dipakai.length,
+    });
+  } catch (e) {
+    const r = galatAuth(e);
+    if (r) return r;
+    console.error("[GET /api/kegiatan/monitoring]", e);
+    return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+  }
+}

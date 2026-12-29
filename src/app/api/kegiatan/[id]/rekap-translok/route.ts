@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
-import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
+import { ensureDriveFolderTree, pesanGalatDrive, trashDriveFile } from "@/lib/drive";
 import { ambilKolomPetugas } from "@/lib/data-kolom-petugas";
 import { renderDocFromTemplate } from "@/lib/docgen";
 import { pengambilField } from "@/lib/data-field-dokumen";
@@ -83,11 +83,9 @@ async function sesiAtauGalat(): Promise<{ userId: string } | NextResponse> {
   }
 }
 
-/** Pengelola = bisaUbah (Admin/Ketua Tim/Operator/Pembuat), bukan Viewer. `bisaBuat` = pengelola & kegiatan bukan ARSIP. */
+/** Pengelola = Admin/Ketua Tim/Pembuat/Operator, bukan Viewer; tetap berlaku saat ARSIP (`bisaUbah` selalu false di sana). `bisaBuat` = pengelola & bukan ARSIP. */
 function hakPengelola(akses: NonNullable<Awaited<ReturnType<typeof getKegiatanHak>>>, arsip: boolean): { pengelola: boolean; bisaBuat: boolean } {
-  const a = akses as unknown as { isViewer?: boolean; hak: { bisaUbah?: boolean; isViewer?: boolean } };
-  const viewer = !!(a.isViewer || a.hak.isViewer);
-  const pengelola = !!a.hak.bisaUbah && !viewer;
+  const pengelola = akses.isAdmin || akses.hak.peranSaya.some((p) => ["Ketua Tim", "Pembuat", "Operator"].includes(p));
   return { pengelola, bisaBuat: pengelola && !arsip };
 }
 
@@ -357,7 +355,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       }
     } catch (e) {
       console.error("[rekap-translok] drive", e);
-      return balasGalat(galat(502, "Gagal menyiapkan folder Google Drive."));
+      return balasGalat(galat(502, pesanGalatDrive(e, "Gagal menyiapkan folder Google Drive.")));
     }
 
     const kolom = await ambilKolomPetugas(sb, d.hasil.baris);
@@ -413,7 +411,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       if (rendered) {
         for (const fid of [rendered.pdfId, rendered.docxId]) await trashDriveFile(fid).catch(() => undefined);
       }
-      return balasGalat(galat(500, `Gagal membuat ${NAMA_REKAP}. Pastikan template ${KODE_REKAP} benar dan dapat diakses akun Drive penyimpan.`));
+      return balasGalat(galat(500, pesanGalatDrive(e, `Gagal membuat ${NAMA_REKAP}. Pastikan template ${KODE_REKAP} benar dan dapat diakses akun Drive penyimpan.`)));
     }
 
     catatAudit(req, { userId: k.userId, aksi: "REKAP_TRANSLOK_CETAK", entitas: "dokumen_spj", entitasId: null, kegiatanId: id, ringkasan: "Cetak rekap translok", metadata: { baris: d.hasil.baris.length, total: d.hasil.total } });
@@ -428,6 +426,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     });
   } catch (e) {
     console.error("[rekap-translok POST]", e);
-    return balasGalat(galat(500, "Gagal membuat Rekap Translok."));
+    return balasGalat(galat(500, pesanGalatDrive(e, "Gagal membuat Rekap Translok.")));
   }
 }

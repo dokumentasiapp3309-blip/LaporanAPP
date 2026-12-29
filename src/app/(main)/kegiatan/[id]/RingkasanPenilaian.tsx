@@ -1,6 +1,6 @@
 "use client";
 // PN.3: pemantauan tab Penilaian: siapa yang sudah menilai, tanpa menampilkan nilainya.
-import type { TargetNilai } from "@/lib/penilaian";
+import { labelPml, type TargetNilai } from "@/lib/penilaian";
 
 function Baris({ nama, total, belum }: { nama: string; total: number; belum: string[] }) {
   const sudah = total - belum.length;
@@ -23,7 +23,8 @@ export default function RingkasanPenilaian({ target }: { target: TargetNilai[] }
   const pengawas = target.filter((t) => t.kategori === "SUPERVISI");
   const belumKetua = (a: TargetNilai[]) => a.filter((t) => !t.dinilai_ketua).map((t) => t.nama);
   const grup = new Map<string, TargetNilai[]>();
-  for (const t of petugas) if (t.pml) grup.set(t.pml, [...(grup.get(t.pml) ?? []), t]);
+  for (const t of petugas) if (t.pml_id) grup.set(t.pml_id, [...(grup.get(t.pml_id) ?? []), t]);
+  const label = labelPml(petugas);
   const porsi = (a: TargetNilai[]) => a.filter((t) => t.dinilai_pml).length / a.length;
 
   return (
@@ -37,9 +38,9 @@ export default function RingkasanPenilaian({ target }: { target: TargetNilai[] }
         <div className="space-y-2">
           <h3 className="text-sm font-semibold text-gray-900">Penilaian Pengawas atas pencacahnya</h3>
           {[...grup]
-            .sort((a, b) => porsi(a[1]) - porsi(b[1]) || a[0].localeCompare(b[0], "id"))
-            .map(([nama, a]) => (
-              <Baris key={nama} nama={nama} total={a.length} belum={a.filter((t) => !t.dinilai_pml).map((t) => t.nama)} />
+            .sort((a, b) => porsi(a[1]) - porsi(b[1]) || (label.get(a[0]) ?? "").localeCompare(label.get(b[0]) ?? "", "id"))
+            .map(([id, a]) => (
+              <Baris key={id} nama={label.get(id) ?? ""} total={a.length} belum={a.filter((t) => !t.dinilai_pml).map((t) => t.nama)} />
             ))}
         </div>
       )}

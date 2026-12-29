@@ -1,0 +1,1259 @@
+# S16 Sampel: impor & foto
+
+===== src/app/api/kegiatan/[id]/sampel/import/route.ts =====
+import { NextRequest, NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { EXCEL_MAX_FILE_BYTES, parseExcelFile } from "@/lib/excel";
+import { kunciSampel, normNama, petakanBarisSampel, type KonteksSampel, type SampelBaru } from "@/lib/sampel-import";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { RE_UUID } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+
+/**
+ * P4.4 — Import Excel sampel lapangan.
+ *  POST multipart { file, mode?: "TAMBAH" (default) | "GANTI" }
+ *   -> 200 { ok, totalBaris, ditambah, dilewati, diganti, utama, cadangan, peringatan[] }
+ *   -> 422 { ok:false, error, errors[{baris,kolom,pesan}] (maks 200), jumlahError }  (all-or-nothing, tidak ada yang disimpan)
+ * TAMBAH: baris yang sudah ada (kunci sama) dilewati, jadi unggah ulang file yang sama aman.
+ * GANTI : hapus SEMUA sampel kegiatan ini setelah data baru berhasil masuk; ditolak (409) bila ada sampel yang sudah diproses.
+ */
+
+const MAKS_GALAT_DITAMPILKAN = 200;
+const UKURAN_BATCH_INSERT = 500;
+const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+
+interface GalatBaris {
+  baris: number;
+  kolom: string | null;
+  pesan: string;
+}
+const galat422 = (error: string, errors: GalatBaris[]) =>
+  NextResponse.json(
+    { ok: false, error, errors: errors.slice(0, MAKS_GALAT_DITAMPILKAN), jumlahError: errors.length },
+    { status: 422 },
+  );
+
+async function hapusSampelId(ids: string[]): Promise<string | null> {
+  const sb = getSupabaseAdmin();
+  for (const bagian of potong(ids, 100)) {
+    const { error } = await sb.from("sampel_lapangan").delete().in("sampel_id", bagian);
+    if (error) return error.message;
+  }
+  return null;
+}
+
+async function siapkanKonteks(kegiatanId: string, subSlsIds: string[], adaUpdating: boolean): Promise<KonteksSampel> {
+  const sb = getSupabaseAdmin();
+
+  // Petugas yang punya penugasan di kegiatan ini -> tugas_id (hanya yang aktif).
+  const tugas = await ambilSemua<{ tugas_id: string; user_id: string; status_tugas: string }>((a, b) =>
+    sb.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
+  );
+  const tugasByIdPegawai = new Map<string, string>();
+  const userIds = Array.from(new Set(tugas.map((t) => t.user_id)));
+  const userAktif = new Set<string>();
+  // Hanya Pencacah yang boleh memiliki sampel, sama dengan aturan Alokasi.
+  const tugasPerUser = new Map(tugas.filter((t) => t.status_tugas === "PENDATAAN").map((t) => [t.user_id, t.tugas_id]));
+  for (const bagian of potong(userIds, 100)) {
+    const { data, error } = await sb.from("users").select("user_id, id_pegawai, is_aktif").in("user_id", bagian);
+    if (error) throw new Error(error.message);
+    for (const u of (data ?? []) as { user_id: string; id_pegawai: string; is_aktif: boolean }[]) {
+      if (u.is_aktif !== false) userAktif.add(u.user_id);
+      const t = tugasPerUser.get(u.user_id);
+      if (t && u.is_aktif !== false) tugasByIdPegawai.set(String(u.id_pegawai).trim().toLowerCase(), t);
+    }
+  }
+
+  const subSls = new Map<string, { kec_id: string; desa_id: string }>();
+  for (const bagian of potong(subSlsIds, 100)) {
+    const { data, error } = await sb.from("master_sub_sls").select("id_sub_sls, kec_id, desa_id, is_aktif").in("id_sub_sls", bagian);
+    if (error) throw new Error(error.message);
+    for (const w of (data ?? []) as { id_sub_sls: string; kec_id: string; desa_id: string; is_aktif: boolean }[]) {
+      if (w.is_aktif !== false) subSls.set(String(w.id_sub_sls).trim(), { kec_id: w.kec_id, desa_id: w.desa_id });
+    }
+  }
+
+  const kecamatan = await ambilSemua<{ kec_id: string; nama_kec: string; is_aktif: boolean }>((a, b) =>
+    sb.from("master_kecamatan").select("kec_id, nama_kec, is_aktif").order("kec_id").range(a, b),
+  );
+  const kecByNama = new Map<string, string>();
+  for (const x of kecamatan) if (x.is_aktif !== false) kecByNama.set(normNama(x.nama_kec), x.kec_id);
+
+  const desa = await ambilSemua<{ desa_id: string; kec_id: string; nama_desa: string }>((a, b) =>
+    sb.from("master_desa").select("desa_id, kec_id, nama_desa").order("desa_id").range(a, b),
+  );
+  const desaByKecNama = new Map<string, string>();
+  for (const d of desa) desaByKecNama.set(`${d.kec_id}|${normNama(d.nama_desa)}`, d.desa_id);
+
+  let updating: KonteksSampel["updating"];
+  if (adaUpdating) {
+    const pemilik = new Map(tugas.map((t) => [t.tugas_id, t.user_id]));
+    updating = new Map();
+    for (const bagian of potong(subSlsIds, 100)) {
+      const { data, error } = await sb.from("updating_sls").select("id_sub_sls, tugas_id, status").eq("kegiatan_id", kegiatanId).in("id_sub_sls", bagian);
+      if (error) throw new Error(error.message);
+      for (const u of (data ?? []) as { id_sub_sls: string; tugas_id: string | null; status: string }[]) {
+        updating.set(u.id_sub_sls, { status: u.status, tugasId: u.tugas_id, aktif: userAktif.has(pemilik.get(u.tugas_id ?? "") ?? "") });
+      }
+    }
+  }
+
+  return { subSls, kecByNama, desaByKecNama, tugasByIdPegawai, updating };
+}
+
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  let userId: string | null;
+  try {
+    userId = idPengguna(await requireSession());
+  } catch (e) {
+    if (e instanceof Error && e.message === "MUST_CHANGE_PASSWORD") return galat("Anda harus mengganti password terlebih dahulu.", 403);
+    return galat("Sesi berakhir. Silakan login ulang.", 401);
+  }
+  if (!userId) return galat("Sesi tidak valid.", 401);
+  if (!RE_UUID.test(id)) return galat("Kegiatan tidak ditemukan.", 404);
+
+  try {
+    const k = await getKegiatanHak(userId, id);
+    if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+    if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return galat("Sampel lapangan hanya untuk kegiatan Lapangan.", 409);
+    if (k.kegiatan.status_kegiatan === "ARSIP") return galat("Kegiatan sudah diarsipkan (hanya-lihat).", 409);
+    if (!k.hak.bisaUbah) return galat("Anda tidak berhak mengelola sampel kegiatan ini.", 403);
+
+    let form: FormData;
+    try {
+      form = await req.formData();
+    } catch {
+      return galat("Permintaan harus berupa form unggah file.", 400);
+    }
+    const berkas = form.get("file");
+    if (!(berkas instanceof File)) return galat("File Excel belum dipilih.", 400);
+    if (berkas.size > EXCEL_MAX_FILE_BYTES) {
+      return galat(`Ukuran file melebihi batas ${Math.round(EXCEL_MAX_FILE_BYTES / 1024 / 1024)} MB.`, 413);
+    }
+    const modeMentah = String(form.get("mode") ?? "TAMBAH").toUpperCase();
+    if (modeMentah !== "TAMBAH" && modeMentah !== "GANTI") return galat('mode harus "TAMBAH" atau "GANTI".', 400);
+    const mode = modeMentah;
+
+    // 1) Parse & validasi isi file.
+    const hasil = parseExcelFile(Buffer.from(await berkas.arrayBuffer()), "SAMPEL_LAPANGAN");
+    if (hasil.errors.length > 0) return galat422("File tidak lolos validasi. Tidak ada data yang disimpan.", hasil.errors);
+
+    // 2) Petakan ke wilayah & petugas (rujukan DB).
+    const subSlsIds = Array.from(new Set(hasil.rows.map((r) => (r.id_sub_sls ?? "").trim()).filter(Boolean)));
+    const konteks = await siapkanKonteks(id, subSlsIds, k.kegiatan.ada_updating === true);
+    const baru: { baris: number; data: SampelBaru }[] = [];
+    const errPeta: GalatBaris[] = [];
+    let petugasDiabaikan = 0;
+    for (const r of hasil.rows) {
+      const nomor = Number(r.baris) || 0;
+      const p = petakanBarisSampel(r, konteks);
+      if (p.ok) {
+        baru.push({ baris: nomor, data: p.data });
+        if (p.petugasDiabaikan) petugasDiabaikan++;
+      } else errPeta.push({ baris: nomor, kolom: p.kolom, pesan: p.pesan });
+    }
+    if (errPeta.length > 0) return galat422("Ada data yang tidak cocok dengan master / penugasan. Tidak ada data yang disimpan.", errPeta);
+
+    // 3) Sampel yang sudah ada.
+    const sb = getSupabaseAdmin();
+    const ada = await ambilSemua<{
+      sampel_id: string;
+      jenis_sampel: string;
+      nama_responden: string;
+      id_sub_sls: string | null;
+      kec_id: string;
+      desa_id: string;
+      nks: string | null;
+      no_urut_ruta: string | null;
+      status_sampel: string;
+      menggantikan_sampel_id: string | null;
+    }>((a, b) =>
+      sb
+        .from("sampel_lapangan")
+        .select("sampel_id, jenis_sampel, nama_responden, id_sub_sls, kec_id, desa_id, nks, no_urut_ruta, status_sampel, menggantikan_sampel_id")
+        .eq("kegiatan_id", id)
+        .order("sampel_id")
+        .range(a, b),
+    );
+
+    const peringatan: string[] = [];
+    if (petugasDiabaikan) peringatan.push(`${petugasDiabaikan} baris memuat id_pegawai_petugas lain; sampel tetap diberikan ke petugas SLS-nya.`);
+    let dilewati = 0;
+    let masuk = baru;
+    if (mode === "GANTI") {
+      if (ada.some((s) => s.status_sampel !== "BELUM" || s.menggantikan_sampel_id)) {
+        return galat("Tidak bisa mengganti semua sampel: sudah ada sampel yang diproses petugas (status bukan BELUM atau sudah diganti). Gunakan mode Tambah.", 409);
+      }
+    }
+    {
+      // Mode GANTI menghapus data lama, jadi yang disaring hanya baris kembar di dalam file.
+      const kunciAda = new Set(mode === "GANTI" ? [] : ada.map((s) => kunciSampel(s)));
+      masuk = [];
+      for (const b of baru) {
+        const kunci = kunciSampel(b.data);
+        if (kunciAda.has(kunci)) dilewati++;
+        else {
+          kunciAda.add(kunci);
+          masuk.push(b);
+        }
+      }
+      if (dilewati > 0) peringatan.push(`${dilewati} baris dilewati karena kembar di file atau sudah ada.`);
+    }
+
+    // 4) Simpan (batch). Gagal di tengah -> batalkan yang sudah masuk.
+    const idBaru: string[] = [];
+    for (const bagian of potong(masuk, UKURAN_BATCH_INSERT)) {
+      const { data, error } = await sb
+        .from("sampel_lapangan")
+        .insert(bagian.map((b) => ({ ...b.data, kegiatan_id: id, menggantikan_sampel_id: null, status_sampel: "BELUM" })))
+        .select("sampel_id");
+      if (error) {
+        console.error("[sampel import insert]", error.message);
+        const sisa = await hapusSampelId(idBaru);
+        if (sisa) console.error("[sampel import rollback]", sisa);
+        return galat("Gagal menyimpan sampel. Tidak ada data yang tersimpan; coba lagi.", 500);
+      }
+      for (const d of (data ?? []) as { sampel_id: string }[]) idBaru.push(d.sampel_id);
+    }
+
+    // 5) Mode GANTI: hapus yang lama setelah yang baru aman.
+    let diganti = 0;
+    if (mode === "GANTI" && ada.length > 0) {
+      // Satu transaksi di database: semua terhapus, atau tidak sama sekali.
+      const { error: eGanti } = await sb.rpc("ganti_sampel_hapus_lama", { p_kegiatan: id, p_ids: ada.map((s) => s.sampel_id) });
+      const err = eGanti?.message;
+      if (err) {
+        console.error("[sampel import hapus lama]", err);
+        await hapusSampelId(idBaru);
+        if (err.includes("SAMPEL_SUDAH_BERFOTO")) return galat("Tidak bisa mengganti semua sampel: ada sampel yang sudah punya foto. Hapus fotonya dulu atau gunakan mode Tambah.", 409);
+        return galat("Gagal menghapus sampel lama (mungkin sudah dipakai data lain). Data baru dibatalkan; tidak ada perubahan.", 500);
+      }
+      diganti = ada.length;
+    }
+
+    if (masuk.some((b) => !b.data.tugas_id)) {
+      peringatan.push("Sebagian sampel belum dikaitkan ke petugas (kolom id_pegawai_petugas kosong).");
+    }
+
+    catatAudit(req, { userId: userId, aksi: "SAMPEL_IMPOR", entitas: "sampel_lapangan", entitasId: null, kegiatanId: id, ringkasan: `Impor sampel: ${masuk.length} ditambah`, metadata: { mode, ditambah: masuk.length } });
+    return NextResponse.json({
+      ok: true,
+      mode,
+      totalBaris: hasil.totalBaris,
+      ditambah: masuk.length,
+      dilewati,
+      diganti,
+      utama: masuk.filter((b) => b.data.jenis_sampel === "UTAMA").length,
+      cadangan: masuk.filter((b) => b.data.jenis_sampel === "CADANGAN").length,
+      peringatan,
+    });
+  } catch (e) {
+    console.error("[sampel import POST]", e);
+    return galat("Terjadi kesalahan saat mengimpor sampel.", 500);
+  }
+}
+
+===== src/app/api/kegiatan/[id]/sampel/template/route.ts =====
+import { NextRequest, NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { EXCEL_MIME_TYPE, exportTemplateExcel, getExcelTemplateFileName } from "@/lib/excel";
+import { idPengguna } from "@/lib/supabase-util";
+import { RE_UUID } from "@/lib/validators";
+
+/** P4.4 — GET template Excel sampel lapangan (khusus pengelola kegiatan LAPANGAN). */
+
+const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+
+export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  let userId: string | null;
+  try {
+    userId = idPengguna(await requireSession());
+  } catch (e) {
+    if (e instanceof Error && e.message === "MUST_CHANGE_PASSWORD") return galat("Anda harus mengganti password terlebih dahulu.", 403);
+    return galat("Sesi berakhir. Silakan login ulang.", 401);
+  }
+  if (!userId) return galat("Sesi tidak valid.", 401);
+  if (!RE_UUID.test(id)) return galat("Kegiatan tidak ditemukan.", 404);
+
+  try {
+    const k = await getKegiatanHak(userId, id);
+    if (!k) return galat("Kegiatan tidak ditemukan.", 404);
+    if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return galat("Sampel lapangan hanya untuk kegiatan Lapangan.", 409);
+    if (!k.hak.bisaUbah) return galat("Anda tidak berhak mengelola sampel kegiatan ini.", 403);
+
+    const buf = exportTemplateExcel("SAMPEL_LAPANGAN", { jumlahBarisFormatTeks: 2000 });
+    return new NextResponse(new Uint8Array(buf), {
+      status: 200,
+      headers: {
+        "Content-Type": EXCEL_MIME_TYPE,
+        "Content-Disposition": `attachment; filename="${getExcelTemplateFileName("SAMPEL_LAPANGAN")}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (e) {
+    console.error("[sampel template GET]", e);
+    return galat("Gagal membuat template.", 500);
+  }
+}
+
+===== src/app/api/kegiatan/[id]/sampel/foto/route.ts =====
+import { kirimFoto } from "@/lib/foto-respons";
+import { catatAudit } from "@/lib/audit";
+import { NextRequest, NextResponse } from "next/server";
+import { getKegiatanHak, requireSession } from "@/lib/auth";
+import { ensureDriveFolderTree, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { tautanBerkas } from "@/lib/berkas";
+import { idPengguna } from "@/lib/supabase-util";
+import {
+  FOTO_MAKS_PER_SAMPEL,
+  namaFileFoto,
+  periksaFileFoto,
+  periksaHapusFoto,
+  periksaUnggahFoto,
+} from "@/lib/sampel-foto";
+import { bolehUbahSampel } from "@/lib/sampel-status";
+import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/lib/validators";
+
+/**
+ * P5.2 — Foto sampel (tabel sampel_foto). File di Google Drive pada sub-folder "3 - Lapangan" kegiatan
+ * (pola sama dengan dokumen P3.2); baris metadata di Supabase. Foto dikompres di browser (lib/foto-client.ts).
+ *
+ * GET    ?sampel_id=            -> { items[{foto_id, drive_url, thumb_url, uploaded_at}], maks, bisa_ubah, wajib_foto }
+ * GET    ?sampel_id=&lihat=foto_id -> isi gambar (lewat API agar tidak kena 429 Google)
+ *        &ukuran=kecil -> thumbnail ~400px (diambil server dari Drive; gagal -> foto penuh)
+ * POST   multipart {file, sampel_id} -> 201 { ok, item, jumlah }
+ * DELETE ?foto_id=              -> { ok, driveDihapus, jumlah }
+ *
+ * Lihat: pengelola (Admin/Ketua Tim/Pembuat/Operator), Petugas pemilik sampel, Pengawas binaan.
+ * Ubah (unggah/hapus): `bolehUbahSampel` (pengelola bisaUbah atau Petugas pemilik); kegiatan ARSIP -> hanya-lihat.
+ * Tanpa `export const dynamic` / segment config (lihat ROADMAP Bagian 10, cacheComponents).
+ */
+
+type Ctx = { params: Promise<{ id: string }> };
+const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
+const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
+
+interface BarisSampel {
+  sampel_id: string;
+  tugas_id: string | null;
+  jenis_sampel: string;
+  status_sampel: string;
+  menggantikan_sampel_id: string | null;
+  nks: string | null;
+  no_urut_ruta: string | null;
+}
+const KOLOM = "sampel_id, tugas_id, jenis_sampel, status_sampel, menggantikan_sampel_id, nks, no_urut_ruta";
+
+async function ambilSesi(): Promise<{ userId: string } | { res: NextResponse }> {
+  try {
+    const u = idPengguna(await requireSession());
+    if (!u) return { res: galat("Sesi tidak valid.", 401) };
+    return { userId: u };
+  } catch (e) {
+    if (e instanceof Error && e.message === "MUST_CHANGE_PASSWORD") return { res: galat("Anda harus mengganti password terlebih dahulu.", 403) };
+    return { res: galat("Sesi berakhir. Silakan login ulang.", 401) };
+  }
+}
+
+type HasilHak = NonNullable<Awaited<ReturnType<typeof getKegiatanHak>>>;
+interface KonteksOk {
+  sb: ReturnType<typeof getSupabaseAdmin>;
+  k: HasilHak;
+  id: string;
+  sampel: BarisSampel;
+  arsip: boolean;
+  bisaUbah: boolean;
+  wajibFoto: boolean;
+}
+
+/** Hak kegiatan + sampel + hak lihat/ubah. Tidak berhak lihat -> 404 (keberadaan tidak dibocorkan). */
+async function ambilKonteks(userId: string, id: string, sampelId: string): Promise<{ res: NextResponse } | KonteksOk> {
+  if (!RE_UUID.test(id) || !RE_UUID.test(sampelId)) return { res: galat("Sampel tidak ditemukan.", 404) };
+  const k = await getKegiatanHak(userId, id);
+  if (!k) return { res: galat("Kegiatan tidak ditemukan.", 404) };
+  if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return { res: galat("Foto sampel hanya untuk kegiatan Lapangan.", 409) };
+
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb.from("sampel_lapangan").select(KOLOM).eq("sampel_id", sampelId).eq("kegiatan_id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return { res: galat("Sampel tidak ditemukan.", 404) };
+  const sampel = data as BarisSampel;
+
+  let milik = false;
+  let binaan = false;
+  if (sampel.tugas_id) {
+    const { data: t, error: e2 } = await sb.from("penugasan_petugas").select("user_id, pengawas_id").eq("tugas_id", sampel.tugas_id).maybeSingle();
+    if (e2) throw new Error(e2.message);
+    milik = t?.user_id === userId;
+    binaan = t?.pengawas_id === userId;
+  }
+  const lihatSemua = k.isAdmin || k.isViewer || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p));
+  let supervisi = false;
+  if (!lihatSemua && !milik && !binaan) {
+    const { data: sv, error: e3 } = await sb.from("penugasan_petugas").select("tugas_id").eq("kegiatan_id", id).eq("user_id", userId).eq("status_tugas", "SUPERVISI").limit(1);
+    if (e3) throw new Error(e3.message);
+    supervisi = !!sv?.length;
+  }
+  if (!lihatSemua && !milik && !binaan && !supervisi) return { res: galat("Sampel tidak ditemukan.", 404) };
+
+  const arsip = k.kegiatan.status_kegiatan === "ARSIP";
+  const bisaUbah = bolehUbahSampel({
+    arsip,
+    pengelola: !!k.hak.bisaUbah,
+    tugasSaya: new Set<string>(milik && sampel.tugas_id ? [sampel.tugas_id] : []),
+    tugasIdSampel: sampel.tugas_id,
+  });
+  return { sb, k, id, sampel, arsip, bisaUbah, wajibFoto: !!k.kegiatan.wajib_foto_sampel };
+}
+
+function tolakBilaTidakBisaUbah(arsip: boolean, bisaUbah: boolean): NextResponse | null {
+  if (bisaUbah) return null;
+  if (arsip) return galat("Kegiatan sudah diarsipkan (hanya-lihat). Foto tidak dapat diubah.", 409);
+  return galat("Anda tidak berhak mengubah foto sampel ini.", 403);
+}
+
+interface FotoRow {
+  foto_id: string;
+  drive_file_id: string | null;
+  drive_url: string | null;
+  uploaded_at: string | null;
+}
+const urlLihat = (kegiatanId: string, sampelId: string, fotoId: string) => `/api/kegiatan/${kegiatanId}/sampel/foto?sampel_id=${sampelId}&lihat=${fotoId}`;
+const bentukFoto = (f: FotoRow, kegiatanId: string, sampelId: string, userId: string) => ({
+  foto_id: f.foto_id,
+  drive_url: tautanBerkas(userId, f.drive_file_id),
+  thumb_url: f.drive_file_id ? `${urlLihat(kegiatanId, sampelId, f.foto_id)}&ukuran=kecil` : null,
+  uploaded_at: f.uploaded_at,
+});
+
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const sesi = await ambilSesi();
+  if ("res" in sesi) return sesi.res;
+  const { id } = await ctx.params;
+  try {
+    const c = await ambilKonteks(sesi.userId, id, req.nextUrl.searchParams.get("sampel_id") ?? "");
+    if ("res" in c) return c.res;
+    const lihat = req.nextUrl.searchParams.get("lihat");
+    if (lihat) {
+      if (!RE_UUID.test(lihat)) return galat("foto_id tidak valid.", 422);
+      const { data: f, error: fErr } = await c.sb.from("sampel_foto").select("drive_file_id").eq("foto_id", lihat).eq("sampel_id", c.sampel.sampel_id).maybeSingle();
+      if (fErr) throw new Error(fErr.message);
+      if (!f?.drive_file_id) return galat("Foto tidak ditemukan.", 404);
+      return await kirimFoto(String(f.drive_file_id), req.nextUrl.searchParams.get("ukuran") === "kecil");
+    }
+    const { data, error } = await c.sb
+      .from("sampel_foto")
+      .select("foto_id, drive_file_id, drive_url, uploaded_at")
+      .eq("sampel_id", c.sampel.sampel_id)
+      .order("uploaded_at", { ascending: true });
+    if (error) throw new Error(error.message);
+    return NextResponse.json({
+      items: ((data ?? []) as FotoRow[]).map((f) => bentukFoto(f, id, c.sampel.sampel_id, sesi.userId)),
+      maks: FOTO_MAKS_PER_SAMPEL,
+      bisa_ubah: c.bisaUbah,
+      wajib_foto: c.wajibFoto,
+    });
+  } catch (e) {
+    console.error("[sampel foto GET]", e);
+    return galat("Gagal memuat foto sampel.", 500);
+  }
+}
+
+export async function POST(req: NextRequest, ctx: Ctx) {
+  const sesi = await ambilSesi();
+  if ("res" in sesi) return sesi.res;
+  const { id } = await ctx.params;
+
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    return galat("Permintaan upload tidak valid (harus multipart/form-data).", 400);
+  }
+  const berkas = form.get("file");
+  if (!(berkas instanceof File)) return galat("Foto belum dipilih.", 422);
+
+  try {
+    const c = await ambilKonteks(sesi.userId, id, String(form.get("sampel_id") ?? "").trim());
+    if ("res" in c) return c.res;
+    const tolakUbah = tolakBilaTidakBisaUbah(c.arsip, c.bisaUbah);
+    if (tolakUbah) return tolakUbah;
+
+    const { count, error: cErr } = await c.sb.from("sampel_foto").select("foto_id", { count: "exact", head: true }).eq("sampel_id", c.sampel.sampel_id);
+    if (cErr) {
+      console.error("[sampel foto POST] hitung:", cErr.message);
+      return galat("Gagal memeriksa jumlah foto.", 500);
+    }
+    const tolakSampel = periksaUnggahFoto(c.sampel, count ?? 0);
+    if (tolakSampel) return galat(tolakSampel, 409);
+
+    const namaAsli = bersihkanNamaFile(berkas.name);
+    const pesanFile = periksaFileFoto(namaAsli, berkas.size);
+    if (pesanFile) return galat(pesanFile, 422);
+  if (!(await isiBerkasCocok(berkas, namaAsli))) return galat(PESAN_ISI_TIDAK_COCOK, 422);
+    const ext = ekstensiFile(namaAsli);
+    const namaFile = bersihkanNamaFile(namaFileFoto(c.sampel, Date.now(), ext), "foto.jpg");
+    const mime = mimeDariEkstensi(ekstensiFile(namaFile));
+
+    let fileId: string;
+    let url: string;
+    try {
+      const kg = c.k.kegiatan;
+      const folderLama = (kg.folder_drive_id as string | null) ?? null;
+      const peta = await ensureDriveFolderTree({
+        tahunAnggaran: Number(kg.tahun_anggaran),
+        kodeKegiatan: String(kg.kode_kegiatan ?? ""),
+        namaKegiatan: String(kg.nama_kegiatan ?? ""),
+        kegiatanFolderId: folderLama ?? undefined,
+      });
+      if (peta.kegiatanFolderId !== folderLama) {
+        const { error: fErr } = await c.sb.from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", id);
+        if (fErr) console.error("[sampel foto POST] simpan folder_drive_id:", fErr.message);
+      }
+      const hasil = await uploadFileToDrive({
+        buffer: Buffer.from(await berkas.arrayBuffer()),
+        fileName: namaFile,
+        mimeType: mime,
+        folderId: peta.subfolders.lapangan,
+      });
+      fileId = hasil.fileId;
+      url = hasil.url;
+    } catch (e) {
+      console.error("[sampel foto POST] Drive:", e);
+      return galat("Gagal mengunggah ke Google Drive. Coba lagi beberapa saat.", 502);
+    }
+
+    const { data: baris, error: iErr } = await c.sb
+      .from("sampel_foto")
+      .insert({ sampel_id: c.sampel.sampel_id, drive_file_id: fileId, drive_url: url, uploaded_by: sesi.userId, uploaded_at: new Date().toISOString() })
+      .select("foto_id, drive_file_id, drive_url, uploaded_at")
+      .single();
+    if (iErr || !baris) {
+      console.error("[sampel foto POST] insert:", iErr?.message);
+      try {
+        await trashDriveFile(fileId);
+      } catch (e) {
+        console.error("[sampel foto POST] bersihkan Drive:", e);
+      }
+      return galat("Foto terunggah tetapi gagal dicatat. Silakan coba lagi.", 500);
+    }
+    catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_FOTO_TAMBAH", entitas: "sampel_lapangan", entitasId: c.sampel.sampel_id, kegiatanId: id, ringkasan: "Unggah foto sampel", metadata: null });
+    return NextResponse.json({ ok: true, item: bentukFoto(baris as FotoRow, id, c.sampel.sampel_id, sesi.userId), jumlah: (count ?? 0) + 1 }, { status: 201 });
+  } catch (e) {
+    console.error("[sampel foto POST]", e);
+    return galat("Terjadi kesalahan saat mengunggah foto.", 500);
+  }
+}
+
+export async function DELETE(req: NextRequest, ctx: Ctx) {
+  const sesi = await ambilSesi();
+  if ("res" in sesi) return sesi.res;
+  const { id } = await ctx.params;
+  const fotoId = req.nextUrl.searchParams.get("foto_id") ?? "";
+  if (!RE_UUID.test(fotoId)) return galat("foto_id tidak valid.", 422);
+
+  try {
+    const sb = getSupabaseAdmin();
+    const { data: f, error: fErr } = await sb.from("sampel_foto").select("foto_id, sampel_id, drive_file_id").eq("foto_id", fotoId).maybeSingle();
+    if (fErr) throw new Error(fErr.message);
+    if (!f) return galat("Foto tidak ditemukan.", 404);
+
+    const c = await ambilKonteks(sesi.userId, id, String(f.sampel_id));
+    if ("res" in c) return c.res.status === 404 ? galat("Foto tidak ditemukan.", 404) : c.res;
+    const tolakUbah = tolakBilaTidakBisaUbah(c.arsip, c.bisaUbah);
+    if (tolakUbah) return tolakUbah;
+
+    const { count, error: cErr } = await c.sb.from("sampel_foto").select("foto_id", { count: "exact", head: true }).eq("sampel_id", c.sampel.sampel_id);
+    if (cErr) throw new Error(cErr.message);
+    const tolak = periksaHapusFoto({ wajibFoto: c.wajibFoto, statusSampel: c.sampel.status_sampel, jumlahFoto: count ?? 0 });
+    if (tolak) return galat(tolak, 409);
+
+    const { error: dErr } = await c.sb.from("sampel_foto").delete().eq("foto_id", fotoId).eq("sampel_id", c.sampel.sampel_id);
+    if (dErr) {
+      console.error("[sampel foto DELETE] hapus:", dErr.message);
+      return galat("Gagal menghapus foto.", 500);
+    }
+    // Baris sudah terhapus; file Drive dipindah ke Sampah (best-effort, pola P3.2).
+    let driveDihapus = true;
+    const fileId = f.drive_file_id ? String(f.drive_file_id) : "";
+    if (fileId) {
+      try {
+        await trashDriveFile(fileId);
+      } catch (e) {
+        driveDihapus = false;
+        console.error("[sampel foto DELETE] Drive:", e);
+      }
+    }
+    catatAudit(req, { userId: sesi.userId, aksi: "SAMPEL_FOTO_HAPUS", entitas: "sampel_lapangan", entitasId: c.sampel.sampel_id, kegiatanId: id, ringkasan: "Hapus foto sampel", metadata: null });
+    return NextResponse.json({ ok: true, driveDihapus, jumlah: Math.max(0, (count ?? 1) - 1) });
+  } catch (e) {
+    console.error("[sampel foto DELETE]", e);
+    return galat("Terjadi kesalahan saat menghapus foto.", 500);
+  }
+}
+
+===== src/lib/sampel-import.ts =====
+/**
+ * P4.4 — Pemetaan baris Excel sampel lapangan ke baris tabel `sampel_lapangan` (MURNI, tanpa dependensi).
+ * Dipakai route import; tidak menyentuh database (konteks rujukan disiapkan pemanggil).
+ */
+
+export type BarisSampelExcel = Record<string, string | null>;
+
+export interface KonteksSampel {
+  /** id_sub_sls -> wilayah master (hanya yang aktif). */
+  subSls: Map<string, { kec_id: string; desa_id: string }>;
+  /** nama kecamatan (huruf kecil, spasi dirapikan) -> kec_id (hanya yang aktif). */
+  kecByNama: Map<string, string>;
+  /** `${kec_id}|${nama desa huruf kecil}` -> desa_id. */
+  desaByKecNama: Map<string, string>;
+  /** id_pegawai (huruf kecil) -> tugas_id pada kegiatan ini (hanya petugas yang punya penugasan & aktif). */
+  tugasByIdPegawai: Map<string, string>;
+  /**
+   * 12.4 — hanya untuk kegiatan ber-updating: id_sub_sls -> status & pemilik SLS.
+   * `tugasId` null = SLS tanpa petugas; `aktif` = akun pemiliknya masih aktif.
+   */
+  updating?: Map<string, { status: string; tugasId: string | null; aktif: boolean }>;
+}
+
+export interface SampelBaru {
+  jenis_sampel: "UTAMA" | "CADANGAN";
+  tugas_id: string | null;
+  id_sub_sls: string | null;
+  kec_id: string;
+  desa_id: string;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  nama_responden: string;
+  alamat: string | null;
+  keterangan: string | null;
+}
+
+export type HasilPetaBaris =
+  | { ok: true; data: SampelBaru; petugasDiabaikan?: boolean }
+  | { ok: false; kolom: string | null; pesan: string };
+
+export function normNama(s: string | null | undefined): string {
+  return String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** Kunci pembanding duplikat (di DB & di file). Memakai id wilayah hasil pemetaan, bukan teks. */
+export function kunciSampel(d: {
+  jenis_sampel: string;
+  nama_responden: string;
+  id_sub_sls: string | null;
+  kec_id: string;
+  desa_id: string;
+  nks: string | null;
+  no_urut_ruta: string | null;
+}): string {
+  return [d.jenis_sampel, normNama(d.nama_responden), d.id_sub_sls ?? "", d.kec_id, d.desa_id, d.nks ?? "", d.no_urut_ruta ?? ""].join("|");
+}
+
+/** 10.4 — Kolom sumber yang dibawa saat duplikasi kegiatan (kolom hasil kerja sengaja tidak dibaca). */
+export const KOLOM_SALIN_SAMPEL =
+  "jenis_sampel, tugas_id, id_sub_sls, kec_id, desa_id, nks, no_urut_ruta, nama_responden, alamat, keterangan";
+
+/**
+ * 10.4 — Baris sampel untuk kegiatan hasil duplikasi: status direset, tanpa kaitan pengganti/pengalihan.
+ * `petaTugas` = tugas_id lama -> tugas_id baru; pemilik yang tidak ada di peta menjadi kosong.
+ */
+export function salinSampel(sumber: SampelBaru[], petaTugas: Map<string, string>, kegiatanId: string) {
+  let kehilanganPetugas = 0;
+  const baris = sumber.map((s) => {
+    const tugasId = s.tugas_id ? (petaTugas.get(s.tugas_id) ?? null) : null;
+    if (s.tugas_id && !tugasId) kehilanganPetugas++;
+    return {
+      kegiatan_id: kegiatanId,
+      jenis_sampel: s.jenis_sampel,
+      tugas_id: tugasId,
+      id_sub_sls: s.id_sub_sls,
+      kec_id: s.kec_id,
+      desa_id: s.desa_id,
+      nks: s.nks,
+      no_urut_ruta: s.no_urut_ruta,
+      nama_responden: s.nama_responden,
+      alamat: s.alamat,
+      keterangan: s.keterangan,
+      status_sampel: "BELUM",
+      menggantikan_sampel_id: null,
+      dialihkan_dari_tugas_id: null,
+      alasan_non_respon: null,
+      catatan_petugas: null,
+    };
+  });
+  return { baris, kehilanganPetugas };
+}
+
+export function petakanBarisSampel(row: BarisSampelExcel, k: KonteksSampel): HasilPetaBaris {
+  const gal = (kolom: string | null, pesan: string): HasilPetaBaris => ({ ok: false, kolom, pesan });
+  const jenis = row.jenis_sampel === "CADANGAN" ? "CADANGAN" : row.jenis_sampel === "UTAMA" ? "UTAMA" : null;
+  if (!jenis) return gal("jenis_sampel", "jenis_sampel harus UTAMA atau CADANGAN.");
+  const nama = (row.nama_responden ?? "").trim();
+  if (!nama) return gal("nama_responden", "nama_responden wajib diisi.");
+
+  let kecId: string;
+  let desaId: string;
+  const idSub = row.id_sub_sls ? row.id_sub_sls.trim() : null;
+  if (k.updating && !idSub) return gal("id_sub_sls", "id_sub_sls wajib diisi karena kegiatan ini memakai updating SLS.");
+  if (idSub) {
+    const w = k.subSls.get(idSub);
+    if (!w) return gal("id_sub_sls", `id_sub_sls ${idSub} tidak ada di master Sub SLS (atau nonaktif).`);
+    kecId = w.kec_id;
+    desaId = w.desa_id;
+  } else {
+    const kec = k.kecByNama.get(normNama(row.nama_kec));
+    if (!kec) return gal("nama_kec", `Kecamatan "${row.nama_kec ?? ""}" tidak ditemukan di master (atau nonaktif).`);
+    const desa = k.desaByKecNama.get(`${kec}|${normNama(row.nama_desa)}`);
+    if (!desa) return gal("nama_desa", `Desa "${row.nama_desa ?? ""}" tidak ditemukan di kecamatan "${row.nama_kec ?? ""}".`);
+    kecId = kec;
+    desaId = desa;
+  }
+
+  let tugasId: string | null = null;
+  let petugasDiabaikan = false;
+  const idPeg = row.id_pegawai_petugas ? row.id_pegawai_petugas.trim() : "";
+  if (k.updating && idSub) {
+    // Sampel baru boleh masuk setelah SLS selesai didata; pemiliknya selalu petugas SLS, apa pun isi file.
+    const u = k.updating.get(idSub);
+    if (!u) return gal("id_sub_sls", `SLS ${idSub} belum dibagi untuk updating.`);
+    if (u.status !== "SELESAI") return gal("id_sub_sls", `SLS ${idSub} belum Selesai updating.`);
+    if (!u.tugasId) return gal("id_sub_sls", `SLS ${idSub} tidak punya petugas. Bagikan dulu di tab Alokasi.`);
+    if (!u.aktif) return gal("id_sub_sls", `Petugas SLS ${idSub} nonaktif. Pindahkan SLS dulu di tab Alokasi.`);
+    tugasId = u.tugasId;
+    petugasDiabaikan = idPeg !== "" && k.tugasByIdPegawai.get(idPeg.toLowerCase()) !== u.tugasId;
+  } else if (idPeg) {
+    const t = k.tugasByIdPegawai.get(idPeg.toLowerCase());
+    if (!t) return gal("id_pegawai_petugas", `Petugas ${idPeg} tidak ditemukan / nonaktif / belum ada di Penugasan kegiatan ini.`);
+    tugasId = t;
+  }
+
+  const kosongNull = (v: string | null | undefined) => {
+    const t = (v ?? "").trim();
+    return t === "" ? null : t;
+  };
+  return {
+    ok: true,
+    petugasDiabaikan,
+    data: {
+      jenis_sampel: jenis,
+      tugas_id: tugasId,
+      id_sub_sls: idSub,
+      kec_id: kecId,
+      desa_id: desaId,
+      nks: kosongNull(row.nks),
+      no_urut_ruta: kosongNull(row.no_urut_ruta),
+      nama_responden: nama,
+      alamat: kosongNull(row.alamat),
+      keterangan: kosongNull(row.keterangan),
+    },
+  };
+}
+
+===== src/lib/sampel-foto.ts =====
+/**
+ * P5.2 — Aturan foto sampel (murni; aman di client & server).
+ * Dipakai `api/kegiatan/[id]/sampel/foto/route.ts`, `api/kegiatan/[id]/sampel/route.ts` (blok BERHASIL),
+ * `lib/foto-client.ts`, `SampelFotoPanel.tsx`, `SampelTugasPanel.tsx`, dan `(mobile)/petugas/[id]/page.tsx`.
+ */
+import { DOKUMEN_MAX_BYTES, periksaFileUpload } from "@/lib/validators";
+import { periksaUbahStatus, type SampelRingkas } from "@/lib/sampel-status";
+
+/** Maksimum foto per sampel (pagar; foto dibaca Google Docs di P6.x, jadi dibatasi). */
+export const FOTO_MAKS_PER_SAMPEL = 5;
+/** Format yang diterima (Google Docs hanya menarik JPEG/PNG/GIF dari URL publik). */
+export const FOTO_FORMAT_IZIN = "jpg,jpeg,png";
+/** Batas body Route Handler Vercel (sama dengan dokumen P3.2). */
+export const FOTO_MAKS_BYTE = DOKUMEN_MAX_BYTES;
+/** Opsi `browser-image-compression`: foto kamera 3-8 MB menjadi ±0,3-1 MB. */
+export const FOTO_KOMPRES = { maxSizeMB: 0.6, maxWidthOrHeight: 1600, initialQuality: 0.8 } as const;
+
+/** null = lolos. Ukuran + ekstensi (jpg/jpeg/png). */
+export function periksaFileFoto(namaFile: string, ukuranByte: number): string | null {
+  return periksaFileUpload({ namaFile, ukuranByte, formatIzin: FOTO_FORMAT_IZIN });
+}
+
+/** null = boleh. Aturan `wajib_foto_sampel`: status BERHASIL butuh >= 1 foto. */
+export function periksaBerhasilButuhFoto(wajibFoto: boolean, jumlahFoto: number): string | null {
+  if (!wajibFoto) return null;
+  return jumlahFoto >= 1 ? null : "Kegiatan ini mewajibkan foto sampel. Unggah minimal 1 foto sebelum menandai Berhasil.";
+}
+
+/** null = boleh. Sampel harus bisa diisi (bukan DIGANTI / TIDAK_DIGUNAKAN / cadangan belum dipakai) dan belum penuh. */
+export function periksaUnggahFoto(
+  s: Pick<SampelRingkas, "jenis_sampel" | "status_sampel" | "menggantikan_sampel_id">,
+  jumlahFoto: number,
+): string | null {
+  const tolak = periksaUbahStatus(s);
+  if (tolak) return tolak;
+  if (jumlahFoto >= FOTO_MAKS_PER_SAMPEL) return `Jumlah foto sampel ini sudah mencapai batas ${FOTO_MAKS_PER_SAMPEL}. Hapus yang tidak perlu.`;
+  return null;
+}
+
+/** null = boleh. Sampel BERHASIL pada kegiatan wajib foto tidak boleh kehilangan foto terakhirnya. */
+export function periksaHapusFoto(i: { wajibFoto: boolean; statusSampel: string; jumlahFoto: number }): string | null {
+  if (i.wajibFoto && i.statusSampel === "BERHASIL" && i.jumlahFoto <= 1) {
+    return "Sampel ini berstatus Berhasil dan wajib punya minimal 1 foto. Tambah foto pengganti dulu, atau kembalikan status ke Belum.";
+  }
+  return null;
+}
+
+/** Nama file foto di Drive: foto_<nks>_<ruta>_<stempel>.<ext> (hanya huruf/angka/-). */
+export function namaFileFoto(s: { nks: string | null; no_urut_ruta: string | null }, stempel: number, ekstensi: string): string {
+  const aman = (v: string | null, f: string) => (v ?? "").replace(/[^A-Za-z0-9-]/g, "").slice(0, 30) || f;
+  const ext = ekstensi.toLowerCase() === "png" ? "png" : "jpg";
+  return `foto_${aman(s.nks, "tanpa-nks")}_${aman(s.no_urut_ruta, "0")}_${stempel}.${ext}`;
+}
+
+/** Thumbnail publik Drive (file berizin "anyone with link"). */
+export function urlThumbFoto(driveFileId: string, lebar = 320): string {
+  return `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w${lebar}`;
+}
+
+/** Ambil id file Drive dari URL (".../d/<id>/..." atau "?id=<id>"); null bila tak ada. */
+export function idDariUrlDrive(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const m = url.match(/\/d\/([\w-]+)/) ?? url.match(/[?&]id=([\w-]+)/);
+  return m ? m[1] : null;
+}
+
+/** Thumbnail alternatif (host lain) dipakai sebagai cadangan saat drive.google.com/thumbnail kena 429. */
+export function urlThumbAlternatif(driveFileId: string, lebar = 320): string {
+  return `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveFileId)}=w${lebar}`;
+}
+
+/** Daftar sumber thumbnail berurutan (utama, lalu alternatif) untuk satu foto; tanpa duplikat. URL lewat API aplikasi (diawali "/") dipakai sendirian, tanpa cadangan Google. */
+export function daftarSumberThumb(thumbUrl: string | null | undefined, fileUrl: string | null | undefined, lebar = 320): string[] {
+  if (thumbUrl?.startsWith("/")) return [thumbUrl];
+  const id = idDariUrlDrive(thumbUrl) ?? idDariUrlDrive(fileUrl);
+  const hasil: string[] = [];
+  if (thumbUrl) hasil.push(thumbUrl);
+  else if (id) hasil.push(urlThumbFoto(id, lebar));
+  if (id) hasil.push(urlThumbAlternatif(id, lebar));
+  return Array.from(new Set(hasil));
+}
+===== src/lib/sampel-mobile.ts =====
+/**
+ * P5.1b — Pembantu murni (tanpa dependensi; aman di client & server) untuk tampilan mobile Petugas:
+ * persen pribadi, pencarian, dan pengelompokan sampel Kecamatan -> Desa.
+ */
+
+export interface ItemMobile {
+  sampel_id: string;
+  jenis_sampel: string;
+  status_sampel: string;
+  menggantikan_sampel_id: string | null;
+  nama_responden: string;
+  alamat: string | null;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  nama_kec: string;
+  nama_desa: string;
+}
+
+export interface KelompokDesa<T> {
+  kunci: string;
+  nama_desa: string;
+  items: T[];
+  /** Sampel UTAMA (selain TIDAK_DIGUNAKAN) di desa ini. */
+  jumlah_utama: number;
+  /** UTAMA yang sudah BERHASIL / NON_RESPON / DIGANTI. */
+  selesai: number;
+  /** UTAMA yang masih BELUM. */
+  belum: number;
+}
+
+export interface KelompokKec<T> {
+  nama_kec: string;
+  desa: KelompokDesa<T>[];
+}
+
+/** 0..100; penyebut 0 -> 0. */
+export function persenDitangani(ditangani: number, utama: number): number {
+  if (!(utama > 0)) return 0;
+  return Math.max(0, Math.min(100, Math.round((ditangani / utama) * 100)));
+}
+
+export function cocokCari(i: ItemMobile, q: string): boolean {
+  const kata = q.trim().toLowerCase();
+  if (!kata) return true;
+  const gudang = `${i.nama_responden ?? ""} ${i.alamat ?? ""} ${i.nks ?? ""} ${i.no_urut_ruta ?? ""} ${i.nama_desa ?? ""} ${i.nama_kec ?? ""}`.toLowerCase();
+  return kata.split(/\s+/).every((k) => gudang.includes(k));
+}
+
+/** Cadangan yang belum dipakai disembunyikan kecuali diminta; utama & cadangan yang sudah dipakai selalu tampil. */
+export function tampilkanItem(i: Pick<ItemMobile, "jenis_sampel" | "status_sampel" | "menggantikan_sampel_id">, tampilCadangan: boolean): boolean {
+  if (i.jenis_sampel !== "CADANGAN") return true;
+  return tampilCadangan || i.menggantikan_sampel_id !== null || i.status_sampel !== "BELUM";
+}
+
+const SELESAI = new Set(["BERHASIL", "NON_RESPON", "DIGANTI"]);
+
+export function kelompokkanSampel<T extends ItemMobile>(items: T[], opsi: { q?: string; tampilCadangan?: boolean }): KelompokKec<T>[] {
+  const q = opsi.q ?? "";
+  const peta = new Map<string, Map<string, KelompokDesa<T>>>();
+  for (const i of items) {
+    if (!tampilkanItem(i, !!opsi.tampilCadangan) || !cocokCari(i, q)) continue;
+    const kec = (i.nama_kec ?? "").trim() || "Tanpa kecamatan";
+    const desa = (i.nama_desa ?? "").trim() || "Tanpa desa";
+    let dalam = peta.get(kec);
+    if (!dalam) peta.set(kec, (dalam = new Map()));
+    let g = dalam.get(desa);
+    if (!g) dalam.set(desa, (g = { kunci: `${kec}||${desa}`, nama_desa: desa, items: [], jumlah_utama: 0, selesai: 0, belum: 0 }));
+    g.items.push(i);
+    if (i.jenis_sampel === "UTAMA" && i.status_sampel !== "TIDAK_DIGUNAKAN") {
+      g.jumlah_utama++;
+      if (SELESAI.has(i.status_sampel)) g.selesai++;
+      else if (i.status_sampel === "BELUM") g.belum++;
+    }
+  }
+  const urut = (a: string, b: string) => a.localeCompare(b, "id");
+  return [...peta.entries()]
+    .sort((a, b) => urut(a[0], b[0]))
+    .map(([nama_kec, dalam]) => ({ nama_kec, desa: [...dalam.values()].sort((a, b) => urut(a.nama_desa, b.nama_desa)) }));
+}
+
+===== src/app/(main)/kegiatan/[id]/SampelFotoPanel.tsx =====
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { siapkanFotoSampel } from "@/lib/foto-client";
+import FotoThumb from "./FotoThumb";
+import { konfirmasi, toast, MemuatPanel, Sibuk, ProgressUpload } from "@/components/umpan-balik";
+import { uploadXhr } from "@/lib/uploadXhr";
+import { FOTO_MAKS_BYTE, FOTO_MAKS_PER_SAMPEL, periksaFileFoto } from "@/lib/sampel-foto";
+
+/**
+ * P5.2 — Foto satu sampel: daftar thumbnail, ambil dari kamera (<input capture>) / galeri, hapus.
+ * Dipakai `SampelTugasPanel` (desktop) dan `(mobile)/petugas/[id]/page.tsx`. API: `/api/kegiatan/[id]/sampel/foto`.
+ * Foto dikompres di browser (lib/foto-client.ts) lalu diunggah BERURUTAN (pola P3.2: folder Drive tidak atomik).
+ * `onJumlah(n)` dipanggil tiap jumlah foto diketahui/berubah agar pemanggil bisa membuka tombol "Simpan: Berhasil".
+ */
+
+interface Foto {
+  foto_id: string;
+  drive_url: string | null;
+  thumb_url: string | null;
+  uploaded_at: string | null;
+}
+
+interface Props {
+  kegiatanId: string;
+  sampelId: string;
+  /** false = hanya-lihat (Pengawas / kegiatan ARSIP): tombol unggah & hapus disembunyikan. */
+  bisaUbah: boolean;
+  /** true = tombol besar untuk layar sentuh (tampilan mobile). */
+  besar?: boolean;
+  onJumlah?: (n: number) => void;
+}
+
+export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar, onJumlah }: Props) {
+  const base = `/api/kegiatan/${kegiatanId}/sampel/foto`;
+  const [items, setItems] = useState<Foto[]>([]);
+  const [maks, setMaks] = useState(FOTO_MAKS_PER_SAMPEL);
+  const [bisaDiubah, setBisaDiubah] = useState(bisaUbah);
+  const [muat, setMuat] = useState(true);
+  const [proses, setProses] = useState<string | null>(null);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [naik, setNaik] = useState<{ nama: string; persen: number } | null>(null);
+  const kameraRef = useRef<HTMLInputElement>(null);
+  const galeriRef = useRef<HTMLInputElement>(null);
+  const onJumlahRef = useRef(onJumlah);
+  onJumlahRef.current = onJumlah;
+
+  const muatFoto = useCallback(async () => {
+    try {
+      const res = await fetch(`${base}?sampel_id=${sampelId}`, { cache: "no-store" });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j) {
+        setGalat(j?.error ?? "Gagal memuat foto.");
+        return;
+      }
+      const daftar = (j.items as Foto[]) ?? [];
+      setItems(daftar);
+      setMaks(Number(j.maks) || FOTO_MAKS_PER_SAMPEL);
+      setBisaDiubah(!!j.bisa_ubah && bisaUbah);
+      setGalat(null);
+      onJumlahRef.current?.(daftar.length);
+    } catch {
+      setGalat("Gagal memuat foto. Periksa koneksi Anda.");
+    } finally {
+      setMuat(false);
+    }
+  }, [base, sampelId, bisaUbah]);
+
+  useEffect(() => {
+    void muatFoto();
+  }, [muatFoto]);
+
+  async function unggah(daftar: FileList | null) {
+    const files = daftar ? Array.from(daftar) : [];
+    if (files.length === 0) return;
+    if (items.length + files.length > maks) {
+      setGalat(`Maksimal ${maks} foto per sampel (sudah ada ${items.length}).`);
+      return;
+    }
+    setGalat(null);
+    let gagal: string | null = null;
+    for (let n = 0; n < files.length; n++) {
+      const label = files.length > 1 ? ` ${n + 1}/${files.length}` : "";
+      try {
+        setProses(`Mengompres foto${label}…`);
+        const siap = await siapkanFotoSampel(files[n]);
+        const pesanLokal = periksaFileFoto(siap.name, siap.size);
+        if (pesanLokal) {
+          gagal = pesanLokal;
+          break;
+        }
+        setProses(`Mengunggah foto${label}…`);
+        const fd = new FormData();
+        fd.append("sampel_id", sampelId);
+        fd.append("file", siap);
+        const res = await uploadXhr(base, fd, (persen) => setNaik({ nama: `foto${label}`, persen }));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const j: any = await res.json().catch(() => null);
+        if (!res.ok || !j?.ok) {
+          gagal = j?.error ?? (res.status === 413 ? `Foto terlalu besar (maks ${Math.round(FOTO_MAKS_BYTE / 1048576)} MB).` : "Foto gagal diunggah.");
+          break;
+        }
+      } catch (e) {
+        gagal = e instanceof Error && e.message ? e.message : "Foto gagal diunggah. Periksa koneksi lalu coba lagi.";
+        break;
+      }
+    }
+    setProses(null);
+    setNaik(null);
+    await muatFoto();
+    if (gagal) setGalat(gagal);
+    else toast(`${files.length} foto diunggah`);
+    if (kameraRef.current) kameraRef.current.value = "";
+    if (galeriRef.current) galeriRef.current.value = "";
+  }
+
+  async function hapus(f: Foto) {
+    if (!(await konfirmasi({ judul: "Hapus foto ini?", labelYa: "Hapus", bahaya: true }))) return;
+    setProses("Menghapus foto…");
+    setGalat(null);
+    try {
+      const res = await fetch(`${base}?foto_id=${f.foto_id}`, { method: "DELETE" });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j?.ok) setGalat(j?.error ?? "Foto gagal dihapus.");
+      else toast("Foto dihapus");
+    } catch {
+      setGalat("Foto gagal dihapus. Periksa koneksi lalu coba lagi.");
+    }
+    setProses(null);
+    await muatFoto();
+  }
+
+  const penuh = items.length >= maks;
+  const tombol = besar ? "min-h-11 rounded-xl px-4 text-sm font-semibold" : "rounded-lg px-3 py-1 text-xs font-medium";
+
+  return (
+    <div className="space-y-2">
+      <p className={`${besar ? "text-sm" : "text-xs"} font-medium text-slate-700`}>
+        Foto sampel ({items.length} / {maks})
+      </p>
+      {muat && <MemuatPanel nama="foto" baris={2} />}
+      {naik && <ProgressUpload nama={naik.nama} persen={naik.persen} />}
+      {!muat && items.length === 0 && <p className="text-xs text-slate-500">Belum ada foto.</p>}
+
+      {items.length > 0 && (
+        <ul className="grid grid-cols-3 gap-2">
+          {items.map((f, n) => (
+            <li key={f.foto_id} className="relative overflow-hidden rounded-lg border border-slate-200 bg-white">
+              <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto sampel ${n + 1}`} label={`Foto ${n + 1}`} />
+              {bisaDiubah && (
+                <button
+                  type="button"
+                  disabled={!!proses}
+                  onClick={() => void hapus(f)}
+                  aria-label={`Hapus foto ${n + 1}`}
+                  className="absolute right-1 top-1 flex h-11 w-11 items-center sm:h-8 sm:w-8 justify-center rounded-full bg-black/60 text-sm text-white disabled:opacity-50"
+                >
+                  ×
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {bisaDiubah && (
+        <div className="flex flex-wrap gap-2">
+          <input ref={kameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => void unggah(e.target.files)} />
+          <input ref={galeriRef} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => void unggah(e.target.files)} />
+          <button type="button" disabled={!!proses || penuh} onClick={() => kameraRef.current?.click()} className={`${tombol} bg-blue-600 text-white disabled:opacity-50`}>
+            Ambil foto
+          </button>
+          <button type="button" disabled={!!proses || penuh} onClick={() => galeriRef.current?.click()} className={`${tombol} border border-slate-300 bg-white text-slate-700 disabled:opacity-50`}>
+            Pilih dari galeri
+          </button>
+        </div>
+      )}
+      {proses && (
+        <p className="text-xs text-blue-700">
+          <Sibuk>{proses}</Sibuk>
+        </p>
+      )}
+      {galat && (
+        <p role="alert" className="rounded-lg bg-red-50 p-2 text-xs text-red-700">
+          {galat}
+        </p>
+      )}
+    </div>
+  );
+}
+===== src/app/(main)/kegiatan/[id]/FotoThumb.tsx =====
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { daftarSumberThumb } from "@/lib/sampel-foto";
+
+/**
+ * g1 — Thumbnail foto Drive yang tahan galat 429 (Google membatasi permintaan thumbnail beruntun).
+ *  - Lazy: baru dimuat saat mendekati layar (IntersectionObserver).
+ *  - Antrean global: maksimal 3 pemuatan bersamaan, jeda kecil antar pemuatan.
+ *  - Retry otomatis (backoff + acak) berganti sumber: drive.google.com/thumbnail <-> lh3.googleusercontent.com.
+ *  - Gagal total: kotak pengganti + "Buka foto" (tautan ke file penuh) + tombol "Coba lagi".
+ * Dipakai `SampelFotoPanel` (foto sampel) dan akan dipakai `PerjadinFotoPanel` (g2).
+ */
+
+const MAKS_BERSAMA = 3;
+const JEDA_ANTAR_MS = 120;
+/** Jeda sebelum percobaan ke-n (percobaan pertama langsung). */
+const JEDA_COBA_MS = [0, 800, 2000, 4000, 8000];
+
+let aktif = 0;
+const antrean: Array<() => void> = [];
+
+function berikut() {
+  const s = antrean.shift();
+  if (s) s();
+}
+function antre<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise<T>((res, rej) => {
+    const jalan = () => {
+      aktif++;
+      fn()
+        .then(res, rej)
+        .finally(() => {
+          aktif--;
+          setTimeout(berikut, JEDA_ANTAR_MS);
+        });
+    };
+    if (aktif < MAKS_BERSAMA) jalan();
+    else antrean.push(jalan);
+  });
+}
+
+function muatGambar(src: string): Promise<boolean> {
+  return new Promise((r) => {
+    const im = new Image();
+    im.referrerPolicy = "no-referrer";
+    im.onload = () => r(true);
+    im.onerror = () => r(false);
+    im.src = src;
+  });
+}
+
+const tunggu = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const tambahR = (url: string, n: number) => (n === 0 ? url : `${url}${url.includes("?") ? "&" : "?"}r=${n}`);
+
+interface Props {
+  thumbUrl: string | null;
+  /** Tautan file penuh (drive_url); dibuka di tab baru saat thumbnail diklik. */
+  fileUrl: string | null;
+  alt: string;
+  /** Teks pengganti saat tidak ada pratinjau, mis. "Foto 1". */
+  label: string;
+}
+
+export default function FotoThumb({ thumbUrl, fileUrl, alt, label }: Props) {
+  const sumber = daftarSumberThumb(thumbUrl, fileUrl);
+  const kunciSumber = sumber.join("|");
+  const wadah = useRef<HTMLDivElement>(null);
+  const [terlihat, setTerlihat] = useState(false);
+  const [ulang, setUlang] = useState(0);
+  const [status, setStatus] = useState<"antri" | "muat" | "ok" | "gagal">("antri");
+  const [src, setSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = wadah.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setTerlihat(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (es) => {
+        if (es.some((e) => e.isIntersecting)) {
+          setTerlihat(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: "120px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!terlihat) return;
+    const daftar = kunciSumber ? kunciSumber.split("|") : [];
+    if (daftar.length === 0) {
+      setStatus("gagal");
+      return;
+    }
+    let batal = false;
+    (async () => {
+      setStatus("muat");
+      for (let n = 0; n < JEDA_COBA_MS.length; n++) {
+        if (n > 0) await tunggu(JEDA_COBA_MS[n] + Math.random() * 500);
+        if (batal) return;
+        const coba = tambahR(daftar[n % daftar.length], n);
+        const ok = await antre(() => muatGambar(coba));
+        if (batal) return;
+        if (ok) {
+          setSrc(coba);
+          setStatus("ok");
+          return;
+        }
+      }
+      if (!batal) setStatus("gagal");
+    })();
+    return () => {
+      batal = true;
+    };
+  }, [terlihat, ulang, kunciSumber]);
+
+  return (
+    <div ref={wadah} className="relative aspect-square bg-slate-100">
+      <a href={fileUrl ?? undefined} target="_blank" rel="noopener noreferrer" className="block h-full w-full" aria-label={`Buka ${alt}`}>
+        {status === "ok" && src ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={src} alt={alt} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+        ) : status === "gagal" ? (
+          <span className="flex h-full flex-col items-center justify-center gap-0.5 px-1 text-center text-[11px] leading-tight text-slate-500">
+            <span>{label}</span>
+            <span className="font-medium text-blue-700 underline">Buka foto</span>
+          </span>
+        ) : (
+          <span className="flex h-full items-center justify-center text-[11px] text-slate-400">Memuat…</span>
+        )}
+      </a>
+      {status === "gagal" && sumber.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setUlang((u) => u + 1)}
+          className="absolute bottom-1 left-1 rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 shadow-sm"
+        >
+          Coba lagi
+        </button>
+      )}
+    </div>
+  );
+}

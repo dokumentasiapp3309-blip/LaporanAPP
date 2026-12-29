@@ -5,6 +5,7 @@ import Link from "next/link";
 import PulsaBeranda from "../PulsaBeranda";
 import { useRevisiSaya } from "../useRevisiSaya";
 import { Skeleton } from "@/components/umpan-balik";
+import { KeadaanGagal } from "@/components/ui";
 import { useEffect, useState } from "react";
 
 /** P5.1b — /petugas: kartu kegiatan Lapangan milik petugas + bar progres PRIBADI (sampel utama ditangani / target saya). */
@@ -69,6 +70,7 @@ export default function PetugasBeranda() {
   const revisi = useRevisiSaya();
   const [items, setItems] = useState<ItemKegiatan[] | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
+  const [coba, setCoba] = useState(0);
 
   useEffect(() => {
     let batal = false;
@@ -86,7 +88,7 @@ export default function PetugasBeranda() {
     return () => {
       batal = true;
     };
-  }, []);
+  }, [coba]);
 
   const perluRevisi = new Set(revisi.items.map((x) => x.kegiatan_id));
   const tuntas = (k: ItemKegiatan) => k.progres.utama > 0 && k.progres.persen === 100 && !perluRevisi.has(k.kegiatan_id);
@@ -117,7 +119,15 @@ export default function PetugasBeranda() {
       </section>
 
       {revisi.galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">Gagal memuat status revisi laporan.</p>}
-      {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
+      {galat && (
+        <KeadaanGagal
+          pesan={galat}
+          onCobaLagi={() => {
+            setGalat(null);
+            setCoba((n) => n + 1);
+          }}
+        />
+      )}
       {!items && !galat && <Skeleton baris={4} />}
       {items && items.length === 0 && (
         <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">

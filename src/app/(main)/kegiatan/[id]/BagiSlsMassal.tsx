@@ -13,6 +13,7 @@ interface BarisPratinjau {
   nama_sls: string;
   nama_desa: string;
   nama_kec: string;
+  pemilik_id: string | null;
   pemilik_lama: string;
 }
 interface Pratinjau {
@@ -76,12 +77,16 @@ export default function BagiSlsMassal(props: {
 
   async function simpan() {
     if (!pratinjau) return;
-    const j = await kirim<{ disimpan: number; dilewati: number }>(JSON.stringify({ entri: pratinjau.entri, simpan: true, pindahkan }), true);
+    const dilihat = Object.fromEntries(pratinjau.baris.map((b) => [b.id_sub_sls, b.pemilik_id]));
+    const j = await kirim<{ disimpan: number; dilewati: number; terkunci: number }>(JSON.stringify({ entri: pratinjau.entri, simpan: true, pindahkan, dilihat }), true);
     if (!j) return;
     setPratinjau(null);
     if (asalKetik) setTeks("");
     toast(`${j.disimpan} SLS disimpan`, {
-      daftar: [...new Set(pratinjau.baris.map((b) => props.namaPetugas.get(b.tugas_id) ?? "-"))].map((n) => `Untuk ${n}`).concat(j.dilewati ? [`${j.dilewati} milik petugas lain tidak dipindahkan`] : []),
+      daftar: [...new Set(pratinjau.baris.filter((b) => b.ket === "BARU" || (pindahkan && b.ket === "PINDAH")).map((b) => props.namaPetugas.get(b.tugas_id) ?? "-"))]
+        .map((n) => `Untuk ${n}`)
+        .concat(j.dilewati ? [`${j.dilewati} milik petugas lain tidak dipindahkan`] : [])
+        .concat(j.terkunci ? [`${j.terkunci} sudah ada sampel, tidak dipindahkan`] : []),
     });
     await props.onSimpan();
   }
@@ -90,7 +95,7 @@ export default function BagiSlsMassal(props: {
   const adaGalat = Boolean(pratinjau && (pratinjau.galat_berkas.length || pratinjau.baris.some((b) => ketGalat(b.ket))));
   const akanDisimpan = hitung("BARU") + (pindahkan ? hitung("PINDAH") : 0);
   // Bermasalah di atas agar langsung terlihat.
-  const urut = pratinjau ? [...pratinjau.baris].sort((a, b) => Number(ketGalat(b.ket)) - Number(ketGalat(a.ket)) || Number(b.ket === "PINDAH") - Number(a.ket === "PINDAH")) : [];
+  const urut = pratinjau ? [...pratinjau.baris].sort((a, b) => Number(ketGalat(b.ket)) - Number(ketGalat(a.ket)) || Number(b.ket === "TERKUNCI") - Number(a.ket === "TERKUNCI") || Number(b.ket === "PINDAH") - Number(a.ket === "PINDAH")) : [];
   const jumlahKetik = pecahSls(teks).length;
 
   return (
@@ -154,9 +159,9 @@ export default function BagiSlsMassal(props: {
                     {b.id_sub_sls} → {props.namaPetugas.get(b.tugas_id) ?? ""}
                   </span>
                 </span>
-                <span className={`rounded px-1.5 py-0.5 font-medium ${ketGalat(b.ket) ? "bg-red-100 text-red-700" : b.ket === "PINDAH" ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-700"}`}>
+                <span className={`rounded px-1.5 py-0.5 font-medium ${ketGalat(b.ket) ? "bg-red-100 text-red-700" : b.ket === "PINDAH" || b.ket === "TERKUNCI" ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-700"}`}>
                   {LABEL_KET_BAGI[b.ket]}
-                  {b.ket === "PINDAH" && b.pemilik_lama ? `: ${b.pemilik_lama}` : ""}
+                  {(b.ket === "PINDAH" || b.ket === "TERKUNCI") && b.pemilik_lama ? `: ${b.pemilik_lama}` : ""}
                 </span>
               </li>
             ))}

@@ -1,6 +1,16 @@
 import "server-only";
 import { google, type docs_v1 } from "googleapis";
-import { getDriveClient, getGoogleAuth, bukaPublik, tutupPublik, uploadFileToDrive } from "@/lib/drive";
+import {
+  getDriveClient,
+  getGoogleAuth,
+  bukaPublik,
+  tutupPublik,
+  uploadFileToDrive,
+  trashDriveFile,
+  withRetry,
+  kodeGalat,
+  sanitizeName,
+} from "@/lib/drive";
 
 /**
  * Generator dokumen dari Template Google Docs ({{placeholder}}) -> PDF & DOCX.
@@ -224,24 +234,6 @@ function normalizeValue(v: DocDataValue): string {
 
 function normalizeKey(key: string): string {
   return key.trim().replace(/^\{\{\s*/, "").replace(/\s*\}\}$/, "");
-}
-
-async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
-  let lastErr: unknown;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastErr = err;
-      const e = err as { code?: number | string; status?: number };
-      const code = Number(e?.code ?? e?.status);
-      const transient =
-        code === 429 || (code >= 500 && code < 600) || Number.isNaN(code);
-      if (!transient || i === attempts - 1) break;
-      await new Promise((r) => setTimeout(r, 400 * 2 ** i));
-    }
-  }
-  throw lastErr;
 }
 
 /**
@@ -493,13 +485,15 @@ async function fillDynamicTable(
   // Tanpa data: hapus baris template (atau kosongkan bila itu satu-satunya baris).
   const blank = n === 0;
   if (blank && tableRows.length > 1) {
-    await withRetry(() =>
-      docs.documents.batchUpdate({
-        documentId,
-        requestBody: {
-          requests: [{ deleteTableRow: { tableCellLocation: location(rowIdx) } }],
-        },
-      })
+    await withRetry(
+      () =>
+        docs.documents.batchUpdate({
+          documentId,
+          requestBody: {
+            requests: [{ deleteTableRow: { tableCellLocation: location(rowIdx) } }],
+          },
+        }),
+      { aman: false }
     );
     return true;
   }
@@ -509,18 +503,20 @@ async function fillDynamicTable(
   // Gandakan baris template (n - 1 baris baru tepat di bawahnya).
   let current = first.data;
   if (dataRows.length > 1) {
-    await withRetry(() =>
-      docs.documents.batchUpdate({
-        documentId,
-        requestBody: {
-          requests: Array.from({ length: dataRows.length - 1 }, () => ({
-            insertTableRow: {
-              tableCellLocation: location(rowIdx),
-              insertBelow: true,
-            },
-          })),
-        },
-      })
+    await withRetry(
+      () =>
+        docs.documents.batchUpdate({
+          documentId,
+          requestBody: {
+            requests: Array.from({ length: dataRows.length - 1 }, () => ({
+              insertTableRow: {
+                tableCellLocation: location(rowIdx),
+                insertBelow: true,
+              },
+            })),
+          },
+        }),
+      { aman: false }
     );
     const refreshed = await withRetry(() => docs.documents.get({ documentId }));
     current = refreshed.data;
@@ -554,11 +550,13 @@ async function fillDynamicTable(
 
   for (let i = 0; i < requests.length; i += BATCH_SIZE * 4) {
     const slice = requests.slice(i, i + BATCH_SIZE * 4);
-    await withRetry(() =>
-      docs.documents.batchUpdate({
-        documentId,
-        requestBody: { requests: slice },
-      })
+    await withRetry(
+      () =>
+        docs.documents.batchUpdate({
+          documentId,
+          requestBody: { requests: slice },
+        }),
+      { aman: false }
     );
   }
   return true;
@@ -590,6 +588,7 @@ async function insertPhotos(
     photo: DocPhoto;
     index: number;
     length: number;
+    teks: string;
   }
   const found: Occurrence[] = [];
   const seen = new Set<string>();
@@ -602,7 +601,7 @@ async function insertPhotos(
       const re = placeholderRegex(photo.key, "g");
       let m: RegExpExecArray | null;
       while ((m = re.exec(text)) !== null) {
-        found.push({ photo, index: base + m.index, length: m[0].length });
+        found.push({ photo, index: base + m.index, length: m[0].length, teks: m[0] });
         seen.add(normalizeKey(photo.key));
       }
     }
@@ -614,48 +613,69 @@ async function insertPhotos(
   const gagal: string[] = [];
 
   found.sort((a, b) => b.index - a.index);
+  // Teks placeholder yang gagal; dibersihkan sesudah semua foto agar indeks tidak bergeser.
+  const sisa = new Set<string>();
   for (const occ of found) {
     const range = {
       startIndex: occ.index,
       endIndex: occ.index + occ.length,
     };
-    try {
-      await withRetry(() =>
-        docs.documents.batchUpdate({
-          documentId,
-          requestBody: {
-            requests: [
-              { deleteContentRange: { range } },
-              {
-                insertInlineImage: {
-                  location: { index: occ.index },
-                  uri: photoUrl(occ.photo),
-                  objectSize: {
-                    width: {
-                      magnitude: occ.photo.maxWidthPt ?? DEFAULT_FOTO_W_PT,
-                      unit: "PT",
-                    },
-                    height: {
-                      magnitude: occ.photo.maxHeightPt ?? DEFAULT_FOTO_H_PT,
-                      unit: "PT",
+    const sisip = () =>
+      withRetry(
+        () =>
+          docs.documents.batchUpdate({
+            documentId,
+            requestBody: {
+              requests: [
+                { deleteContentRange: { range } },
+                {
+                  insertInlineImage: {
+                    location: { index: occ.index },
+                    uri: photoUrl(occ.photo),
+                    objectSize: {
+                      width: {
+                        magnitude: occ.photo.maxWidthPt ?? DEFAULT_FOTO_W_PT,
+                        unit: "PT",
+                      },
+                      height: {
+                        magnitude: occ.photo.maxHeightPt ?? DEFAULT_FOTO_H_PT,
+                        unit: "PT",
+                      },
                     },
                   },
                 },
-              },
-            ],
-          },
-        })
+              ],
+            },
+          }),
+        { aman: false }
       );
-    } catch {
+    try {
+      try {
+        await sisip();
+      } catch (err) {
+        // 400 = ditolak Google (belum ada yang berubah), mis. izin foto ditutup cetak lain. Coba sekali lagi.
+        if (kodeGalat(err) !== 400 || !occ.photo.fileId) throw err;
+        await bukaPublik(occ.photo.fileId);
+        await sisip();
+      }
+    } catch (err) {
+      console.error("[docgen] foto gagal disisipkan:", occ.photo.key, err);
       const key = normalizeKey(occ.photo.key);
       if (!gagal.includes(key)) gagal.push(key);
-      await withRetry(() =>
-        docs.documents.batchUpdate({
-          documentId,
-          requestBody: { requests: [{ deleteContentRange: { range } }] },
-        })
-      ).catch(() => undefined);
+      sisa.add(occ.teks);
     }
+  }
+  if (sisa.size) {
+    await withRetry(() =>
+      docs.documents.batchUpdate({
+        documentId,
+        requestBody: {
+          requests: Array.from(sisa, (t) => ({
+            replaceAllText: { containsText: { text: t, matchCase: true }, replaceText: "" },
+          })),
+        },
+      })
+    ).catch((err) => console.error("[docgen] bersihkan placeholder foto:", err));
   }
   return { tidakDitemukan, gagal };
 }
@@ -677,22 +697,9 @@ async function exportDoc(
 }
 
 function safeFileBase(name: string): string {
-  const cleaned = name
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
-    .replace(/[\\/]/g, "-")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 140);
-  return cleaned || "dokumen";
+  return sanitizeName(name, "dokumen").slice(0, 140);
 }
 
-/**
- * Salin template Google Docs -> isi tabel dinamis -> ganti {{placeholder}} ->
- * sisip foto -> export PDF & DOCX ->
- * upload keduanya ke Drive (privat) -> hapus salinan Docs
- * sementara. Template asli tidak pernah diubah.
- */
 export interface ParagrafTemplate {
   teks: string;
   /** Nomor baris tabel terdalam (urutan dokumen), null bila di luar tabel. */
@@ -731,6 +738,12 @@ export async function bacaPlaceholder(documentId: string): Promise<Set<string>> 
   return hasil;
 }
 
+/**
+ * Salin template Google Docs -> isi tabel dinamis -> ganti {{placeholder}} ->
+ * sisip foto -> export PDF & DOCX ->
+ * upload keduanya ke Drive (privat) -> hapus salinan Docs
+ * sementara. Template asli tidak pernah diubah.
+ */
 export async function renderDocFromTemplate(
   input: RenderDocFromTemplateInput
 ): Promise<RenderedDoc> {
@@ -746,12 +759,14 @@ export async function renderDocFromTemplate(
 
   const base = safeFileBase(input.outName);
 
-  const copy = await withRetry(() =>
-    drive.files.copy({
-      fileId: input.templateId,
-      requestBody: { name: `${base} (sementara)`, parents: [folderId] },
-      fields: "id, mimeType",
-    })
+  const copy = await withRetry(
+    () =>
+      drive.files.copy({
+        fileId: input.templateId,
+        requestBody: { name: `${base} (sementara)`, parents: [folderId] },
+        fields: "id, mimeType",
+      }),
+    { aman: false }
   );
   const tempId = copy.data.id;
   if (!tempId) throw new Error("Gagal menyalin template Google Docs.");
@@ -793,7 +808,7 @@ export async function renderDocFromTemplate(
       exportDoc(tempId, MIME_DOCX),
     ]);
 
-    const [pdf, docx] = await Promise.all([
+    const unggah = await Promise.allSettled([
       uploadFileToDrive({
         buffer: pdfBuf,
         fileName: `${base}.pdf`,
@@ -807,6 +822,20 @@ export async function renderDocFromTemplate(
         folderId,
       }),
     ]);
+    const [hasilPdf, hasilDocx] = unggah;
+    if (hasilPdf.status === "rejected" || hasilDocx.status === "rejected") {
+      // Jangan tinggalkan pasangan yang berhasil sebagai file yatim.
+      await Promise.all(
+        unggah.map((u) =>
+          u.status === "fulfilled"
+            ? trashDriveFile(u.value.fileId).catch((e) => console.error("[docgen] bersihkan Drive:", e))
+            : undefined
+        )
+      );
+      throw unggah.find((u) => u.status === "rejected")?.reason;
+    }
+    const pdf = hasilPdf.value;
+    const docx = hasilDocx.value;
 
     return {
       pdfId: pdf.fileId,

@@ -1,0 +1,1451 @@
+# S20 Updating SLS
+
+===== src/app/(main)/kegiatan/[id]/UpdatingPanel.tsx =====
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { LABEL_STATUS_UPDATING, MAKS_SLS_SEKALI, STATUS_UPDATING, type StatusUpdating } from "@/lib/updating";
+import { namaKembar } from "@/lib/domisili";
+import { IkonSegarkan } from "@/components/ikon";
+import { konfirmasi, Skeleton, TombolProses, toast, MemuatPanel } from "@/components/umpan-balik";
+import { labelWilayah, urutKode } from "@/lib/wilayah";
+import BagiSlsMassal from "./BagiSlsMassal";
+import PilihOrang from "./PilihOrang";
+
+/**
+ * 12.2/12.2b — Updating SLS. mode "bagi" (tab Alokasi): pengelola membagi, memindah, membatalkan.
+ * mode "pantau" (tab Persiapan): status Belum/Sedang/Selesai, hanya-lihat. Panel menyembunyikan diri (render null) bila API menolak akses / updating tidak aktif.
+ */
+
+interface ItemSls {
+  id_sub_sls: string;
+  nama_sls: string;
+  nama_desa: string;
+  nama_kec: string;
+  tugas_id: string | null;
+  nama_petugas: string;
+  status: StatusUpdating;
+  status_at: string | null;
+}
+interface Data {
+  arsip: boolean;
+  pengelola: boolean;
+  items: ItemSls[];
+  petugas: { tugas_id: string; nama: string; status_pegawai: string; domisili: string }[];
+}
+interface Pilihan {
+  id: string;
+  nama: string;
+  kode?: string;
+}
+
+const INPUT = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 disabled:bg-gray-50";
+const WARNA: Record<StatusUpdating, string> = {
+  BELUM: "bg-gray-100 text-gray-700",
+  SEDANG: "bg-amber-100 text-amber-800",
+  SELESAI: "bg-green-100 text-green-700",
+};
+const TANPA = "tanpa";
+
+function waktu(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" });
+}
+
+async function minta<T>(url: string, init?: RequestInit): Promise<{ ok: boolean; status: number; j: (T & { error?: string }) | null }> {
+  try {
+    const res = await fetch(url, { cache: "no-store", ...init });
+    return { ok: res.ok, status: res.status, j: (await res.json().catch(() => null)) as (T & { error?: string }) | null };
+  } catch {
+    return { ok: false, status: 0, j: null };
+  }
+}
+
+interface Props {
+  kegiatanId: string;
+  bisaUbah: boolean;
+  mode: "bagi" | "pantau";
+  /** Naik setelah penugasan berubah agar daftar Pencacah dimuat ulang. */
+  versi?: number;
+}
+
+export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }: Props) {
+  const url = `/api/kegiatan/${kegiatanId}/updating`;
+  const [data, setData] = useState<Data | null>(null);
+  const [sembunyi, setSembunyi] = useState(false);
+  const [galat, setGalat] = useState("");
+  const [proses, setProses] = useState(false);
+
+  // Saringan & pilihan daftar monitoring
+  const [fStatus, setFStatus] = useState<StatusUpdating | "">("");
+  const [fPetugas, setFPetugas] = useState("");
+  const [centang, setCentang] = useState<string[]>([]);
+  const [tujuanPindah, setTujuanPindah] = useState("");
+
+  // Form pembagian dari master
+  const [formBuka, setFormBuka] = useState<boolean | null>(null);
+  const [tujuan, setTujuan] = useState("");
+  const [kec, setKec] = useState<Pilihan[] | null>(null);
+  const [desa, setDesa] = useState<Pilihan[]>([]);
+  const [sls, setSls] = useState<Pilihan[] | null>(null);
+  const [kecId, setKecId] = useState("");
+  const [desaId, setDesaId] = useState("");
+  const [baru, setBaru] = useState<string[]>([]);
+
+  const muat = useCallback(async () => {
+    const r = await minta<Data>(url);
+    if ([403, 404, 409].includes(r.status)) return setSembunyi(true);
+    if (!r.ok || !r.j) return setGalat(r.j?.error ?? "Gagal memuat updating SLS.");
+    setData(r.j);
+    const kosong = r.j.items.length === 0;
+    setFormBuka((b) => b ?? kosong);
+    setGalat("");
+    const ada = new Set(r.j.items.map((x) => x.id_sub_sls));
+    setCentang((c) => c.filter((x) => ada.has(x)));
+  }, [url]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat, versi]);
+
+  const bisaKelola = Boolean(mode === "bagi" && data?.pengelola && !data.arsip && bisaUbah);
+
+  useEffect(() => {
+    if (!bisaKelola) return;
+    void minta<{ pilihan: Pilihan[] }>(`${url}?master=kec`).then((r) => {
+      if (r.ok && r.j) setKec(r.j.pilihan);
+      else setGalat(r.j?.error ?? "Gagal memuat daftar kecamatan.");
+    });
+  }, [bisaKelola, url]);
+
+  useEffect(() => {
+    setDesa([]);
+    setDesaId("");
+    if (!kecId) return;
+    let batal = false;
+    void minta<{ pilihan: Pilihan[] }>(`${url}?master=desa&kec_id=${encodeURIComponent(kecId)}`).then((r) => {
+      if (batal) return;
+      if (r.ok && r.j) setDesa(r.j.pilihan);
+      else setGalat(r.j?.error ?? "Gagal memuat daftar desa.");
+    });
+    return () => {
+      batal = true;
+    };
+  }, [kecId, url]);
+
+  useEffect(() => {
+    setSls(null);
+    setBaru([]);
+    if (!desaId) return;
+    let batal = false;
+    void minta<{ pilihan: Pilihan[] }>(`${url}?master=sls&desa_id=${encodeURIComponent(desaId)}`).then((r) => {
+      if (batal) return;
+      if (r.ok && r.j) setSls(r.j.pilihan);
+      else setGalat(r.j?.error ?? "Gagal memuat daftar SLS.");
+    });
+    return () => {
+      batal = true;
+    };
+  }, [desaId, url]);
+
+  async function tulis(method: "POST" | "DELETE", body: unknown, sukses: (j: { dibagi?: number; dihapus?: number; dipertahankan?: number }) => string, ids: string[] = []) {
+    // Nama diambil sebelum daftar dimuat ulang.
+    const rinci = ids.map((id) => {
+      const x = data?.items.find((i) => i.id_sub_sls === id);
+      return x ? [x.nama_sls || id, x.nama_desa].filter(Boolean).join(", ") : (sls?.find((i) => i.id === id)?.nama || id);
+    });
+    setProses(true);
+    setGalat("");
+    const r = await minta<{ dibagi?: number; dihapus?: number; dipertahankan?: number }>(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (r.ok && r.j) {
+      toast(sukses(r.j), { daftar: r.j.dipertahankan ? [] : rinci });
+      setCentang([]);
+      setBaru([]);
+      await muat();
+    } else toast(r.j?.error ?? "Gagal menyimpan.", { gagal: true });
+    setProses(false);
+  }
+
+  if (sembunyi || (mode === "bagi" && data && !bisaKelola)) return null;
+  if (!data) {
+    return galat ? (
+      <p className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+        {galat}{" "}
+        <button type="button" onClick={() => void muat()} className="font-semibold underline">
+          Coba lagi
+        </button>
+      </p>
+    ) : (
+      <Skeleton />
+    );
+  }
+
+  const jumlah: Record<StatusUpdating, number> = { BELUM: 0, SEDANG: 0, SELESAI: 0 };
+  for (const x of data.items) jumlah[x.status]++;
+  const total = data.items.length;
+  const pemilik = new Map(data.items.map((x) => [x.id_sub_sls, x.nama_petugas || "tanpa petugas"]));
+  const petugasDipakai = new Map<string, string>();
+  for (const x of data.items) petugasDipakai.set(x.tugas_id ?? TANPA, x.tugas_id ? x.nama_petugas : "Tanpa petugas");
+
+  const tampil = data.items
+    .filter((x) => (!fStatus || x.status === fStatus) && (!fPetugas || (x.tugas_id ?? TANPA) === fPetugas))
+    .sort(
+      (a, b) =>
+        a.nama_petugas.localeCompare(b.nama_petugas, "id") ||
+        a.nama_kec.localeCompare(b.nama_kec, "id") ||
+        a.nama_desa.localeCompare(b.nama_desa, "id") ||
+        a.id_sub_sls.localeCompare(b.id_sub_sls),
+    );
+  // Aksi massal hanya untuk baris yang sedang terlihat.
+  const dipilih = tampil.filter((x) => centang.includes(x.id_sub_sls)).map((x) => x.id_sub_sls);
+  const belumDibagi = (sls ?? []).filter((x) => !pemilik.has(x.id)).map((x) => x.id);
+  const balik = (daftar: string[], id: string) => (daftar.includes(id) ? daftar.filter((x) => x !== id) : [...daftar, id]);
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-semibold text-slate-800">{mode === "bagi" ? "SLS untuk Updating" : "Updating SLS"}</h3>
+        {mode === "pantau" ? (
+          <button type="button" onClick={() => void muat()} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+            Muat ulang
+          </button>
+        ) : (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => void muat()} aria-label="Muat ulang" title="Muat ulang" className="ui-btn ui-btn-sekunder">
+              <IkonSegarkan />
+            </button>
+            <button type="button" aria-expanded={!!formBuka} onClick={() => setFormBuka(!formBuka)} className="ui-btn ui-btn-sekunder">
+              {formBuka ? "Tutup" : "Bagi SLS"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {mode === "pantau" && (
+        <>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {STATUS_UPDATING.map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={fStatus === s}
+              onClick={() => setFStatus(fStatus === s ? "" : s)}
+              className={`rounded-lg p-2 text-center ${WARNA[s]} ${fStatus === s ? "ring-2 ring-blue-500" : ""}`}
+            >
+              <span className="block text-lg font-semibold">{jumlah[s]}</span>
+              <span className="block text-[11px]">{LABEL_STATUS_UPDATING[s]}</span>
+            </button>
+          ))}
+        </div>
+        {total > 0 && (
+          <p className="mt-2 text-xs text-gray-500">
+            {jumlah.SELESAI} dari {total} SLS selesai ({Math.floor((jumlah.SELESAI / total) * 100)}%).
+          </p>
+        )}
+          <p className="mt-1 text-xs text-gray-500">
+            Pembagian SLS dilakukan di tab Alokasi.{" "}
+            <Link href={`/kegiatan/${kegiatanId}/monitoring?tab=updating`} className="font-medium text-blue-700 hover:underline">
+              Buka halaman monitoring →
+            </Link>
+          </p>
+        </>
+      )}
+
+      {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+
+      {bisaKelola && (
+        <div className={`mt-3 rounded-lg border border-gray-200 p-3 ${formBuka ? "" : "hidden"}`}>
+          {data.petugas.length === 0 ? (
+            <p className="text-xs text-amber-800">Belum ada Pencacah. Tambahkan dulu penugasannya di atas.</p>
+          ) : (
+            <>
+              <p className="mb-1 text-xs font-medium text-gray-700">Pencacah</p>
+              <PilihOrang
+                daftar={data.petugas.map((p) => ({ user_id: p.tugas_id, nama_lengkap: p.nama, status_pegawai: p.status_pegawai, domisili: p.domisili }))}
+                kembar={namaKembar(data.petugas.map((p) => ({ user_id: p.tugas_id, nama_lengkap: p.nama })))}
+                nilai={tujuan}
+                onPilih={setTujuan}
+                placeholder="Cari nama Pencacah…"
+              />
+              <BagiSlsMassal
+                kegiatanId={kegiatanId}
+                tugasId={tujuan}
+                namaPetugas={new Map(data.petugas.map((p) => [p.tugas_id, p.nama]))}
+                onSimpan={muat}
+              />
+              <details className="mt-3 border-t border-gray-100 pt-3">
+                <summary className="cursor-pointer text-sm font-medium text-gray-800">Tidak tahu ID-nya? Cari lewat wilayah</summary>
+                <div className="mt-2 space-y-2">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                <select aria-label="Kecamatan" className={INPUT} value={kecId} disabled={!kec} onChange={(e) => setKecId(e.target.value)}>
+                  <option value="">{kec ? "Pilih kecamatan…" : "Memuat…"}</option>
+                  {urutKode(kec ?? [], (x) => x.kode ?? "").map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.kode ? labelWilayah(x.kode, x.nama) : x.nama}
+                    </option>
+                  ))}
+                </select>
+                <select aria-label="Desa" className={INPUT} value={desaId} disabled={!desa.length} onChange={(e) => setDesaId(e.target.value)}>
+                  <option value="">Pilih desa…</option>
+                  {urutKode(desa, (x) => x.kode ?? "").map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.kode ? labelWilayah(x.kode, x.nama) : x.nama}
+                    </option>
+                  ))}
+                </select>
+                  </div>
+              {desaId && (
+                <>
+                  {belumDibagi.length > 0 && (
+                    <button type="button" onClick={() => setBaru(belumDibagi.slice(0, MAKS_SLS_SEKALI))} className="text-xs font-medium text-blue-700 hover:underline">
+                      Pilih semua yang belum dibagi ({belumDibagi.length})
+                    </button>
+                  )}
+                  <div className="max-h-52 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
+                    {(sls ?? []).map((x) => (
+                      <label key={x.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-gray-50">
+                        <input type="checkbox" checked={baru.includes(x.id)} disabled={pemilik.has(x.id)} onChange={() => setBaru((b) => balik(b, x.id))} />
+                        <span className="min-w-0 flex-1 text-gray-900">
+                          {x.nama || "(tanpa nama)"} <span className="text-xs text-gray-400">{x.id}</span>
+                        </span>
+                        {pemilik.has(x.id) && <span className="text-xs text-gray-500">{pemilik.get(x.id)}</span>}
+                      </label>
+                    ))}
+                    {!sls && <MemuatPanel nama="SLS" />}
+                    {sls?.length === 0 && <p className="px-3 py-3 text-xs text-gray-500">Tidak ada SLS aktif di desa ini.</p>}
+                  </div>
+                </>
+              )}
+              <TombolProses sibuk={proses}
+                                disabled={!tujuan || baru.length === 0}
+                onClick={() => void tulis("POST", { tugas_id: tujuan, id_sub_sls: baru }, (j) => `${j.dibagi} SLS dibagikan ke ${data.petugas.find((p) => p.tugas_id === tujuan)?.nama ?? "-"}`, baru)}
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                Bagi {baru.length || ""} SLS
+              </TombolProses>
+                </div>
+              </details>
+            </>
+          )}
+        </div>
+      )}
+
+      {total === 0 ? (
+        <p className="mt-3 text-sm text-gray-500">Belum ada SLS yang dibagi.</p>
+      ) : (
+        <div className="mt-3 space-y-2">
+          <select aria-label="Saring petugas" className={`${INPUT} sm:max-w-xs`} value={fPetugas} onChange={(e) => setFPetugas(e.target.value)}>
+            <option value="">Semua petugas</option>
+            {Array.from(petugasDipakai, ([id, nama]) => (
+              <option key={id} value={id}>
+                {nama}
+              </option>
+            ))}
+          </select>
+
+          {bisaKelola && dipilih.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2 text-xs">
+              <span className="font-medium text-gray-700">{dipilih.length} dipilih</span>
+              <div className="min-w-0 flex-1 basis-56">
+                <PilihOrang
+                  daftar={data.petugas.map((p) => ({ user_id: p.tugas_id, nama_lengkap: p.nama, status_pegawai: p.status_pegawai, domisili: p.domisili }))}
+                  kembar={namaKembar(data.petugas.map((p) => ({ user_id: p.tugas_id, nama_lengkap: p.nama })))}
+                  nilai={tujuanPindah}
+                  onPilih={setTujuanPindah}
+                  placeholder="Pindahkan ke…"
+                />
+              </div>
+              <TombolProses sibuk={proses}
+                                disabled={!tujuanPindah || dipilih.length > MAKS_SLS_SEKALI}
+                onClick={() => void tulis("POST", { tugas_id: tujuanPindah, id_sub_sls: dipilih }, (j) => `${j.dibagi} SLS dipindahkan ke ${data.petugas.find((p) => p.tugas_id === tujuanPindah)?.nama ?? "-"}`, dipilih)}
+                className="rounded-md bg-blue-600 px-3 py-1 font-medium text-white disabled:opacity-50"
+              >
+                Pindahkan
+              </TombolProses>
+              <button
+                type="button"
+                disabled={proses || dipilih.length > MAKS_SLS_SEKALI}
+                onClick={async () => {
+                  if (!(await konfirmasi({ judul: `Batalkan pembagian ${dipilih.length} SLS?`, pesan: "Hanya yang berstatus Belum yang dibatalkan.", labelYa: "Batalkan pembagian", bahaya: true }))) return;
+                  void tulis("DELETE", { id_sub_sls: dipilih }, (j) =>
+                    j.dipertahankan ? `${j.dihapus} dibatalkan; ${j.dipertahankan} dipertahankan karena statusnya bukan Belum.` : `${j.dihapus} pembagian dibatalkan.`,
+                  dipilih);
+                }}
+                className="rounded-md border border-red-300 bg-white px-3 py-1 font-medium text-red-700 disabled:opacity-50"
+              >
+                Batalkan pembagian
+              </button>
+            </div>
+          )}
+
+          <div className="max-h-96 overflow-auto rounded-lg border border-gray-200">
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-slate-600">
+                <tr>
+                  {bisaKelola && (
+                    <th className="w-8 p-2">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua baris"
+                        checked={tampil.length > 0 && dipilih.length === tampil.length}
+                        onChange={(e) => setCentang(e.target.checked ? tampil.map((x) => x.id_sub_sls) : [])}
+                      />
+                    </th>
+                  )}
+                  <th className="p-2">SLS</th>
+                  <th className="p-2">Petugas</th>
+                  <th className="p-2">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {tampil.map((x) => (
+                  <tr key={x.id_sub_sls}>
+                    {bisaKelola && (
+                      <td className="p-2 align-top">
+                        <input type="checkbox" aria-label={`Pilih ${x.id_sub_sls}`} checked={centang.includes(x.id_sub_sls)} onChange={() => setCentang((c) => balik(c, x.id_sub_sls))} />
+                      </td>
+                    )}
+                    <td className="p-2 align-top">
+                      <span className="block font-medium text-gray-900">{x.nama_sls || x.id_sub_sls}</span>
+                      <span className="block text-gray-500">{[x.nama_desa, x.nama_kec].filter(Boolean).join(", ")}</span>
+                      <span className="block text-gray-400">{x.id_sub_sls}</span>
+                    </td>
+                    <td className="p-2 align-top text-gray-800">{x.nama_petugas || <span className="text-amber-800">Tanpa petugas</span>}</td>
+                    <td className="p-2 align-top">
+                      <span className={`inline-block rounded px-1.5 py-0.5 font-medium ${WARNA[x.status]}`}>{LABEL_STATUS_UPDATING[x.status]}</span>
+                      {x.status_at && <span className="mt-0.5 block text-[11px] text-gray-400">{waktu(x.status_at)}</span>}
+                    </td>
+                  </tr>
+                ))}
+                {tampil.length === 0 && (
+                  <tr>
+                    <td colSpan={bisaKelola ? 4 : 3} className="p-3 text-center text-gray-500">
+                      Tidak ada SLS yang cocok dengan saringan.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/MonitoringUpdatingClient.tsx =====
+"use client";
+
+import PilihCari from "@/components/PilihCari";
+import { Spinner } from "@/components/umpan-balik";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { INTERVAL_REFRESH_MS } from "@/lib/monitoring";
+import { useRefreshOtomatis } from "@/lib/refresh-otomatis";
+import { LABEL_STATUS_UPDATING, type StatusUpdating } from "@/lib/updating";
+import { BarPersen, BarSebaran, BarTumpukSeratus, DonutSampel, LegendaDonut } from "../MonitoringChart";
+
+/** 12.2c — Monitoring Updating SLS: susunan sama dengan monitoring lapangan (pengawas -> petugas -> SLS). Hanya-lihat. */
+
+interface Item {
+  id_sub_sls: string;
+  nama_sls: string;
+  nama_desa: string;
+  nama_kec: string;
+  tugas_id: string | null;
+  nama_petugas: string;
+  pengawas_id: string | null;
+  nama_pengawas: string;
+  status: StatusUpdating;
+  status_at: string | null;
+}
+
+interface Hitung {
+  total: number;
+  selesai: number;
+  sedang: number;
+  belum: number;
+}
+interface Petugas extends Hitung {
+  id: string;
+  nama: string;
+  pengawas: string;
+  items: Item[];
+}
+
+const MENIT = Math.round(INTERVAL_REFRESH_MS / 60000);
+const TANPA = "__tanpa__";
+const TENGAH = LABEL_STATUS_UPDATING.SEDANG;
+const TOMBOL = "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40 sm:text-sm";
+const WARNA: Record<StatusUpdating, string> = { BELUM: "bg-gray-100 text-gray-700", SEDANG: "bg-amber-100 text-amber-800", SELESAI: "bg-green-100 text-green-700" };
+
+const persen = (h: Hitung) => (h.total > 0 ? Math.floor((h.selesai / h.total) * 100) : 0);
+
+function hitung(items: Item[]): Hitung {
+  const h = { total: items.length, selesai: 0, sedang: 0, belum: 0 };
+  for (const x of items) h[x.status === "SELESAI" ? "selesai" : x.status === "SEDANG" ? "sedang" : "belum"]++;
+  return h;
+}
+
+function waktu(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" });
+}
+
+function Kartu({ judul, nilai, ket, bahaya = false }: { judul: string; nilai: string; ket?: string; bahaya?: boolean }) {
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white p-3.5 shadow-sm sm:p-4">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-gray-500">{judul}</p>
+      <p className={`mt-1.5 text-2xl font-semibold tabular-nums ${bahaya ? "text-red-600" : "text-gray-900"}`}>{nilai}</p>
+      {ket && <p className="mt-1 text-[11px] text-gray-500">{ket}</p>}
+    </div>
+  );
+}
+
+export default function MonitoringUpdatingClient({ kegiatanId, namaKegiatan }: { kegiatanId: string; namaKegiatan: string }) {
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [memuat, setMemuat] = useState(true);
+  const [galat, setGalat] = useState("");
+  const [diperbarui, setDiperbarui] = useState<Date | null>(null);
+  const [mode, setMode] = useState<"pengawas" | "petugas">("pengawas");
+  const [qNama, setQNama] = useState("");
+  const [pengawas, setPengawas] = useState("");
+  const [hanyaBelum, setHanyaBelum] = useState(false);
+  const [tertutup, setTertutup] = useState<Record<string, boolean>>({});
+  const [terbuka, setTerbuka] = useState<string | null>(null);
+  const [penuh, setPenuh] = useState(false);
+  const [bisaPenuh, setBisaPenuh] = useState(false);
+  const akar = useRef<HTMLElement>(null);
+
+  const muat = useCallback(async () => {
+    setMemuat(true);
+    setGalat("");
+    try {
+      const res = await fetch(`/api/kegiatan/${kegiatanId}/updating`, { cache: "no-store" });
+      if (res.status === 401) window.location.href = "/login";
+      const j = (await res.json().catch(() => null)) as { items?: Item[]; error?: string } | null;
+      if (!res.ok || !j?.items) setGalat(j?.error ?? "Gagal memuat data updating.");
+      else {
+        setItems(j.items);
+        setDiperbarui(new Date());
+      }
+    } catch {
+      setGalat("Gagal memuat data updating. Periksa koneksi Anda.");
+    }
+    setMemuat(false);
+  }, [kegiatanId]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  useRefreshOtomatis({ muat, memuat, galat: !!galat, diperbarui, aktif: true, elemenRef: akar });
+
+  useEffect(() => {
+    setBisaPenuh(!!document.fullscreenEnabled);
+    const ubah = () => setPenuh(!!akar.current && document.fullscreenElement === akar.current);
+    document.addEventListener("fullscreenchange", ubah);
+    return () => document.removeEventListener("fullscreenchange", ubah);
+  }, []);
+
+  async function ubahLayarPenuh() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await akar.current?.requestFullscreen();
+    } catch {
+      /* ditolak peramban: abaikan */
+    }
+  }
+
+  const semua = items ?? [];
+  const g = hitung(semua);
+
+  const perTugas = new Map<string, Item[]>();
+  for (const x of semua) {
+    const k = x.tugas_id ?? TANPA;
+    const d = perTugas.get(k);
+    if (d) d.push(x);
+    else perTugas.set(k, [x]);
+  }
+  const petugas: Petugas[] = Array.from(perTugas, ([id, isi]) => ({
+    id,
+    nama: id === TANPA ? "Tanpa petugas" : isi[0].nama_petugas || "-",
+    pengawas: isi[0].pengawas_id ?? TANPA,
+    items: isi,
+    ...hitung(isi),
+  })).sort((a, b) => a.nama.localeCompare(b.nama, "id"));
+
+  const namaPengawas = new Map<string, string>();
+  for (const x of semua) namaPengawas.set(x.pengawas_id ?? TANPA, x.pengawas_id ? x.nama_pengawas || "-" : "Tanpa pengawas");
+  const daftarPengawas = Array.from(namaPengawas, ([id, nama]) => ({ id, nama, ...hitung(semua.filter((x) => (x.pengawas_id ?? TANPA) === id)) })).sort((a, b) =>
+    a.nama.localeCompare(b.nama, "id"),
+  );
+
+  const qn = qNama.trim().toLowerCase();
+  const pengawasAktif = namaPengawas.has(pengawas) ? pengawas : "";
+  const tampil = petugas.filter(
+    (p) => (!pengawasAktif || p.pengawas === pengawasAktif) && (!qn || p.nama.toLowerCase().includes(qn)) && (!hanyaBelum || p.selesai < p.total),
+  );
+  const orang = petugas.filter((p) => p.id !== TANPA);
+  const belumMulai = orang.filter((p) => p.belum === p.total).length;
+  const sebaran = [
+    { rentang: "0-24", min: 0, maks: 24 },
+    { rentang: "25-49", min: 25, maks: 49 },
+    { rentang: "50-74", min: 50, maks: 74 },
+    { rentang: "75-99", min: 75, maks: 99 },
+    { rentang: "100", min: 100, maks: 100 },
+  ].map((r) => ({ rentang: r.rentang, jumlah: orang.filter((p) => persen(p) >= r.min && persen(p) <= r.maks).length }));
+  const tumpuk = (mode === "pengawas" ? daftarPengawas : tampil).map((x) => ({
+    id: x.id,
+    label: x.nama,
+    sublabel: `${x.total} SLS`,
+    selesai: x.selesai,
+    nonRespon: x.sedang,
+    belum: x.belum,
+  }));
+
+  return (
+    <section ref={akar} className={`space-y-4 ${penuh ? "overflow-y-auto bg-gray-50 p-4 sm:p-6" : ""}`}>
+      <header className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="min-w-0 flex-1 basis-64">
+          <h1 className="break-words text-lg font-semibold text-gray-900 sm:text-xl">{namaKegiatan}</h1>
+          <p className="mt-0.5 text-xs text-gray-500 sm:text-sm">Updating SLS · hanya SLS yang sudah dibagi</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+          {diperbarui && (
+            <span className="whitespace-nowrap rounded-full bg-gray-50 px-2.5 py-1 ring-1 ring-inset ring-gray-200">
+              {diperbarui.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB ·{" "}
+              {galat ? "otomatis berhenti" : `tiap ${MENIT} mnt`}
+            </span>
+          )}
+          {bisaPenuh && (
+            <button type="button" onClick={() => void ubahLayarPenuh()} aria-pressed={penuh} className={TOMBOL}>
+              {penuh ? "Keluar layar penuh" : "Layar penuh"}
+            </button>
+          )}
+          <button type="button" onClick={() => void muat()} disabled={memuat} className={TOMBOL}>
+            {memuat && <span className="mr-1.5 inline-block align-middle"><Spinner /></span>}
+            Segarkan
+          </button>
+        </div>
+      </header>
+
+      {galat && (
+        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          {galat}{" "}
+          <button type="button" onClick={() => void muat()} className="font-medium underline">
+            Coba lagi
+          </button>
+        </p>
+      )}
+      {!items && memuat && <div className="h-48 animate-pulse rounded-lg bg-slate-200" />}
+      {items && g.total === 0 && (
+        <p className="rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-500 shadow-sm">
+          Belum ada SLS yang dibagi. Bagikan lewat tab Alokasi.
+        </p>
+      )}
+
+      {g.total > 0 && (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Kartu judul="Selesai" nilai={`${persen(g)}%`} ket={`${g.selesai} dari ${g.total} SLS`} />
+            <Kartu judul={TENGAH} nilai={String(g.sedang)} ket="SLS" />
+            <Kartu judul="Belum" nilai={String(g.belum)} ket="SLS" />
+            <Kartu judul="Belum mulai" nilai={`${belumMulai} petugas`} ket={`dari ${orang.length} petugas`} bahaya={belumMulai > 0} />
+          </div>
+
+
+          <div className="grid gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:grid-cols-2">
+            <div className="flex flex-wrap items-center gap-5">
+              {/* Angka tengah = persen Selesai; segmen tengah = sedang didata. */}
+              <DonutSampel utama={g.total} ditangani={g.selesai + g.sedang} nonRespon={g.sedang} persen={persen(g)} ukuran={120} tebal={13} judul={namaKegiatan} namaUtama="Selesai" namaTengah={TENGAH} satuan="SLS" />
+              <div className="min-w-[12rem] flex-1 space-y-2">
+                <LegendaDonut namaUtama="Selesai" namaTengah={TENGAH} />
+                <p className="text-xs tabular-nums text-gray-600">
+                  {g.selesai} selesai · {g.sedang} sedang didata · {g.belum} belum
+                </p>
+              </div>
+            </div>
+            <div className="border-t border-gray-100 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+              <BarSebaran
+                sebaran={sebaran}
+                judul="Sebaran petugas menurut persen SLS selesai"
+                keterangan="Klik batang untuk melihat petugas."
+                petugas={orang.map((p) => ({ id: p.id, nama: p.nama, pengawas: namaPengawas.get(p.pengawas), persen: persen(p), selesai: p.selesai, total: p.total }))}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Perbandingan proporsi (100%)</p>
+              <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs" role="tablist" aria-label="Pengelompokan grafik proporsi">
+                {(["pengawas", "petugas"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === m}
+                    onClick={() => setMode(m)}
+                    className={`rounded-full px-3 py-1 font-medium ${mode === m ? "bg-white text-blue-700 shadow-sm" : "text-gray-600"}`}
+                  >
+                    {m === "pengawas" ? "Pengawas" : "Petugas"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input type="search" value={qNama} onChange={(e) => setQNama(e.target.value)} placeholder="Cari nama petugas" aria-label="Cari nama petugas" className="min-h-11 w-full rounded-lg border border-gray-300 px-3 text-sm sm:min-h-9 sm:w-48" />
+              <div className="w-full sm:w-52">
+                <PilihCari
+                    label="Filter pengawas"
+                    value={pengawasAktif}
+                    onChange={setPengawas}
+                    kosong="Semua pengawas"
+                    opsi={daftarPengawas.map((x) => ({ value: x.id, label: x.nama }))}
+                    className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm sm:min-h-9"
+                  />
+              </div>
+              <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 sm:min-h-9">
+                  <input type="checkbox" checked={hanyaBelum} onChange={(e) => setHanyaBelum(e.target.checked)} />
+                  Hanya yang belum selesai
+                </label>
+            </div>
+            <BarTumpukSeratus items={tumpuk} judul={`Proporsi SLS per ${mode}`} namaUtama="Selesai" namaTengah={TENGAH} satuan="SLS" />
+          </div>
+
+          {tampil.length === 0 && (
+            <p className="rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-500 shadow-sm">Tidak ada petugas yang cocok dengan filter.</p>
+          )}
+
+          {daftarPengawas.map((w) => {
+            const binaan = tampil.filter((p) => p.pengawas === w.id);
+            if (!binaan.length) return null;
+            const lipat = tertutup[w.id] === true;
+            return (
+              <section key={w.id} className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+                <button type="button" onClick={() => setTertutup((p) => ({ ...p, [w.id]: !lipat }))} aria-expanded={!lipat} className="block w-full px-4 py-3 text-left hover:bg-gray-50">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-gray-900">{w.nama}</h2>
+                      <p className="text-xs tabular-nums text-gray-500">
+                        {w.selesai}/{w.total} SLS selesai · {w.sedang} sedang didata
+                      </p>
+                    </div>
+                    <span className="text-xs text-gray-400">{lipat ? "▸ Buka" : "▾ Lipat"}</span>
+                  </div>
+                  <div className="mt-2">
+                    <BarPersen persen={persen(w)} label={`Updating tim ${w.nama}`} />
+                  </div>
+                </button>
+                {!lipat && (
+                  <ul className="divide-y divide-gray-100 border-t border-gray-200">
+                    {binaan.map((p) => {
+                      const buka = terbuka === p.id;
+                      return (
+                        <li key={p.id}>
+                          <button type="button" onClick={() => setTerbuka(buka ? null : p.id)} aria-expanded={buka} className={`block w-full px-4 py-2.5 text-left ${buka ? "bg-blue-50/40" : "hover:bg-blue-50/30"}`}>
+                            <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+                              <p className="break-words text-sm text-gray-900">{p.nama}</p>
+                              <BarPersen persen={persen(p)} label={`Updating ${p.nama}`} />
+                            </div>
+                            <p className="mt-1 text-xs tabular-nums text-gray-500">
+                              {p.selesai}/{p.total} selesai · {p.sedang} sedang · {p.belum} belum
+                              <span className="text-gray-400"> · {buka ? "▾ Tutup rincian" : "▸ Rincian"}</span>
+                            </p>
+                          </button>
+                          {buka && (
+                            <ul className="max-h-72 divide-y divide-gray-100 overflow-y-auto border-t border-gray-100 bg-gray-50 text-xs">
+                              {p.items.map((x) => (
+                                <li key={x.id_sub_sls} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+                                  <span>
+                                    <span className="block font-medium text-gray-900">{[x.nama_sls, x.nama_desa, x.nama_kec].filter(Boolean).join(", ") || x.id_sub_sls}</span>
+                                    <span className="block text-gray-500">{x.id_sub_sls}</span>
+                                  </span>
+                                  <span className="text-right">
+                                    <span className={`inline-block rounded px-1.5 py-0.5 font-medium ${WARNA[x.status]}`}>{LABEL_STATUS_UPDATING[x.status]}</span>
+                                    {x.status_at && <span className="mt-0.5 block text-[11px] text-gray-400">{waktu(x.status_at)}</span>}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
+        </>
+      )}
+    </section>
+  );
+}
+
+===== src/app/api/kegiatan/[id]/updating/massal/route.ts =====
+// 12.2b — Pembagian SLS massal. Hanya pengelola.
+//  GET  -> template Excel (satu baris per Pencacah, terisi SLS yang sudah dipegang)
+//  POST multipart { file }                        -> pratinjau { entri, baris, galat_berkas }
+//  POST json { entri[] }                          -> pratinjau
+//  POST json { entri[], simpan: true, pindahkan } -> { ok, disimpan, dilewati }
+import { NextRequest, NextResponse } from "next/server";
+import { teksDomisili, type ProfilDomisili } from "@/lib/domisili";
+import { EXCEL_MAX_FILE_BYTES, EXCEL_MIME_TYPE } from "@/lib/excel";
+import { galat } from "@/lib/perjadin-akses";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, potong } from "@/lib/supabase-util";
+import { ketGalat, MAKS_MASSAL, nilaiBagi, pecahSls, type EntriBagi } from "@/lib/updating";
+import { ambilTugas, periksaUpdating, petaBaris, tolakKelola, type CtxUpdating } from "@/lib/updating-akses";
+import { bacaTemplateUpdating, buatTemplateUpdating } from "@/lib/updating-excel";
+import { catatAudit } from "@/lib/audit";
+
+export const maxDuration = 60;
+
+async function pencacah(kegiatanId: string) {
+  const tugas = (await ambilTugas(kegiatanId)).filter((t) => t.status_tugas === "PENDATAAN");
+  const user = await petaBaris("users", "user_id", "nama_lengkap", tugas.map((t) => t.user_id));
+  return tugas
+    .map((t) => ({ tugas_id: t.tugas_id, user_id: t.user_id, nama: user.get(t.user_id)?.nama_lengkap ?? "" }))
+    .sort((a, b) => a.nama.localeCompare(b.nama, "id"));
+}
+
+async function pemilikSls(kegiatanId: string) {
+  const sb = getSupabaseAdmin();
+  const rows = await ambilSemua<{ id_sub_sls: string; tugas_id: string | null }>((a, b) =>
+    sb.from("updating_sls").select("id_sub_sls, tugas_id").eq("kegiatan_id", kegiatanId).order("id_sub_sls").range(a, b),
+  );
+  return new Map(rows.map((r) => [r.id_sub_sls, r.tugas_id]));
+}
+
+export async function GET(_req: NextRequest, ctx: CtxUpdating) {
+  try {
+    const p = await periksaUpdating(ctx);
+    if ("res" in p) return p.res;
+    const tolak = tolakKelola(p.c);
+    if (tolak) return tolak;
+
+    const [petugas, pemilik] = await Promise.all([pencacah(p.c.id), pemilikSls(p.c.id)]);
+    if (!petugas.length) return galat(409, "Belum ada Pencacah pada kegiatan ini.");
+    const profil = await petaBaris("mitra_profil", "user_id", "domisili_dalam, kab_nama, kec_nama, desa_nama", petugas.map((t) => t.user_id));
+    const buf = buatTemplateUpdating(
+      petugas.map((t) => ({
+        tugas_id: t.tugas_id,
+        nama: t.nama,
+        domisili: profil.has(t.user_id) ? teksDomisili(profil.get(t.user_id) as unknown as ProfilDomisili) : "",
+        daftar_sls: Array.from(pemilik).filter(([, milik]) => milik === t.tugas_id).map(([id]) => id).join(", "),
+      })),
+    );
+    return new NextResponse(new Uint8Array(buf), {
+      headers: {
+        "Content-Type": EXCEL_MIME_TYPE,
+        "Content-Disposition": 'attachment; filename="template_bagi_sls.xlsx"',
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (e) {
+    console.error("[updating massal GET]", e);
+    return galat(500, "Gagal membuat template.");
+  }
+}
+
+export async function POST(req: NextRequest, ctx: CtxUpdating) {
+  try {
+    const p = await periksaUpdating(ctx);
+    if ("res" in p) return p.res;
+    const { c } = p;
+    const tolak = tolakKelola(c);
+    if (tolak) return tolak;
+
+    const petugas = await pencacah(c.id);
+    const nama = new Map(petugas.map((t) => [t.tugas_id, t.nama]));
+    let entri: EntriBagi[];
+    let galatBerkas: string[] = [];
+    let simpan = false;
+    let pindahkan = false;
+
+    if (req.headers.get("content-type")?.startsWith("multipart/form-data")) {
+      const berkas = (await req.formData()).get("file");
+      if (!(berkas instanceof File)) return galat(400, "File Excel belum dipilih.");
+      if (berkas.size > EXCEL_MAX_FILE_BYTES) return galat(413, "Ukuran file terlalu besar.");
+      const h = bacaTemplateUpdating(Buffer.from(await berkas.arrayBuffer()), petugas);
+      entri = h.entri;
+      galatBerkas = h.galat.slice(0, 50);
+    } else {
+      const b = (await req.json().catch(() => null)) as { entri?: unknown; simpan?: unknown; pindahkan?: unknown } | null;
+      const daftar = Array.isArray(b?.entri) ? (b.entri as Partial<EntriBagi>[]) : [];
+      if (!daftar.length || !daftar.every((e) => typeof e?.tugas_id === "string" && typeof e.teks === "string")) return galat(400, "Daftar SLS tidak valid.");
+      entri = daftar as EntriBagi[];
+      simpan = b?.simpan === true;
+      pindahkan = b?.pindahkan === true;
+      if (!entri.every((e) => nama.has(e.tugas_id))) return galat(400, "SLS hanya dapat dibagi ke Pencacah kegiatan ini.");
+    }
+
+    const ids = Array.from(new Set(entri.flatMap((e) => pecahSls(e.teks))));
+    if (ids.length > MAKS_MASSAL) return galat(400, `Maksimal ${MAKS_MASSAL} SLS sekali proses.`);
+    const master = await petaBaris("master_sub_sls", "id_sub_sls", "nama_sls, kec_id, desa_id, is_aktif", ids.filter((x) => /^\d{16}$/.test(x)));
+    // is_aktif boolean dari DB; petaBaris bertipe teks, jadi bandingkan sebagai unknown.
+    const sah = new Set(Array.from(master).filter(([, w]) => (w.is_aktif as unknown) !== false).map(([id]) => id));
+    const pemilik = await pemilikSls(c.id);
+    const nilai = nilaiBagi(entri, sah, pemilik);
+
+    if (simpan) {
+      if (nilai.some((x) => ketGalat(x.ket))) return galat(422, "Masih ada ID bermasalah. Periksa ulang daftar.");
+      const masuk = nilai.filter((x) => x.ket === "BARU" || (pindahkan && x.ket === "PINDAH"));
+      const sb = getSupabaseAdmin();
+      for (const bagian of potong(masuk, 500)) {
+        // Status tidak dikirim: baris baru memakai default BELUM, pindah petugas mempertahankan status.
+        const { error } = await sb.from("updating_sls").upsert(
+          bagian.map((x) => ({ kegiatan_id: c.id, id_sub_sls: x.id_sub_sls, tugas_id: x.tugas_id })),
+          { onConflict: "kegiatan_id,id_sub_sls" },
+        );
+        if (error) throw new Error(error.message);
+      }
+      catatAudit(req, { userId: c.uid, aksi: "UPDATING_MASSAL", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Pembagian massal ${masuk.length} SLS`, metadata: null });
+      return NextResponse.json({ ok: true, disimpan: masuk.length, dilewati: pindahkan ? 0 : nilai.filter((x) => x.ket === "PINDAH").length });
+    }
+
+    const [kec, desa] = await Promise.all([
+      petaBaris("master_kecamatan", "kec_id", "nama_kec", Array.from(master.values(), (w) => w.kec_id)),
+      petaBaris("master_desa", "desa_id", "nama_desa", Array.from(master.values(), (w) => w.desa_id)),
+    ]);
+    const baris = nilai.map((x) => {
+      const w = master.get(x.id_sub_sls);
+      const lama = pemilik.get(x.id_sub_sls);
+      return {
+        ...x,
+        nama_sls: w?.nama_sls ?? "",
+        nama_desa: desa.get(w?.desa_id ?? "")?.nama_desa ?? "",
+        nama_kec: kec.get(w?.kec_id ?? "")?.nama_kec ?? "",
+        pemilik_lama: lama ? (nama.get(lama) ?? "") : "",
+      };
+    });
+    return NextResponse.json({ entri, baris, galat_berkas: galatBerkas });
+  } catch (e) {
+    console.error("[updating massal POST]", e);
+    return galat(500, "Gagal memproses daftar SLS.");
+  }
+}
+
+===== src/app/api/kegiatan/[id]/updating/route.ts =====
+// 12.1 — Updating SLS.
+//  GET    -> { arsip, pengelola, items[], petugas[] }  (petugas[] hanya untuk pengelola)
+//  GET    ?master=kec | ?master=desa&kec_id= | ?master=sls&desa_id= -> { pilihan[{id,nama,kode?}] } (kode: kecamatan & desa)  pengelola (12.2)
+//  POST   { tugas_id, id_sub_sls[] } -> { ok, dibagi }              pengelola; status yang sudah ada dipertahankan
+//  DELETE { id_sub_sls[] }           -> { ok, dihapus, dipertahankan } pengelola; hanya yang masih BELUM
+//  PATCH  { id_sub_sls, status }     -> { ok, status }              pengelola atau petugas pemilik SLS
+// id_pegawai tidak pernah diambil/dikirim.
+import { NextRequest, NextResponse } from "next/server";
+import { galat } from "@/lib/perjadin-akses";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, potong } from "@/lib/supabase-util";
+import { teksDomisili, type ProfilDomisili } from "@/lib/domisili";
+import { ambilTugas, periksaUpdating as periksa, petaBaris, tolakKelola, type CtxUpdating as Ctx } from "@/lib/updating-akses";
+import { RE_UUID } from "@/lib/validators";
+import { bacaDaftarSls, MAKS_SLS_SEKALI, statusUpdatingSah } from "@/lib/updating";
+import { catatAudit } from "@/lib/audit";
+
+interface BarisUpdating {
+  id_sub_sls: string;
+  tugas_id: string | null;
+  status: string;
+  status_at: string | null;
+}
+
+async function bacaBody(req: NextRequest): Promise<Record<string, unknown>> {
+  const b: unknown = await req.json().catch(() => null);
+  return b && typeof b === "object" ? (b as Record<string, unknown>) : {};
+}
+
+/** 12.2 — Pilihan wilayah dari master untuk membagi SLS: kecamatan -> desa -> SLS aktif. */
+async function pilihanMaster(tingkat: string, sp: URLSearchParams): Promise<NextResponse> {
+  const sb = getSupabaseAdmin();
+  const urut = (a: { nama: string }, b: { nama: string }) => a.nama.localeCompare(b.nama, "id", { numeric: true });
+  if (tingkat === "kec") {
+    const rows = await ambilSemua<{ kec_id: string; kode_kec: string; nama_kec: string; is_aktif: boolean }>((a, b) =>
+      sb.from("master_kecamatan").select("kec_id, kode_kec, nama_kec, is_aktif").order("kec_id").range(a, b),
+    );
+    return NextResponse.json({ pilihan: rows.filter((x) => x.is_aktif !== false).map((x) => ({ id: x.kec_id, kode: x.kode_kec, nama: x.nama_kec })).sort(urut) });
+  }
+  if (tingkat === "desa") {
+    const kecId = sp.get("kec_id") ?? "";
+    if (!kecId || kecId.length > 50) return galat(400, "Kecamatan tidak valid.");
+    const rows = await ambilSemua<{ desa_id: string; kode_desa: string; nama_desa: string }>((a, b) =>
+      sb.from("master_desa").select("desa_id, kode_desa, nama_desa").eq("kec_id", kecId).order("desa_id").range(a, b),
+    );
+    return NextResponse.json({ pilihan: rows.map((x) => ({ id: x.desa_id, kode: x.kode_desa, nama: x.nama_desa })).sort(urut) });
+  }
+  if (tingkat === "sls") {
+    const desaId = sp.get("desa_id") ?? "";
+    if (!desaId || desaId.length > 50) return galat(400, "Desa tidak valid.");
+    const rows = await ambilSemua<{ id_sub_sls: string; nama_sls: string | null; is_aktif: boolean }>((a, b) =>
+      sb.from("master_sub_sls").select("id_sub_sls, nama_sls, is_aktif").eq("desa_id", desaId).order("id_sub_sls").range(a, b),
+    );
+    return NextResponse.json({ pilihan: rows.filter((x) => x.is_aktif !== false).map((x) => ({ id: x.id_sub_sls, nama: x.nama_sls ?? "" })) });
+  }
+  return galat(400, "Permintaan tidak dikenal.");
+}
+
+export async function GET(req: NextRequest, ctx: Ctx) {
+  try {
+    const p = await periksa(ctx);
+    if ("res" in p) return p.res;
+    const { c } = p;
+    const master = req.nextUrl.searchParams.get("master");
+    if (master !== null) {
+      if (!c.pengelola) return galat(403, "Hanya pengelola kegiatan yang dapat membagi SLS.");
+      return await pilihanMaster(master, req.nextUrl.searchParams);
+    }
+    const sb = getSupabaseAdmin();
+    const tugas = await ambilTugas(c.id);
+    // Selain pengelola/Viewer: hanya SLS milik sendiri atau milik binaan.
+    const tampak = new Set(tugas.filter((t) => t.user_id === c.uid || t.pengawas_id === c.uid).map((t) => t.tugas_id));
+    if (!c.lihatSemua && tampak.size === 0) return galat(403, "Anda tidak memiliki SLS pada kegiatan ini.");
+
+    const semua = await ambilSemua<BarisUpdating>((a, b) =>
+      sb.from("updating_sls").select("id_sub_sls, tugas_id, status, status_at").eq("kegiatan_id", c.id).order("id_sub_sls").range(a, b),
+    );
+    const rows = c.lihatSemua ? semua : semua.filter((r) => r.tugas_id !== null && tampak.has(r.tugas_id));
+
+    const [sls, user] = await Promise.all([
+      petaBaris("master_sub_sls", "id_sub_sls", "nama_sls, kec_id, desa_id", rows.map((r) => r.id_sub_sls)),
+      petaBaris("users", "user_id", "nama_lengkap, status_pegawai", tugas.flatMap((t) => [t.user_id, t.pengawas_id])),
+    ]);
+    const [kec, desa] = await Promise.all([
+      petaBaris("master_kecamatan", "kec_id", "nama_kec", Array.from(sls.values(), (w) => w.kec_id)),
+      petaBaris("master_desa", "desa_id", "nama_desa", Array.from(sls.values(), (w) => w.desa_id)),
+    ]);
+    const namaTugas = new Map(tugas.map((t) => [t.tugas_id, user.get(t.user_id)?.nama_lengkap ?? ""]));
+    const pengawasDari = new Map(tugas.map((t) => [t.tugas_id, t.pengawas_id]));
+    const milikSaya = new Set(tugas.filter((t) => t.user_id === c.uid).map((t) => t.tugas_id));
+
+    const items = rows.map((r) => {
+      const w = sls.get(r.id_sub_sls);
+      const milik = r.tugas_id !== null && milikSaya.has(r.tugas_id);
+      const pengawasId = r.tugas_id ? (pengawasDari.get(r.tugas_id) ?? null) : null;
+      return {
+        id_sub_sls: r.id_sub_sls,
+        nama_sls: w?.nama_sls ?? "",
+        nama_desa: desa.get(w?.desa_id ?? "")?.nama_desa ?? "",
+        nama_kec: kec.get(w?.kec_id ?? "")?.nama_kec ?? "",
+        tugas_id: r.tugas_id,
+        nama_petugas: r.tugas_id ? (namaTugas.get(r.tugas_id) ?? "") : "",
+        pengawas_id: pengawasId,
+        nama_pengawas: pengawasId ? (user.get(pengawasId)?.nama_lengkap ?? "") : "",
+        status: r.status,
+        status_at: r.status_at,
+        milik,
+        bisa_ubah: !c.arsip && (c.pengelola || milik),
+      };
+    });
+    const pencacah = c.pengelola ? tugas.filter((t) => t.status_tugas === "PENDATAAN") : [];
+    // Domisili singkat (hanya wilayah) untuk membedakan nama yang sama.
+    const profil = await petaBaris("mitra_profil", "user_id", "domisili_dalam, kab_nama, kec_nama, desa_nama", pencacah.map((t) => t.user_id));
+    const petugas = pencacah
+      .map((t) => ({
+        tugas_id: t.tugas_id,
+        nama: namaTugas.get(t.tugas_id) ?? "",
+        status_pegawai: user.get(t.user_id)?.status_pegawai ?? "",
+        domisili: profil.has(t.user_id) ? teksDomisili(profil.get(t.user_id) as unknown as ProfilDomisili) : "",
+      }))
+      .sort((a, b) => a.nama.localeCompare(b.nama, "id"));
+
+    return NextResponse.json({ arsip: c.arsip, pengelola: c.pengelola, items, petugas });
+  } catch (e) {
+    console.error("[updating GET]", e);
+    return galat(500, "Gagal memuat daftar updating SLS.");
+  }
+}
+
+export async function POST(req: NextRequest, ctx: Ctx) {
+  try {
+    const p = await periksa(ctx);
+    if ("res" in p) return p.res;
+    const { c } = p;
+    const tolak = tolakKelola(c);
+    if (tolak) return tolak;
+
+    const body = await bacaBody(req);
+    const tugasId = typeof body.tugas_id === "string" ? body.tugas_id : "";
+    if (!RE_UUID.test(tugasId)) return galat(400, "Pilih petugas tujuan.");
+    const ids = bacaDaftarSls(body.id_sub_sls);
+    if (!ids) return galat(400, `Pilih 1 sampai ${MAKS_SLS_SEKALI} SLS.`);
+
+    const sb = getSupabaseAdmin();
+    const { data: tugas, error: eTugas } = await sb
+      .from("penugasan_petugas")
+      .select("tugas_id, status_tugas")
+      .eq("kegiatan_id", c.id)
+      .eq("tugas_id", tugasId)
+      .maybeSingle();
+    if (eTugas) throw new Error(eTugas.message);
+    if (!tugas) return galat(400, "Petugas tujuan tidak ada di Penugasan kegiatan ini.");
+    if (tugas.status_tugas !== "PENDATAAN") return galat(400, "SLS hanya dapat dibagi ke Pencacah.");
+
+    const sah = new Set<string>();
+    for (const bagian of potong(ids, 100)) {
+      const { data, error } = await sb.from("master_sub_sls").select("id_sub_sls, is_aktif").in("id_sub_sls", bagian);
+      if (error) throw new Error(error.message);
+      for (const w of data ?? []) if (w.is_aktif !== false) sah.add(String(w.id_sub_sls));
+    }
+    const asing = ids.filter((x) => !sah.has(x));
+    if (asing.length) {
+      return galat(422, `SLS tidak ada di master Sub SLS atau nonaktif: ${asing.slice(0, 5).join(", ")}${asing.length > 5 ? ", …" : ""}.`);
+    }
+
+    // Kolom status tidak dikirim: baris baru memakai default BELUM, baris lama hanya berganti petugas.
+    const { error } = await sb
+      .from("updating_sls")
+      .upsert(
+        ids.map((x) => ({ kegiatan_id: c.id, id_sub_sls: x, tugas_id: tugasId })),
+        { onConflict: "kegiatan_id,id_sub_sls" },
+      );
+    if (error) throw new Error(error.message);
+    catatAudit(req, { userId: c.uid, aksi: "UPDATING_BAGI", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Bagi ${ids.length} SLS`, metadata: null });
+    return NextResponse.json({ ok: true, dibagi: ids.length });
+  } catch (e) {
+    console.error("[updating POST]", e);
+    return galat(500, "Gagal membagi SLS.");
+  }
+}
+
+export async function DELETE(req: NextRequest, ctx: Ctx) {
+  try {
+    const p = await periksa(ctx);
+    if ("res" in p) return p.res;
+    const { c } = p;
+    const tolak = tolakKelola(c);
+    if (tolak) return tolak;
+
+    const ids = bacaDaftarSls((await bacaBody(req)).id_sub_sls);
+    if (!ids) return galat(400, `Pilih 1 sampai ${MAKS_SLS_SEKALI} SLS.`);
+
+    const sb = getSupabaseAdmin();
+    let dihapus = 0;
+    for (const bagian of potong(ids, 100)) {
+      const { data, error } = await sb
+        .from("updating_sls")
+        .delete()
+        .eq("kegiatan_id", c.id)
+        .eq("status", "BELUM")
+        .in("id_sub_sls", bagian)
+        .select("id_sub_sls");
+      if (error) throw new Error(error.message);
+      dihapus += data?.length ?? 0;
+    }
+    catatAudit(req, { userId: c.uid, aksi: "UPDATING_HAPUS", entitas: "updating_sls", entitasId: null, kegiatanId: c.id, ringkasan: `Hapus ${dihapus} SLS dari pembagian`, metadata: null });
+    return NextResponse.json({ ok: true, dihapus, dipertahankan: ids.length - dihapus });
+  } catch (e) {
+    console.error("[updating DELETE]", e);
+    return galat(500, "Gagal membatalkan pembagian SLS.");
+  }
+}
+
+export async function PATCH(req: NextRequest, ctx: Ctx) {
+  try {
+    const p = await periksa(ctx);
+    if ("res" in p) return p.res;
+    const { c } = p;
+    if (c.arsip) return galat(409, "Kegiatan sudah diarsipkan.");
+
+    const body = await bacaBody(req);
+    const idSls = typeof body.id_sub_sls === "string" ? body.id_sub_sls.trim() : "";
+    if (!idSls) return galat(400, "SLS tidak valid.");
+    const status = body.status;
+    if (!statusUpdatingSah(status)) return galat(422, "Status harus BELUM, SEDANG, atau SELESAI.");
+
+    const sb = getSupabaseAdmin();
+    const { data: baris, error: eBaca } = await sb
+      .from("updating_sls")
+      .select("tugas_id, status")
+      .eq("kegiatan_id", c.id)
+      .eq("id_sub_sls", idSls)
+      .maybeSingle();
+    if (eBaca) throw new Error(eBaca.message);
+    if (!baris) return galat(404, "SLS belum dibagi pada kegiatan ini.");
+
+    if (!c.pengelola) {
+      const milik = (await ambilTugas(c.id)).some((t) => t.user_id === c.uid && t.tugas_id === baris.tugas_id);
+      if (!milik) return galat(403, "Anda tidak berhak mengubah SLS ini.");
+      // 12.4: setelah sampelnya masuk, pembatalan Selesai hanya oleh pengelola.
+      if (baris.status === "SELESAI" && status !== "SELESAI") {
+        const { count, error } = await sb
+          .from("sampel_lapangan")
+          .select("sampel_id", { count: "exact", head: true })
+          .eq("kegiatan_id", c.id)
+          .eq("id_sub_sls", idSls);
+        if (error) throw new Error(error.message);
+        if (count) return galat(409, "Sampel SLS ini sudah dimasukkan. Hubungi pengelola untuk membatalkan Selesai.");
+      }
+    }
+
+    let q = sb
+      .from("updating_sls")
+      .update({ status, status_at: new Date().toISOString(), status_by: c.uid })
+      .eq("kegiatan_id", c.id)
+      .eq("id_sub_sls", idSls);
+    // Anti balapan: petugas tidak boleh mengubah SLS yang baru saja dipindah ke orang lain.
+    if (!c.pengelola) q = q.eq("tugas_id", String(baris.tugas_id));
+    const { data, error } = await q.select("id_sub_sls");
+    if (error) throw new Error(error.message);
+    if (!data?.length) return galat(409, "Pembagian SLS baru saja berubah. Muat ulang daftar.");
+    return NextResponse.json({ ok: true, status });
+  } catch (e) {
+    console.error("[updating PATCH]", e);
+    return galat(500, "Gagal menyimpan status SLS.");
+  }
+}
+
+===== src/lib/updating.ts =====
+/** 12.1 — Konstanta & validasi Updating SLS (MURNI, aman di client & server). */
+
+export const STATUS_UPDATING = ["BELUM", "SEDANG", "SELESAI"] as const;
+export type StatusUpdating = (typeof STATUS_UPDATING)[number];
+
+export const LABEL_STATUS_UPDATING: Record<StatusUpdating, string> = {
+  BELUM: "Belum",
+  SEDANG: "Sedang didata",
+  SELESAI: "Selesai",
+};
+
+export const MAKS_SLS_SEKALI = 500;
+
+export function statusUpdatingSah(v: unknown): v is StatusUpdating {
+  return (STATUS_UPDATING as readonly unknown[]).includes(v);
+}
+
+/** Daftar id_sub_sls dari body: dirapikan & unik. null = bentuk tidak sah, kosong, atau terlalu banyak. */
+export function bacaDaftarSls(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAKS_SLS_SEKALI) return null;
+  const hasil = new Set<string>();
+  for (const x of v) {
+    const t = typeof x === "string" ? x.trim() : "";
+    if (!t || t.length > 50) return null;
+    hasil.add(t);
+  }
+  return Array.from(hasil);
+}
+
+/* ---------- 12.2b — pembagian massal (ketik/tempel & template) ---------- */
+
+export const MAKS_MASSAL = 3000;
+
+export interface EntriBagi {
+  tugas_id: string;
+  /** Daftar ID SLS apa adanya: dipisah baris, spasi, koma, atau titik koma. */
+  teks: string;
+}
+
+export type KetBagi = "BARU" | "SAMA" | "PINDAH" | "FORMAT" | "TIDAK_ADA" | "GANDA";
+
+export const LABEL_KET_BAGI: Record<KetBagi, string> = {
+  BARU: "Baru",
+  SAMA: "Sudah miliknya",
+  PINDAH: "Dipegang orang lain",
+  FORMAT: "Bukan 16 digit",
+  TIDAK_ADA: "Tidak ada di master / nonaktif",
+  GANDA: "Ditulis untuk dua petugas",
+};
+
+export const ketGalat = (k: KetBagi) => k === "FORMAT" || k === "TIDAK_ADA" || k === "GANDA";
+
+export interface BarisBagi {
+  id_sub_sls: string;
+  tugas_id: string;
+  ket: KetBagi;
+}
+
+export const pecahSls = (teks: string): string[] => teks.split(/[\s,;]+/).filter(Boolean);
+
+/**
+ * Menilai tiap pasangan (petugas, SLS). `sah` = ID aktif di master; `pemilik` = id_sub_sls -> tugas_id saat ini.
+ * ID yang sama untuk petugas yang sama cukup muncul sekali.
+ */
+export function nilaiBagi(entri: EntriBagi[], sah: Set<string>, pemilik: Map<string, string | null>): BarisBagi[] {
+  const tujuan = new Map<string, Set<string>>();
+  for (const e of entri) {
+    for (const id of pecahSls(e.teks)) {
+      const s = tujuan.get(id) ?? new Set<string>();
+      tujuan.set(id, s.add(e.tugas_id));
+    }
+  }
+  const hasil: BarisBagi[] = [];
+  for (const [id, daftar] of tujuan) {
+    for (const tugas_id of daftar) {
+      const lama = pemilik.get(id);
+      const ket: KetBagi = !/^\d{16}$/.test(id)
+        ? "FORMAT"
+        : !sah.has(id)
+          ? "TIDAK_ADA"
+          : daftar.size > 1
+            ? "GANDA"
+            : lama === tugas_id
+              ? "SAMA"
+              : lama
+                ? "PINDAH"
+                : "BARU"; // termasuk SLS yang petugasnya sudah dihapus
+      hasil.push({ id_sub_sls: id, tugas_id, ket });
+    }
+  }
+  return hasil;
+}
+
+===== src/lib/updating-akses.ts =====
+// 12.x — Penjaga akses & pembacaan bersama untuk route Updating SLS (server-only).
+import "server-only";
+import { NextResponse } from "next/server";
+import { getKegiatanHak } from "@/lib/auth";
+import { ambilSesi, galat } from "@/lib/perjadin-akses";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { ambilSemua, potong } from "@/lib/supabase-util";
+import { RE_UUID } from "@/lib/validators";
+
+const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
+
+export type CtxUpdating = { params: Promise<{ id: string }> };
+
+export interface KonteksUpdating {
+  id: string;
+  uid: string;
+  arsip: boolean;
+  pengelola: boolean;
+  lihatSemua: boolean;
+}
+
+export interface BarisTugas {
+  tugas_id: string;
+  user_id: string;
+  pengawas_id: string | null;
+  status_tugas: string | null;
+}
+
+/** Sesi -> UUID -> hak lihat (404) -> Lapangan & updating aktif (409). */
+export async function periksaUpdating(ctx: CtxUpdating): Promise<{ res: NextResponse } | { c: KonteksUpdating }> {
+  const sesi = await ambilSesi();
+  if ("res" in sesi) return sesi;
+  const { id } = await ctx.params;
+  if (!RE_UUID.test(id)) return { res: galat(404, "Kegiatan tidak ditemukan.") };
+  const k = await getKegiatanHak(sesi.uid, id);
+  if (!k) return { res: galat(404, "Kegiatan tidak ditemukan.") };
+  if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return { res: galat(409, "Updating SLS hanya untuk kegiatan Lapangan.") };
+  if (k.kegiatan.ada_updating !== true) return { res: galat(409, "Updating tidak diaktifkan untuk kegiatan ini.") };
+  const viewer = k.isViewer && !k.isAdmin;
+  const pengelola = !viewer && (k.isAdmin || k.hak.peranSaya.some((p) => PERAN_PENGELOLA.includes(p)));
+  return { c: { id, uid: sesi.uid, arsip: k.kegiatan.status_kegiatan === "ARSIP", pengelola, lihatSemua: pengelola || viewer } };
+}
+
+/** Penolakan bersama untuk tindakan membagi SLS. */
+export function tolakKelola(c: KonteksUpdating): NextResponse | null {
+  if (!c.pengelola) return galat(403, "Hanya pengelola kegiatan yang dapat membagi SLS.");
+  if (c.arsip) return galat(409, "Kegiatan sudah diarsipkan.");
+  return null;
+}
+
+export async function ambilTugas(kegiatanId: string): Promise<BarisTugas[]> {
+  const sb = getSupabaseAdmin();
+  return ambilSemua<BarisTugas>((a, b) =>
+    sb.from("penugasan_petugas").select("tugas_id, user_id, pengawas_id, status_tugas").eq("kegiatan_id", kegiatanId).order("tugas_id").range(a, b),
+  );
+}
+
+/** Baca tabel rujukan per potongan id -> Map(id, baris). */
+export async function petaBaris(tabel: string, kunci: string, kolom: string, ids: (string | null | undefined)[]) {
+  const sb = getSupabaseAdmin();
+  const hasil = new Map<string, Record<string, string | null>>();
+  const unik = Array.from(new Set(ids.filter((x): x is string => !!x)));
+  for (const bagian of potong(unik, 100)) {
+    const { data, error } = await sb.from(tabel).select(`${kunci}, ${kolom}`).in(kunci, bagian);
+    if (error) throw new Error(`${tabel}: ${error.message}`);
+    for (const x of (data ?? []) as unknown as Record<string, string | null>[]) hasil.set(String(x[kunci]), x);
+  }
+  return hasil;
+}
+
+===== src/lib/updating-excel.ts =====
+// 12.2b — Template Excel pembagian SLS: satu baris per Pencacah (server-only karena dipakai route).
+import * as XLSX from "xlsx";
+import type { EntriBagi } from "@/lib/updating";
+
+const SHEET = "Bagi SLS";
+
+export interface PetugasTemplate {
+  tugas_id: string;
+  nama: string;
+  domisili: string;
+  daftar_sls: string;
+}
+
+const teks = (v: string): XLSX.CellObject => ({ t: "s", v, z: "@" });
+
+export function buatTemplateUpdating(petugas: PetugasTemplate[]): Buffer {
+  const ws: XLSX.WorkSheet = {};
+  const baris = [["kode", "nama", "domisili", "daftar_sls"], ...petugas.map((p) => [p.tugas_id, p.nama, p.domisili, p.daftar_sls])];
+  baris.forEach((isi, r) => isi.forEach((v, c) => (ws[XLSX.utils.encode_cell({ r, c })] = teks(v))));
+  ws["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: baris.length - 1, c: 3 } });
+  ws["!cols"] = [{ wch: 10, hidden: true }, { wch: 28 }, { wch: 30 }, { wch: 90 }];
+  const petunjuk = XLSX.utils.aoa_to_sheet([
+    ["Petunjuk"],
+    ["Isi kolom daftar_sls dengan ID SLS lengkap (16 digit), dipisah koma atau spasi."],
+    ["Jangan ubah kolom kode dan nama. Kolom daftar_sls sudah berformat teks."],
+    ["SLS yang dihapus dari daftar TIDAK dibatalkan; batalkan lewat layar Alokasi."],
+  ]);
+  petunjuk["!cols"] = [{ wch: 90 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, SHEET);
+  XLSX.utils.book_append_sheet(wb, petunjuk, "Petunjuk");
+  return XLSX.write(wb, { bookType: "xlsx", type: "buffer" }) as Buffer;
+}
+
+const kunciNama = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** Baca kembali template. Baris dikenali lewat `kode`; tanpa kode, lewat nama bila nama itu hanya satu. */
+export function bacaTemplateUpdating(buf: Buffer, petugas: { tugas_id: string; nama: string }[]): { entri: EntriBagi[]; galat: string[] } {
+  const galatSaja = (p: string) => ({ entri: [], galat: [p] });
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(buf, { type: "buffer" });
+  } catch {
+    return galatSaja("File tidak bisa dibaca sebagai Excel.");
+  }
+  const ws = wb.Sheets[SHEET] ?? wb.Sheets[wb.SheetNames[0]];
+  if (!ws) return galatSaja("File Excel kosong.");
+  const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "", blankrows: true });
+  const kepala = (aoa[0] ?? []).map((x) => String(x).trim().toLowerCase());
+  const iKode = kepala.indexOf("kode");
+  const iNama = kepala.indexOf("nama");
+  const iSls = kepala.indexOf("daftar_sls");
+  if (iNama < 0 || iSls < 0) return galatSaja("Kolom nama / daftar_sls tidak ditemukan. Unduh ulang templatenya.");
+
+  const perKode = new Set(petugas.map((p) => p.tugas_id));
+  const perNama = new Map<string, string[]>();
+  for (const p of petugas) perNama.set(kunciNama(p.nama), [...(perNama.get(kunciNama(p.nama)) ?? []), p.tugas_id]);
+
+  const entri: EntriBagi[] = [];
+  const galat: string[] = [];
+  aoa.slice(1).forEach((r, i) => {
+    // Sel di kanan daftar_sls ikut dibaca agar ID yang meluber ke kolom sebelah tidak hilang diam-diam.
+    const sel = r.slice(iSls).filter((x) => x !== "");
+    if (!sel.length) return;
+    const nomor = i + 2;
+    if (sel.some((x) => typeof x === "number" && x > 999999999)) {
+      galat.push(`Baris ${nomor}: ID SLS tersimpan sebagai angka (digit bisa berubah). Ubah sel menjadi Teks lalu ketik ulang.`);
+      return;
+    }
+    const kode = iKode >= 0 ? String(r[iKode] ?? "").trim() : "";
+    const sama = perNama.get(kunciNama(String(r[iNama] ?? ""))) ?? [];
+    const tugasId = perKode.has(kode) ? kode : !kode && sama.length === 1 ? sama[0] : "";
+    if (!tugasId) {
+      galat.push(`Baris ${nomor}: "${String(r[iNama] ?? "")}" tidak dikenali sebagai Pencacah kegiatan ini. Unduh ulang templatenya.`);
+      return;
+    }
+    entri.push({ tugas_id: tugasId, teks: sel.map(String).join(" ") });
+  });
+  return { entri, galat };
+}

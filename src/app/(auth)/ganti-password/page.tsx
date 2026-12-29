@@ -54,13 +54,13 @@ export default function GantiPasswordPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
       <form
         onSubmit={onSubmit}
-        className="w-full max-w-sm space-y-4 rounded-xl bg-white p-6 shadow-md"
+        className="w-full max-w-sm space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
       >
         <div className="text-center">
-          <h1 className="text-xl font-bold text-gray-900">Ganti Password</h1>
+          <h1 className="text-xl font-semibold text-slate-900">Ganti Password</h1>
           <p className="mt-1 text-sm text-gray-500">
             Demi keamanan, Anda wajib mengganti password awal sebelum melanjutkan.
           </p>
@@ -125,7 +125,7 @@ export default function GantiPasswordPage() {
         <button
           type="submit"
           disabled={loading}
-          className="min-h-11 w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+          className="ui-btn ui-btn-utama w-full"
         >
           {loading ? <span className="inline-flex items-center gap-2"><Spinner /> Menyimpan…</span> : "Simpan Password Baru"}
         </button>

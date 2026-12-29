@@ -14,6 +14,7 @@ interface Orang {
   tugas: string[];
   wajib: boolean;
   manual: boolean | null;
+  tanpaTugas: boolean;
   foto: { bukti_id: string; urutan: number; drive_url: string; thumb_url: string }[];
 }
 interface Data {
@@ -114,11 +115,11 @@ export default function PulsaPanel({ kegiatanId }: { kegiatanId: string }) {
               <div className="min-w-0 text-sm text-gray-900">
                 {o.nama}
                 <span className="ml-2 text-xs text-gray-500">
-                  {o.tugas.map((t) => TUGAS[t] ?? t).join(", ")}, {o.pegawai === "MITRA" ? "Mitra" : o.pegawai}
+                  {o.tanpaTugas ? "Penugasan sudah dihapus" : o.tugas.map((t) => TUGAS[t] ?? t).join(", ")}, {o.pegawai === "MITRA" ? "Mitra" : o.pegawai}
                   {o.manual !== null && (o.manual ? ", ditambahkan manual" : ", dikeluarkan manual")}
                 </span>
               </div>
-              {kelola && (
+              {kelola && !o.tanpaTugas && (
                 <MenuAksi
                   label={`Aksi untuk ${o.nama}`}
                   sibuk={!!sibuk}
@@ -189,7 +190,7 @@ export default function PulsaPanel({ kegiatanId }: { kegiatanId: string }) {
           <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama" aria-label="Cari nama penerima" className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm sm:min-h-9 sm:w-72" />
           {daftar("Belum mengunggah", tersaring(m.orang.filter((o) => o.wajib && !o.foto.length)), true)}
           {daftar("Sudah mengunggah", tersaring(m.orang.filter((o) => o.wajib && o.foto.length)), false)}
-          {daftar("Bukan penerima", tersaring(m.orang.filter((o) => !o.wajib)), false)}
+          {daftar("Bukan penerima", tersaring(m.orang.filter((o) => !o.wajib)), m.orang.some((o) => o.tanpaTugas))}
         </>
       )}
     </div>

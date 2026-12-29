@@ -31,6 +31,13 @@ interface Data {
   items: ItemSls[];
   petugas: { tugas_id: string; nama: string; status_pegawai: string; domisili: string }[];
 }
+interface Hasil {
+  dibagi?: number;
+  terkunci?: number;
+  dihapus?: number;
+  dipertahankan?: number;
+  bersampel?: number;
+}
 interface Pilihan {
   id: string;
   nama: string;
@@ -147,7 +154,10 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
     };
   }, [desaId, url]);
 
-  async function tulis(method: "POST" | "DELETE", body: unknown, sukses: (j: { dibagi?: number; dihapus?: number; dipertahankan?: number }) => string, ids: string[] = []) {
+  /** Pemilik tiap SLS seperti yang tampil di layar, untuk dicocokkan server. */
+  const dilihat = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, data?.items.find((i) => i.id_sub_sls === id)?.tugas_id ?? null]));
+
+  async function tulis(method: "POST" | "DELETE", body: unknown, sukses: (j: Hasil) => string, ids: string[] = []) {
     // Nama diambil sebelum daftar dimuat ulang.
     const rinci = ids.map((id) => {
       const x = data?.items.find((i) => i.id_sub_sls === id);
@@ -155,17 +165,20 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
     });
     setProses(true);
     setGalat("");
-    const r = await minta<{ dibagi?: number; dihapus?: number; dipertahankan?: number }>(url, {
+    const r = await minta<Hasil>(url, {
       method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     if (r.ok && r.j) {
-      toast(sukses(r.j), { daftar: r.j.dipertahankan ? [] : rinci });
+      toast(sukses(r.j), { daftar: r.j.dipertahankan || r.j.terkunci ? [] : rinci });
       setCentang([]);
       setBaru([]);
       await muat();
-    } else toast(r.j?.error ?? "Gagal menyimpan.", { gagal: true });
+    } else {
+      toast(r.j?.error ?? "Gagal menyimpan.", { gagal: true });
+      if (r.status === 409) await muat();
+    }
     setProses(false);
   }
 
@@ -190,8 +203,10 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
   const petugasDipakai = new Map<string, string>();
   for (const x of data.items) petugasDipakai.set(x.tugas_id ?? TANPA, x.tugas_id ? x.nama_petugas : "Tanpa petugas");
 
+  // Saringan petugas diabaikan bila petugasnya sudah tidak ada di daftar.
+  const saringPetugas = petugasDipakai.has(fPetugas) ? fPetugas : "";
   const tampil = data.items
-    .filter((x) => (!fStatus || x.status === fStatus) && (!fPetugas || (x.tugas_id ?? TANPA) === fPetugas))
+    .filter((x) => (!fStatus || x.status === fStatus) && (!saringPetugas || (x.tugas_id ?? TANPA) === saringPetugas))
     .sort(
       (a, b) =>
         a.nama_petugas.localeCompare(b.nama_petugas, "id") ||
@@ -301,7 +316,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
                 <>
                   {belumDibagi.length > 0 && (
                     <button type="button" onClick={() => setBaru(belumDibagi.slice(0, MAKS_SLS_SEKALI))} className="text-xs font-medium text-blue-700 hover:underline">
-                      Pilih semua yang belum dibagi ({belumDibagi.length})
+                      {belumDibagi.length > MAKS_SLS_SEKALI ? `Pilih ${MAKS_SLS_SEKALI} pertama dari ${belumDibagi.length} yang belum dibagi` : `Pilih semua yang belum dibagi (${belumDibagi.length})`}
                     </button>
                   )}
                   <div className="max-h-52 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
@@ -320,8 +335,8 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
                 </>
               )}
               <TombolProses sibuk={proses}
-                                disabled={!tujuan || baru.length === 0}
-                onClick={() => void tulis("POST", { tugas_id: tujuan, id_sub_sls: baru }, (j) => `${j.dibagi} SLS dibagikan ke ${data.petugas.find((p) => p.tugas_id === tujuan)?.nama ?? "-"}`, baru)}
+                                disabled={!tujuan || baru.length === 0 || baru.length > MAKS_SLS_SEKALI}
+                onClick={() => void tulis("POST", { tugas_id: tujuan, id_sub_sls: baru, dilihat: dilihat(baru) }, (j) => `${j.dibagi} SLS dibagikan ke ${data.petugas.find((p) => p.tugas_id === tujuan)?.nama ?? "-"}`, baru)}
                 className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 Bagi {baru.length || ""} SLS
@@ -337,7 +352,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
         <p className="mt-3 text-sm text-gray-500">Belum ada SLS yang dibagi.</p>
       ) : (
         <div className="mt-3 space-y-2">
-          <select aria-label="Saring petugas" className={`${INPUT} sm:max-w-xs`} value={fPetugas} onChange={(e) => setFPetugas(e.target.value)}>
+          <select aria-label="Saring petugas" className={`${INPUT} sm:max-w-xs`} value={saringPetugas} onChange={(e) => setFPetugas(e.target.value)}>
             <option value="">Semua petugas</option>
             {Array.from(petugasDipakai, ([id, nama]) => (
               <option key={id} value={id}>
@@ -349,6 +364,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
           {bisaKelola && dipilih.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2 text-xs">
               <span className="font-medium text-gray-700">{dipilih.length} dipilih</span>
+              {dipilih.length > MAKS_SLS_SEKALI && <span className="w-full text-amber-800">Maksimal {MAKS_SLS_SEKALI} SLS sekali proses. Kurangi pilihan.</span>}
               <div className="min-w-0 flex-1 basis-56">
                 <PilihOrang
                   daftar={data.petugas.map((p) => ({ user_id: p.tugas_id, nama_lengkap: p.nama, status_pegawai: p.status_pegawai, domisili: p.domisili }))}
@@ -360,7 +376,13 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
               </div>
               <TombolProses sibuk={proses}
                                 disabled={!tujuanPindah || dipilih.length > MAKS_SLS_SEKALI}
-                onClick={() => void tulis("POST", { tugas_id: tujuanPindah, id_sub_sls: dipilih }, (j) => `${j.dibagi} SLS dipindahkan ke ${data.petugas.find((p) => p.tugas_id === tujuanPindah)?.nama ?? "-"}`, dipilih)}
+                onClick={async () => {
+                  const berjalan = tampil.filter((x) => dipilih.includes(x.id_sub_sls) && x.tugas_id !== tujuanPindah && x.status !== "BELUM").length;
+                  if (berjalan && !(await konfirmasi({ judul: `Pindahkan ${dipilih.length} SLS?`, pesan: `${berjalan} di antaranya berstatus Sedang atau Selesai; statusnya ikut pindah. SLS yang sudah ada sampel tidak dipindahkan.`, labelYa: "Pindahkan" }))) return;
+                  void tulis("POST", { tugas_id: tujuanPindah, id_sub_sls: dipilih, dilihat: dilihat(dipilih) }, (j) =>
+                    `${j.dibagi} SLS dipindahkan ke ${data.petugas.find((p) => p.tugas_id === tujuanPindah)?.nama ?? "-"}${j.terkunci ? `; ${j.terkunci} tidak dipindah karena sudah ada sampel.` : ""}`,
+                  dipilih);
+                }}
                 className="rounded-md bg-blue-600 px-3 py-1 font-medium text-white disabled:opacity-50"
               >
                 Pindahkan
@@ -369,9 +391,9 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
                 type="button"
                 disabled={proses || dipilih.length > MAKS_SLS_SEKALI}
                 onClick={async () => {
-                  if (!(await konfirmasi({ judul: `Batalkan pembagian ${dipilih.length} SLS?`, pesan: "Hanya yang berstatus Belum yang dibatalkan.", labelYa: "Batalkan pembagian", bahaya: true }))) return;
+                  if (!(await konfirmasi({ judul: `Batalkan pembagian ${dipilih.length} SLS?`, pesan: "Hanya yang berstatus Belum dan belum ada sampel yang dibatalkan.", labelYa: "Batalkan pembagian", bahaya: true }))) return;
                   void tulis("DELETE", { id_sub_sls: dipilih }, (j) =>
-                    j.dipertahankan ? `${j.dihapus} dibatalkan; ${j.dipertahankan} dipertahankan karena statusnya bukan Belum.` : `${j.dihapus} pembagian dibatalkan.`,
+                    j.dipertahankan ? `${j.dihapus} dibatalkan; ${j.dipertahankan} dipertahankan (bukan Belum atau sudah ada sampel).` : `${j.dihapus} pembagian dibatalkan.`,
                   dipilih);
                 }}
                 className="rounded-md border border-red-300 bg-white px-3 py-1 font-medium text-red-700 disabled:opacity-50"

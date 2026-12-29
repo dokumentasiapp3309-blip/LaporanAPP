@@ -8,7 +8,7 @@ import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua } from "@/lib/supabase-util";
-import { ensureDriveFolderTree, ensureSubfolder, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
+import { ensureSubfolder, pastikanFolderKegiatan, pesanGalatDrive, trashDriveFile, uploadFileToDrive } from "@/lib/drive";
 import { periksaFileFoto } from "@/lib/sampel-foto";
 import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID } from "@/lib/validators";
 import { MAKS_FOTO_PULSA, TERMIN_PULSA, dikirimPada, hitungWajib, kolomDikirim, pengaturanTermin, type TerminPulsa } from "@/lib/pulsa";
@@ -37,18 +37,18 @@ function tangani(e: unknown) {
   if (m === "FORBIDDEN") return galat(403, "Akses ditolak.");
   if (m === "NOT_FOUND") return galat(404, "Kegiatan tidak ditemukan.");
   console.error("[pulsa]", e);
-  return galat(500, "Terjadi kesalahan server.");
+  return galat(500, pesanGalatDrive(e, "Terjadi kesalahan server."));
 }
 
-/** Penugasan, pegawai, dan pengecualian satu kegiatan (opsional hanya satu user). */
-async function dataWajib(id: string, hanyaUid?: string) {
+/** Penugasan, pegawai, dan pengecualian satu kegiatan (opsional hanya satu user). `tambahan`: user lain yang namanya ikut dibaca. */
+async function dataWajib(id: string, hanyaUid?: string, tambahan: string[] = []) {
   const db = getSupabaseAdmin();
   const penugasan = await ambilSemua<{ user_id: string; status_tugas: string | null }>((a, b) => {
     let q = db.from("penugasan_petugas").select("tugas_id, user_id, status_tugas").eq("kegiatan_id", id);
     if (hanyaUid) q = q.eq("user_id", hanyaUid);
     return q.order("tugas_id").range(a, b);
   });
-  const ids = Array.from(new Set(penugasan.map((p) => p.user_id)));
+  const ids = Array.from(new Set([...penugasan.map((p) => p.user_id), ...tambahan]));
   const users = new Map<string, { nama: string; pegawai: string }>();
   for (let i = 0; i < ids.length; i += 200) {
     const { data, error } = await db.from("users").select("user_id, nama_lengkap, status_pegawai").in("user_id", ids.slice(i, i + 200));
@@ -95,25 +95,30 @@ export async function GET(req: Request, ctx: Ctx) {
     const k = a.h.kegiatan;
     const aktif = TERMIN_PULSA.filter((t) => pengaturanTermin(k, t).aktif);
     if (!aktif.length) return NextResponse.json({ aktif, saya: {}, monitoring: null });
-    const d = await dataWajib(a.id, a.pantau ? undefined : a.uid);
     const bukti = await ambilSemua<Bukti>((x, y) => {
       let q = a.db.from("pulsa_bukti").select("bukti_id, user_id, termin, urutan, drive_file_id, drive_url").eq("kegiatan_id", a.id);
       if (!a.pantau) q = q.eq("user_id", a.uid);
       return q.order("bukti_id").range(x, y);
     });
+    // Pemilik bukti yang penugasannya sudah dihapus tetap tampil di monitoring agar fotonya bisa dihapus.
+    const pemilik = Array.from(new Set(bukti.map((f) => f.user_id)));
+    const d = await dataWajib(a.id, a.pantau ? undefined : a.uid, pemilik);
+    const bertugas = new Set(d.penugasan.map((p) => p.user_id));
     const milik = (t: string, u: string) => bukti.filter((f) => f.termin === t && f.user_id === u).sort((p, q) => p.urutan - q.urutan).map((f) => foto(f, a.id, a.uid));
     const saya = Object.fromEntries(aktif.map((t) => [t, { wajib: !!dikirimPada(k, t) && d.wajib(k, t).has(a.uid), foto: milik(t, a.uid) }]));
     const monitoring = a.pantau
       ? Object.fromEntries(
           aktif.map((t) => {
             const w = d.wajib(k, t);
-            const orang = Array.from(new Set(d.penugasan.map((p) => p.user_id))).map((u) => ({
+            const lepas = bukti.filter((f) => f.termin === t && !bertugas.has(f.user_id)).map((f) => f.user_id);
+            const orang = Array.from(new Set([...bertugas, ...lepas])).map((u) => ({
               user_id: u,
               nama: d.users.get(u)?.nama ?? "-",
               pegawai: d.users.get(u)?.pegawai ?? "-",
               tugas: Array.from(new Set(d.penugasan.filter((p) => p.user_id === u).map((p) => p.status_tugas))),
               wajib: w.has(u),
-              manual: d.manual.find((m) => m.termin === t && m.user_id === u)?.ikut ?? null,
+              tanpaTugas: !bertugas.has(u),
+              manual: bertugas.has(u) ? (d.manual.find((m) => m.termin === t && m.user_id === u)?.ikut ?? null) : null,
               foto: milik(t, u),
             }));
             orang.sort((p, q) => p.nama.localeCompare(q.nama, "id"));
@@ -150,21 +155,21 @@ export async function POST(req: Request, ctx: Ctx) {
     const urutan = [1, 2, 3].find((n) => !(ada ?? []).some((f) => f.urutan === n));
     if (!urutan) return galat(409, `Foto maksimal ${MAKS_FOTO_PULSA} per termin.`);
 
-    const tree = await ensureDriveFolderTree({
+    const folderKegiatan = await pastikanFolderKegiatan({
       tahunAnggaran: kg.tahun_anggaran as number,
       kodeKegiatan: String(kg.kode_kegiatan),
       namaKegiatan: String(kg.nama_kegiatan),
       kegiatanFolderId: (kg.folder_drive_id as string | null) ?? undefined,
     });
-    if (tree.kegiatanFolderId !== kg.folder_drive_id) {
-      await a.db.from("kegiatan").update({ folder_drive_id: tree.kegiatanFolderId }).eq("kegiatan_id", a.id);
+    if (folderKegiatan !== kg.folder_drive_id) {
+      await a.db.from("kegiatan").update({ folder_drive_id: folderKegiatan }).eq("kegiatan_id", a.id);
     }
     const png = file.name.toLowerCase().endsWith(".png");
     const up = await uploadFileToDrive({
       buffer: Buffer.from(await file.arrayBuffer()),
       fileName: `pulsa_${termin.toLowerCase()}_${a.uid.slice(0, 8)}_${urutan}_${Date.now()}.${png ? "png" : "jpg"}`,
       mimeType: png ? "image/png" : "image/jpeg",
-      folderId: await ensureSubfolder(tree.kegiatanFolderId, "Bukti Pulsa"),
+      folderId: await ensureSubfolder(folderKegiatan, "Bukti Pulsa"),
     });
     const { data, error } = await a.db
       .from("pulsa_bukti")

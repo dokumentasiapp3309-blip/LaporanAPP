@@ -1,5 +1,6 @@
 "use client";
 
+import { KeadaanKosong } from "@/components/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import AlokasiForm from "./AlokasiForm";
 import { Fragment } from "react";
@@ -365,7 +366,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
       )}
       <div className="min-w-0 flex-1 py-1">
         <span className="text-sm font-medium text-gray-900">{i.nama_petugas}</span>
-        {kembar.has(i.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+        {kembar.has(i.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-xs font-medium text-amber-800">nama sama</span>}
         {i.domisili && <span className="ml-2 text-xs text-gray-500">{i.domisili}</span>}
         {catatan(i).map((w) => <span key={w} className="block break-words text-xs text-gray-700">{w}</span>)}
         {bisaUbah && peringatan(i).filter((w) => w !== "Belum ada pengawas").map((w) => <span key={w} className="block text-xs text-amber-700">{w}</span>)}
@@ -474,7 +475,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                       <span className="min-w-0 flex-1">
                         <span className="block truncate">
                           {u.nama_lengkap}
-                          {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+                          {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-xs font-medium text-amber-800">nama sama</span>}
                         </span>
                         {u.domisili && <span className="block truncate text-xs text-gray-500">{u.domisili}</span>}
                       </span>
@@ -534,7 +535,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
       )}
 
       {!terbuka && (data.items.length === 0 ? (
-        <p className="mt-3 text-sm text-gray-500">Belum ada penugasan.</p>
+        <div className="mt-3"><KeadaanKosong>Belum ada penugasan.</KeadaanKosong></div>
       ) : (
         <>
           <div className="mt-3 flex flex-wrap items-center gap-2">

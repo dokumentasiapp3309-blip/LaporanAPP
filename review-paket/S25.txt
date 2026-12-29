@@ -1,0 +1,2008 @@
+# S25 Admin: template & instansi
+
+===== src/app/(main)/admin/template/KatalogField.tsx =====
+"use client";
+
+import { useState } from "react";
+import { KATALOG_FIELD, KODE_DOKUMEN, NAMA_GRUP, type GrupKatalog, type KodeDokumen } from "@/lib/field-katalog";
+
+const INPUT = "min-h-11 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+
+export default function KatalogField() {
+  const [cari, setCari] = useState("");
+  const [kode, setKode] = useState<KodeDokumen | "">("");
+  const [grup, setGrup] = useState<GrupKatalog | "">("");
+  const [tersalin, setTersalin] = useState("");
+  const [galat, setGalat] = useState("");
+
+  const q = cari.trim().toLowerCase().replace(/[{}]/g, "");
+  const items = KATALOG_FIELD.filter(
+    (f) => (!kode || f.berlaku[kode]) && (!grup || f.grup === grup) && (!q || f.kunci.includes(q) || f.label.toLowerCase().includes(q)),
+  );
+
+  async function salin(teks: string) {
+    setGalat("");
+    try {
+      await navigator.clipboard.writeText(teks);
+      setTersalin(teks);
+      setTimeout(() => setTersalin((x) => (x === teks ? "" : x)), 1500);
+    } catch {
+      setGalat(`Tidak bisa menyalin otomatis. Salin manual: ${teks}`);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <details className="text-sm text-gray-600">
+        <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Cara pakai</summary>
+        <p>
+        Salin field lalu tempel di Google Docs. Tulis dengan huruf kapital (mis. <code className="rounded bg-white px-1">{"{{NAMA}}"}</code>) agar isinya
+        kapital semua. Field yang datanya belum ada akan dikosongkan.
+        </p>
+      </details>
+
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari field..." aria-label="Cari field" className={`${INPUT} flex-1`} />
+        <select value={kode} onChange={(e) => setKode(e.target.value as KodeDokumen | "")} aria-label="Template" className={INPUT}>
+          <option value="">Semua template</option>
+          {KODE_DOKUMEN.map((k) => (
+            <option key={k} value={k}>{k}</option>
+          ))}
+        </select>
+        <details className="text-sm">
+          <summary className="flex min-h-11 cursor-pointer items-center px-2 text-blue-700">{grup ? "Filter (1)" : "Filter"}</summary>
+        <select value={grup} onChange={(e) => setGrup(e.target.value as GrupKatalog | "")} aria-label="Kelompok" className={`${INPUT} w-full`}>
+          <option value="">Semua kelompok</option>
+          {Object.entries(NAMA_GRUP).map(([k, v]) => (
+            <option key={k} value={k}>{v}</option>
+          ))}
+        </select>
+        </details>
+      </div>
+
+      {galat && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{galat}</div>}
+      <p className="text-xs text-gray-500">{items.length} field</p>
+
+      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table className="ui-daftar w-full text-sm">
+          <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600">
+            <tr>
+              <th className="px-4 py-3">Field</th>
+              <th className="px-4 py-3">Keterangan</th>
+              <th className="px-4 py-3">Rincian</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {items.length === 0 && (
+              <tr>
+                <td colSpan={3} className="px-4 py-6 text-center text-gray-500">Tidak ada field yang cocok.</td>
+              </tr>
+            )}
+            {items.map((f) => {
+              const teks = `{{${f.kunci}}}`;
+              const daftar = KODE_DOKUMEN.filter((k) => f.berlaku[k]);
+              const semua = daftar.length === KODE_DOKUMEN.length && daftar.every((k) => f.berlaku[k] === "bebas");
+              return (
+                <tr key={f.kunci} className="align-top">
+                  <td className="px-4 py-3">
+                    <code className="break-all text-xs">{teks}</code>
+                    <button onClick={() => salin(teks)} className="ml-2 min-h-11 min-w-16 rounded border border-gray-300 px-2 sm:min-h-8 text-xs text-gray-700 hover:bg-gray-50">
+                      {tersalin === teks ? "Tersalin" : "Salin"}
+                    </button>
+                  </td>
+                  <td className="px-4 py-3">
+                    {f.label}
+                    <span className="block text-xs text-gray-400">{NAMA_GRUP[f.grup]}</span>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-gray-600">
+                    <details>
+                      <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Contoh dan pemakaian</summary>
+                      <p>Contoh: {f.contoh}</p>
+                      <p>
+                    Berlaku di:{" "}
+                    {kode ? (
+                      f.berlaku[kode] === "tabel" ? "Hanya di baris tabel" : "Di mana saja"
+                    ) : semua ? (
+                      "Semua template"
+                    ) : (
+                      daftar.map((k) => (f.berlaku[k] === "tabel" ? `${k} (tabel)` : k)).join(", ")
+                    )}
+                      </p>
+                    </details>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+===== src/app/(main)/admin/template/KategoriDokumentasi.tsx =====
+"use client";
+
+/** Backlog 21: kategori dokumentasi umum, bagian dari tab "Jenis Upload". */
+import { useCallback, useEffect, useState } from "react";
+import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
+
+interface Item { kategori_id: string; nama: string; contoh_isian: string; urutan: number; is_aktif: boolean }
+type Form = { kategori_id?: string; nama: string; contoh_isian: string; urutan: string; is_aktif: boolean };
+
+const INPUT = "min-h-11 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const URL_API = "/api/admin/kategori-dokumentasi";
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, init);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j as { error?: string })?.error ?? "Terjadi kesalahan.");
+  return j as T;
+}
+
+export default function KategoriDokumentasi() {
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [galat, setGalat] = useState("");
+  const [form, setForm] = useState<Form | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+
+  const muat = useCallback(async () => {
+    try {
+      setItems((await api<{ items: Item[] }>(URL_API)).items);
+      setGalat("");
+    } catch (e) {
+      setItems([]);
+      setGalat(e instanceof Error ? e.message : "Gagal memuat.");
+    }
+  }, []);
+
+  useEffect(() => {
+    muat();
+  }, [muat]);
+
+  async function simpan(e: React.FormEvent) {
+    e.preventDefault();
+    if (!form) return;
+    setSibuk(true);
+    try {
+      await api(URL_API, { method: form.kategori_id ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+      toast(`Kategori "${form.nama}" tersimpan`);
+      setForm(null);
+      await muat();
+    } catch (er) {
+      setGalat(er instanceof Error ? er.message : "Gagal menyimpan.");
+    } finally {
+      setSibuk(false);
+    }
+  }
+
+  async function hapus(k: Item) {
+    if (!(await konfirmasi({ judul: "Hapus kategori?", pesan: `Kategori "${k.nama}" akan dihapus.`, bahaya: true }))) return;
+    try {
+      await api(`${URL_API}?kategori_id=${k.kategori_id}`, { method: "DELETE" });
+      toast("Kategori dihapus");
+      setForm(null);
+      await muat();
+    } catch (er) {
+      setGalat(er instanceof Error ? er.message : "Gagal menghapus.");
+    }
+  }
+
+  const ubah = (k: Item) => {
+    setGalat("");
+    setForm({ ...k, urutan: String(k.urutan) });
+  };
+
+  return (
+    <section className="mt-8 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-semibold text-gray-900">Kategori Dokumentasi</h2>
+          <p className="text-sm text-gray-500">Pilihan kategori untuk foto dokumentasi umum di lapangan.</p>
+        </div>
+        <button type="button" className="ui-btn ui-btn-utama min-h-11 sm:min-h-9" onClick={() => { setGalat(""); setForm({ nama: "", contoh_isian: "", urutan: String((items?.length ?? 0) + 1), is_aktif: true }); }}>
+          Tambah kategori
+        </button>
+      </div>
+
+      {galat && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galat}</div>}
+
+      {form && (
+        <form onSubmit={simpan} className="grid gap-3 rounded-lg border border-blue-200 bg-blue-50/40 p-4 sm:grid-cols-2">
+          <label className="block text-sm text-gray-700">
+            Nama kategori
+            <input required maxLength={50} value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} className={INPUT} />
+          </label>
+          <label className="block text-sm text-gray-700">
+            Urutan
+            <input inputMode="numeric" value={form.urutan} onChange={(e) => setForm({ ...form, urutan: e.target.value })} className={INPUT} />
+          </label>
+          <label className="block text-sm text-gray-700 sm:col-span-2">
+            Contoh isian cepat (pisahkan dengan koma)
+            <input maxLength={200} value={form.contoh_isian} onChange={(e) => setForm({ ...form, contoh_isian: e.target.value })} className={INPUT} placeholder="mis. Kantor Desa, Ketua RT" />
+          </label>
+          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={form.is_aktif} onChange={(e) => setForm({ ...form, is_aktif: e.target.checked })} />
+            Aktif (bisa dipilih)
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="ui-btn ui-btn-sekunder min-h-11 sm:min-h-9" onClick={() => setForm(null)}>Batal</button>
+            <TombolProses type="submit" sibuk={sibuk} teksSibuk="Menyimpan..." className="ui-btn ui-btn-utama min-h-11 sm:min-h-9">Simpan</TombolProses>
+          </div>
+        </form>
+      )}
+
+      <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white shadow-sm">
+        {items === null && <li className="p-4"><Skeleton /></li>}
+        {items?.length === 0 && <li className="p-4 text-center text-sm text-gray-500">Belum ada kategori.</li>}
+        {items?.map((k) => (
+          <li key={k.kategori_id} className="flex items-center justify-between gap-3 px-4 py-2">
+            <div className="min-w-0">
+              <p className="break-words text-sm font-medium text-gray-900">
+                {k.nama}
+                {!k.is_aktif && <span className="ml-2 rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600">Nonaktif</span>}
+              </p>
+              {k.contoh_isian && <p className="break-words text-xs text-gray-500">{k.contoh_isian}</p>}
+            </div>
+            <div className="flex shrink-0 gap-1">
+              <button type="button" className="min-h-11 px-2 text-sm font-medium text-blue-700" onClick={() => ubah(k)}>Ubah</button>
+              <button type="button" className="min-h-11 px-2 text-sm font-medium text-red-700" onClick={() => hapus(k)}>Hapus</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+===== src/app/(main)/admin/template/PeriksaTemplate.tsx =====
+"use client";
+
+import { useEffect, useState } from "react";
+import type { HasilPeriksa } from "@/lib/periksa-template";
+import { MemuatPanel } from "@/components/umpan-balik";
+
+export default function PeriksaTemplate({ templateId, onTersimpan }: { templateId: string; onTersimpan: () => void }) {
+  const [hasil, setHasil] = useState<(HasilPeriksa & { tersimpan?: boolean }) | null>(null);
+  const [galat, setGalat] = useState("");
+
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/admin/template/periksa?template_id=${encodeURIComponent(templateId)}`, { method: "POST" });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error((j as { error?: string }).error ?? "Terjadi kesalahan.");
+        if (!batal) {
+          setHasil(j as HasilPeriksa & { tersimpan?: boolean });
+          if ((j as { tersimpan?: boolean }).tersimpan) onTersimpan();
+        }
+      } catch (e) {
+        if (!batal) setGalat(e instanceof Error ? e.message : "Gagal memeriksa.");
+      }
+    })();
+    return () => {
+      batal = true;
+    };
+  }, [templateId, onTersimpan]);
+
+  if (galat) return <p className="text-sm text-red-700">{galat}</p>;
+  if (!hasil) return <MemuatPanel nama="hasil periksa" />;
+
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-gray-600">
+        {hasil.jumlah} placeholder terbaca.{hasil.tersimpan ? " Daftar placeholder sudah disamakan." : " Daftar placeholder tidak diubah."}
+      </p>
+      {hasil.temuan.length === 0 ? (
+        <p className="rounded-lg border border-green-200 bg-green-50 p-3 text-green-800">Tidak ada masalah.</p>
+      ) : (
+        <>
+          {(["galat", "lain"] as const).map((grup) => {
+            const daftar = hasil.temuan.filter((t) => (t.tingkat === "galat") === (grup === "galat"));
+            if (daftar.length === 0) return null;
+            const merah = grup === "galat";
+            return (
+              <details key={grup} open={merah}>
+                <summary className={`flex min-h-11 cursor-pointer items-center font-medium ${merah ? "text-red-700" : "text-amber-800"}`}>
+                  {daftar.length} {merah ? "galat" : "peringatan"}
+                </summary>
+                <ul className="space-y-2">
+                  {daftar.map((t) => (
+                    <li key={`${t.teks}|${t.pesan}`} className={`rounded-lg border p-3 ${merah ? "border-red-200 bg-red-50 text-red-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+                      <code className="break-all text-xs font-semibold">{t.teks}</code>
+                      <span className="mt-1 block">{t.pesan}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            );
+          })}
+        </>
+      )}
+    </div>
+  );
+}
+
+===== src/app/(main)/admin/template/TemplateClient.tsx =====
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import KatalogField from "./KatalogField";
+import KategoriDokumentasi from "./KategoriDokumentasi";
+import PeriksaTemplate from "./PeriksaTemplate";
+import MenuAksi, { klikBaris } from "@/components/MenuAksi";
+import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
+import {
+  FORMAT_IZIN_OPSI,
+  KODE_TEMPLATE_STANDAR,
+  NAMA_TAHAP,
+  TAHAP_MAX,
+  TAHAP_MIN,
+  TIPE_KEGIATAN_UPLOAD,
+  parseGoogleDocId,
+  urlBukaGoogleDoc,
+} from "@/lib/validators";
+
+/* ---------- util ---------- */
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, init);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j as { error?: string })?.error ?? "Terjadi kesalahan.");
+  return j as T;
+}
+
+function kirim(method: string, body: unknown): RequestInit {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
+const INPUT = "min-h-11 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const BTN_UTAMA = "ui-btn ui-btn-utama min-h-11 sm:min-h-9";
+const BTN_SEKUNDER = "ui-btn ui-btn-sekunder min-h-11 sm:min-h-9";
+const TAUTAN = "text-left font-medium text-gray-900 hover:text-blue-700";
+
+function Modal({ judul, onTutup, children }: { judul: string; onTutup: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
+      <div className="my-8 w-full max-w-xl rounded-lg bg-white shadow-xl" role="dialog" aria-modal="true" aria-label={judul}>
+        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
+          <h2 className="text-base font-semibold text-gray-900">{judul}</h2>
+          <button onClick={onTutup} aria-label="Tutup" className="min-h-11 min-w-11 rounded text-gray-500 hover:bg-gray-100">
+            ✕
+          </button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function Label({ teks, children }: { teks: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-sm font-medium text-gray-700">{teks}</span>
+      {children}
+    </label>
+  );
+}
+
+function Badge({ warna, children }: { warna: "hijau" | "abu" | "biru"; children: React.ReactNode }) {
+  const kelas = { hijau: "bg-green-100 text-green-700", abu: "bg-gray-100 text-gray-600", biru: "bg-blue-100 text-blue-700" }[warna];
+  return <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${kelas}`}>{children}</span>;
+}
+
+/* ---------- Tab Template Dokumen ---------- */
+
+interface TemplateItem {
+  template_id: string;
+  kode_template: string;
+  nama_template: string;
+  google_doc_id: string;
+  daftar_placeholder: string[];
+  is_aktif: boolean;
+}
+
+interface FormTemplate {
+  template_id?: string;
+  kode_template: string;
+  nama_template: string;
+  link: string;
+  placeholder_teks: string;
+  is_aktif: boolean;
+}
+
+const FORM_TEMPLATE_KOSONG: FormTemplate = { kode_template: "", nama_template: "", link: "", placeholder_teks: "", is_aktif: true };
+
+function PanelTemplate() {
+  const [items, setItems] = useState<TemplateItem[]>([]);
+  const [memuat, setMemuat] = useState(true);
+  const [galat, setGalat] = useState("");
+  const [form, setForm] = useState<FormTemplate | null>(null);
+  const [menyimpan, setMenyimpan] = useState(false);
+  const [galatForm, setGalatForm] = useState("");
+  const [periksa, setPeriksa] = useState<TemplateItem | null>(null);
+  const [sibukId, setSibukId] = useState("");
+
+  const muat = useCallback(async () => {
+    setMemuat(true);
+    setGalat("");
+    try {
+      const r = await api<{ items: TemplateItem[] }>("/api/admin/template");
+      setItems(r.items);
+    } catch (e) {
+      setGalat(e instanceof Error ? e.message : "Gagal memuat.");
+    } finally {
+      setMemuat(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    muat();
+  }, [muat]);
+
+  const belumAda = useMemo(
+    () => KODE_TEMPLATE_STANDAR.filter((k) => !items.some((i) => i.kode_template === k.kode)),
+    [items]
+  );
+
+  function bukaTambah(kode?: string) {
+    const std = KODE_TEMPLATE_STANDAR.find((k) => k.kode === kode);
+    setGalatForm("");
+    setForm({
+      ...FORM_TEMPLATE_KOSONG,
+      kode_template: std?.kode ?? "",
+      nama_template: std?.nama ?? "",
+      placeholder_teks: std ? std.placeholder.join("\n") : "",
+    });
+  }
+
+  function bukaUbah(t: TemplateItem) {
+    setGalatForm("");
+    setForm({
+      template_id: t.template_id,
+      kode_template: t.kode_template,
+      nama_template: t.nama_template,
+      link: t.google_doc_id,
+      placeholder_teks: t.daftar_placeholder.join("\n"),
+      is_aktif: t.is_aktif,
+    });
+  }
+
+  function ubahKode(v: string) {
+    setForm((f) => {
+      if (!f) return f;
+      const kode = v.toUpperCase();
+      const std = KODE_TEMPLATE_STANDAR.find((k) => k.kode === kode);
+      return {
+        ...f,
+        kode_template: kode,
+        nama_template: std && !f.nama_template ? std.nama : f.nama_template,
+        placeholder_teks: std && !f.placeholder_teks ? std.placeholder.join("\n") : f.placeholder_teks,
+      };
+    });
+  }
+
+  async function simpan() {
+    if (!form) return;
+    setMenyimpan(true);
+    setGalatForm("");
+    try {
+      const isi = {
+        nama_template: form.nama_template,
+        google_doc_id: form.link,
+        daftar_placeholder: form.placeholder_teks,
+        is_aktif: form.is_aktif,
+      };
+      if (form.template_id) {
+        await api("/api/admin/template", kirim("PUT", { template_id: form.template_id, ...isi }));
+      } else {
+        await api("/api/admin/template", kirim("POST", { kode_template: form.kode_template, ...isi }));
+      }
+      setForm(null);
+      toast(`Template "${form.nama_template}" tersimpan`);
+      await muat();
+    } catch (e) {
+      setGalatForm(e instanceof Error ? e.message : "Gagal menyimpan.");
+    } finally {
+      setMenyimpan(false);
+    }
+  }
+
+  async function toggleAktif(t: TemplateItem) {
+    if (sibukId) return;
+    if (t.is_aktif) {
+      const ya = await konfirmasi({ judul: "Nonaktifkan template?", pesan: `Template ${t.kode_template} tidak akan dipakai saat membuat dokumen sampai diaktifkan lagi.`, bahaya: true });
+      if (!ya) return;
+    }
+    setSibukId(t.template_id);
+    setGalat("");
+    try {
+      await api("/api/admin/template", kirim("PUT", { template_id: t.template_id, is_aktif: !t.is_aktif }));
+      toast(`Template "${t.nama_template}" ${t.is_aktif ? "dinonaktifkan" : "diaktifkan"}`);
+      await muat();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Gagal mengubah status.", { gagal: true });
+    } finally {
+      setSibukId("");
+    }
+  }
+
+  const idTerurai = form ? parseGoogleDocId(form.link) : null;
+
+  return (
+    <div className="space-y-4">
+      {periksa && (
+        <Modal judul={`Periksa ${periksa.kode_template}`} onTutup={() => setPeriksa(null)}>
+          <PeriksaTemplate templateId={periksa.template_id} onTersimpan={muat} />
+        </Modal>
+      )}
+      <details className="text-sm text-gray-600">
+        <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Cara pakai</summary>
+        <p>
+        Tempel <b>link Google Docs</b> (atau ID-nya) untuk tiap kode template; sistem mengurai ID otomatis. Dokumen harus
+        milik akun Google yang dipakai aplikasi, atau dibagikan ke akun itu. Gunakan placeholder berbentuk{" "}
+        <code className="rounded bg-white px-1">{"{{nama_kunci}}"}</code> di dalam dokumen.
+        </p>
+      </details>
+
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-semibold text-gray-900">Template Dokumen</h2>
+        <button onClick={() => bukaTambah()} className={BTN_UTAMA}>
+          Tambah template
+        </button>
+      </div>
+
+      {galat && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galat}</div>}
+
+      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table className="ui-daftar w-full text-left text-sm">
+          <thead className="bg-gray-50 text-xs font-semibold text-gray-600">
+            <tr>
+              <th className="px-4 py-3">Template</th>
+              <th className="px-4 py-3">Placeholder</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3 text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {memuat && items.length === 0 && (
+              <tr>
+                <td colSpan={4} className="px-4 py-6 text-center text-gray-500"><Skeleton /></td>
+              </tr>
+            )}
+            {!(memuat && items.length === 0) && !galat && belumAda.map((k) => (
+              <tr key={k.kode} {...klikBaris(() => bukaTambah(k.kode))}>
+                <td className="px-4 py-3">
+                  <button type="button" onClick={() => bukaTambah(k.kode)} className={TAUTAN}>{k.nama}</button>
+                  <span className="block font-mono text-xs text-gray-500">{k.kode}</span>
+                </td>
+                <td className="px-4 py-3 text-gray-400">-</td>
+                <td className="px-4 py-3"><Badge warna="abu">Belum diisi</Badge></td>
+                <td className="px-4 py-3" />
+              </tr>
+            ))}
+            {items.map((t) => (
+              <tr key={t.template_id} {...klikBaris(() => bukaUbah(t))}>
+                <td className="px-4 py-3">
+                  <button type="button" onClick={() => bukaUbah(t)} className={TAUTAN}>{t.nama_template}</button>
+                  <span className="block font-mono text-xs text-gray-500">{t.kode_template}</span>
+                </td>
+                <td data-label="Placeholder" className="px-4 py-3">{t.daftar_placeholder.length} kunci</td>
+                <td className="px-4 py-3">{t.is_aktif ? <Badge warna="hijau">Aktif</Badge> : <Badge warna="abu">Nonaktif</Badge>}</td>
+                <td data-aksi className="px-4 py-3 text-right">
+                  <MenuAksi
+                    label={`Lainnya untuk ${t.nama_template}`}
+                    sibuk={sibukId === t.template_id}
+                    aksi={[
+                      { teks: "Periksa dokumen", jalan: () => setPeriksa(t) },
+                      { teks: "Buka di Docs", jalan: () => window.open(urlBukaGoogleDoc(t.google_doc_id), "_blank", "noopener,noreferrer") },
+                      { teks: t.is_aktif ? "Nonaktifkan" : "Aktifkan", nada: t.is_aktif ? "awas" : "baik", jalan: () => toggleAktif(t) },
+                    ]}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {form && (
+        <Modal judul={form.template_id ? "Ubah template" : "Tambah template"} onTutup={() => setForm(null)}>
+          <div className="space-y-4">
+            <Label teks="Kode template">
+              <input
+                list="kode-standar"
+                value={form.kode_template}
+                onChange={(e) => ubahKode(e.target.value)}
+                disabled={!!form.template_id}
+                placeholder="mis. KWITANSI"
+                className={`${INPUT} font-mono disabled:bg-gray-100`}
+              />
+              <datalist id="kode-standar">
+                {KODE_TEMPLATE_STANDAR.map((k) => (
+                  <option key={k.kode} value={k.kode}>
+                    {k.nama}
+                  </option>
+                ))}
+              </datalist>
+            </Label>
+            <Label teks="Nama template">
+              <input value={form.nama_template} onChange={(e) => setForm({ ...form, nama_template: e.target.value })} className={INPUT} />
+            </Label>
+            <Label teks="Link atau ID Google Docs">
+              <input
+                value={form.link}
+                onChange={(e) => setForm({ ...form, link: e.target.value })}
+                placeholder="https://docs.google.com/document/d/…/edit"
+                className={INPUT}
+              />
+              {form.link.trim() !== "" &&
+                (idTerurai ? (
+                  <span className="mt-1 block break-all text-xs text-green-700">ID terdeteksi: {idTerurai}</span>
+                ) : (
+                  <span className="mt-1 block text-xs text-red-600">
+                    Bukan link/ID Google Docs yang valid (Sheets, Slides, dan link &quot;terbit ke web&quot; tidak dapat dipakai).
+                  </span>
+                ))}
+            </Label>
+            <details>
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-700 sm:min-h-8">Daftar placeholder</summary>
+            <Label teks="Daftar placeholder (satu per baris)">
+              <textarea
+                value={form.placeholder_teks}
+                onChange={(e) => setForm({ ...form, placeholder_teks: e.target.value })}
+                rows={6}
+                className={`${INPUT} font-mono text-xs`}
+                placeholder="no_spd&#10;nama_pelaksana"
+              />
+              <span className="mt-1 block text-xs text-gray-500">
+                Tanpa kurung {"{{ }}"}. Dikosongkan = memakai daftar standar untuk kode ini (bila ada). Hanya catatan: diperbarui otomatis dari isi dokumen saat tombol Periksa ditekan.
+              </span>
+            </Label>
+            </details>
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={form.is_aktif} onChange={(e) => setForm({ ...form, is_aktif: e.target.checked })} />
+              Aktif (dipakai saat membuat dokumen)
+            </label>
+
+            {galatForm && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galatForm}</div>}
+
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setForm(null)} className={BTN_SEKUNDER}>
+                Batal
+              </button>
+              <TombolProses sibuk={menyimpan} teksSibuk="Menyimpan..." onClick={simpan} className={BTN_UTAMA}>
+                Simpan
+              </TombolProses>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Tab Jenis Upload ---------- */
+
+interface JenisItem {
+  jenis_id: string;
+  tipe_kegiatan: string;
+  tahap: number | null;
+  nama_dokumen: string;
+  is_wajib: boolean;
+  format_izin: string;
+  urutan: number | null;
+}
+
+interface FormJenis {
+  jenis_id?: string;
+  tipe_kegiatan: string;
+  tahap: number;
+  nama_dokumen: string;
+  is_wajib: boolean;
+  format: string[];
+  urutan: string;
+}
+
+const FORM_JENIS_KOSONG: FormJenis = { tipe_kegiatan: "SEMUA", tahap: 1, nama_dokumen: "", is_wajib: false, format: ["pdf", "jpg", "jpeg", "png"], urutan: "" };
+
+function PanelJenis() {
+  const [items, setItems] = useState<JenisItem[]>([]);
+  const [memuat, setMemuat] = useState(true);
+  const [galat, setGalat] = useState("");
+  const [fTipe, setFTipe] = useState("");
+  const [fTahap, setFTahap] = useState("");
+  const [sibukId, setSibukId] = useState("");
+  const [form, setForm] = useState<FormJenis | null>(null);
+  const [menyimpan, setMenyimpan] = useState(false);
+  const [galatForm, setGalatForm] = useState("");
+
+  const muat = useCallback(async () => {
+    setMemuat(true);
+    setGalat("");
+    try {
+      const p = new URLSearchParams();
+      if (fTipe) p.set("tipe", fTipe);
+      if (fTahap) p.set("tahap", fTahap);
+      const r = await api<{ items: JenisItem[] }>(`/api/admin/jenis-upload?${p.toString()}`);
+      setItems(r.items);
+    } catch (e) {
+      setGalat(e instanceof Error ? e.message : "Gagal memuat.");
+    } finally {
+      setMemuat(false);
+    }
+  }, [fTipe, fTahap]);
+
+  useEffect(() => {
+    muat();
+  }, [muat]);
+
+function bukaUbah(j: JenisItem) {
+    const tahapAman =
+      typeof j.tahap === "number" && Number.isInteger(j.tahap) && j.tahap >= TAHAP_MIN && j.tahap <= TAHAP_MAX
+        ? j.tahap
+        : TAHAP_MIN;
+
+    setGalatForm("");
+    setForm({
+      jenis_id: j.jenis_id,
+      tipe_kegiatan: j.tipe_kegiatan,
+      tahap: tahapAman,
+      nama_dokumen: j.nama_dokumen,
+      is_wajib: j.is_wajib,
+      format: j.format_izin.split(",").filter(Boolean),
+      urutan: j.urutan === null ? "" : String(j.urutan),
+    });
+  }
+
+async function simpan() {
+    if (!form) return;
+    setMenyimpan(true);
+    setGalatForm("");
+    try {
+      const tahapNum = Number(form.tahap);
+      const tahapKirim =
+        form.tipe_kegiatan === "RAPAT_RUTIN"
+          ? TAHAP_MIN
+          : Number.isInteger(tahapNum) && tahapNum >= TAHAP_MIN && tahapNum <= TAHAP_MAX
+            ? tahapNum
+            : TAHAP_MIN;
+
+      const isi = {
+        tipe_kegiatan: form.tipe_kegiatan,
+        tahap: tahapKirim,
+        nama_dokumen: form.nama_dokumen,
+        is_wajib: form.is_wajib,
+        format_izin: form.format.join(","),
+        urutan: form.urutan.trim() === "" ? null : form.urutan.trim(),
+      };
+      if (form.jenis_id) await api("/api/admin/jenis-upload", kirim("PUT", { jenis_id: form.jenis_id, ...isi }));
+      else await api("/api/admin/jenis-upload", kirim("POST", isi));
+      setForm(null);
+      toast(`Jenis upload "${form.nama_dokumen}" tersimpan`);
+      await muat();
+    } catch (e) {
+      setGalatForm(e instanceof Error ? e.message : "Gagal menyimpan.");
+    } finally {
+      setMenyimpan(false);
+    }
+  }
+
+  async function hapus(j: JenisItem) {
+    if (sibukId) return;
+    const ya = await konfirmasi({ judul: "Hapus jenis upload?", pesan: `"${j.nama_dokumen}" akan dihapus permanen.`, bahaya: true });
+    if (!ya) return;
+    setSibukId(j.jenis_id);
+    setGalat("");
+    try {
+      await api(`/api/admin/jenis-upload?jenis_id=${encodeURIComponent(j.jenis_id)}`, { method: "DELETE" });
+      toast(`Jenis upload "${j.nama_dokumen}" dihapus`);
+      await muat();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Gagal menghapus.", { gagal: true });
+    } finally {
+      setSibukId("");
+    }
+  }
+
+  function toggleFormat(f: string) {
+    setForm((s) => (s ? { ...s, format: s.format.includes(f) ? s.format.filter((x) => x !== f) : [...s.format, f] } : s));
+  }
+
+  return (
+    <div className="space-y-4">
+      <details className="text-sm text-gray-600">
+        <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Cara pakai</summary>
+        <p>
+        Daftar dokumen default yang diunggah pada tiap tahap kegiatan. Tipe <b>SEMUA</b> berlaku untuk Rapat Rutin dan Lapangan; Rapat Rutin hanya
+        memiliki Tahap 1.
+        </p>
+      </details>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          <select value={fTipe} onChange={(e) => setFTipe(e.target.value)} className={`${INPUT} w-auto`} aria-label="Filter tipe kegiatan">
+            <option value="">Semua tipe</option>
+            {TIPE_KEGIATAN_UPLOAD.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+          <select value={fTahap} onChange={(e) => setFTahap(e.target.value)} className={`${INPUT} w-auto`} aria-label="Filter tahap">
+            <option value="">Semua tahap</option>
+            {Array.from({ length: TAHAP_MAX - TAHAP_MIN + 1 }, (_, i) => TAHAP_MIN + i).map((n) => (
+              <option key={n} value={n}>
+                Tahap {n} — {NAMA_TAHAP[n]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button
+          onClick={() => {
+            setGalatForm("");
+            setForm({ ...FORM_JENIS_KOSONG, tipe_kegiatan: fTipe || "SEMUA", tahap: fTahap ? Number(fTahap) : 1 });
+          }}
+          className={BTN_UTAMA}
+        >
+          Tambah jenis upload
+        </button>
+      </div>
+
+      {galat && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galat}</div>}
+
+      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+        <table className="ui-daftar w-full text-left text-sm">
+          <thead className="bg-gray-50 text-xs font-semibold text-gray-600">
+            <tr>
+              <th className="px-4 py-3">Nama dokumen</th>
+              <th className="px-4 py-3">Tahap</th>
+              <th className="px-4 py-3">Tipe</th>
+              <th className="px-4 py-3">Wajib</th>
+              <th className="px-4 py-3 text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {memuat && (
+              <tr>
+                <td colSpan={5} className="px-4 py-6 text-center text-gray-500"><Skeleton /></td>
+              </tr>
+            )}
+            {!memuat && items.length === 0 && (
+              <tr>
+                <td colSpan={5} className="px-4 py-6 text-center text-gray-500">Belum ada jenis upload.</td>
+              </tr>
+            )}
+            {!memuat && items.map((j) => (
+              <tr key={j.jenis_id} {...klikBaris(() => bukaUbah(j))}>
+                <td className="px-4 py-3">
+                  <button type="button" onClick={() => bukaUbah(j)} className={TAUTAN}>{j.nama_dokumen}</button>
+                  <span className="block text-xs text-gray-500">Format: {j.format_izin}. Urutan: {j.urutan ?? "-"}</span>
+                </td>
+                <td data-label="Tahap" className="px-4 py-3">{j.tahap === null ? "-" : `${j.tahap}. ${NAMA_TAHAP[j.tahap] ?? ""}`}</td>
+                <td data-label="Tipe" className="px-4 py-3">{j.tipe_kegiatan}</td>
+                <td className="px-4 py-3">{j.is_wajib ? <Badge warna="biru">Wajib</Badge> : <Badge warna="abu">Opsional</Badge>}</td>
+                <td data-aksi className="px-4 py-3 text-right">
+                  <MenuAksi label={`Lainnya untuk ${j.nama_dokumen}`} sibuk={sibukId === j.jenis_id} aksi={[{ teks: "Hapus", nada: "bahaya", jalan: () => hapus(j) }]} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {form && (
+        <Modal judul={form.jenis_id ? "Ubah jenis upload" : "Tambah jenis upload"} onTutup={() => setForm(null)}>
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Label teks="Tipe kegiatan">
+                <select
+                  value={form.tipe_kegiatan}
+                  onChange={(e) => setForm({ ...form, tipe_kegiatan: e.target.value, tahap: e.target.value === "RAPAT_RUTIN" ? 1 : form.tahap })}
+                  className={INPUT}
+                >
+                  {TIPE_KEGIATAN_UPLOAD.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </Label>
+              <Label teks="Tahap">
+                <select
+                  value={form.tipe_kegiatan === "RAPAT_RUTIN" ? 1 : form.tahap}
+                  onChange={(e) => setForm({ ...form, tahap: Number(e.target.value) })}
+                  disabled={form.tipe_kegiatan === "RAPAT_RUTIN"}
+                  className={`${INPUT} disabled:bg-gray-100`}
+                >
+                  {Array.from({ length: TAHAP_MAX - TAHAP_MIN + 1 }, (_, i) => TAHAP_MIN + i).map((n) => (
+                    <option key={n} value={n}>
+                      {n} — {NAMA_TAHAP[n]}
+                    </option>
+                  ))}
+                </select>
+              </Label>
+            </div>
+            <Label teks="Nama dokumen">
+              <input value={form.nama_dokumen} onChange={(e) => setForm({ ...form, nama_dokumen: e.target.value })} className={INPUT} placeholder="mis. Undangan Rapat" />
+            </Label>
+            <fieldset>
+              <legend className="mb-1 text-sm font-medium text-gray-700">Format file yang diizinkan</legend>
+              <div className="flex flex-wrap gap-x-4 gap-y-2">
+                {FORMAT_IZIN_OPSI.map((f) => (
+                  <label key={f} className="flex items-center gap-1.5 text-sm text-gray-700">
+                    <input type="checkbox" checked={form.format.includes(f)} onChange={() => toggleFormat(f)} />
+                    {f}
+                  </label>
+                ))}
+              </div>
+              <span className="mt-1 block text-xs text-gray-500">Kosong = pdf, jpg, jpeg, png.</span>
+            </fieldset>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Label teks="Urutan (opsional)">
+                <input value={form.urutan} onChange={(e) => setForm({ ...form, urutan: e.target.value })} inputMode="numeric" placeholder="otomatis" className={INPUT} />
+              </Label>
+              <label className="flex items-end gap-2 pb-2 text-sm text-gray-700">
+                <input type="checkbox" checked={form.is_wajib} onChange={(e) => setForm({ ...form, is_wajib: e.target.checked })} />
+                Dokumen wajib diunggah
+              </label>
+            </div>
+
+            {galatForm && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galatForm}</div>}
+
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setForm(null)} className={BTN_SEKUNDER}>
+                Batal
+              </button>
+              <TombolProses sibuk={menyimpan} teksSibuk="Menyimpan..." onClick={simpan} className={BTN_UTAMA}>
+                Simpan
+              </TombolProses>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Halaman ---------- */
+
+export default function TemplateClient() {
+  const [tab, setTab] = useState<"template" | "jenis" | "field">("template");
+  const tombol = (id: "template" | "jenis" | "field", label: string) => (
+    <button
+      onClick={() => setTab(id)}
+      aria-current={tab === id ? "page" : undefined}
+      className={`min-h-11 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium ${tab === id ? "border-blue-600 text-blue-700" : "border-transparent text-gray-500 hover:text-gray-700"}`}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <main className="mx-auto max-w-6xl p-4 sm:p-6">
+      <h1 className="text-xl font-semibold text-gray-900">Template &amp; Upload</h1>
+      <p className="mt-1 text-sm text-gray-500">Template Google Docs dan daftar dokumen default per tahap kegiatan.</p>
+      <div className="mt-4 flex gap-2 overflow-x-auto border-b border-gray-200">
+        {tombol("template", "Template Dokumen")}
+        {tombol("jenis", "Jenis Upload")}
+        {tombol("field", "Katalog Field")}
+      </div>
+      <div className="mt-4">{tab === "template" ? <PanelTemplate /> : tab === "jenis" ? <><PanelJenis /><KategoriDokumentasi /></> : <KatalogField />}</div>
+    </main>
+  );
+}
+
+===== src/app/(main)/admin/template/page.tsx =====
+import { Skeleton } from "@/components/umpan-balik";
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import { verifySession } from "@/lib/auth";
+import TemplateClient from "./TemplateClient";
+
+// Tanpa `export const dynamic` (cacheComponents): data dinamis dibungkus <Suspense>.
+async function Isi() {
+  const s = await verifySession();
+  if (!s) redirect("/api/auth/sesi-habis");
+  if (s.mustChange) redirect("/ganti-password");
+  if (s.role !== "ADMIN") {
+    return (
+      <main className="mx-auto max-w-6xl p-4 sm:p-6">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          Halaman ini khusus Admin.
+        </div>
+      </main>
+    );
+  }
+  return <TemplateClient />;
+}
+
+export default function AdminTemplatePage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto max-w-6xl p-4 sm:p-6">
+          <Skeleton />
+        </main>
+      }
+    >
+      <Isi />
+    </Suspense>
+  );
+}
+
+===== src/app/(main)/admin/instansi/InstansiForm.tsx =====
+"use client";
+
+import PilihCari from "@/components/PilihCari";
+import { labelWilayah, urutKode } from "@/lib/wilayah";
+import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
+import { IkonPeringatan } from "@/components/ikon";
+import { useCallback, useEffect, useState } from "react";
+
+interface Instansi {
+  nama_instansi: string;
+  kode_prov: string;
+  kode_kab: string;
+  nama_kabupaten: string;
+  tahun_aktif: number;
+  bendahara_id: string | null;
+  ppk_id: string | null;
+  default_kec_asal_id: string | null;
+  default_pejabat_ttd_st_id: string | null;
+  updated_at?: string | null;
+}
+interface UserOpt {
+  user_id: string;
+  id_pegawai: string;
+  nama_lengkap: string;
+  jabatan: string | null;
+}
+interface KecOpt {
+  kec_id: string;
+  kode_kec: string;
+  nama_kec: string;
+}
+interface Loaded {
+  instansi: Instansi | null;
+  opsi: { users: UserOpt[]; kecamatan: KecOpt[] };
+  kegiatanBelumArsip: number;
+}
+
+const KOSONG: Instansi = {
+  nama_instansi: "",
+  kode_prov: "33",
+  kode_kab: "09",
+  nama_kabupaten: "",
+  tahun_aktif: new Date().getFullYear(),
+  bendahara_id: null,
+  ppk_id: null,
+  default_kec_asal_id: null,
+  default_pejabat_ttd_st_id: null,
+};
+
+const judulGrup = "text-sm font-semibold text-gray-900";
+
+const input =
+  "mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const label = "block text-sm font-medium text-gray-700";
+
+export default function InstansiForm() {
+  const [data, setData] = useState<Loaded | null>(null);
+  const [form, setForm] = useState<Instansi>(KOSONG);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const setMsg = (p: { type: "ok" | "err"; text: string } | null) => {
+    if (p) toast(p.text, { gagal: p.type === "err" });
+  };
+
+  const [tahunBaru, setTahunBaru] = useState<number>(KOSONG.tahun_aktif + 1);
+  const [archiving, setArchiving] = useState(false);
+  const setArsipMsg = (p: { type: "ok" | "err"; text: string } | null) => {
+    if (p) toast(p.text, { gagal: p.type === "err" });
+  };
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/admin/instansi", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "Gagal memuat data.");
+      const d = json as Loaded;
+      setData(d);
+      if (d.instansi) {
+        setForm(d.instansi);
+        setTahunBaru(d.instansi.tahun_aktif + 1);
+      }
+    } catch (e) {
+      setMsg({ type: "err", text: e instanceof Error ? e.message : "Gagal memuat data." });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  function set<K extends keyof Instansi>(key: K, value: Instansi[K]) {
+    setForm((f) => ({ ...f, [key]: value }));
+  }
+
+  async function simpan(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/admin/instansi", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "Gagal menyimpan.");
+      setMsg({ type: "ok", text: "Pengaturan instansi tersimpan." });
+      await load();
+    } catch (err) {
+      setMsg({ type: "err", text: err instanceof Error ? err.message : "Gagal menyimpan." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function arsipkan() {
+    const tahunAktif = data?.instansi?.tahun_aktif;
+    if (!tahunAktif) return;
+    const ok = await konfirmasi({
+      judul: "Arsipkan kegiatan tahun sebelumnya?",
+      pesan: `Semua kegiatan dengan tahun anggaran sebelum ${tahunBaru} akan diarsipkan, dan Tahun Aktif menjadi ${tahunBaru}. Kegiatan tetap bisa dilihat di tab Arsip.`,
+      bahaya: true,
+    });
+    if (!ok) return;
+    setArchiving(true);
+    setArsipMsg(null);
+    try {
+      const res = await fetch("/api/admin/arsip-tahun", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tahun: tahunBaru }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "Gagal mengarsipkan.");
+      setArsipMsg({
+        type: "ok",
+        text: `${json.archivedCount} kegiatan diarsipkan. Tahun Aktif sekarang ${json.tahunAktif}.`,
+      });
+      await load();
+    } catch (err) {
+      setArsipMsg({ type: "err", text: err instanceof Error ? err.message : "Gagal mengarsipkan." });
+    } finally {
+      setArchiving(false);
+    }
+  }
+
+  if (loading && !data) return <Skeleton />;
+  if (!data) return <p className="text-sm text-red-700">Data belum bisa dimuat. Muat ulang halaman.</p>;
+
+  const { users, kecamatan } = data.opsi;
+  const userLabel = (u: UserOpt) => `${u.nama_lengkap} (${u.id_pegawai})`;
+  const belumAda = !data.instansi;
+
+  return (
+    <div className="space-y-8">
+      <form onSubmit={simpan} className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 sm:p-6">
+        {belumAda && (
+          <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+            Pengaturan instansi belum ada. Isi dan simpan untuk membuatnya.
+          </p>
+        )}
+
+        <h2 className={judulGrup}>Instansi</h2>
+        <div>
+          <label className={label} htmlFor="nama_instansi">Nama Instansi</label>
+          <input id="nama_instansi" className={input} value={form.nama_instansi}
+            onChange={(e) => set("nama_instansi", e.target.value)} required />
+        </div>
+
+        <div>
+          <div>
+            <label className={label} htmlFor="nama_kabupaten">Nama Kabupaten</label>
+            <input id="nama_kabupaten" className={input} value={form.nama_kabupaten}
+              onChange={(e) => set("nama_kabupaten", e.target.value)} required />
+          </div>
+        </div>
+        <details>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-blue-700 sm:min-h-8">
+            Kode wilayah ({form.kode_prov || "–"}/{form.kode_kab || "–"})
+          </summary>
+          <div className="grid gap-4 pb-3 pt-1 sm:grid-cols-2">
+          <div>
+            <label className={label} htmlFor="kode_prov">Kode Provinsi</label>
+            <input id="kode_prov" className={input} inputMode="numeric" maxLength={2} value={form.kode_prov} onInvalid={(e) => { e.currentTarget.closest("details")!.open = true; }}
+              onChange={(e) => set("kode_prov", e.target.value.replace(/\D/g, ""))} required />
+          </div>
+          <div>
+            <label className={label} htmlFor="kode_kab">Kode Kabupaten</label>
+            <input id="kode_kab" className={input} inputMode="numeric" maxLength={2} value={form.kode_kab} onInvalid={(e) => { e.currentTarget.closest("details")!.open = true; }}
+              onChange={(e) => set("kode_kab", e.target.value.replace(/\D/g, ""))} required />
+          </div>
+          </div>
+        <p className="text-xs text-gray-500">
+          Kode provinsi/kabupaten dipakai untuk validasi import Sub SLS 16 digit. Ubah hanya bila benar-benar perlu.
+        </p>
+        </details>
+
+        <h2 className={`border-t border-gray-100 pt-4 ${judulGrup}`}>Pejabat &amp; default</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className={label} htmlFor="bendahara_id">Bendahara</label>
+            <PilihCari id="bendahara_id" className={input} value={form.bendahara_id ?? ""} required
+              onChange={(v) => set("bendahara_id", v || null)}
+              opsi={users.map((u) => ({ value: u.user_id, label: userLabel(u) }))} />
+          </div>
+          <div>
+            <label className={label} htmlFor="ppk_id">PPK</label>
+            <PilihCari id="ppk_id" className={input} value={form.ppk_id ?? ""} required
+              onChange={(v) => set("ppk_id", v || null)}
+              opsi={users.map((u) => ({ value: u.user_id, label: userLabel(u) }))} />
+          </div>
+          <div>
+            <label className={label} htmlFor="default_kec_asal_id">Kecamatan Asal Default</label>
+            <PilihCari id="default_kec_asal_id" className={input} value={form.default_kec_asal_id ?? ""} required
+              onChange={(v) => set("default_kec_asal_id", v || null)}
+              opsi={urutKode(kecamatan, (k) => k.kode_kec).map((k) => ({ value: k.kec_id, label: labelWilayah(k.kode_kec, k.nama_kec) }))} />
+            {kecamatan.length === 0 && (
+              <p className="mt-1 text-xs text-amber-700">
+                Belum ada kecamatan. Kecamatan terbentuk dari import Sub SLS (P2.3).
+              </p>
+            )}
+          </div>
+          <div>
+            <label className={label} htmlFor="default_pejabat_ttd_st_id">Pejabat TTD Surat Tugas (opsional)</label>
+            <PilihCari id="default_pejabat_ttd_st_id" className={input} value={form.default_pejabat_ttd_st_id ?? ""} kosong="— tidak diatur —"
+              onChange={(v) => set("default_pejabat_ttd_st_id", v || null)}
+              opsi={users.map((u) => ({ value: u.user_id, label: userLabel(u) }))} />
+          </div>
+        </div>
+
+        <h2 className={`border-t border-gray-100 pt-4 ${judulGrup}`}>Tahun aktif</h2>
+        <div className="max-w-xs">
+          <label className={label} htmlFor="tahun_aktif">Tahun Aktif</label>
+          <input id="tahun_aktif" type="number" min={2000} max={2100} className={input} value={form.tahun_aktif}
+            onChange={(e) => set("tahun_aktif", Number(e.target.value))} required />
+          <p className="mt-1 text-xs text-gray-500">
+            Dashboard hanya menampilkan kegiatan tahun ini. Untuk pergantian tahun beserta pengarsipan, gunakan bagian di bawah.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <button type="submit" disabled={saving}
+            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
+            {saving ? <Sibuk>Menyimpan…</Sibuk> : "Simpan"}
+          </button>
+          {data.instansi?.updated_at && (
+            <span className="text-xs text-gray-500">
+              Terakhir diubah {new Date(data.instansi.updated_at).toLocaleString("id-ID")}
+            </span>
+          )}
+        </div>
+      </form>
+
+      {!belumAda && (
+        <details className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 sm:p-6">
+          <summary className="cursor-pointer text-base font-semibold text-gray-900">
+            <IkonPeringatan className="mr-2 inline h-4 w-4 text-amber-600" />
+            Ganti Tahun &amp; Arsipkan Kegiatan Tahun Sebelumnya
+          </summary>
+          <p className="text-sm text-gray-700">
+            Tahun Aktif saat ini <strong>{data.instansi?.tahun_aktif}</strong>. Kegiatan tahun anggaran sebelum
+            Tahun Aktif yang belum diarsipkan: <strong>{data.kegiatanBelumArsip}</strong>.
+          </p>
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label className={label} htmlFor="tahun_baru">Tahun Aktif baru</label>
+              <input id="tahun_baru" type="number" min={data.instansi?.tahun_aktif ?? 2000} max={2100}
+                className={`${input} w-32`} value={tahunBaru}
+                onChange={(e) => setTahunBaru(Number(e.target.value))} />
+            </div>
+            <button type="button" onClick={arsipkan} disabled={archiving}
+              className="rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-60">
+              {archiving ? <Sibuk>Memproses…</Sibuk> : "Arsipkan Kegiatan Tahun Sebelumnya"}
+            </button>
+          </div>
+          <p className="text-xs text-gray-600">
+            Kegiatan tidak dihapus: statusnya menjadi ARSIP dan tetap bisa dibuka di tab Arsip.
+          </p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+===== src/app/(main)/admin/instansi/page.tsx =====
+import { redirect } from "next/navigation";
+import { verifySession } from "@/lib/auth";
+import InstansiForm from "./InstansiForm";
+
+export default async function AdminInstansiPage() {
+  const session = await verifySession();
+  if (!session) redirect("/api/auth/sesi-habis");
+  if (session.mustChange) redirect("/ganti-password");
+
+  if (session.role !== "ADMIN") {
+    return (
+      <main className="mx-auto max-w-3xl p-6">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          Halaman ini khusus Admin.
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
+      <header>
+        <h1 className="text-xl font-semibold text-gray-900">Pengaturan Instansi</h1>
+        <p className="text-sm text-gray-600">
+          Data instansi, pejabat penandatangan, Tahun Aktif, dan pergantian tahun anggaran.
+        </p>
+      </header>
+      <InstansiForm />
+    </main>
+  );
+}
+
+===== src/app/api/admin/template/periksa/route.ts =====
+/**
+ * FD.3 — Periksa isi Google Docs satu template (khusus Admin). Dokumen hanya dibaca;
+ * `daftar_placeholder` (catatan di tabel template) disamakan dengan isi dokumen.
+ * POST ?template_id= -> { jumlah, daftar[], temuan[{tingkat, teks, pesan}], tersimpan }
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { bacaParagraf } from "@/lib/docgen";
+import { periksaTemplate } from "@/lib/periksa-template";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID } from "@/lib/validators";
+
+export async function POST(req: NextRequest) {
+  try {
+    await requireAdmin();
+  } catch (e) {
+    const m = e instanceof Error ? e.message : "";
+    if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Ganti password terlebih dahulu." }, { status: 403 });
+    if (m === "FORBIDDEN") return NextResponse.json({ error: "Hanya Admin yang dapat mengakses." }, { status: 403 });
+    return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  }
+
+  const id = req.nextUrl.searchParams.get("template_id") ?? "";
+  if (!RE_UUID.test(id)) return NextResponse.json({ error: "Template tidak ditemukan." }, { status: 404 });
+
+  const { data, error } = await getSupabaseAdmin().from("master_template_doc").select("kode_template, google_doc_id").eq("template_id", id).maybeSingle();
+  if (error) {
+    console.error("[admin/template/periksa]", error);
+    return NextResponse.json({ error: "Terjadi kesalahan pada server." }, { status: 500 });
+  }
+  const t = data as { kode_template: string; google_doc_id: string | null } | null;
+  if (!t?.google_doc_id) return NextResponse.json({ error: "Template tidak ditemukan." }, { status: 404 });
+
+  let hasil;
+  try {
+    hasil = periksaTemplate(t.kode_template, await bacaParagraf(t.google_doc_id));
+  } catch (e) {
+    console.error("[admin/template/periksa] docs", e);
+    return NextResponse.json({ error: "Gagal membaca dokumen. Pastikan dokumen berupa Google Docs dan dapat diakses akun Google aplikasi." }, { status: 502 });
+  }
+
+  // Kode di luar standar tidak diperiksa, jadi catatannya dibiarkan.
+  let tersimpan = false;
+  if (hasil.daftar.length > 0) {
+    const { error: galatSimpan } = await getSupabaseAdmin().from("master_template_doc").update({ daftar_placeholder: hasil.daftar }).eq("template_id", id);
+    if (galatSimpan) console.error("[admin/template/periksa] simpan", galatSimpan);
+    else tersimpan = true;
+  }
+  return NextResponse.json({ ...hasil, tersimpan });
+}
+
+===== src/app/api/admin/template/route.ts =====
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID, validateTemplateDocInput } from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+
+/**
+ * P2.5 — CRUD master_template_doc (khusus ADMIN).
+ * Admin menempel LINK atau ID Google Docs; sistem mengurai ID-nya (parseGoogleDocId).
+ * GET  -> { items[{template_id, kode_template, nama_template, google_doc_id, daftar_placeholder[], is_aktif}] }
+ * POST body { kode_template, nama_template, google_doc_id (link/ID), daftar_placeholder?, is_aktif? } -> 201 { item }
+ * PUT  body { template_id, nama_template?, google_doc_id?, daftar_placeholder?, is_aktif? } -> { item }
+ *      (kode_template tidak dapat diubah: dipakai kode sebagai kunci.)
+ * Tidak ada hapus (soft delete lewat is_aktif). Satu baris per kode_template.
+ */
+
+const KOLOM = "template_id, kode_template, nama_template, google_doc_id, daftar_placeholder, is_aktif";
+
+function galat(e: unknown) {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Ganti password terlebih dahulu." }, { status: 403 });
+  if (m === "FORBIDDEN") return NextResponse.json({ error: "Hanya Admin yang dapat mengakses." }, { status: 403 });
+  console.error("[admin/template]", e);
+  return NextResponse.json({ error: "Terjadi kesalahan pada server." }, { status: 500 });
+}
+
+async function bacaJson(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const j = await req.json();
+    return j && typeof j === "object" ? (j as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function rapikan(row: Record<string, unknown>) {
+  const dp = row.daftar_placeholder;
+  return {
+    ...row,
+    daftar_placeholder: Array.isArray(dp) ? dp.filter((x): x is string => typeof x === "string") : [],
+  };
+}
+
+interface BarisRingkas {
+  template_id: string;
+  kode_template: string;
+  google_doc_id: string | null;
+}
+
+async function semuaRingkas(): Promise<BarisRingkas[]> {
+  const { data, error } = await getSupabaseAdmin().from("master_template_doc").select("template_id, kode_template, google_doc_id");
+  if (error) throw error;
+  return (data ?? []) as BarisRingkas[];
+}
+
+export async function GET() {
+  try {
+    await requireAdmin();
+    const { data, error } = await getSupabaseAdmin().from("master_template_doc").select(KOLOM).order("kode_template");
+    if (error) throw error;
+    return NextResponse.json({ items: (data ?? []).map((r) => rapikan(r as Record<string, unknown>)) });
+  } catch (e) {
+    return galat(e);
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const admin = await requireAdmin();
+    const body = await bacaJson(req);
+    if (!body) return NextResponse.json({ error: "Body permintaan tidak valid." }, { status: 400 });
+
+    const v = validateTemplateDocInput(body);
+    if (!v.ok) return NextResponse.json({ error: v.errors.join(" "), errors: v.errors }, { status: 400 });
+    const d = v.data;
+
+    const semua = await semuaRingkas();
+    if (semua.some((r) => r.kode_template.toUpperCase() === d.kode_template)) {
+      return NextResponse.json({ error: `Kode ${d.kode_template} sudah ada. Ubah barisnya saja.` }, { status: 409 });
+    }
+    const dipakai = semua.find((r) => r.google_doc_id === d.google_doc_id);
+    if (dipakai) {
+      return NextResponse.json({ error: `Dokumen Google Docs ini sudah dipakai oleh kode ${dipakai.kode_template}.` }, { status: 409 });
+    }
+
+    const { data, error } = await getSupabaseAdmin()
+      .from("master_template_doc")
+      .insert({
+        kode_template: d.kode_template,
+        nama_template: d.nama_template,
+        google_doc_id: d.google_doc_id,
+        daftar_placeholder: d.daftar_placeholder,
+        is_aktif: d.is_aktif,
+      })
+      .select(KOLOM)
+      .single();
+    if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "TEMPLATE_TAMBAH", entitas: "master_template_doc", entitasId: null, ringkasan: "Tambah template", metadata: data });
+    return NextResponse.json({ item: rapikan(data as Record<string, unknown>) }, { status: 201 });
+  } catch (e) {
+    return galat(e);
+  }
+}
+
+export async function PUT(req: Request) {
+  try {
+    const admin = await requireAdmin();
+    const body = await bacaJson(req);
+    const id = typeof body?.template_id === "string" ? body.template_id : "";
+    if (!body || !RE_UUID.test(id)) return NextResponse.json({ error: "template_id tidak valid." }, { status: 400 });
+
+    const db = getSupabaseAdmin();
+    const { data: lama, error: e1 } = await db.from("master_template_doc").select(KOLOM).eq("template_id", id).maybeSingle();
+    if (e1) throw e1;
+    if (!lama) return NextResponse.json({ error: "Template tidak ditemukan." }, { status: 404 });
+
+    const { template_id: _t, kode_template: _k, ...perubahan } = body;
+    void _t;
+    void _k;
+    const v = validateTemplateDocInput({ ...rapikan(lama as Record<string, unknown>), ...perubahan, kode_template: (lama as { kode_template: string }).kode_template });
+    if (!v.ok) return NextResponse.json({ error: v.errors.join(" "), errors: v.errors }, { status: 400 });
+    const d = v.data;
+
+    const semua = await semuaRingkas();
+    const dipakai = semua.find((r) => r.template_id !== id && r.google_doc_id === d.google_doc_id);
+    if (dipakai) {
+      return NextResponse.json({ error: `Dokumen Google Docs ini sudah dipakai oleh kode ${dipakai.kode_template}.` }, { status: 409 });
+    }
+
+    const { data, error } = await db
+      .from("master_template_doc")
+      .update({
+        nama_template: d.nama_template,
+        google_doc_id: d.google_doc_id,
+        daftar_placeholder: d.daftar_placeholder,
+        is_aktif: d.is_aktif,
+      })
+      .eq("template_id", id)
+      .select(KOLOM)
+      .single();
+    if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "TEMPLATE_UBAH", entitas: "master_template_doc", entitasId: null, ringkasan: "Ubah template", metadata: data });
+    return NextResponse.json({ item: rapikan(data as Record<string, unknown>) });
+  } catch (e) {
+    return galat(e);
+  }
+}
+
+===== src/app/api/admin/instansi/route.ts =====
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { catatAudit } from "@/lib/audit";
+
+/**
+ * P2.1 — CRUD pengaturan_instansi (baris tunggal id = 1). Khusus ADMIN.
+ * GET -> { instansi, opsi: { users[], kecamatan[] }, kegiatanBelumArsip }
+ * PUT -> { instansi }
+ */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function errorResponse(e: unknown) {
+  const msg = e instanceof Error ? e.message : "";
+  if (msg === "UNAUTHORIZED") return NextResponse.json({ error: "Belum login." }, { status: 401 });
+  if (msg === "MUST_CHANGE_PASSWORD")
+    return NextResponse.json({ error: "Wajib ganti password terlebih dahulu." }, { status: 403 });
+  if (msg === "FORBIDDEN")
+    return NextResponse.json({ error: "Hanya Admin yang dapat mengakses." }, { status: 403 });
+  console.error("[api/admin/instansi]", e);
+  return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
+}
+
+export async function GET() {
+  try {
+    await requireAdmin();
+    const db = getSupabaseAdmin();
+
+    const { data: instansi, error } = await db
+      .from("pengaturan_instansi")
+      .select(
+        "id, nama_instansi, kode_prov, kode_kab, nama_kabupaten, tahun_aktif, bendahara_id, ppk_id, default_kec_asal_id, default_pejabat_ttd_st_id, updated_at"
+      )
+      .eq("id", 1)
+      .maybeSingle();
+    if (error) throw error;
+
+    const [usersRes, kecRes] = await Promise.all([
+      db
+        .from("users")
+        .select("user_id, id_pegawai, nama_lengkap, jabatan")
+        .eq("is_aktif", true)
+        .order("nama_lengkap", { ascending: true }),
+      db
+        .from("master_kecamatan")
+        .select("kec_id, kode_kec, nama_kec")
+        .eq("is_aktif", true)
+        .order("nama_kec", { ascending: true }),
+    ]);
+    if (usersRes.error) throw usersRes.error;
+    if (kecRes.error) throw kecRes.error;
+
+    let kegiatanBelumArsip = 0;
+    if (instansi) {
+      const { count, error: cErr } = await db
+        .from("kegiatan")
+        .select("kegiatan_id", { count: "exact", head: true })
+        .lt("tahun_anggaran", instansi.tahun_aktif)
+        .neq("status_kegiatan", "ARSIP");
+      if (cErr) throw cErr;
+      kegiatanBelumArsip = count ?? 0;
+    }
+
+    return NextResponse.json({
+      instansi: instansi ?? null,
+      opsi: { users: usersRes.data ?? [], kecamatan: kecRes.data ?? [] },
+      kegiatanBelumArsip,
+    });
+  } catch (e) {
+    return errorResponse(e);
+  }
+}
+
+function str(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}
+
+function uuidOrNull(v: unknown, label: string, wajib: boolean): string | null {
+  if (v === null || v === undefined || v === "") {
+    if (wajib) throw new ValidationError(`${label} wajib dipilih.`);
+    return null;
+  }
+  if (typeof v !== "string" || !UUID_RE.test(v)) throw new ValidationError(`${label} tidak valid.`);
+  return v;
+}
+
+class ValidationError extends Error {}
+
+export async function PUT(req: Request) {
+  try {
+    const admin = await requireAdmin();
+
+    let body: Record<string, unknown>;
+    try {
+      body = (await req.json()) as Record<string, unknown>;
+    } catch {
+      return NextResponse.json({ error: "Body JSON tidak valid." }, { status: 400 });
+    }
+
+    try {
+      const nama_instansi = str(body.nama_instansi);
+      const nama_kabupaten = str(body.nama_kabupaten);
+      const kode_prov = str(body.kode_prov);
+      const kode_kab = str(body.kode_kab);
+      const tahun_aktif = Number(body.tahun_aktif);
+
+      if (!nama_instansi) throw new ValidationError("Nama instansi wajib diisi.");
+      if (!nama_kabupaten) throw new ValidationError("Nama kabupaten wajib diisi.");
+      if (!/^\d{2}$/.test(kode_prov)) throw new ValidationError("Kode provinsi harus 2 digit angka.");
+      if (!/^\d{2}$/.test(kode_kab)) throw new ValidationError("Kode kabupaten harus 2 digit angka.");
+      if (!Number.isInteger(tahun_aktif) || tahun_aktif < 2000 || tahun_aktif > 2100)
+        throw new ValidationError("Tahun aktif harus bilangan bulat 2000–2100.");
+
+      const bendahara_id = uuidOrNull(body.bendahara_id, "Bendahara", true);
+      const ppk_id = uuidOrNull(body.ppk_id, "PPK", true);
+      const default_kec_asal_id = uuidOrNull(body.default_kec_asal_id, "Kecamatan asal default", true);
+      const default_pejabat_ttd_st_id = uuidOrNull(body.default_pejabat_ttd_st_id, "Pejabat TTD ST", false);
+
+      const db = getSupabaseAdmin();
+
+      // Pastikan rujukan benar-benar ada & aktif.
+      const userIds = [...new Set([bendahara_id, ppk_id, default_pejabat_ttd_st_id].filter((x): x is string => !!x))];
+      const { data: users, error: uErr } = await db
+        .from("users")
+        .select("user_id")
+        .in("user_id", userIds)
+        .eq("is_aktif", true);
+      if (uErr) throw uErr;
+      if ((users?.length ?? 0) !== userIds.length)
+        throw new ValidationError("Pegawai yang dipilih tidak ditemukan atau sudah nonaktif.");
+
+      const { data: kec, error: kErr } = await db
+        .from("master_kecamatan")
+        .select("kec_id")
+        .eq("kec_id", default_kec_asal_id as string)
+        .eq("is_aktif", true)
+        .maybeSingle();
+      if (kErr) throw kErr;
+      if (!kec) throw new ValidationError("Kecamatan asal default tidak ditemukan atau nonaktif.");
+
+      const { data, error } = await db
+        .from("pengaturan_instansi")
+        .upsert(
+          {
+            id: 1,
+            nama_instansi,
+            kode_prov,
+            kode_kab,
+            nama_kabupaten,
+            tahun_aktif,
+            bendahara_id,
+            ppk_id,
+            default_kec_asal_id,
+            default_pejabat_ttd_st_id,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "id" }
+        )
+        .select(
+          "id, nama_instansi, kode_prov, kode_kab, nama_kabupaten, tahun_aktif, bendahara_id, ppk_id, default_kec_asal_id, default_pejabat_ttd_st_id, updated_at"
+        )
+        .single();
+      if (error) throw error;
+
+      catatAudit(req, { userId: admin.userId, aksi: "INSTANSI_UBAH", entitas: "pengaturan_instansi", entitasId: "1", ringkasan: "Ubah pengaturan instansi", metadata: data });
+      return NextResponse.json({ instansi: data });
+    } catch (e) {
+      if (e instanceof ValidationError) return NextResponse.json({ error: e.message }, { status: 400 });
+      throw e;
+    }
+  } catch (e) {
+    return errorResponse(e);
+  }
+}
+
+===== src/app/api/admin/jenis-upload/route.ts =====
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import {
+  RE_UUID,
+  TAHAP_MAX,
+  TAHAP_MIN,
+  TIPE_KEGIATAN_UPLOAD,
+  validateJenisUploadInput,
+  type JenisUploadInput,
+} from "@/lib/validators";
+import { catatAudit } from "@/lib/audit";
+
+/**
+ * P2.5 — CRUD master_jenis_upload (khusus ADMIN).
+ * GET    ?tipe=RAPAT_RUTIN|LAPANGAN|SEMUA&tahap=1..5 -> { items[] }
+ * POST   body jenis upload                            -> 201 { item }
+ * PUT    body { jenis_id, ...field sebagian }         -> { item }
+ * DELETE ?jenis_id=                                   -> { ok } (409 bila sudah dipakai dokumen_kegiatan)
+ */
+
+const KOLOM = "jenis_id, tipe_kegiatan, tahap, nama_dokumen, is_wajib, format_izin, urutan";
+
+function galat(e: unknown) {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Ganti password terlebih dahulu." }, { status: 403 });
+  if (m === "FORBIDDEN") return NextResponse.json({ error: "Hanya Admin yang dapat mengakses." }, { status: 403 });
+  console.error("[admin/jenis-upload]", e);
+  return NextResponse.json({ error: "Terjadi kesalahan pada server." }, { status: 500 });
+}
+
+async function bacaJson(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const j = await req.json();
+    return j && typeof j === "object" ? (j as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+interface BarisUrutan {
+  jenis_id: string;
+  nama_dokumen: string;
+  urutan: number | null;
+}
+
+/** Baris lain pada tipe + tahap yang sama (untuk cek ganda & urutan otomatis). */
+async function barisSekelompok(tipe: string, tahap: number, kecualiId?: string): Promise<BarisUrutan[]> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("master_jenis_upload")
+    .select("jenis_id, nama_dokumen, urutan")
+    .eq("tipe_kegiatan", tipe)
+    .eq("tahap", tahap);
+  if (error) throw error;
+  return ((data ?? []) as BarisUrutan[]).filter((r) => r.jenis_id !== kecualiId);
+}
+
+function rapikan(row: Record<string, unknown>) {
+  return { ...row, tahap: Number(row.tahap), urutan: row.urutan === null ? null : Number(row.urutan) };
+}
+
+export async function GET(req: Request) {
+  try {
+    await requireAdmin();
+    const sp = new URL(req.url).searchParams;
+    const tipe = (sp.get("tipe") ?? "").toUpperCase();
+    const tahap = Number(sp.get("tahap"));
+
+    let q = getSupabaseAdmin().from("master_jenis_upload").select(KOLOM);
+    if ((TIPE_KEGIATAN_UPLOAD as readonly string[]).includes(tipe)) q = q.eq("tipe_kegiatan", tipe);
+    if (Number.isInteger(tahap) && tahap >= TAHAP_MIN && tahap <= TAHAP_MAX) q = q.eq("tahap", tahap);
+
+    const { data, error } = await q.order("tahap").order("urutan").order("nama_dokumen");
+    if (error) throw error;
+    return NextResponse.json({ items: (data ?? []).map((r) => rapikan(r as Record<string, unknown>)) });
+  } catch (e) {
+    return galat(e);
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const admin = await requireAdmin();
+    const body = await bacaJson(req);
+    if (!body) return NextResponse.json({ error: "Body permintaan tidak valid." }, { status: 400 });
+
+    const v = validateJenisUploadInput(body);
+    if (!v.ok) return NextResponse.json({ error: v.errors.join(" "), errors: v.errors }, { status: 400 });
+    const d: JenisUploadInput = v.data;
+
+    const lain = await barisSekelompok(d.tipe_kegiatan, d.tahap);
+    if (lain.some((r) => r.nama_dokumen.trim().toLowerCase() === d.nama_dokumen.toLowerCase())) {
+      return NextResponse.json({ error: "Nama dokumen yang sama sudah ada pada tipe & tahap ini." }, { status: 409 });
+    }
+    const urutan = d.urutan ?? lain.reduce((m, r) => Math.max(m, Number(r.urutan ?? 0)), 0) + 1;
+
+    const { data, error } = await getSupabaseAdmin()
+      .from("master_jenis_upload")
+      .insert({
+        tipe_kegiatan: d.tipe_kegiatan,
+        tahap: d.tahap,
+        nama_dokumen: d.nama_dokumen,
+        is_wajib: d.is_wajib,
+        format_izin: d.format_izin,
+        urutan,
+      })
+      .select(KOLOM)
+      .single();
+    if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_UPLOAD_TAMBAH", entitas: "master_jenis_upload", entitasId: null, ringkasan: "Tambah jenis upload", metadata: data });
+    return NextResponse.json({ item: rapikan(data as Record<string, unknown>) }, { status: 201 });
+  } catch (e) {
+    return galat(e);
+  }
+}
+
+export async function PUT(req: Request) {
+  try {
+    const admin = await requireAdmin();
+    const body = await bacaJson(req);
+    const id = typeof body?.jenis_id === "string" ? body.jenis_id : "";
+    if (!body || !RE_UUID.test(id)) return NextResponse.json({ error: "jenis_id tidak valid." }, { status: 400 });
+
+    const db = getSupabaseAdmin();
+    const { data: lama, error: e1 } = await db.from("master_jenis_upload").select(KOLOM).eq("jenis_id", id).maybeSingle();
+    if (e1) throw e1;
+    if (!lama) return NextResponse.json({ error: "Jenis upload tidak ditemukan." }, { status: 404 });
+
+    // Gabungkan data lama + perubahan, lalu validasi penuh.
+    const { jenis_id: _abaikan, ...perubahan } = body;
+    void _abaikan;
+    const v = validateJenisUploadInput({ ...(lama as Record<string, unknown>), ...perubahan });
+    if (!v.ok) return NextResponse.json({ error: v.errors.join(" "), errors: v.errors }, { status: 400 });
+    const d = v.data;
+
+    const lain = await barisSekelompok(d.tipe_kegiatan, d.tahap, id);
+    if (lain.some((r) => r.nama_dokumen.trim().toLowerCase() === d.nama_dokumen.toLowerCase())) {
+      return NextResponse.json({ error: "Nama dokumen yang sama sudah ada pada tipe & tahap ini." }, { status: 409 });
+    }
+    const urutan = d.urutan ?? lain.reduce((m, r) => Math.max(m, Number(r.urutan ?? 0)), 0) + 1;
+
+    const { data, error } = await db
+      .from("master_jenis_upload")
+      .update({
+        tipe_kegiatan: d.tipe_kegiatan,
+        tahap: d.tahap,
+        nama_dokumen: d.nama_dokumen,
+        is_wajib: d.is_wajib,
+        format_izin: d.format_izin,
+        urutan,
+      })
+      .eq("jenis_id", id)
+      .select(KOLOM)
+      .single();
+    if (error) throw error;
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_UPLOAD_UBAH", entitas: "master_jenis_upload", entitasId: null, ringkasan: "Ubah jenis upload", metadata: data });
+    return NextResponse.json({ item: rapikan(data as Record<string, unknown>) });
+  } catch (e) {
+    return galat(e);
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    const admin = await requireAdmin();
+    const id = new URL(req.url).searchParams.get("jenis_id") ?? "";
+    if (!RE_UUID.test(id)) return NextResponse.json({ error: "jenis_id tidak valid." }, { status: 400 });
+
+    const db = getSupabaseAdmin();
+    const { count, error: e1 } = await db
+      .from("dokumen_kegiatan")
+      .select("doc_id", { count: "exact", head: true })
+      .eq("jenis_id", id);
+    if (e1) throw e1;
+    if ((count ?? 0) > 0) {
+      return NextResponse.json(
+        { error: `Tidak dapat dihapus: sudah dipakai ${count} dokumen kegiatan. Ubah saja namanya bila perlu.` },
+        { status: 409 }
+      );
+    }
+
+    const { data, error } = await db.from("master_jenis_upload").delete().eq("jenis_id", id).select("jenis_id");
+    if (error) throw error;
+    if (!data || data.length === 0) return NextResponse.json({ error: "Jenis upload tidak ditemukan." }, { status: 404 });
+    catatAudit(req, { userId: admin.userId, aksi: "JENIS_UPLOAD_HAPUS", entitas: "master_jenis_upload", entitasId: id, ringkasan: "Hapus jenis upload", metadata: null });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return galat(e);
+  }
+}
+
+===== src/app/api/admin/kategori-dokumentasi/route.ts =====
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { catatAudit } from "@/lib/audit";
+import { daftarContoh, rapikanTeks } from "@/lib/dokumentasi-umum";
+import { getSupabaseAdmin } from "@/lib/supabase";
+import { RE_UUID } from "@/lib/validators";
+
+/**
+ * Backlog 21 — kategori dokumentasi umum (khusus ADMIN).
+ * GET -> { items[] } | POST/PUT {kategori_id?, nama, contoh_isian, urutan, is_aktif} | DELETE ?kategori_id= (409 bila dipakai)
+ */
+const KOLOM = "kategori_id, nama, contoh_isian, urutan, is_aktif";
+
+function galat(e: unknown) {
+  const m = e instanceof Error ? e.message : "";
+  if (m === "UNAUTHORIZED") return NextResponse.json({ error: "Sesi berakhir. Silakan login ulang." }, { status: 401 });
+  if (m === "MUST_CHANGE_PASSWORD") return NextResponse.json({ error: "Ganti password terlebih dahulu." }, { status: 403 });
+  if (m === "FORBIDDEN") return NextResponse.json({ error: "Hanya Admin yang dapat mengakses." }, { status: 403 });
+  console.error("[admin/kategori-dokumentasi]", e);
+  return NextResponse.json({ error: "Terjadi kesalahan pada server." }, { status: 500 });
+}
+const tolak = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+export async function GET() {
+  try {
+    await requireAdmin();
+    const { data, error } = await getSupabaseAdmin().from("kategori_dokumentasi").select(KOLOM).order("urutan").order("nama");
+    if (error) throw error;
+    return NextResponse.json({ items: data ?? [] });
+  } catch (e) {
+    return galat(e);
+  }
+}
+
+async function simpan(req: Request, baru: boolean) {
+  try {
+    const admin = await requireAdmin();
+    const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!b) return tolak("Body permintaan tidak valid.");
+    const id = String(b.kategori_id ?? "");
+    if (!baru && !RE_UUID.test(id)) return tolak("kategori_id tidak valid.");
+
+    const nama = rapikanTeks(b.nama);
+    if (!nama || nama.length > 50) return tolak("Nama kategori wajib diisi, maksimal 50 karakter.");
+    const contoh = daftarContoh(rapikanTeks(b.contoh_isian)).join(", ");
+    if (contoh.length > 200) return tolak("Contoh isian maksimal 200 karakter.");
+    const urutan = Number(b.urutan || 1);
+    if (!Number.isInteger(urutan) || urutan < 1 || urutan > 999) return tolak("Urutan harus angka 1-999.");
+    const isi = { nama, contoh_isian: contoh, urutan, is_aktif: b.is_aktif !== false };
+
+    const db = getSupabaseAdmin().from("kategori_dokumentasi");
+    const { data, error } = await (baru ? db.insert(isi) : db.update(isi).eq("kategori_id", id)).select(KOLOM).maybeSingle();
+    if (error?.code === "23505") return tolak("Nama kategori sudah ada.", 409);
+    if (error) throw error;
+    if (!data) return tolak("Kategori tidak ditemukan.", 404);
+    catatAudit(req, { userId: admin.userId, aksi: baru ? "KATEGORI_DOK_TAMBAH" : "KATEGORI_DOK_UBAH", entitas: "kategori_dokumentasi", entitasId: data.kategori_id, ringkasan: `${baru ? "Tambah" : "Ubah"} kategori dokumentasi ${nama}`, metadata: isi });
+    return NextResponse.json({ item: data }, { status: baru ? 201 : 200 });
+  } catch (e) {
+    return galat(e);
+  }
+}
+
+export const POST = (req: Request) => simpan(req, true);
+export const PUT = (req: Request) => simpan(req, false);
+
+export async function DELETE(req: Request) {
+  try {
+    const admin = await requireAdmin();
+    const id = new URL(req.url).searchParams.get("kategori_id") ?? "";
+    if (!RE_UUID.test(id)) return tolak("kategori_id tidak valid.");
+    const { data, error } = await getSupabaseAdmin().from("kategori_dokumentasi").delete().eq("kategori_id", id).select("nama");
+    if (error?.code === "23503") return tolak("Tidak dapat dihapus: sudah dipakai foto. Nonaktifkan saja.", 409);
+    if (error) throw error;
+    if (!data?.length) return tolak("Kategori tidak ditemukan.", 404);
+    catatAudit(req, { userId: admin.userId, aksi: "KATEGORI_DOK_HAPUS", entitas: "kategori_dokumentasi", entitasId: id, ringkasan: `Hapus kategori dokumentasi ${data[0].nama}`, metadata: null });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return galat(e);
+  }
+}

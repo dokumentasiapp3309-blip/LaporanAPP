@@ -151,7 +151,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // P5.3e: tanggal & status ditempel SETELAH pengelompokan agar `kelompokPerKetuaTim` tetap tidak berubah.
+    // Tanggal & status dipakai untuk menentukan petugas tertinggal, dan ditempel ke tiap kegiatan.
     const meta = new Map(
       dipakai.map((r) => [
         String(r.kegiatan_id),
@@ -165,6 +165,7 @@ export async function GET(req: NextRequest) {
         tipe_kegiatan: String(r.tipe_kegiatan),
         mode_cadangan: (r.mode_cadangan as string | null) ?? null,
         ketua_tim_id: r.ketua_tim_id ? String(r.ketua_tim_id) : null,
+        ...meta.get(String(r.kegiatan_id)),
       })),
       sampelPer,
       tugasPer,

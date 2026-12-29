@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKegiatanHak, requireSession } from "@/lib/auth";
-import { ensureDriveFolderTree, trashDriveFile } from "@/lib/drive";
+import { ensureDriveFolderTree, trashDriveFile, pesanGalatDrive } from "@/lib/drive";
 import { renderDocFromTemplate } from "@/lib/docgen";
 import { pengambilField } from "@/lib/data-field-dokumen";
 import { rakitDokumen } from "@/lib/field-dokumen";
@@ -398,8 +398,8 @@ async function siapkan(userId: string, id: string, kode: string, pejabatDipilih:
   return { keg, templ, pejabat };
 }
 
-/** Sub-folder Drive "2 - Persiapan"; null bila gagal. */
-async function folderPersiapan(keg: KegRow): Promise<string | null> {
+/** Sub-folder Drive "2 - Persiapan"; bila gagal berisi pesan untuk pengguna. */
+async function folderPersiapan(keg: KegRow): Promise<{ id: string | null; pesan: string }> {
   try {
     const peta = await ensureDriveFolderTree({
       tahunAnggaran: keg.tahun_anggaran,
@@ -410,10 +410,10 @@ async function folderPersiapan(keg: KegRow): Promise<string | null> {
     if (peta.kegiatanFolderId && peta.kegiatanFolderId !== keg.folder_drive_id) {
       await getSupabaseAdmin().from("kegiatan").update({ folder_drive_id: peta.kegiatanFolderId }).eq("kegiatan_id", keg.kegiatan_id);
     }
-    return peta.subfolders.persiapan;
+    return { id: peta.subfolders.persiapan, pesan: "" };
   } catch (e) {
     console.error("[surat-tugas] drive", e);
-    return null;
+    return { id: null, pesan: pesanGalatDrive(e, "Gagal menyiapkan folder Google Drive.") };
   }
 }
 
@@ -497,8 +497,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const bentrok = input.items.find((i) => terpakai.has(i.no_surat.toLowerCase()));
     if (bentrok) return galatJson(`Nomor surat "${bentrok.no_surat}" sudah dipakai surat tugas lain di kegiatan ini.`, 422);
 
-    const [userMap, wilayah, folderId] = await Promise.all([bacaOrang(dipilih.map((t) => t.user_id)), petaWilayah(dipilih), folderPersiapan(keg)]);
-    if (!folderId) return galatJson("Gagal menyiapkan folder Google Drive.", 502);
+    const [userMap, wilayah, folder] = await Promise.all([bacaOrang(dipilih.map((t) => t.user_id)), petaWilayah(dipilih), folderPersiapan(keg)]);
+    const folderId = folder.id;
+    if (!folderId) return galatJson(folder.pesan, 502);
 
     const berhasil: { tugas_id: string; nama: string; no_surat: string; pdf_url: string; docx_url: string }[] = [];
     const gagal: { tugas_id: string; nama: string; error: string }[] = [];
@@ -648,8 +649,9 @@ async function postLampiran(userId: string, id: string, raw: unknown, ip: string
       return NextResponse.json({ ok: false, berhasil: [], gagal, peringatan: [] });
     }
 
-    const [wilayah, folderId] = await Promise.all([petaWilayah(siap.flatMap((k) => k.anggota)), folderPersiapan(keg)]);
-    if (!folderId) return galatJson("Gagal menyiapkan folder Google Drive.", 502);
+    const [wilayah, folder] = await Promise.all([petaWilayah(siap.flatMap((k) => k.anggota)), folderPersiapan(keg)]);
+    const folderId = folder.id;
+    if (!folderId) return galatJson(folder.pesan, 502);
 
     const berhasil: { kunci: string; nama: string; jumlah: number; no_surat: string; pdf_url: string; docx_url: string }[] = [];
     const peringatan = new Set<string>(await peringatanNomorLain(id, siap.map((k) => k.no_surat)));

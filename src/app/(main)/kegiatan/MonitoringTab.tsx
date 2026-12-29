@@ -92,6 +92,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
   const [ketua, setKetua] = useState("");
   const [hanyaTertinggal, setHanyaTertinggal] = useState(false);
   const [data, setData] = useState<Respons | null>(null);
+  const [qData, setQData] = useState("");
   const [memuat, setMemuat] = useState(true);
   const [galat, setGalat] = useState("");
   const [diperbarui, setDiperbarui] = useState<Date | null>(null);
@@ -133,6 +134,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
         return;
       }
       setData(r.j as Respons);
+      setQData(q);
       setDiperbarui(new Date());
     } catch {
       if (no !== noPermintaan.current) return;
@@ -171,6 +173,8 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
   }
 
   const hariIni = hariIniWib();
+  // 283: data milik tab/pencarian lain tidak ditampilkan di bawah pilihan baru.
+  const usang = !!data && (data.tab !== tab || qData !== q);
 
   const opsiKetua = useMemo(
     () => (data?.kelompok ?? []).map((k) => ({ kunci: k.ketua_tim_id ?? KUNCI_TANPA, nama: k.ketua_tim_nama })),
@@ -313,13 +317,13 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
         </div>
       )}
 
-      {data && data.total_kegiatan >= MAKS_KEGIATAN && (
+      {data && !usang && data.total_kegiatan >= MAKS_KEGIATAN && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           Daftar terpotong di {MAKS_KEGIATAN} kegiatan; persempit dengan pencarian agar angka ringkasan sesuai.
         </div>
       )}
 
-      {!data && memuat && (
+      {(!data || usang) && memuat && (
         <div className="space-y-3" aria-busy="true">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[0, 1, 2, 3].map((i) => (
@@ -330,7 +334,7 @@ export default function MonitoringTab({ onDitolak, aktif = true }: { onDitolak?:
         </div>
       )}
 
-      {data && (
+      {data && !usang && (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <KartuKpi judul="Kegiatan" nilai={String(kpi.kegiatan)} ket={tab === "aktif" ? "Lapangan, tahun aktif" : "Lapangan, arsip"} />

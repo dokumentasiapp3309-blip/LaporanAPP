@@ -1,0 +1,1852 @@
+# S15 Sampel: layar desktop
+
+===== src/app/(main)/kegiatan/[id]/SampelTugasPanel.tsx =====
+"use client";
+
+import Link from "next/link";
+import MenuAksi, { type Aksi } from "@/components/MenuAksi";
+import { konfirmasi, toast, TombolProses, Skeleton, MemuatPanel } from "@/components/umpan-balik";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, type HitungSampel } from "@/lib/sampel-status";
+import SampelFotoPanel from "./SampelFotoPanel";
+import AntreanPengalihanPanel from "./AntreanPengalihanPanel";
+import { KeadaanGagal } from "@/components/ui";
+import { hapusPenandaHabis, labelTitipan, punyaPenandaHabis } from "@/lib/sampel-alih";
+
+/**
+ * P5.1 — Panel sampel di tab Tahap 3 (hanya Lapangan).
+ * 16.4: bertingkat Pengawas > Petugas > Sub SLS (GET ?lihat=pohon); sampel dimuat saat Sub SLS dibuka (?lihat=tugas&tugas=&sls=&desa=).
+ * 16.2: mode PANTAU. Status Berhasil/Non-respon dan foto diisi petugas di tampilan HP; di sini foto hanya dilihat.
+ * Pengelola tetap bisa mengganti UTAMA dengan CADANGAN (dan membatalkannya); Pengawas hanya melihat binaannya.
+ * Pengelola yang boleh mengubah kegiatan punya tombol wajib/tidak wajib foto (modal konfirmasi, PUT kegiatan).
+ * `onUbah` dipanggil setelah perubahan agar progres dimuat ulang. Render null bila tidak berhak (403/404/409).
+ * P5.4c: mode GLOBAL_KAB: antrean "Perlu pengalihan" (`AntreanPengalihanPanel`, pengelola/Pengawas), label "Titipan dari ...", slot dialihkan; penanda `[CADANGAN HABIS]` disembunyikan dari catatan.
+ */
+
+interface Item {
+  sampel_id: string;
+  jenis_sampel: string;
+  status_sampel: string;
+  menggantikan_sampel_id: string | null;
+  nama_responden: string;
+  alamat: string | null;
+  keterangan: string | null;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  nama_kec: string;
+  nama_desa: string;
+  alasan_non_respon: string | null;
+  catatan_petugas: string | null;
+  bisa_ubah: boolean;
+  diganti_oleh: string | null;
+  pengganti_untuk: string | null;
+  /** P5.4b: nama petugas asal (cadangan titipan) / nama pemilik pengganti (utama yang slotnya dialihkan). */
+  titipan_dari?: string | null;
+  dialihkan_ke?: string | null;
+  bisa_batal_alih?: boolean;
+  /** P5.2: jumlah foto sampel. */
+  jumlah_foto: number;
+}
+interface DataDaftar {
+  kegiatan: { wajib_foto_sampel: boolean };
+  peran: { pengelola: boolean; petugas: boolean; pengawas: boolean; viewer?: boolean; supervisi?: boolean };
+  lihat_semua: boolean;
+  arsip: boolean;
+  bisa_ubah_kegiatan: boolean;
+  ringkasan: { total: number; utama: number; ditangani: number; persen_ditangani: number; per_status: Record<string, number>; cadangan_sisa: number };
+  items: Item[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+interface Cadangan {
+  sampel_id: string;
+  nama_responden: string;
+  alamat: string | null;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  nama_kec: string;
+  nama_desa: string;
+  sama_desa: boolean;
+  sama_kec: boolean;
+}
+type JenisForm = "GANTI" | "FOTO";
+interface Form {
+  id: string;
+  jenis: JenisForm;
+  alasan: string;
+  cadId: string;
+  cadangan: Cadangan[] | null;
+  muatCad: boolean;
+  /** Galat memuat daftar cadangan (terpisah dari galat simpan). */
+  galatCad: string | null;
+  cadCari: string;
+  cadTotal: number;
+  galat: string | null;
+}
+
+const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
+const INPUT =
+  "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
+
+const WARNA_STATUS: Record<string, string> = {
+  BELUM: "bg-slate-100 text-slate-700",
+  BERHASIL: "bg-emerald-100 text-emerald-800",
+  NON_RESPON: "bg-amber-100 text-amber-800",
+  DIGANTI: "bg-purple-100 text-purple-800",
+  TIDAK_DIGUNAKAN: "bg-slate-100 text-slate-500",
+};
+
+interface SlsPohon {
+  id: string | null;
+  nama: string;
+  desa_id: string;
+  nama_desa: string;
+  nama_kec: string;
+  hitung: HitungSampel;
+}
+interface PetugasPohon {
+  id: string | null;
+  nama: string;
+  /** Daftar tugas_id dipisah koma, atau "tanpa". */
+  tugas: string;
+  hitung: HitungSampel;
+  sls: SlsPohon[];
+}
+interface DataPohon {
+  total: HitungSampel;
+  cocok: HitungSampel;
+  items: { id: string | null; nama: string; hitung: HitungSampel; petugas: PetugasPohon[] }[];
+}
+
+/** Bila hasil saringan sebanyak ini atau kurang, semua tingkat langsung terbuka. */
+const BATAS_BUKA_OTOMATIS = 30;
+/** Sub SLS (tiap satu mengirim permintaan) hanya dibuka otomatis bila jumlahnya sedikit. */
+const BATAS_SLS_OTOMATIS = 5;
+
+function Hitungan({ h }: { h: HitungSampel }) {
+  const lencana: [string, number, string, boolean][] = [
+    ["Berhasil", h.berhasil, WARNA_STATUS.BERHASIL, true],
+    ["Non-respon", h.non_respon, WARNA_STATUS.NON_RESPON, true],
+    ["Belum", h.belum, WARNA_STATUS.BELUM, true],
+    ["Diganti", h.diganti, WARNA_STATUS.DIGANTI, false],
+    ["Tidak digunakan", h.tidak_digunakan, WARNA_STATUS.TIDAK_DIGUNAKAN, false],
+    ["Cadangan sisa", h.cadangan, "bg-white text-slate-500 ring-1 ring-slate-200", false],
+  ];
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1 text-[11px] font-medium">
+      <span className="mr-0.5 text-gray-500">{h.total} sampel</span>
+      {lencana
+        .filter(([, n, , selalu]) => selalu || n > 0)
+        .map(([nama, n, warna]) => (
+          <span key={nama} className={`rounded-full px-2 py-0.5 ${warna}`}>
+            {nama} {n}
+          </span>
+        ))}
+    </span>
+  );
+}
+
+/** Satu baris pohon yang bisa dilipat; isi baru dirender saat terbuka. */
+function Lipatan({ judul, hitung, terbuka, onKlik, kelas, children }: { judul: ReactNode; hitung: HitungSampel; terbuka: boolean; onKlik: () => void; kelas: string; children: () => ReactNode }) {
+  return (
+    <div className={kelas}>
+      <button type="button" onClick={onKlik} aria-expanded={terbuka} className="flex min-h-11 w-full items-start gap-2 px-2 py-2.5 text-left hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
+        <span className={`mt-0.5 text-gray-400 transition-transform ${terbuka ? "rotate-90" : ""}`} aria-hidden="true">
+          ›
+        </span>
+        <span className="min-w-0 flex-1">
+          {judul}
+          <Hitungan h={hitung} />
+        </span>
+      </button>
+      {terbuka && <div className="ml-3 border-l-2 border-gray-200 pl-1 sm:pl-3">{children()}</div>}
+    </div>
+  );
+}
+
+/** Sampel satu Sub SLS (dimuat saat dibuka; dimuat ulang bila `versi` berubah). */
+function DaftarSampelSls({ url, versi, render }: { url: string; versi: number; render: (i: Item) => ReactNode }) {
+  const [hasil, setHasil] = useState<{ items: Item[]; total: number; pageSize: number } | null>(null);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [ulang, setUlang] = useState(0);
+
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      try {
+        const res = await fetch(`${url}&page=${page}`, { cache: "no-store" });
+        const j = await res.json().catch(() => null);
+        if (batal) return;
+        if (!res.ok || !j) return setGalat(j?.error ?? "Gagal memuat sampel.");
+        setHasil(j);
+        setGalat(null);
+      } catch {
+        if (!batal) setGalat("Gagal memuat sampel.");
+      }
+    })();
+    return () => {
+      batal = true;
+    };
+  }, [url, page, versi, ulang]);
+
+  const halaman = hasil ? Math.max(1, Math.ceil(hasil.total / hasil.pageSize)) : 1;
+  // Jumlah sampel berkurang setelah perubahan: mundur ke halaman yang masih ada.
+  useEffect(() => {
+    if (page > halaman) setPage(halaman);
+  }, [page, halaman]);
+
+  return (
+    <>
+      {galat && (
+        <KeadaanGagal
+          pesan={galat}
+          onCobaLagi={() => {
+            setGalat(null);
+            setUlang((u) => u + 1);
+          }}
+        />
+      )}
+      {!hasil && !galat && <MemuatPanel nama="sampel" />}
+      {hasil && <ul className="space-y-2">{hasil.items.map(render)}</ul>}
+      {halaman > 1 && (
+        <div className="flex items-center justify-between gap-2 text-xs text-gray-600">
+          <span>
+            Halaman {page} / {halaman}
+          </span>
+          <span className="flex gap-2">
+            <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 font-medium disabled:opacity-50">
+              Sebelumnya
+            </button>
+            <button type="button" disabled={page >= halaman} onClick={() => setPage(page + 1)} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 font-medium disabled:opacity-50">
+              Berikutnya
+            </button>
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function SampelTugasPanel({ kegiatanId, onUbah, versi: versiLuar = 0 }: { kegiatanId: string; onUbah?: () => void; versi?: number }) {
+  const base = `/api/kegiatan/${kegiatanId}/sampel`;
+  const [data, setData] = useState<DataDaftar | null>(null);
+  const [sembunyi, setSembunyi] = useState(false);
+  const [muat, setMuat] = useState(true);
+  const [pesanGalat, setPesanGalat] = useState<string | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  const urutanMuat = useRef(0);
+  const urutanCad = useRef(0);
+  const [status, setStatus] = useState("");
+  const [jenis, setJenis] = useState("");
+  const [qInput, setQInput] = useState("");
+  const [q, setQ] = useState("");
+  const [pohon, setPohon] = useState<DataPohon | null>(null);
+  const [dibalik, setDibalik] = useState<Set<string>>(new Set()); // simpul yang dibalik dari keadaan bawaan (buka/tutup)
+  const [form, setForm] = useState<Form | null>(null);
+  const [kirim, setKirim] = useState(false);
+  const [konfFoto, setKonfFoto] = useState<boolean | null>(null); // nilai wajib foto yang akan disimpan
+  const [galatKonf, setGalatKonf] = useState<string | null>(null);
+  const [versi, setVersi] = useState(0);
+
+  const muatData = useCallback(async () => {
+    const urutan = ++urutanMuat.current; // S15: jawaban permintaan lama diabaikan
+    setMuat(true);
+    try {
+      const p = new URLSearchParams({ lihat: "pohon" });
+      if (status) p.set("status", status);
+      if (jenis) p.set("jenis", jenis);
+      if (q) p.set("q", q);
+      // lihat=tugas (1 baris) dipakai untuk peran, hak, dan ringkasan seluruh kegiatan.
+      const [rInfo, rPohon] = await Promise.all([fetch(`${base}?lihat=tugas&pageSize=1`, { cache: "no-store" }), fetch(`${base}?${p.toString()}`, { cache: "no-store" })]);
+      if (urutan !== urutanMuat.current) return;
+      if ([403, 404, 409].includes(rInfo.status)) {
+        setSembunyi(true);
+        return;
+      }
+      const [info, isi] = await Promise.all([rInfo.json().catch(() => null), rPohon.json().catch(() => null)]);
+      if (urutan !== urutanMuat.current) return;
+      if (!rInfo.ok || !rPohon.ok) {
+        setGalatMuat(info?.error ?? isi?.error ?? "Gagal memuat daftar sampel.");
+        return;
+      }
+      setSembunyi(false);
+      setData(info as DataDaftar);
+      setPohon(isi as DataPohon);
+      setGalatMuat(null);
+    } catch {
+      if (urutan === urutanMuat.current) setGalatMuat("Gagal memuat daftar sampel.");
+    } finally {
+      if (urutan === urutanMuat.current) setMuat(false);
+    }
+  }, [base, status, jenis, q]);
+
+  useEffect(() => {
+    void muatData();
+  }, [muatData, versi, versiLuar]);
+
+  // Pencarian jalan sendiri setelah berhenti mengetik.
+  useEffect(() => {
+    const t = setTimeout(() => setQ(qInput.trim()), 400);
+    return () => clearTimeout(t);
+  }, [qInput]);
+
+  // Saringan berubah: kembalikan buka/tutup ke bawaan.
+  useEffect(() => {
+    setDibalik(new Set());
+  }, [status, jenis, q]);
+
+  async function patch(body: Record<string, unknown>): Promise<string | null> {
+    try {
+      const res = await fetch(base, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j?.ok) return j?.error ?? "Perubahan gagal disimpan.";
+      return null;
+    } catch {
+      return "Perubahan gagal. Periksa koneksi lalu coba lagi.";
+    }
+  }
+
+  async function selesai(pesan: string) {
+    setForm(null);
+    setPesanGalat(null);
+    toast(pesan);
+    setVersi((v) => v + 1); // memicu muat ulang memakai saringan yang sedang dipilih
+    onUbah?.();
+  }
+
+  async function batalGanti(i: Item) {
+    if (!(await konfirmasi({ judul: `Batalkan penggantian "${i.nama_responden}"?`, pesan: "Sampel cadangan dikembalikan ke daftar cadangan.", labelYa: "Batalkan ganti" }))) return;
+    setKirim(true);
+    const err = await patch({ aksi: "BATAL_GANTI", utama_id: i.sampel_id });
+    setKirim(false);
+    if (err) setPesanGalat(err);
+    else await selesai("Penggantian dibatalkan.");
+  }
+
+  function bukaForm(i: Item, jenisForm: JenisForm) {
+    setPesanGalat(null);
+    setForm({
+      id: i.sampel_id,
+      jenis: jenisForm,
+      alasan: "",
+      cadId: "",
+      cadangan: null,
+      muatCad: jenisForm === "GANTI",
+      galatCad: null,
+      cadCari: "",
+      cadTotal: 0,
+      galat: null,
+    });
+    if (jenisForm === "GANTI") void muatCadangan(i.sampel_id, "");
+  }
+
+  async function muatCadangan(utamaId: string, cari: string) {
+    const urutan = ++urutanCad.current;
+    setForm((f) => (f && f.id === utamaId ? { ...f, muatCad: true, galatCad: null } : f));
+    let items: Cadangan[] | null = null;
+    let total = 0;
+    let galatCad: string | null = null;
+    try {
+      const p = new URLSearchParams({ lihat: "cadangan", utama: utamaId });
+      if (cari.trim()) p.set("q", cari.trim());
+      const res = await fetch(`${base}?${p.toString()}`, { cache: "no-store" });
+      const j = await res.json().catch(() => null);
+      if (res.ok && j?.items) {
+        items = j.items as Cadangan[];
+        total = Number(j.total ?? j.items.length);
+      } else galatCad = j?.error ?? "Gagal memuat cadangan.";
+    } catch {
+      galatCad = "Gagal memuat cadangan.";
+    }
+    if (urutan !== urutanCad.current) return;
+    setForm((f) =>
+      f && f.id === utamaId
+        ? { ...f, muatCad: false, cadangan: items, cadTotal: total, galatCad, cadId: items?.some((c) => c.sampel_id === f.cadId) ? f.cadId : "" }
+        : f,
+    );
+  }
+
+  // Pencarian cadangan jalan setelah berhenti mengetik; pembukaan form sudah memuat sendiri.
+  const cadCariTerakhir = useRef("");
+  const idForm = form?.jenis === "GANTI" ? form.id : null;
+  const cadCari = form?.cadCari ?? "";
+  useEffect(() => {
+    cadCariTerakhir.current = "";
+  }, [idForm]);
+  useEffect(() => {
+    if (!idForm || cadCari === cadCariTerakhir.current) return;
+    const t = setTimeout(() => {
+      cadCariTerakhir.current = cadCari;
+      void muatCadangan(idForm, cadCari);
+    }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idForm, cadCari]);
+
+  async function simpanForm() {
+    if (!form || form.jenis !== "GANTI") return;
+    const f = form;
+    if (!f.cadId) return setForm({ ...f, galat: "Pilih sampel cadangan pengganti." });
+    if (!f.alasan.trim()) return setForm({ ...f, galat: "Alasan penggantian wajib diisi." });
+    setKirim(true);
+    setForm({ ...f, galat: null });
+    const err = await patch({ aksi: "GANTI", utama_id: f.id, cadangan_id: f.cadId, alasan: f.alasan });
+    setKirim(false);
+    if (err) setForm((x) => (x ? { ...x, galat: err } : x));
+    else await selesai("Sampel berhasil diganti dengan cadangan.");
+  }
+
+  async function simpanWajibFoto(wajib: boolean) {
+    setKirim(true);
+    setGalatKonf(null);
+    let err: string | null = null;
+    try {
+      const res = await fetch(`/api/kegiatan/${kegiatanId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wajib_foto_sampel: wajib }),
+      });
+      if (!res.ok) err = (await res.json().catch(() => null))?.error ?? "Pengaturan gagal disimpan.";
+    } catch {
+      err = "Pengaturan gagal disimpan. Periksa koneksi lalu coba lagi.";
+    }
+    setKirim(false);
+    if (err) return setGalatKonf(err);
+    setKonfFoto(null);
+    await selesai(wajib ? "Foto sampel sekarang wajib." : "Foto sampel sekarang tidak wajib.");
+  }
+
+  if (sembunyi) return null;
+  const r = data?.ringkasan;
+  // Supervisi/Viewer non-pengelola hanya-lihat (server menolak PATCH), walau punya baris penugasan.
+  const hanyaLihat = !!data && !data.peran.pengelola && (!!data.peran.supervisi || !!data.peran.viewer || !data.peran.petugas);
+  const pengawasSaja = !!data && data.peran.pengawas && !data.peran.supervisi && !data.peran.viewer;
+  const judul = !data || data.lihat_semua ? "Sampel Lapangan" : !data.peran.pengawas ? "Sampel Saya" : data.peran.petugas ? "Sampel Saya & Binaan" : "Sampel Binaan";
+
+  const adaSaringan = !!(status || jenis || q);
+  const bukaSemua = adaSaringan && !!pohon && pohon.cocok.total <= BATAS_BUKA_OTOMATIS;
+  const jumlahSls = pohon ? pohon.items.reduce((n, pg) => n + pg.petugas.reduce((m, pt) => m + pt.sls.length, 0), 0) : 0;
+  const bukaSls = bukaSemua && jumlahSls <= BATAS_SLS_OTOMATIS;
+  const terbukaSls = (k: string) => bukaSls !== dibalik.has(k);
+  // Bawaan: tertutup (atau terbuka bila hasil saringan sedikit); satu-satunya pengawas juga langsung terbuka.
+  const terbuka = (k: string) => (bukaSemua || (pohon?.items.length === 1 && !k.includes("/"))) !== dibalik.has(k);
+  const balik = (k: string) =>
+    setDibalik((lama) => {
+      const baru = new Set(lama);
+      if (!baru.delete(k)) baru.add(k);
+      return baru;
+    });
+
+  const renderSampel = (i: Item) => {
+    const aktif = form?.id === i.sampel_id ? form : null;
+    const nFoto = i.jumlah_foto ?? 0;
+    return (
+            <li key={i.sampel_id} className="border-b border-gray-100 px-2 py-3">
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-semibold text-gray-900">{i.nama_responden}</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                        i.jenis_sampel === "UTAMA" ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-700"
+                      }`}
+                    >
+                      {i.jenis_sampel === "UTAMA" ? "Utama" : "Cadangan"}
+                    </span>
+                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${WARNA_STATUS[i.status_sampel] ?? "bg-slate-100 text-slate-700"}`}>
+                      {NAMA_STATUS_SAMPEL[i.status_sampel] ?? i.status_sampel}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {[i.alamat, i.nama_desa, i.nama_kec].filter(Boolean).join(", ") || "-"}
+                    {i.nks ? ` · NKS ${i.nks}` : ""}
+                    {i.no_urut_ruta ? ` · Ruta ${i.no_urut_ruta}` : ""}
+                  </p>
+                  {i.diganti_oleh && <p className="mt-0.5 text-xs text-purple-700">Diganti oleh cadangan: {i.diganti_oleh}</p>}
+                  {i.pengganti_untuk && <p className="mt-0.5 text-xs text-purple-700">Pengganti untuk: {i.pengganti_untuk}</p>}
+                  {i.alasan_non_respon && <p className="mt-0.5 text-xs text-amber-700">Alasan: {i.alasan_non_respon}</p>}
+                  {i.titipan_dari && <p className="mt-0.5 text-xs font-medium text-indigo-700">{labelTitipan(i.titipan_dari)}</p>}
+                  {i.dialihkan_ke && <p className="mt-0.5 text-xs text-purple-700">Slot dialihkan ke cadangan milik: {i.dialihkan_ke}</p>}
+                  {punyaPenandaHabis(i.catatan_petugas) && <p className="mt-0.5 text-xs font-medium text-red-700">Petugas menandai cadangannya habis.</p>}
+                  {hapusPenandaHabis(i.catatan_petugas) && <p className="mt-0.5 text-xs text-gray-600">Catatan: {hapusPenandaHabis(i.catatan_petugas)}</p>}
+                  {i.keterangan && <p className="mt-0.5 text-xs text-gray-400">{i.keterangan}</p>}
+                  {!i.bisa_ubah && i.bisa_batal_alih && (
+                    <button type="button" disabled={kirim} onClick={() => void batalGanti(i)} className="ui-btn ui-btn-sekunder mt-1.5 min-h-11 sm:min-h-8">
+                      Batalkan pengalihan
+                    </button>
+                  )}
+                  {!aktif && nFoto > 0 && (
+                    <button type="button" onClick={() => bukaForm(i, "FOTO")} className="ui-btn ui-btn-sekunder mt-1.5">
+                      Lihat foto ({nFoto})
+                    </button>
+                  )}
+                  {i.jenis_sampel === "CADANGAN" && !i.menggantikan_sampel_id && i.status_sampel === "BELUM" && (
+                    <p className="mt-0.5 text-xs text-gray-400">Cadangan belum dipakai.</p>
+                  )}
+                </div>
+
+                {i.bisa_ubah && !hanyaLihat && !aktif && (bisaDiganti(i) || (bisaBatalGanti(i) && (!i.dialihkan_ke || data.peran.pengelola))) && (
+                  <MenuAksi
+                    label={`Aksi sampel ${i.nama_responden}`}
+                    sibuk={kirim}
+                    aksi={[
+                      ...(bisaDiganti(i) ? [{ teks: "Ganti cadangan", jalan: () => bukaForm(i, "GANTI") } as Aksi] : []),
+                      ...(bisaBatalGanti(i) && (!i.dialihkan_ke || data?.peran.pengelola) ? [{ teks: "Batalkan ganti", jalan: () => void batalGanti(i) } as Aksi] : []),
+                    ]}
+                  />
+                )}
+              </div>
+
+              {aktif && (
+                <div className="mt-3 space-y-2.5 rounded-lg border border-gray-200 bg-white p-3">
+                  {aktif.jenis === "GANTI" && (
+                    <div>
+                      <p className="mb-1.5 text-xs font-medium text-gray-700">Pilih sampel cadangan pengganti</p>
+                      {(aktif.cadTotal > 5 || aktif.cadCari !== "") && (
+                        <input
+                          type="search"
+                          value={aktif.cadCari}
+                          onChange={(e) => setForm({ ...aktif, cadCari: e.target.value })}
+                          maxLength={100}
+                          placeholder="Cari nama / alamat / NKS"
+                          aria-label="Cari sampel cadangan"
+                          className={`${INPUT} mb-2 w-full`}
+                        />
+                      )}
+                      {aktif.muatCad && <MemuatPanel nama="cadangan" />}
+                      {aktif.galatCad && <KeadaanGagal pesan={aktif.galatCad} onCobaLagi={() => void muatCadangan(aktif.id, aktif.cadCari)} />}
+                      {!aktif.muatCad && aktif.cadangan && aktif.cadangan.length === 0 && (
+                        <p className="text-xs text-gray-500">{aktif.cadCari.trim() ? "Tidak ada cadangan yang cocok dengan pencarian." : "Tidak ada sampel cadangan yang tersedia."}</p>
+                      )}
+                      {aktif.cadangan && aktif.cadTotal > aktif.cadangan.length && (
+                        <p className="mb-1.5 text-xs text-gray-500">
+                          Menampilkan {aktif.cadangan.length} dari {aktif.cadTotal}. Gunakan pencarian untuk menemukan yang lain.
+                        </p>
+                      )}
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto">
+                        {aktif.cadangan?.map((c) => (
+                          <label
+                            key={c.sampel_id}
+                            className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 text-xs transition-colors ${
+                              aktif.cadId === c.sampel_id ? "border-purple-400 bg-purple-50/40" : "border-gray-200 hover:bg-gray-50"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`cad-${i.sampel_id}`}
+                              checked={aktif.cadId === c.sampel_id}
+                              onChange={() => setForm({ ...aktif, cadId: c.sampel_id })}
+                              className="mt-0.5"
+                            />
+                            <span>
+                              <span className="font-medium text-gray-900">{c.nama_responden}</span>
+                              {c.sama_desa ? (
+                                <span className="ml-1 text-emerald-700">(satu desa)</span>
+                              ) : c.sama_kec ? (
+                                <span className="ml-1 text-blue-700">(satu kecamatan)</span>
+                              ) : null}
+                              <br />
+                              <span className="text-gray-500">
+                                {[c.alamat, c.nama_desa, c.nama_kec].filter(Boolean).join(", ") || "-"}
+                                {c.nks ? ` · NKS ${c.nks}` : ""}
+                              </span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {aktif.jenis === "FOTO" && <SampelFotoPanel kegiatanId={kegiatanId} sampelId={i.sampel_id} bisaUbah={false} />}
+                  {aktif.jenis === "GANTI" && (
+                    <input
+                      value={aktif.alasan}
+                      onChange={(e) => setForm({ ...aktif, alasan: e.target.value })}
+                      maxLength={300}
+                      placeholder="Alasan penggantian (wajib)"
+                      className={`${INPUT} w-full`}
+                    />
+                  )}
+                  {aktif.galat && <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{aktif.galat}</p>}
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    {aktif.jenis !== "FOTO" && (
+                      <TombolProses type="button" sibuk={kirim} teksSibuk="Menyimpan…" onClick={() => void simpanForm()}>
+                        Ganti sampel
+                      </TombolProses>
+                    )}
+                    <button
+                      type="button"
+                      disabled={kirim}
+                      onClick={() => setForm(null)}
+                      className="rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    >
+                      {aktif.jenis === "FOTO" ? "Tutup" : "Batal"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </li>
+    );
+  };
+
+  return (
+    <section className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-gray-900">{judul}</h2>
+        {data && (data.peran.pengelola || data.peran.viewer) && (
+          <Link href={`/kegiatan/${kegiatanId}/galeri`} className="ml-auto rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50">
+            Galeri foto
+          </Link>
+        )}
+        {((hanyaLihat && !pengawasSaja) || data?.arsip) && (
+          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+            {data?.arsip ? "Diarsipkan · Hanya-lihat" : "Hanya-lihat"}
+          </span>
+        )}
+      </div>
+      <p className="mt-1 text-xs leading-relaxed text-gray-500">
+        {hanyaLihat
+          ? data?.peran.pengawas && !data.lihat_semua
+            ? "Daftar sampel pencacah Anda. Status dan foto diisi petugas; Anda bisa membatalkan pengalihan."
+            : "Daftar sampel kegiatan (hanya-lihat)."
+          : "Pantau hasil pendataan. Status dan foto diisi petugas di HP. Bila sampel utama tidak dapat didata, ganti dengan sampel cadangan."}
+      </p>
+
+      {data && (data.peran.pengelola || data.peran.pengawas) && (
+        <div className="mt-3">
+          <AntreanPengalihanPanel
+            kegiatanId={kegiatanId}
+            versi={versi + versiLuar}
+            hanyaLihat={data.peran.viewer === true}
+            onUbah={() => {
+              setVersi((v) => v + 1);
+              onUbah?.();
+            }}
+          />
+        </div>
+      )}
+
+      {r && (
+        <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-gray-700">
+              Sampel utama selesai {r.ditangani} / {r.utama} (termasuk non-respon)
+            </span>
+            <span className={`font-semibold ${r.persen_ditangani === 100 ? "text-emerald-700" : "text-gray-900"}`}>{r.persen_ditangani}%</span>
+          </div>
+          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-gray-200/80">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${r.persen_ditangani === 100 ? "bg-emerald-500" : "bg-blue-600"}`}
+              style={{ width: `${r.persen_ditangani}%` }}
+            />
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-1.5 text-xs">
+            {Object.entries(r.per_status).map(([s, n]) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={status === s}
+                onClick={() => setStatus(status === s ? "" : s)}
+                className={`min-h-11 rounded-full px-3 font-medium sm:min-h-8 ${WARNA_STATUS[s] ?? "bg-slate-100 text-slate-700"} ${status === s ? "ring-2 ring-blue-600" : "hover:ring-1 hover:ring-blue-400"}`}
+              >
+                {NAMA_STATUS_SAMPEL[s] ?? s}: {s === "BELUM" ? n - r.cadangan_sisa : n}
+              </button>
+            ))}
+            {r.cadangan_sisa > 0 && (
+              <span className="flex min-h-11 items-center rounded-full bg-white px-3 font-medium text-slate-500 ring-1 ring-slate-200 sm:min-h-8">
+                Cadangan sisa: {r.cadangan_sisa}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {data && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+          <span>
+            Foto sampel: <strong>{data.kegiatan.wajib_foto_sampel ? "Wajib" : "Tidak wajib"}</strong>
+            {data.kegiatan.wajib_foto_sampel ? " (min. 1 foto sebelum Berhasil)" : " (petugas tetap bisa mengunggah)"}
+          </span>
+          {data.bisa_ubah_kegiatan && (
+            <button
+              type="button"
+              disabled={kirim}
+              onClick={() => {
+                setGalatKonf(null);
+                setKonfFoto(!data.kegiatan.wajib_foto_sampel);
+              }}
+              className="rounded-lg border border-blue-300 bg-white px-3 py-1.5 font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+            >
+              {data.kegiatan.wajib_foto_sampel ? "Jadikan tidak wajib" : "Wajibkan foto"}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <select
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value);
+          }}
+          className={INPUT}
+          aria-label="Filter status"
+        >
+          <option value="">Semua status</option>
+          {Object.entries(NAMA_STATUS_SAMPEL).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+        <input
+          value={qInput}
+          onChange={(e) => setQInput(e.target.value)}
+          placeholder="Cari nama / alamat / NKS"
+          className={`${INPUT} min-w-[10rem] flex-1`}
+        />
+        <details key={jenis ? "aktif" : "kosong"} open={!!jenis} className="text-sm">
+          <summary className="ui-btn ui-btn-sekunder cursor-pointer">Filter{jenis ? " (1)" : ""}</summary>
+          <select value={jenis} onChange={(e) => setJenis(e.target.value)} className={`${INPUT} mt-2`} aria-label="Filter jenis">
+            <option value="">Utama &amp; cadangan</option>
+            <option value="UTAMA">Utama</option>
+            <option value="CADANGAN">Cadangan</option>
+          </select>
+        </details>
+      </div>
+
+      {muat && !pohon && <Skeleton />}
+      {pesanGalat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{pesanGalat}</p>}
+      {galatMuat && (
+        <div className="mt-3">
+          <KeadaanGagal pesan={galatMuat} onCobaLagi={() => void muatData()} />
+        </div>
+      )}
+
+      {pohon && pohon.items.length === 0 && !muat && (
+        <p className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center text-sm text-gray-500">Tidak ada sampel yang cocok.</p>
+      )}
+      {pohon && adaSaringan && pohon.items.length > 0 && (
+        <p className="mt-3 text-xs text-gray-500">
+          {pohon.cocok.total} dari {pohon.total.total} sampel cocok. Angka di bawah mengikuti saringan.
+        </p>
+      )}
+
+      <div className={`mt-3 space-y-2.5 ${muat ? "opacity-60" : ""}`}>
+        {pohon?.items.map((pg) => {
+          const kPg = `${pg.id ?? "tanpa"}`;
+          return (
+            <Lipatan
+              key={kPg}
+              kelas="border-b border-gray-200"
+              hitung={pg.hitung}
+              terbuka={terbuka(kPg)}
+              onKlik={() => balik(kPg)}
+              judul={
+                <span className="block text-sm font-semibold text-gray-900">
+                  {pg.id ? <span className="mr-1 text-[11px] font-medium uppercase text-gray-400">Pengawas</span> : null}
+                  {pg.nama || "-"}
+                </span>
+              }
+            >
+              {() =>
+                pg.petugas.map((pt) => {
+                  const kPt = `${kPg}/${pt.id ?? "tanpa"}`;
+                  return (
+                    <Lipatan
+                      key={kPt}
+                      kelas=""
+                      hitung={pt.hitung}
+                      terbuka={terbuka(kPt)}
+                      onKlik={() => balik(kPt)}
+                      judul={
+                        <span className="block text-sm font-medium text-gray-900">
+                          {pt.id ? <span className="mr-1 text-[11px] font-medium uppercase text-gray-400">Petugas</span> : null}
+                          {pt.nama || "-"}
+                        </span>
+                      }
+                    >
+                      {() =>
+                        pt.sls.map((sl) => {
+                          const kSl = `${kPt}/${sl.id ?? "tanpa"}/${sl.desa_id}`;
+                          const p = new URLSearchParams({ lihat: "tugas", tugas: pt.tugas, sls: sl.id ?? "tanpa", desa: sl.desa_id });
+                          if (status) p.set("status", status);
+                          if (jenis) p.set("jenis", jenis);
+                          if (q) p.set("q", q);
+                          return (
+                            <Lipatan
+                              key={kSl}
+                              kelas=""
+                              hitung={sl.hitung}
+                              terbuka={terbukaSls(kSl)}
+                              onKlik={() => balik(kSl)}
+                              judul={
+                                <span className="block text-xs font-semibold text-gray-800">
+                                  {sl.id ? `SLS ${sl.id.slice(10, 14)}-${sl.id.slice(14)}${sl.nama ? ` · ${sl.nama}` : ""}` : sl.nama}
+                                  <span className="block font-normal text-gray-500">{[sl.nama_desa, sl.nama_kec].filter(Boolean).join(", ")}</span>
+                                </span>
+                              }
+                            >
+                              {() => <DaftarSampelSls key={p.toString()} url={`${base}?${p.toString()}`} versi={versi + versiLuar} render={renderSampel} />}
+                            </Lipatan>
+                          );
+                        })
+                      }
+                    </Lipatan>
+                  );
+                })
+              }
+            </Lipatan>
+          );
+        })}
+      </div>
+
+      {konfFoto !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="judul-wajib-foto">
+          <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
+            <h3 id="judul-wajib-foto" className="text-base font-semibold text-gray-900">
+              {konfFoto ? "Wajibkan foto sampel?" : "Jadikan foto tidak wajib?"}
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-gray-600">
+              {konfFoto
+                ? "Petugas harus mengunggah minimal 1 foto sebelum menandai Berhasil. Sampel yang sudah Berhasil tanpa foto tetap Berhasil, tetapi progres tahap Lapangan akan ikut menghitung kelengkapan foto, sehingga persentasenya bisa turun."
+                : "Petugas bisa menandai Berhasil tanpa foto. Tombol foto tetap ada dan foto yang sudah diunggah tidak dihapus. Kelengkapan foto tidak lagi dihitung dalam progres."}
+            </p>
+            {galatKonf && <p className="mt-3 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{galatKonf}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={kirim}
+                onClick={() => setKonfFoto(null)}
+                className="rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={kirim}
+                onClick={() => void simpanWajibFoto(konfFoto)}
+                className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {kirim ? "Menyimpan…" : konfFoto ? "Ya, wajibkan" : "Ya, tidak wajib"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+===== src/app/(main)/kegiatan/[id]/AlokasiSampelModal.tsx =====
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { konfirmasi, toast, TombolProses, MemuatPanel } from "@/components/umpan-balik";
+import PilihCari from "@/components/PilihCari";
+import { KeadaanGagal } from "@/components/ui";
+
+/** 14.2 — Modal alokasi/realokasi sampel (data & aturan dari route sampel/alokasi). */
+
+interface Item {
+  sampel_id: string;
+  jenis_sampel: string;
+  tugas_id: string | null;
+  nama_responden: string;
+  alamat: string | null;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  kec_id: string;
+  kode_kec: string;
+  nama_kec: string;
+  desa_id: string;
+  kode_desa: string;
+  nama_desa: string;
+  id_sub_sls: string | null;
+  nama_sls: string;
+  alasan_kunci: string | null;
+}
+interface Petugas {
+  tugas_id: string;
+  nama: string;
+  status_tugas: string | null;
+  nama_pengawas: string;
+  jumlah: number;
+  bisa_menerima: boolean;
+}
+interface Data {
+  arsip: boolean;
+  maks_pindah: number;
+  items: Item[];
+  petugas: Petugas[];
+}
+
+const LABEL_STATUS: Record<string, string> = { PENDATAAN: "Pencacah", PENGAWASAN: "Pengawas", SUPERVISI: "Supervisor" };
+const PER_HALAMAN = 100;
+const BELUM_ADA = "-";
+const labelKec = (i: Item) => `(${i.kode_kec}) ${i.nama_kec}`;
+const labelDesa = (i: Item) => `(${i.kode_desa}) ${i.nama_desa}`;
+// Kode SLS = 6 digit terakhir id_sub_sls (SLS 4 digit + sub 2 digit).
+const labelSls = (i: Item) => (i.id_sub_sls ? `(${i.id_sub_sls.slice(-6)}) ${i.nama_sls}` : "Tanpa Sub SLS");
+
+/** Opsi unik [nilai, label], urut kode (label diawali "(kode)"); yang tanpa kode di bawah. */
+function opsi(items: Item[], nilai: (i: Item) => string, label: (i: Item) => string): [string, string][] {
+  return Array.from(new Map(items.map((i) => [nilai(i), label(i)]))).sort(
+    (a, b) => Number(!a[1].startsWith("(")) - Number(!b[1].startsWith("(")) || a[1].localeCompare(b[1], "id", { numeric: true }),
+  );
+}
+const KELAS_PILIH = "w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800";
+
+export interface SaringanAwal {
+  pemilik?: string;
+  jenis?: string;
+}
+
+export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegiatanId: string; onTutup: (berubah: boolean) => void; awal?: SaringanAwal }) {
+  const [data, setData] = useState<Data | null>(null);
+  const [muat, setMuat] = useState(true);
+  const [kirim, setKirim] = useState(false);
+  const [berubah, setBerubah] = useState(false);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [pemilik, setPemilik] = useState(awal?.pemilik ?? ""); // "" = semua
+  const [jenis, setJenis] = useState(awal?.jenis ?? "");
+  const [kec, setKec] = useState("");
+  const [desa, setDesa] = useState("");
+  const [sls, setSls] = useState("");
+  const [cari, setCari] = useState("");
+  const [pilih, setPilih] = useState<Set<string>>(new Set());
+  const [tujuan, setTujuan] = useState("");
+  const [batas, setBatas] = useState(PER_HALAMAN);
+
+  const url = `/api/kegiatan/${kegiatanId}/sampel/alokasi`;
+
+  const muatData = useCallback(async () => {
+    setMuat(true);
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j) {
+        setGalatMuat(j?.error ?? "Gagal memuat daftar sampel.");
+        return;
+      }
+      setData(j as Data);
+      setGalatMuat(null);
+    } catch {
+      setGalatMuat("Gagal memuat daftar sampel. Periksa koneksi.");
+    } finally {
+      setMuat(false);
+    }
+  }, [url]);
+
+  useEffect(() => {
+    void muatData();
+  }, [muatData]);
+
+  const tutup = useCallback(() => {
+    if (!kirim) onTutup(berubah);
+  }, [kirim, berubah, onTutup]);
+
+  useEffect(() => {
+    const tekan = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && tutup();
+    window.addEventListener("keydown", tekan);
+    return () => window.removeEventListener("keydown", tekan);
+  }, [tutup]);
+
+  const namaPemilik = useMemo(() => new Map((data?.petugas ?? []).map((p) => [p.tugas_id, p.nama])), [data]);
+  const daftarKec = useMemo(() => opsi(data?.items ?? [], (i) => i.kec_id, labelKec), [data]);
+  const daftarDesa = useMemo(() => opsi((data?.items ?? []).filter((i) => i.kec_id === kec), (i) => i.desa_id, labelDesa), [data, kec]);
+  const daftarSls = useMemo(
+    () => opsi((data?.items ?? []).filter((i) => i.desa_id === desa), (i) => i.id_sub_sls ?? BELUM_ADA, labelSls),
+    [data, desa],
+  );
+  const tampil = useMemo(
+    () =>
+      (data?.items ?? []).filter(
+        (i) => (pemilik === "" || (pemilik === BELUM_ADA ? !i.tugas_id : i.tugas_id === pemilik)) && (kec === "" || i.kec_id === kec) &&
+          (desa === "" || i.desa_id === desa) &&
+          (sls === "" || (i.id_sub_sls ?? BELUM_ADA) === sls) &&
+          (jenis === "" || i.jenis_sampel === jenis) &&
+          i.nama_responden.toLowerCase().includes(cari.trim().toLowerCase()),
+      ),
+    [data, pemilik, jenis, kec, desa, sls, cari],
+  );
+  const bisaDipilih = useMemo(() => tampil.filter((i) => !i.alasan_kunci), [tampil]);
+  const semuaTerpilih = bisaDipilih.length > 0 && bisaDipilih.every((i) => pilih.has(i.sampel_id));
+  const maks = data?.maks_pindah ?? 0;
+  const tersembunyi = pilih.size - bisaDipilih.filter((i) => pilih.has(i.sampel_id)).length;
+  const labelPetugas = (p: Petugas) =>
+    `${p.nama} (${LABEL_STATUS[p.status_tugas ?? ""] ?? p.status_tugas ?? "-"}, ${p.jumlah} sampel)${p.nama_pengawas ? `, pengawas ${p.nama_pengawas}` : ""}`;
+
+  const jumlahSaring = [jenis, kec, desa, sls].filter(Boolean).length;
+
+  /** S15: pilihan dipertahankan saat saringan/pencarian berganti; jumlah yang tersembunyi ditampilkan dan disebut saat konfirmasi. */
+  function saring(setel: (v: string) => void, nilai: string) {
+    setel(nilai);
+    setBatas(PER_HALAMAN);
+  }
+
+  /** "Pilih semua" hanya menambah/melepas yang sedang tampil. */
+  function pilihSemuaTampil() {
+    setPilih((lama) => {
+      const baru = new Set(lama);
+      for (const i of bisaDipilih) {
+        if (semuaTerpilih) baru.delete(i.sampel_id);
+        else baru.add(i.sampel_id);
+      }
+      return baru;
+    });
+  }
+
+  function centang(id: string) {
+    setPilih((lama) => {
+      const baru = new Set(lama);
+      if (!baru.delete(id)) baru.add(id);
+      return baru;
+    });
+  }
+
+  async function pindahkan() {
+    const p = data?.petugas.find((x) => x.tugas_id === tujuan);
+    if (!data || !p || pilih.size === 0) return;
+    const realokasi = data.items.filter((i) => pilih.has(i.sampel_id) && i.tugas_id && i.tugas_id !== tujuan).length;
+    const tanya = `Pindahkan ${pilih.size} sampel ke ${p.nama}?${realokasi ? ` ${realokasi} di antaranya diambil dari petugas lain.` : ""}${tersembunyi ? ` ${tersembunyi} di antaranya tidak tampil pada saringan sekarang.` : ""}`;
+    if (!(await konfirmasi({ judul: tanya, labelYa: "Pindahkan" }))) return;
+    setKirim(true);
+    setGalat(null);
+    setInfo(null);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tugas_id: tujuan, sampel_ids: Array.from(pilih) }),
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j?.ok) {
+        setGalat(j?.error ?? "Gagal memindahkan sampel.");
+      } else {
+        const lain = [
+          j.sudah_di_tujuan ? `${j.sudah_di_tujuan} sudah milik petugas itu` : "",
+          j.terkunci ? `${j.terkunci} terkunci` : "",
+          j.tidak_ditemukan ? `${j.tidak_ditemukan} tidak ditemukan` : "",
+        ].filter(Boolean);
+        toast(`${j.dipindah} sampel dipindahkan ke ${p.nama}`);
+        if (lain.length) setInfo(`Dilewati: ${lain.join(", ")}.`);
+      }
+    } catch {
+      setGalat("Koneksi terputus. Periksa daftar sebelum mencoba lagi.");
+    }
+    // Muat ulang juga saat gagal: sebagian sampel mungkin sudah pindah.
+    setBerubah(true);
+    setPilih(new Set());
+    await muatData();
+    setKirim(false);
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 sm:p-4">
+      <div role="dialog" aria-modal="true" aria-label="Alokasi sampel" className="flex h-full w-full max-w-3xl flex-col bg-white sm:h-auto sm:max-h-full sm:rounded-xl bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <h3 className="text-base font-semibold text-slate-800">Alokasi sampel</h3>
+          <button type="button" autoFocus onClick={tutup} disabled={kirim} className="rounded-lg border border-slate-300 px-3 py-1 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            Tutup
+          </button>
+        </div>
+
+        <div className="grid gap-2 px-4 pt-3 sm:grid-cols-3">
+          <div className="text-xs text-slate-600 sm:col-span-3">
+            Pemilik saat ini
+            <PilihCari
+              label="Pemilik saat ini"
+              value={pemilik}
+              onChange={(v) => saring(setPemilik, v)}
+              disabled={kirim}
+              className={KELAS_PILIH}
+              opsi={[
+                { value: "", label: "Semua" },
+                { value: BELUM_ADA, label: "Belum dialokasikan" },
+                ...(data?.petugas.filter((p) => p.bisa_menerima || p.jumlah > 0).map((p) => ({ value: p.tugas_id, label: labelPetugas(p) })) ?? []),
+              ]}
+            />
+          </div>
+          <input type="search" value={cari} onChange={(e) => saring(setCari, e.target.value)} disabled={kirim} placeholder="Cari nama responden" aria-label="Cari nama responden" className={`${KELAS_PILIH} min-h-11 sm:col-span-3 sm:min-h-9`} />
+          <details className="sm:col-span-3" open={!!awal?.jenis || undefined}>
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-700 sm:min-h-8">Filter jenis dan wilayah{jumlahSaring ? ` (${jumlahSaring})` : ""}</summary>
+            <div className="grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-3">
+          <label className="text-xs text-slate-600 sm:col-span-3">
+            Jenis sampel
+            <select value={jenis} onChange={(e) => saring(setJenis, e.target.value)} disabled={kirim} className={KELAS_PILIH}>
+              <option value="">Utama dan cadangan</option>
+              <option value="UTAMA">Utama</option>
+              <option value="CADANGAN">Cadangan</option>
+            </select>
+          </label>
+          <label className="text-xs text-slate-600">
+            Kecamatan
+            <select
+              value={kec}
+              onChange={(e) => {
+                saring(setKec, e.target.value);
+                setDesa("");
+                setSls("");
+              }}
+              disabled={kirim}
+              className={KELAS_PILIH}
+            >
+              <option value="">Semua kecamatan</option>
+              {daftarKec.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-slate-600">
+            Desa
+            <select
+              value={desa}
+              onChange={(e) => {
+                saring(setDesa, e.target.value);
+                setSls("");
+              }}
+              disabled={kirim || !kec}
+              className={KELAS_PILIH}
+            >
+              <option value="">Semua desa</option>
+              {daftarDesa.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-slate-600">
+            SLS
+            <select value={sls} onChange={(e) => saring(setSls, e.target.value)} disabled={kirim || !desa} className={KELAS_PILIH}>
+              <option value="">Semua SLS</option>
+              {daftarSls.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+            </div>
+          </details>
+        </div>
+
+        <label className="mx-4 mt-3 flex items-center gap-2 border-b border-slate-200 pb-2 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            checked={semuaTerpilih}
+            disabled={kirim || bisaDipilih.length === 0}
+            onChange={pilihSemuaTampil}
+          />
+          Pilih semua hasil saring ({bisaDipilih.length} bisa dipindah dari {tampil.length})
+        </label>
+
+        <div className="min-h-32 flex-1 overflow-y-auto px-4">
+          {muat && !data && <MemuatPanel nama="daftar sampel" />}
+          {galatMuat && (
+            <div className="py-3">
+              <KeadaanGagal pesan={galatMuat} onCobaLagi={() => void muatData()} />
+            </div>
+          )}
+          {data && tampil.length === 0 && <p className="py-3 text-sm text-slate-500">Tidak ada sampel pada saringan ini.</p>}
+          <ul>
+            {tampil.slice(0, batas).map((i) => (
+              <li key={i.sampel_id} className="border-b border-slate-100">
+                <label className={`flex items-start gap-2 py-2 ${i.alasan_kunci ? "text-slate-400" : "cursor-pointer text-slate-800"}`}>
+                  <input type="checkbox" className="mt-1" checked={pilih.has(i.sampel_id)} disabled={kirim || !!i.alasan_kunci} onChange={() => centang(i.sampel_id)} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">{i.nama_responden}</span>
+                    <span className="block text-xs">
+                      {[i.jenis_sampel === "CADANGAN" ? "Cadangan" : "Utama", i.nks && `NKS ${i.nks}`, i.no_urut_ruta && `ruta ${i.no_urut_ruta}`, i.alamat].filter(Boolean).join(", ")}
+                    </span>
+                    <span className="block text-xs">{`${labelKec(i)} / ${labelDesa(i)} / ${labelSls(i)}`}</span>
+                  </span>
+                  <span className="max-w-[35%] text-right text-xs">
+                    <span className="block">{i.tugas_id ? namaPemilik.get(i.tugas_id) ?? "Petugas lain" : "Belum dialokasikan"}</span>
+                    {i.alasan_kunci && <span className="block text-amber-700">{i.alasan_kunci}</span>}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {tampil.length > batas && (
+            <button type="button" onClick={() => setBatas(batas + PER_HALAMAN)} className="my-2 text-sm text-blue-700 hover:underline">
+              Tampilkan lebih banyak ({tampil.length - batas} lagi)
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-2 border-t border-slate-200 px-4 py-3">
+          {galat && <p className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{galat}</p>}
+          {info && <p className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{info}</p>}
+          {data?.arsip && <p className="text-xs text-slate-500">Kegiatan diarsipkan, alokasi tidak bisa diubah.</p>}
+          {pilih.size > maks && maks > 0 && <p className="text-xs text-amber-700">Maksimal {maks} sampel sekali pindah. Kurangi pilihan.</p>}
+          {pilih.size > 0 && (
+            <p className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span>
+                {pilih.size} terpilih{tersembunyi ? `, ${tersembunyi} di antaranya tidak tampil pada saringan ini` : ""}.
+              </span>
+              <button type="button" onClick={() => setPilih(new Set())} disabled={kirim} className="min-h-11 font-medium text-blue-700 underline sm:min-h-0">
+                Kosongkan pilihan
+              </button>
+            </p>
+          )}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="min-w-0 flex-1 text-xs text-slate-600">
+              Pindahkan ke
+              <PilihCari
+                keAtas
+                label="Pindahkan ke pencacah"
+                value={tujuan}
+                onChange={setTujuan}
+                disabled={kirim}
+                className={KELAS_PILIH}
+                opsi={data?.petugas.filter((p) => p.bisa_menerima).map((p) => ({ value: p.tugas_id, label: labelPetugas(p) })) ?? []}
+              />
+            </div>
+            <TombolProses type="button" sibuk={kirim} teksSibuk="Memindahkan…" onClick={() => void pindahkan()} disabled={muat || !tujuan || pilih.size === 0 || pilih.size > maks || !!data?.arsip}>
+              Pindahkan {pilih.size} sampel
+            </TombolProses>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== src/app/(main)/kegiatan/[id]/AntreanPengalihanPanel.tsx =====
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { MODE_GLOBAL_KAB } from "@/lib/sampel-alih";
+import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
+import { KeadaanGagal } from "@/components/ui";
+
+/**
+ * P5.4c — Antrean "Perlu pengalihan" (Aturan 15, mode `GLOBAL_KAB`) di tab Tahap 3, dirender oleh `SampelTugasPanel`.
+ * Pelaksana: pengelola atau Pengawas (binaan); hak & aturan dinilai server (`GET ?lihat=antrean`, `PATCH ALIHKAN`).
+ * Panel menyembunyikan diri (render null) bila 403/404/409 atau `mode_cadangan` bukan `GLOBAL_KAB`.
+ * `versi` berubah -> muat ulang antrean; `onUbah` dipanggil setelah pengalihan berhasil.
+ */
+
+interface CadPilihan {
+  sampel_id: string;
+  nama_responden: string;
+  alamat: string | null;
+  nks: string | null;
+  no_urut_ruta: string | null;
+  nama_kec: string;
+  nama_desa: string;
+  sama_desa: boolean;
+  sama_kec: boolean;
+}
+interface Tujuan {
+  tugas_id: string | null;
+  petugas_nama?: string | null;
+  sisa: number;
+  sama_desa: number;
+  sama_kec: number;
+  cadangan: CadPilihan[];
+}
+interface ItemAntrean {
+  utama: {
+    sampel_id: string;
+    nama_responden: string;
+    alamat: string | null;
+    nks: string | null;
+    no_urut_ruta: string | null;
+    alasan_non_respon: string | null;
+    nama_kec: string;
+    nama_desa: string;
+  };
+  petugas_asal: { tugas_id?: string; nama?: string | null } | null;
+  ditandai_habis: boolean;
+  rekomendasi: Tujuan[];
+}
+interface DataAntrean {
+  mode_cadangan: string;
+  arsip: boolean;
+  items: ItemAntrean[];
+  total: number;
+}
+
+/** P5.3g: `hanyaLihat` (Viewer) menyembunyikan tombol "Alihkan"; server tetap menolak PATCH (403). */
+export default function AntreanPengalihanPanel({
+  kegiatanId,
+  versi = 0,
+  onUbah,
+  hanyaLihat = false,
+  sembunyiKosong = false,
+}: {
+  kegiatanId: string;
+  versi?: number;
+  onUbah?: () => void;
+  hanyaLihat?: boolean;
+  sembunyiKosong?: boolean;
+}) {
+  const base = `/api/kegiatan/${kegiatanId}/sampel`;
+  const [data, setData] = useState<DataAntrean | null>(null);
+  const [sembunyi, setSembunyi] = useState(false);
+  const [galat, setGalat] = useState<string | null>(null);
+  const [terbuka, setTerbuka] = useState<string | null>(null);
+  const [cadId, setCadId] = useState("");
+  const [galatForm, setGalatForm] = useState<string | null>(null);
+  const [kirim, setKirim] = useState(false);
+
+  const muatData = useCallback(async () => {
+    try {
+      const res = await fetch(`${base}?lihat=antrean`, { cache: "no-store" });
+      if (res.status === 403 || res.status === 404 || res.status === 409) {
+        setSembunyi(true);
+        return;
+      }
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j) {
+        setGalat(j?.error ?? "Gagal memuat antrean pengalihan.");
+        return;
+      }
+      if (j.mode_cadangan !== MODE_GLOBAL_KAB) {
+        setSembunyi(true);
+        return;
+      }
+      setData(j as DataAntrean);
+      setGalat(null);
+    } catch {
+      setGalat("Gagal memuat antrean pengalihan.");
+    }
+  }, [base]);
+
+  useEffect(() => {
+    void muatData();
+  }, [muatData, versi]);
+
+  function bukaItem(id: string) {
+    setGalatForm(null);
+    setCadId("");
+    setTerbuka((t) => (t === id ? null : id));
+  }
+
+  async function alihkan(it: ItemAntrean, t: Tujuan, c: CadPilihan) {
+    if (hanyaLihat) return;
+    const tujuan = t.petugas_nama || "Tanpa pemilik";
+    if (!(await konfirmasi({ judul: `Alihkan slot "${it.utama.nama_responden}"?`, pesan: `Ke cadangan "${c.nama_responden}" (milik: ${tujuan}).`, labelYa: "Alihkan" }))) return;
+    setKirim(true);
+    setGalatForm(null);
+    try {
+      const res = await fetch(base, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aksi: "ALIHKAN", utama_id: it.utama.sampel_id, cadangan_id: c.sampel_id }),
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j?.ok) {
+        setGalatForm(j?.error ?? "Pengalihan gagal disimpan.");
+        return;
+      }
+      setTerbuka(null);
+      setCadId("");
+      toast(`Slot "${it.utama.nama_responden}" dialihkan ke cadangan ${c.nama_responden}.`);
+      window.dispatchEvent(new Event("pengalihan-berubah"));
+      // Induk menaikkan `versi` sehingga antrean dimuat ulang sekali saja; tanpa induk, muat sendiri.
+      if (onUbah) onUbah();
+      else await muatData();
+    } catch {
+      setGalatForm("Pengalihan gagal. Periksa koneksi lalu coba lagi.");
+    } finally {
+      setKirim(false);
+    }
+  }
+
+  if (sembunyi || (sembunyiKosong && data?.total === 0 && !galat)) return null;
+  if (!data) {
+    if (!galat) return <Skeleton />;
+    return <KeadaanGagal pesan={galat} onCobaLagi={() => void muatData()} />;
+  }
+
+  return (
+    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-semibold text-amber-900">Perlu pengalihan ({data.total})</h4>
+        {(data.arsip || hanyaLihat) && (
+          <span className="rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+            {data.arsip ? "Diarsipkan · Hanya-lihat" : "Hanya-lihat"}
+          </span>
+        )}
+      </div>
+      <details className="mt-1 text-xs leading-relaxed text-amber-800">
+        <summary className="min-h-11 cursor-pointer py-3 font-medium sm:min-h-0 sm:py-1">Penjelasan</summary>
+        Sampel utama non-respon yang petugasnya sudah tidak punya cadangan. Pilih cadangan milik petugas lain sebagai pengganti slot (cadangan tetap milik petugas tersebut).
+      </details>
+
+      {galat && (
+        <div className="mt-2.5">
+          <KeadaanGagal pesan={galat} onCobaLagi={() => void muatData()} />
+        </div>
+      )}
+      {data.total === 0 && <p className="mt-2.5 text-xs text-amber-900/70">Tidak ada sampel yang perlu dialihkan.</p>}
+      {data.total > data.items.length && (
+        <p className="mt-2.5 text-xs text-gray-600">
+          Menampilkan {data.items.length} dari {data.total.toLocaleString("id-ID")} sampel.
+        </p>
+      )}
+
+      <ul className="mt-3 space-y-2.5">
+        {data.items.map((it) => {
+          const id = it.utama.sampel_id;
+          const aktif = terbuka === id;
+          return (
+            <li key={id} className="rounded-lg border border-amber-200 bg-white p-3.5 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-semibold text-gray-900">{it.utama.nama_responden}</span>
+                    <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-amber-100 text-amber-800">Non-respon</span>
+                    {it.ditandai_habis && (
+                      <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-red-100 text-red-700">
+                        Cadangan petugas habis
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {[it.utama.alamat, it.utama.nama_desa, it.utama.nama_kec].filter(Boolean).join(", ") || "-"}
+                    {it.utama.nks ? ` · NKS ${it.utama.nks}` : ""}
+                    {it.utama.no_urut_ruta ? ` · Ruta ${it.utama.no_urut_ruta}` : ""}
+                  </p>
+                  <p className="mt-0.5 text-xs text-gray-500">Petugas: {it.petugas_asal?.nama || "-"}</p>
+                  {it.utama.alasan_non_respon && <p className="mt-0.5 text-xs text-amber-700">Alasan: {it.utama.alasan_non_respon}</p>}
+                </div>
+                {!data.arsip && !hanyaLihat && (
+                  <button
+                    type="button"
+                    disabled={kirim}
+                    onClick={() => bukaItem(id)}
+                    className="shrink-0 rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-xs font-medium text-purple-700 hover:bg-purple-50 disabled:opacity-50"
+                  >
+                    {aktif ? "Tutup" : "Alihkan"}
+                  </button>
+                )}
+              </div>
+
+              {aktif && (
+                <div className="mt-3 space-y-2.5 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  {it.rekomendasi.length === 0 && (
+                    <p className="text-xs text-gray-500">Tidak ada cadangan petugas lain yang tersedia.</p>
+                  )}
+                  {it.rekomendasi.map((t) => (
+                    <div key={t.tugas_id ?? "bebas"} className="rounded-lg border border-gray-200 bg-white p-2.5">
+                      <p className="text-xs font-semibold text-gray-900">
+                        {t.petugas_nama || "Tanpa pemilik"}
+                        <span className="ml-1 font-normal text-gray-500">
+                          · sisa cadangan {t.sisa}
+                          {t.sama_desa > 0 ? ` · ${t.sama_desa} satu desa` : ""}
+                          {t.sama_kec > 0 ? ` · ${t.sama_kec} satu kecamatan` : ""}
+                        </span>
+                      </p>
+                      <div className="mt-2 space-y-1.5">
+                        {t.cadangan.map((c) => (
+                          <label
+                            key={c.sampel_id}
+                            className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 text-xs transition-colors ${
+                              cadId === c.sampel_id ? "border-purple-400 bg-purple-50/40" : "border-gray-200 hover:bg-gray-50"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`alih-${id}`}
+                              checked={cadId === c.sampel_id}
+                              onChange={() => setCadId(c.sampel_id)}
+                              className="mt-0.5"
+                            />
+                            <span>
+                              <span className="font-medium text-gray-900">{c.nama_responden}</span>
+                              {c.sama_desa ? (
+                                <span className="ml-1 text-emerald-700">(satu desa)</span>
+                              ) : c.sama_kec ? (
+                                <span className="ml-1 text-blue-700">(satu kecamatan)</span>
+                              ) : null}
+                              <br />
+                              <span className="text-gray-500">
+                                {[c.alamat, c.nama_desa, c.nama_kec].filter(Boolean).join(", ") || "-"}
+                                {c.nks ? ` · NKS ${c.nks}` : ""}
+                              </span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      {cadId !== "" && t.cadangan.some((c) => c.sampel_id === cadId) && (
+                        <TombolProses
+                          type="button"
+                          sibuk={kirim}
+                          teksSibuk="Menyimpan…"
+                          className="ui-btn ui-btn-utama mt-2.5"
+                          onClick={() => {
+                            const c = t.cadangan.find((x) => x.sampel_id === cadId);
+                            if (c) void alihkan(it, t, c);
+                          }}
+                        >
+                          Alihkan ke cadangan ini
+                        </TombolProses>
+                      )}
+                    </div>
+                  ))}
+                  {galatForm && (
+                    <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{galatForm}</p>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+===== src/app/(main)/kegiatan/[id]/SampelPanel.tsx =====
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import AlokasiSampelModal, { type SaringanAwal } from "./AlokasiSampelModal";
+import { konfirmasi, toast, TombolProses, Skeleton, ProgressUpload } from "@/components/umpan-balik";
+import { uploadXhr } from "@/lib/uploadXhr";
+import { KeadaanGagal } from "@/components/ui";
+
+/**
+ * P4.4 — Panel Sampel Lapangan di tab Tahap 2 (hanya Lapangan; hanya pengelola).
+ * Mengunduh template Excel, mengimpor sampel (Tambah / Ganti semua), menampilkan ringkasan & galat per baris.
+ * `onUbah` dipanggil setelah impor berhasil agar progres dimuat ulang (sama seperti PenugasanPanel).
+ * Panel menyembunyikan dirinya sendiri (render null) bila bukan kegiatan Lapangan atau bukan pengelola.
+ */
+
+interface Ringkasan {
+  total: number;
+  utama: number;
+  cadangan: number;
+  per_status: Record<string, number>;
+  dengan_petugas: number;
+  tanpa_petugas: number;
+}
+interface DataPanel {
+  hak: { bisaUbah: boolean };
+  maks_byte: number;
+  maks_baris: number;
+  ringkasan: Ringkasan;
+  bisa_ganti: boolean;
+}
+interface GalatBaris {
+  baris: number;
+  kolom: string | null;
+  pesan: string;
+}
+interface HasilImport {
+  ditambah: number;
+  dilewati: number;
+  diganti: number;
+  utama: number;
+  cadangan: number;
+  peringatan: string[];
+}
+
+const TAMPIL_GALAT = 50;
+
+/** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
+export default function SampelPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, adaUpdating = false, versi = 0 }: { kegiatanId: string; onUbah?: () => void; bisaUbah?: boolean; adaUpdating?: boolean; versi?: number }) {
+  const [data, setData] = useState<DataPanel | null>(null);
+  const [sembunyi, setSembunyi] = useState(false);
+  const [muat, setMuat] = useState(true);
+  const [pesanGalat, setPesanGalat] = useState<string | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  const [mode, setMode] = useState<"TAMBAH" | "GANTI">("TAMBAH");
+  const [berkas, setBerkas] = useState<File | null>(null);
+  const [kirim, setKirim] = useState(false);
+  const [errors, setErrors] = useState<GalatBaris[]>([]);
+  const [jumlahError, setJumlahError] = useState(0);
+  const [hasil, setHasil] = useState<HasilImport | null>(null);
+  const [alokasi, setAlokasi] = useState<SaringanAwal | null>(null);
+  const [persen, setPersen] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  /** 12.4 — ringkasan SLS updating; null = bukan ber-updating atau belum termuat (server tetap memeriksa tiap baris). */
+  const [sls, setSls] = useState<{ selesai: number; total: number } | null>(null);
+
+  const muatSls = useCallback(async () => {
+    if (!adaUpdating) return;
+    try {
+      const res = await fetch(`/api/kegiatan/${kegiatanId}/updating`, { cache: "no-store" });
+      const j = (await res.json().catch(() => null)) as { items?: { status: string }[] } | null;
+      if (res.ok && j?.items) setSls({ selesai: j.items.filter((x) => x.status === "SELESAI").length, total: j.items.length });
+    } catch {
+      /* hanya keterangan; abaikan */
+    }
+  }, [adaUpdating, kegiatanId]);
+
+  useEffect(() => {
+    void muatSls();
+  }, [muatSls, versi]);
+
+  const base = `/api/kegiatan/${kegiatanId}/sampel`;
+
+  const muatData = useCallback(async () => {
+    setMuat(true);
+    try {
+      const res = await fetch(base, { cache: "no-store" });
+      if (res.status === 403 || res.status === 404 || res.status === 409) {
+        setSembunyi(true);
+        return;
+      }
+      const j = await res.json();
+      if (!res.ok) {
+        setGalatMuat(j?.error ?? "Gagal memuat ringkasan sampel.");
+        return;
+      }
+      setData(j as DataPanel);
+      setGalatMuat(null);
+    } catch {
+      setGalatMuat("Gagal memuat ringkasan sampel.");
+    } finally {
+      setMuat(false);
+    }
+  }, [base]);
+
+  useEffect(() => {
+    void muatData();
+  }, [muatData, versi]);
+
+  async function unggah() {
+    if (!berkas) {
+      setPesanGalat("Pilih file Excel (.xlsx) terlebih dahulu.");
+      return;
+    }
+    if (mode === "GANTI" && !(await konfirmasi({ judul: "Ganti semua sampel?", pesan: `Semua sampel kegiatan ini${adaUpdating ? ", termasuk dari SLS lain," : ""} akan diganti dengan isi file.`, labelYa: "Ganti semua", bahaya: true }))) return;
+    setKirim(true);
+    setPesanGalat(null);
+    setErrors([]);
+    setJumlahError(0);
+    setHasil(null);
+    setPersen(0);
+    try {
+      const fd = new FormData();
+      fd.append("file", berkas);
+      fd.append("mode", mode);
+      const res = await uploadXhr(`${base}/import`, fd, setPersen);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const j: any = await res.json().catch(() => null);
+      if (res.status === 422 && j?.errors) {
+        setErrors(j.errors as GalatBaris[]);
+        setJumlahError(Number(j.jumlahError ?? j.errors.length));
+        setPesanGalat(j.error ?? "File tidak lolos validasi.");
+        return;
+      }
+      if (!res.ok || !j?.ok) {
+        setPesanGalat(j?.error ?? "Impor gagal.");
+        return;
+      }
+      setHasil(j as HasilImport);
+      toast(`${j.ditambah} sampel ditambahkan`);
+      setBerkas(null);
+      if (inputRef.current) inputRef.current.value = "";
+      setMode("TAMBAH");
+      await muatData();
+      onUbah?.();
+    } catch {
+      setPesanGalat("Impor gagal. Periksa koneksi lalu coba lagi.");
+    } finally {
+      setKirim(false);
+    }
+  }
+
+  if (sembunyi) return null;
+  const r = data?.ringkasan;
+  const bisaUbah = bisaUbahInduk && !!data?.hak.bisaUbah;
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-base font-semibold text-slate-800">Sampel Lapangan</h3>
+          <p className="text-xs text-slate-500">Impor daftar sampel UTAMA & CADANGAN dari Excel. Petugas dapat dikaitkan lewat kolom id_pegawai_petugas.</p>
+        </div>
+        {bisaUbah && (
+          <a href={`${base}/template`} className="ui-btn ui-btn-sekunder min-h-11 sm:min-h-9">
+            Unduh template Excel
+          </a>
+        )}
+      </div>
+
+      {muat && !data && <Skeleton />}
+      {galatMuat && (
+        <div className="mb-3">
+          <KeadaanGagal pesan={galatMuat} onCobaLagi={() => void muatData()} />
+        </div>
+      )}
+      {kirim && berkas && <ProgressUpload nama={berkas.name} persen={persen} />}
+
+      {r && (
+        <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {(
+            [
+              ["Total sampel", r.total, {}],
+              ["Utama", r.utama, { jenis: "UTAMA" }],
+              ["Cadangan", r.cadangan, { jenis: "CADANGAN" }],
+              ["Belum ada petugas", r.tanpa_petugas, { pemilik: "-" }],
+            ] as [string, number, SaringanAwal][]
+          ).map(([label, nilai, saringan]) => (
+            <button
+              key={label}
+              type="button"
+              disabled={!bisaUbah || nilai === 0}
+              onClick={() => setAlokasi(saringan)}
+              className={`min-h-11 rounded-lg border p-2 text-center enabled:hover:border-blue-600 enabled:hover:bg-blue-50 ${saringan.pemilik && nilai > 0 ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-slate-50"}`}
+            >
+              <span className="block text-lg font-semibold text-slate-800">{nilai}</span>
+              <span className="block text-xs text-slate-600">{label}</span>
+              {bisaUbah && nilai > 0 && <span className="block text-xs font-medium text-blue-700">Lihat daftar</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {bisaUbah && r && r.total > 0 && (
+        <button
+          type="button"
+          onClick={() => setAlokasi({})}
+          className="ui-btn ui-btn-utama mb-4"
+        >
+          Alokasikan sampel
+        </button>
+      )}
+
+      {alokasi && (
+        <AlokasiSampelModal
+          awal={alokasi}
+          kegiatanId={kegiatanId}
+          onTutup={(berubah) => {
+            setAlokasi(null);
+            if (berubah) {
+              void muatData();
+              onUbah?.();
+            }
+          }}
+        />
+      )}
+
+      {bisaUbah && data && (
+        <details key={r?.total ? "ada" : "kosong"} open={!r?.total} onToggle={(e) => e.currentTarget.open && void muatSls()}>
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-slate-800">Impor sampel</summary>
+        <div className="space-y-3">
+          {sls && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+              <strong>
+                {sls.selesai} dari {sls.total} SLS selesai updating.
+              </strong>{" "}
+              Hanya sampel dari SLS yang Selesai yang bisa diimpor, dan petugasnya mengikuti pemilik SLS. Impor bertahap: pakai &quot;Tambah&quot;.
+            </p>
+          )}
+          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs leading-relaxed text-slate-700">
+            <p className="font-semibold text-slate-800">Kolom wajib di file impor</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              <li>
+                <code>jenis_sampel</code>: UTAMA atau CADANGAN
+              </li>
+              <li>
+                <code>nama_responden</code>: nama responden / KRT
+              </li>
+              <li>
+                {adaUpdating ? (
+                  <>
+                    Wilayah: <code>id_sub_sls</code> (16 digit)
+                  </>
+                ) : (
+                  <>
+                    Wilayah: <code>id_sub_sls</code> (16 digit), <strong>atau</strong> <code>nama_kec</code> dan <code>nama_desa</code>
+                  </>
+                )}
+              </li>
+            </ul>
+            <p className="mt-1">Kolom lain opsional. Penjelasan lengkap ada di sheet &quot;Petunjuk&quot; pada template.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              ref={inputRef}
+              type="file"
+              accept=".xlsx"
+              onChange={(e) => {
+                setBerkas(e.target.files?.[0] ?? null);
+                void muatSls(); // status bisa berubah sejak panel dibuka
+              }}
+              aria-label="File Excel sampel"
+              className="max-w-full text-sm text-slate-700 file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-blue-300 file:bg-blue-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-blue-700 hover:file:bg-blue-100 disabled:opacity-50"
+              disabled={kirim}
+            />
+            <label className="flex min-h-11 items-center gap-1 text-sm text-slate-700 sm:min-h-8">
+              <input type="radio" name={`mode-${kegiatanId}`} checked={mode === "TAMBAH"} onChange={() => setMode("TAMBAH")} disabled={kirim} />
+              Tambah (lewati yang sama)
+            </label>
+            <label className={`flex min-h-11 items-center gap-1 text-sm sm:min-h-8 ${data.bisa_ganti ? "text-slate-700" : "text-slate-400"}`}>
+              <input
+                type="radio"
+                name={`mode-${kegiatanId}`}
+                checked={mode === "GANTI"}
+                onChange={() => setMode("GANTI")}
+                disabled={kirim || !data.bisa_ganti}
+              />
+              Ganti semua
+            </label>
+            <TombolProses type="button" sibuk={kirim} teksSibuk="Mengimpor…" onClick={() => void unggah()} disabled={!berkas || sls?.selesai === 0}>
+              Impor
+            </TombolProses>
+          </div>
+          {!data.bisa_ganti && <p className="text-xs text-slate-500">&quot;Ganti semua&quot; dinonaktifkan karena sudah ada sampel yang diproses petugas.</p>}
+          <p className="text-xs text-slate-500">
+            Maks {Math.round(data.maks_byte / 1024 / 1024)} MB & {data.maks_baris.toLocaleString("id-ID")} baris. Semua baris harus valid; bila ada yang salah, tidak ada data yang disimpan.
+          </p>
+        </div>
+        </details>
+      )}
+
+      {pesanGalat && <p className="mt-3 rounded-lg bg-red-50 p-2 text-sm text-red-700">{pesanGalat}</p>}
+
+      {errors.length > 0 && (
+        <div className="mt-2 overflow-x-auto">
+          <p className="mb-1 text-xs text-slate-600">
+            {jumlahError} galat{jumlahError > errors.length || errors.length > TAMPIL_GALAT ? ` (menampilkan ${Math.min(errors.length, TAMPIL_GALAT)} pertama)` : ""}:
+          </p>
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b text-slate-500">
+                <th className="py-1 pr-3">Baris</th>
+                <th className="py-1 pr-3">Kolom</th>
+                <th className="py-1">Pesan</th>
+              </tr>
+            </thead>
+            <tbody>
+              {errors.slice(0, TAMPIL_GALAT).map((e, i) => (
+                <tr key={i} className="border-b border-slate-100">
+                  <td className="py-1 pr-3">{e.baris || "-"}</td>
+                  <td className="py-1 pr-3">{e.kolom ?? "-"}</td>
+                  <td className="py-1">{e.pesan}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {hasil && (
+        <div className="mt-3 rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">
+          Impor berhasil: {hasil.ditambah} ditambah ({hasil.utama} utama, {hasil.cadangan} cadangan)
+          {hasil.dilewati > 0 ? `, ${hasil.dilewati} dilewati` : ""}
+          {hasil.diganti > 0 ? `, ${hasil.diganti} sampel lama diganti` : ""}.
+          {hasil.peringatan.map((p, i) => (
+            <div key={i} className="mt-1 text-xs text-amber-700">
+              ⚠ {p}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

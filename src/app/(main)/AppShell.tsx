@@ -108,7 +108,7 @@ function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: b
     <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
       {NAV.filter((g) => !g.adminOnly || isAdmin).map((g) => (
         <div key={g.title}>
-          <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">{g.title}</p>
+          <p className="px-3 pb-2 text-xs font-semibold text-gray-500">{g.title}</p>
           <ul className="space-y-0.5">
             {g.items.filter((it) => !it.cariMitra || cariMitra).map((it) => {
               const aktif = pathname === it.href || pathname.startsWith(it.href + "/");

@@ -3,10 +3,11 @@
 import Link from "next/link";
 import MenuAksi, { type Aksi } from "@/components/MenuAksi";
 import { konfirmasi, toast, TombolProses, Skeleton, MemuatPanel } from "@/components/umpan-balik";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, type HitungSampel } from "@/lib/sampel-status";
 import SampelFotoPanel from "./SampelFotoPanel";
 import AntreanPengalihanPanel from "./AntreanPengalihanPanel";
+import { KeadaanGagal } from "@/components/ui";
 import { hapusPenandaHabis, labelTitipan, punyaPenandaHabis } from "@/lib/sampel-alih";
 
 /**
@@ -39,15 +40,17 @@ interface Item {
   /** P5.4b: nama petugas asal (cadangan titipan) / nama pemilik pengganti (utama yang slotnya dialihkan). */
   titipan_dari?: string | null;
   dialihkan_ke?: string | null;
+  bisa_batal_alih?: boolean;
   /** P5.2: jumlah foto sampel. */
   jumlah_foto: number;
 }
 interface DataDaftar {
   kegiatan: { wajib_foto_sampel: boolean };
   peran: { pengelola: boolean; petugas: boolean; pengawas: boolean; viewer?: boolean; supervisi?: boolean };
+  lihat_semua: boolean;
   arsip: boolean;
   bisa_ubah_kegiatan: boolean;
-  ringkasan: { total: number; utama: number; ditangani: number; persen_ditangani: number; per_status: Record<string, number> };
+  ringkasan: { total: number; utama: number; ditangani: number; persen_ditangani: number; per_status: Record<string, number>; cadangan_sisa: number };
   items: Item[];
   total: number;
   page: number;
@@ -72,6 +75,10 @@ interface Form {
   cadId: string;
   cadangan: Cadangan[] | null;
   muatCad: boolean;
+  /** Galat memuat daftar cadangan (terpisah dari galat simpan). */
+  galatCad: string | null;
+  cadCari: string;
+  cadTotal: number;
   galat: string | null;
 }
 
@@ -111,6 +118,8 @@ interface DataPohon {
 
 /** Bila hasil saringan sebanyak ini atau kurang, semua tingkat langsung terbuka. */
 const BATAS_BUKA_OTOMATIS = 30;
+/** Sub SLS (tiap satu mengirim permintaan) hanya dibuka otomatis bila jumlahnya sedikit. */
+const BATAS_SLS_OTOMATIS = 5;
 
 function Hitungan({ h }: { h: HitungSampel }) {
   const lencana: [string, number, string, boolean][] = [
@@ -158,6 +167,7 @@ function DaftarSampelSls({ url, versi, render }: { url: string; versi: number; r
   const [hasil, setHasil] = useState<{ items: Item[]; total: number; pageSize: number } | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [ulang, setUlang] = useState(0);
 
   useEffect(() => {
     let batal = false;
@@ -176,7 +186,7 @@ function DaftarSampelSls({ url, versi, render }: { url: string; versi: number; r
     return () => {
       batal = true;
     };
-  }, [url, page, versi]);
+  }, [url, page, versi, ulang]);
 
   const halaman = hasil ? Math.max(1, Math.ceil(hasil.total / hasil.pageSize)) : 1;
   // Jumlah sampel berkurang setelah perubahan: mundur ke halaman yang masih ada.
@@ -186,7 +196,15 @@ function DaftarSampelSls({ url, versi, render }: { url: string; versi: number; r
 
   return (
     <>
-      {galat && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
+      {galat && (
+        <KeadaanGagal
+          pesan={galat}
+          onCobaLagi={() => {
+            setGalat(null);
+            setUlang((u) => u + 1);
+          }}
+        />
+      )}
       {!hasil && !galat && <MemuatPanel nama="sampel" />}
       {hasil && <ul className="space-y-2">{hasil.items.map(render)}</ul>}
       {halaman > 1 && (
@@ -208,12 +226,15 @@ function DaftarSampelSls({ url, versi, render }: { url: string; versi: number; r
   );
 }
 
-export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: string; onUbah?: () => void }) {
+export default function SampelTugasPanel({ kegiatanId, onUbah, versi: versiLuar = 0 }: { kegiatanId: string; onUbah?: () => void; versi?: number }) {
   const base = `/api/kegiatan/${kegiatanId}/sampel`;
   const [data, setData] = useState<DataDaftar | null>(null);
   const [sembunyi, setSembunyi] = useState(false);
   const [muat, setMuat] = useState(true);
   const [pesanGalat, setPesanGalat] = useState<string | null>(null);
+  const [galatMuat, setGalatMuat] = useState<string | null>(null);
+  const urutanMuat = useRef(0);
+  const urutanCad = useRef(0);
   const [status, setStatus] = useState("");
   const [jenis, setJenis] = useState("");
   const [qInput, setQInput] = useState("");
@@ -227,6 +248,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
   const [versi, setVersi] = useState(0);
 
   const muatData = useCallback(async () => {
+    const urutan = ++urutanMuat.current; // S15: jawaban permintaan lama diabaikan
     setMuat(true);
     try {
       const p = new URLSearchParams({ lihat: "pohon" });
@@ -235,28 +257,31 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
       if (q) p.set("q", q);
       // lihat=tugas (1 baris) dipakai untuk peran, hak, dan ringkasan seluruh kegiatan.
       const [rInfo, rPohon] = await Promise.all([fetch(`${base}?lihat=tugas&pageSize=1`, { cache: "no-store" }), fetch(`${base}?${p.toString()}`, { cache: "no-store" })]);
+      if (urutan !== urutanMuat.current) return;
       if ([403, 404, 409].includes(rInfo.status)) {
         setSembunyi(true);
         return;
       }
       const [info, isi] = await Promise.all([rInfo.json().catch(() => null), rPohon.json().catch(() => null)]);
+      if (urutan !== urutanMuat.current) return;
       if (!rInfo.ok || !rPohon.ok) {
-        setPesanGalat(info?.error ?? isi?.error ?? "Gagal memuat daftar sampel.");
+        setGalatMuat(info?.error ?? isi?.error ?? "Gagal memuat daftar sampel.");
         return;
       }
+      setSembunyi(false);
       setData(info as DataDaftar);
       setPohon(isi as DataPohon);
-      setPesanGalat(null);
+      setGalatMuat(null);
     } catch {
-      setPesanGalat("Gagal memuat daftar sampel.");
+      if (urutan === urutanMuat.current) setGalatMuat("Gagal memuat daftar sampel.");
     } finally {
-      setMuat(false);
+      if (urutan === urutanMuat.current) setMuat(false);
     }
   }, [base, status, jenis, q]);
 
   useEffect(() => {
     void muatData();
-  }, [muatData]);
+  }, [muatData, versi, versiLuar]);
 
   // Pencarian jalan sendiri setelah berhenti mengetik.
   useEffect(() => {
@@ -284,8 +309,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
     setForm(null);
     setPesanGalat(null);
     toast(pesan);
-    setVersi((v) => v + 1);
-    await muatData();
+    setVersi((v) => v + 1); // memicu muat ulang memakai saringan yang sedang dipilih
     onUbah?.();
   }
 
@@ -307,24 +331,56 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
       cadId: "",
       cadangan: null,
       muatCad: jenisForm === "GANTI",
+      galatCad: null,
+      cadCari: "",
+      cadTotal: 0,
       galat: null,
     });
-    if (jenisForm === "GANTI") void muatCadangan(i.sampel_id);
+    if (jenisForm === "GANTI") void muatCadangan(i.sampel_id, "");
   }
 
-  async function muatCadangan(utamaId: string) {
+  async function muatCadangan(utamaId: string, cari: string) {
+    const urutan = ++urutanCad.current;
+    setForm((f) => (f && f.id === utamaId ? { ...f, muatCad: true, galatCad: null } : f));
+    let items: Cadangan[] | null = null;
+    let total = 0;
+    let galatCad: string | null = null;
     try {
-      const res = await fetch(`${base}?lihat=cadangan&utama=${utamaId}`, { cache: "no-store" });
+      const p = new URLSearchParams({ lihat: "cadangan", utama: utamaId });
+      if (cari.trim()) p.set("q", cari.trim());
+      const res = await fetch(`${base}?${p.toString()}`, { cache: "no-store" });
       const j = await res.json().catch(() => null);
-      setForm((f) =>
-        f && f.id === utamaId
-          ? { ...f, muatCad: false, cadangan: res.ok ? (j?.items as Cadangan[]) ?? [] : [], galat: res.ok ? null : j?.error ?? "Gagal memuat cadangan." }
-          : f,
-      );
+      if (res.ok && j?.items) {
+        items = j.items as Cadangan[];
+        total = Number(j.total ?? j.items.length);
+      } else galatCad = j?.error ?? "Gagal memuat cadangan.";
     } catch {
-      setForm((f) => (f && f.id === utamaId ? { ...f, muatCad: false, cadangan: [], galat: "Gagal memuat cadangan." } : f));
+      galatCad = "Gagal memuat cadangan.";
     }
+    if (urutan !== urutanCad.current) return;
+    setForm((f) =>
+      f && f.id === utamaId
+        ? { ...f, muatCad: false, cadangan: items, cadTotal: total, galatCad, cadId: items?.some((c) => c.sampel_id === f.cadId) ? f.cadId : "" }
+        : f,
+    );
   }
+
+  // Pencarian cadangan jalan setelah berhenti mengetik; pembukaan form sudah memuat sendiri.
+  const cadCariTerakhir = useRef("");
+  const idForm = form?.jenis === "GANTI" ? form.id : null;
+  const cadCari = form?.cadCari ?? "";
+  useEffect(() => {
+    cadCariTerakhir.current = "";
+  }, [idForm]);
+  useEffect(() => {
+    if (!idForm || cadCari === cadCariTerakhir.current) return;
+    const t = setTimeout(() => {
+      cadCariTerakhir.current = cadCari;
+      void muatCadangan(idForm, cadCari);
+    }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idForm, cadCari]);
 
   async function simpanForm() {
     if (!form || form.jenis !== "GANTI") return;
@@ -361,10 +417,16 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
 
   if (sembunyi) return null;
   const r = data?.ringkasan;
-  const hanyaLihat = !!data && !data.peran.pengelola && !data.peran.petugas;
+  // Supervisi/Viewer non-pengelola hanya-lihat (server menolak PATCH), walau punya baris penugasan.
+  const hanyaLihat = !!data && !data.peran.pengelola && (!!data.peran.supervisi || !!data.peran.viewer || !data.peran.petugas);
+  const pengawasSaja = !!data && data.peran.pengawas && !data.peran.supervisi && !data.peran.viewer;
+  const judul = !data || data.lihat_semua ? "Sampel Lapangan" : !data.peran.pengawas ? "Sampel Saya" : data.peran.petugas ? "Sampel Saya & Binaan" : "Sampel Binaan";
 
   const adaSaringan = !!(status || jenis || q);
   const bukaSemua = adaSaringan && !!pohon && pohon.cocok.total <= BATAS_BUKA_OTOMATIS;
+  const jumlahSls = pohon ? pohon.items.reduce((n, pg) => n + pg.petugas.reduce((m, pt) => m + pt.sls.length, 0), 0) : 0;
+  const bukaSls = bukaSemua && jumlahSls <= BATAS_SLS_OTOMATIS;
+  const terbukaSls = (k: string) => bukaSls !== dibalik.has(k);
   // Bawaan: tertutup (atau terbuka bila hasil saringan sedikit); satu-satunya pengawas juga langsung terbuka.
   const terbuka = (k: string) => (bukaSemua || (pohon?.items.length === 1 && !k.includes("/"))) !== dibalik.has(k);
   const balik = (k: string) =>
@@ -407,6 +469,11 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   {punyaPenandaHabis(i.catatan_petugas) && <p className="mt-0.5 text-xs font-medium text-red-700">Petugas menandai cadangannya habis.</p>}
                   {hapusPenandaHabis(i.catatan_petugas) && <p className="mt-0.5 text-xs text-gray-600">Catatan: {hapusPenandaHabis(i.catatan_petugas)}</p>}
                   {i.keterangan && <p className="mt-0.5 text-xs text-gray-400">{i.keterangan}</p>}
+                  {!i.bisa_ubah && i.bisa_batal_alih && (
+                    <button type="button" disabled={kirim} onClick={() => void batalGanti(i)} className="ui-btn ui-btn-sekunder mt-1.5 min-h-11 sm:min-h-8">
+                      Batalkan pengalihan
+                    </button>
+                  )}
                   {!aktif && nFoto > 0 && (
                     <button type="button" onClick={() => bukaForm(i, "FOTO")} className="ui-btn ui-btn-sekunder mt-1.5">
                       Lihat foto ({nFoto})
@@ -417,13 +484,13 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   )}
                 </div>
 
-                {i.bisa_ubah && !hanyaLihat && !aktif && (bisaDiganti(i) || bisaBatalGanti(i)) && (
+                {i.bisa_ubah && !hanyaLihat && !aktif && (bisaDiganti(i) || (bisaBatalGanti(i) && (!i.dialihkan_ke || data?.peran.pengelola))) && (
                   <MenuAksi
                     label={`Aksi sampel ${i.nama_responden}`}
                     sibuk={kirim}
                     aksi={[
                       ...(bisaDiganti(i) ? [{ teks: "Ganti cadangan", jalan: () => bukaForm(i, "GANTI") } as Aksi] : []),
-                      ...(bisaBatalGanti(i) ? [{ teks: "Batalkan ganti", jalan: () => void batalGanti(i) } as Aksi] : []),
+                      ...(bisaBatalGanti(i) && (!i.dialihkan_ke || data?.peran.pengelola) ? [{ teks: "Batalkan ganti", jalan: () => void batalGanti(i) } as Aksi] : []),
                     ]}
                   />
                 )}
@@ -434,8 +501,27 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                   {aktif.jenis === "GANTI" && (
                     <div>
                       <p className="mb-1.5 text-xs font-medium text-gray-700">Pilih sampel cadangan pengganti</p>
+                      {(aktif.cadTotal > 5 || aktif.cadCari !== "") && (
+                        <input
+                          type="search"
+                          value={aktif.cadCari}
+                          onChange={(e) => setForm({ ...aktif, cadCari: e.target.value })}
+                          maxLength={100}
+                          placeholder="Cari nama / alamat / NKS"
+                          aria-label="Cari sampel cadangan"
+                          className={`${INPUT} mb-2 w-full`}
+                        />
+                      )}
                       {aktif.muatCad && <MemuatPanel nama="cadangan" />}
-                      {aktif.cadangan && aktif.cadangan.length === 0 && <p className="text-xs text-gray-500">Tidak ada sampel cadangan yang tersedia.</p>}
+                      {aktif.galatCad && <KeadaanGagal pesan={aktif.galatCad} onCobaLagi={() => void muatCadangan(aktif.id, aktif.cadCari)} />}
+                      {!aktif.muatCad && aktif.cadangan && aktif.cadangan.length === 0 && (
+                        <p className="text-xs text-gray-500">{aktif.cadCari.trim() ? "Tidak ada cadangan yang cocok dengan pencarian." : "Tidak ada sampel cadangan yang tersedia."}</p>
+                      )}
+                      {aktif.cadangan && aktif.cadTotal > aktif.cadangan.length && (
+                        <p className="mb-1.5 text-xs text-gray-500">
+                          Menampilkan {aktif.cadangan.length} dari {aktif.cadTotal}. Gunakan pencarian untuk menemukan yang lain.
+                        </p>
+                      )}
                       <div className="max-h-48 space-y-1.5 overflow-y-auto">
                         {aktif.cadangan?.map((c) => (
                           <label
@@ -504,13 +590,13 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
   return (
     <section className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-gray-900">{data?.peran.pengelola ? "Sampel Lapangan" : "Sampel Saya"}</h2>
+        <h2 className="text-base font-semibold text-gray-900">{judul}</h2>
         {data && (data.peran.pengelola || data.peran.viewer) && (
           <Link href={`/kegiatan/${kegiatanId}/galeri`} className="ml-auto rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50">
             Galeri foto
           </Link>
         )}
-        {(hanyaLihat || data?.arsip) && (
+        {((hanyaLihat && !pengawasSaja) || data?.arsip) && (
           <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
             {data?.arsip ? "Diarsipkan · Hanya-lihat" : "Hanya-lihat"}
           </span>
@@ -518,8 +604,8 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
       </div>
       <p className="mt-1 text-xs leading-relaxed text-gray-500">
         {hanyaLihat
-          ? data?.peran.pengawas
-            ? "Daftar sampel pencacah Anda (hanya-lihat)."
+          ? data?.peran.pengawas && !data.lihat_semua
+            ? "Daftar sampel pencacah Anda. Status dan foto diisi petugas; Anda bisa membatalkan pengalihan."
             : "Daftar sampel kegiatan (hanya-lihat)."
           : "Pantau hasil pendataan. Status dan foto diisi petugas di HP. Bila sampel utama tidak dapat didata, ganti dengan sampel cadangan."}
       </p>
@@ -528,11 +614,10 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
         <div className="mt-3">
           <AntreanPengalihanPanel
             kegiatanId={kegiatanId}
-            versi={versi}
+            versi={versi + versiLuar}
             hanyaLihat={data.peran.viewer === true}
             onUbah={() => {
               setVersi((v) => v + 1);
-              void muatData();
               onUbah?.();
             }}
           />
@@ -562,9 +647,14 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                 onClick={() => setStatus(status === s ? "" : s)}
                 className={`min-h-11 rounded-full px-3 font-medium sm:min-h-8 ${WARNA_STATUS[s] ?? "bg-slate-100 text-slate-700"} ${status === s ? "ring-2 ring-blue-600" : "hover:ring-1 hover:ring-blue-400"}`}
               >
-                {NAMA_STATUS_SAMPEL[s] ?? s}: {n}
+                {NAMA_STATUS_SAMPEL[s] ?? s}: {s === "BELUM" ? n - r.cadangan_sisa : n}
               </button>
             ))}
+            {r.cadangan_sisa > 0 && (
+              <span className="flex min-h-11 items-center rounded-full bg-white px-3 font-medium text-slate-500 ring-1 ring-slate-200 sm:min-h-8">
+                Cadangan sisa: {r.cadangan_sisa}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -625,6 +715,11 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
 
       {muat && !pohon && <Skeleton />}
       {pesanGalat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{pesanGalat}</p>}
+      {galatMuat && (
+        <div className="mt-3">
+          <KeadaanGagal pesan={galatMuat} onCobaLagi={() => void muatData()} />
+        </div>
+      )}
 
       {pohon && pohon.items.length === 0 && !muat && (
         <p className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center text-sm text-gray-500">Tidak ada sampel yang cocok.</p>
@@ -681,7 +776,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                               key={kSl}
                               kelas=""
                               hitung={sl.hitung}
-                              terbuka={terbuka(kSl)}
+                              terbuka={terbukaSls(kSl)}
                               onKlik={() => balik(kSl)}
                               judul={
                                 <span className="block text-xs font-semibold text-gray-800">
@@ -690,7 +785,7 @@ export default function SampelTugasPanel({ kegiatanId, onUbah }: { kegiatanId: s
                                 </span>
                               }
                             >
-                              {() => <DaftarSampelSls key={p.toString()} url={`${base}?${p.toString()}`} versi={versi} render={renderSampel} />}
+                              {() => <DaftarSampelSls key={p.toString()} url={`${base}?${p.toString()}`} versi={versi + versiLuar} render={renderSampel} />}
                             </Lipatan>
                           );
                         })
