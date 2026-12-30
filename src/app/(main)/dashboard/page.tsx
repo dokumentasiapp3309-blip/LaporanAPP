@@ -40,8 +40,7 @@ async function Isi() {
         keterangan={`${namaInstansi ? `${namaInstansi} · ` : ""}Tahun aktif ${tahunAktif ?? "—"}`}
       />
 
-      <DashboardClient tahunAktif={tahunAktif} bolehBuat={bolehBuat} />
-
+      <DashboardClient tahunAktif={tahunAktif} bolehBuat={bolehBuat}>
       <details>
         <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-blue-700">Lihat alur kegiatan</summary>
         <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -65,6 +64,7 @@ async function Isi() {
           </Link>
         </nav>
       )}
+      </DashboardClient>
     </main>
   );
 }

@@ -177,7 +177,9 @@ async function panggil(url: string, init?: RequestInit) {
   return { ok: r.ok, status: r.status, j };
 }
 
-export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif: number | null; bolehBuat: boolean }) {
+export default function DashboardClient({ tahunAktif, bolehBuat, children }: { tahunAktif: number | null; bolehBuat: boolean; children?: React.ReactNode }) {
+  // Isi di bawah daftar baru ditampilkan sesudah muat pertama, supaya tidak terdorong.
+  const [pernahMuat, setPernahMuat] = useState(false);
   const [tab, setTab] = useState<"aktif" | "arsip">("aktif");
   const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
@@ -313,6 +315,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
       if (tab === "aktif" && typeof r.j.kegiatan_aktif === "number") setKegiatanAktif(r.j.kegiatan_aktif);
     }
     setMemuat(false);
+    setPernahMuat(true);
   }, [tab, page, q, tahun]);
 
   useEffect(() => {
@@ -1559,6 +1562,8 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
           </div>
         </div>
       )}
+
+      <div hidden={!pernahMuat} className="space-y-4">{children}</div>
     </>
   );
 }

@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies, headers } from "next/headers";
 import { cache } from "react";
+import { connection } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { catatAudit } from "@/lib/audit";
 import { ambilSemua } from "@/lib/supabase-util";
@@ -110,6 +111,9 @@ export async function verifySessionToken(token: string | undefined | null): Prom
 
 /** Baca sesi dari cookie request saat ini (Server Component / Route Handler). */
 export async function verifySession(): Promise<SessionUser | null> {
+  // Prerender berhenti di sini, sehingga database tidak dibaca lalu dibatalkan (galat palsu di log).
+  // Sengaja di luar try: penolakan prerender tidak boleh dianggap "tidak login".
+  await connection();
   try {
     const store = await cookies();
     const token = store.get(SESSION_COOKIE_NAME)?.value;
