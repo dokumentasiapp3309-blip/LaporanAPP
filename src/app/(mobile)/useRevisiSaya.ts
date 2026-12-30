@@ -34,6 +34,7 @@ export function useRevisiSaya(aktif = true) {
   const pathname = usePathname();
   const [items, setItems] = useState<ItemRevisi[]>([]);
   const [galat, setGalat] = useState(false);
+  const [siap, setSiap] = useState(false);
 
   useEffect(() => {
     if (!aktif) return;
@@ -43,6 +44,7 @@ export function useRevisiSaya(aktif = true) {
         .then((x) => {
           if (batal) return;
           setItems(x);
+          setSiap(true);
           setGalat(false);
         })
         .catch(() => {
@@ -61,5 +63,5 @@ export function useRevisiSaya(aktif = true) {
     };
   }, [aktif, pathname]);
 
-  return { items, total: items.reduce((a, k) => a + k.revisi, 0), galat };
+  return { items, total: items.reduce((a, k) => a + k.revisi, 0), siap, galat };
 }

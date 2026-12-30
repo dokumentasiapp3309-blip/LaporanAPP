@@ -4,6 +4,7 @@ import SuratTugasSaya from "../SuratTugasSaya";
 import Link from "next/link";
 import PulsaBeranda from "../PulsaBeranda";
 import { useRevisiSaya } from "../useRevisiSaya";
+import { usePulsa } from "../usePulsa";
 import { Skeleton } from "@/components/umpan-balik";
 import { KeadaanGagal } from "@/components/ui";
 import { useEffect, useState } from "react";
@@ -68,6 +69,8 @@ function KartuKegiatan({ k }: { k: ItemKegiatan }) {
 
 export default function PetugasBeranda() {
   const revisi = useRevisiSaya();
+  const pulsa = usePulsa();
+  const [habisTunggu, setHabisTunggu] = useState(false);
   const [items, setItems] = useState<ItemKegiatan[] | null>(null);
   const [galat, setGalat] = useState<string | null>(null);
   const [coba, setCoba] = useState(0);
@@ -90,6 +93,16 @@ export default function PetugasBeranda() {
     };
   }, [coba]);
 
+  // Sinyal lemah: daftar tidak menunggu status revisi/pulsa lebih dari 3 detik.
+  useEffect(() => {
+    const t = setTimeout(() => setHabisTunggu(true), 3000);
+    return () => clearTimeout(t);
+  }, []);
+
+  // Semua bagian di atas daftar tampil bersamaan supaya isi tidak melompat.
+  const statusSiap = habisTunggu || ((revisi.siap || revisi.galat) && (pulsa.siap || pulsa.galat));
+  const tampil = statusSiap && items !== null;
+
   const perluRevisi = new Set(revisi.items.map((x) => x.kegiatan_id));
   const tuntas = (k: ItemKegiatan) => k.progres.utama > 0 && k.progres.persen === 100 && !perluRevisi.has(k.kegiatan_id);
   const tenggat = (k: ItemKegiatan) => k.tgl_selesai ?? "9999";
@@ -104,7 +117,7 @@ export default function PetugasBeranda() {
       </div>
 
       {/* Disembunyikan bila tidak ada tautan (tidak ada yang perlu dikerjakan). */}
-      <section className="space-y-2 [&:not(:has(a))]:hidden">
+      <section className={`space-y-2 [&:not(:has(a))]:hidden ${tampil || galat ? "" : "hidden"}`}>
         <h2 className="text-base font-semibold text-slate-900">Perlu dikerjakan</h2>
         {revisi.items.map((x) => (
           <Link key={x.kegiatan_id} href={`/petugas/laporan/${x.kegiatan_id}`} className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-900">
@@ -128,18 +141,18 @@ export default function PetugasBeranda() {
           }}
         />
       )}
-      {!items && !galat && <Skeleton baris={4} />}
-      {items && items.length === 0 && (
+      {!tampil && !galat && <Skeleton baris={4} />}
+      {tampil && items.length === 0 && (
         <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
           Belum ada kegiatan lapangan yang ditugaskan kepada Anda.
         </p>
       )}
 
-      {berjalan.map((k) => (
+      {tampil && berjalan.map((k) => (
         <KartuKegiatan key={k.kegiatan_id} k={k} />
       ))}
 
-      {sudah.length > 0 && (
+      {tampil && sudah.length > 0 && (
         <details>
           <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-blue-700">Selesai 100% ({sudah.length})</summary>
           <div className="space-y-3">
@@ -150,7 +163,10 @@ export default function PetugasBeranda() {
         </details>
       )}
 
-      <SuratTugasSaya />
+      {/* Tetap dimuat sejak awal, hanya disembunyikan sampai daftar siap. */}
+      <div className={tampil || galat ? "empty:hidden" : "hidden"}>
+        <SuratTugasSaya />
+      </div>
     </div>
   );
 }
