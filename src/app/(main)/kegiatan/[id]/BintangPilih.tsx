@@ -12,7 +12,7 @@ export default function BintangPilih({ nilai, mati, onPilih }: { nilai: number; 
           aria-label={`${b} dari ${SKOR_MAKS}`}
           aria-pressed={nilai === b}
           onClick={() => onPilih(b)}
-          className={`flex min-h-12 items-center justify-center rounded-lg border text-base font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 sm:min-h-11 ${nilai === b ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 bg-white text-gray-800 hover:bg-blue-50"}`}
+          className={`flex min-h-12 items-center justify-center rounded-lg border text-base font-semibold focus-visible:outline-2 focus-visible:outline-blue-600 sm:min-h-11 ${nilai === b ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-800 hover:bg-blue-50"}`}
         >
           {b}
         </button>

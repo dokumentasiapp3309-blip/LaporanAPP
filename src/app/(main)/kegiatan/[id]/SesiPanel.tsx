@@ -6,7 +6,7 @@ import DaftarHadir from "./DaftarHadir";
 import MenuAksi, { klikBaris } from "@/components/MenuAksi";
 import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
 
-/** 11.2a — Daftar sesi: tambah (bisa banyak kelas sekaligus), ubah, hapus. */
+/** 11.2a — Daftar sesi: tambah (bisa banyak kelas sekaligus), ubah, hapus. `hanyaBaca` (kegiatan arsip): hanya daftar dan peserta. */
 
 interface Sesi {
   sesi_id: string;
@@ -31,13 +31,13 @@ interface Data {
 type Form = Record<"sesi_id" | "jenis_pertemuan_id" | "gelombang" | "kelas" | "lokasi" | "tgl_mulai" | "tgl_selesai", string>;
 
 const PERAN: Record<string, string> = { PENDATAAN: "Pencacah", PENGAWASAN: "Pengawas", SUPERVISI: "Supervisor" };
-const INPUT = "w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900";
+const INPUT = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900";
 const rentang = (a: string | null, b: string | null) => {
   const f = (t: string) => new Date(`${t}T00:00:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
   return !a ? "-" : !b || a === b ? f(a) : `${f(a)} – ${f(b)}`;
 };
 
-export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: { kegiatanId: string; kategori: "PELATIHAN" | "EVALUASI"; onUbah: () => void; versi?: number }) {
+export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0, hanyaBaca = false }: { kegiatanId: string; kategori: "PELATIHAN" | "EVALUASI"; onUbah: () => void; versi?: number; hanyaBaca?: boolean }) {
   const url = `/api/kegiatan/${kegiatanId}/sesi`;
   const [data, setData] = useState<Data | null>(null);
   const [form, setForm] = useState<Form | null>(null);
@@ -106,7 +106,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: {
     gelombang: "", kelas: "", lokasi: "", tgl_mulai: "", tgl_selesai: "",
   };
   const isian = (k: keyof Form, label: string, type = "text") => (
-    <label className="block text-xs font-medium text-gray-700">
+    <label className="block text-xs font-medium text-slate-700">
       {label}
       <input type={type} value={form![k]} onChange={(e) => setForm({ ...form!, [k]: e.target.value })} className={`${INPUT} mt-1`} />
     </label>
@@ -168,25 +168,25 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: {
   }
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4">
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-gray-900">{evaluasi ? "Rapat evaluasi" : "Sesi pelatihan"}</h2>
-        {!form && (
+        <h2 className="text-base font-semibold text-slate-900">{evaluasi ? "Rapat evaluasi" : "Sesi pelatihan"}</h2>
+        {!form && !hanyaBaca && (
           <button type="button" onClick={() => void bukaIsian(kosong)} className="ui-btn ui-btn-utama">
             Tambah sesi
           </button>
         )}
       </div>
 
-      {!evaluasi && ps && ps.peserta.length + Math.max(data.items.length - 1, 0) > 0 && (
-        <p className={`mt-1 text-xs ${belum ? "text-amber-700" : "text-gray-500"}`}>
+      {!hanyaBaca && !evaluasi && ps && ps.peserta.length + Math.max(data.items.length - 1, 0) > 0 && (
+        <p className={`mt-1 text-xs ${belum ? "text-amber-700" : "text-slate-500"}`}>
           {belum ? `${belum} dari ${ps.petugas.length} petugas belum dapat kelas.` : "Semua petugas sudah dapat kelas."}
         </p>
       )}
 
-      <ul className="mt-2 divide-y divide-gray-100 text-sm">
+      <ul className="mt-2 divide-y divide-slate-100 text-sm">
         {data.items.length === 0 && (
-          <li className="py-2 text-gray-600">
+          <li className="py-2 text-slate-600">
             {evaluasi
               ? "Belum ada rapat evaluasi."
               : `Mengikuti kegiatan: ${rentang(data.kegiatan.tgl_mulai, data.kegiatan.tgl_selesai)}, ${data.kegiatan.lokasi || "-"}`}
@@ -195,10 +195,10 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: {
         {data.items.map((s) => (
           <li key={s.sesi_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
             <div {...(ps ? klikBaris(() => void bukaPeserta(s.sesi_id)) : {})} className="min-w-0 flex-1 basis-48 cursor-pointer px-2 py-1 hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
-              <p className="font-medium text-gray-900">
+              <p className="font-medium text-slate-900">
                 {[data.jenis.find((j) => j.jenis_pertemuan_id === s.jenis_pertemuan_id)?.nama, s.gelombang && `Gelombang ${s.gelombang}`, s.kelas && `Kelas ${s.kelas}`].filter(Boolean).join(", ")}
               </p>
-              <p className="text-xs text-gray-500">
+              <p className="text-xs text-slate-500">
                 {s.tgl_mulai ? rentang(s.tgl_mulai, s.tgl_selesai) : `${rentang(data.kegiatan.tgl_mulai, data.kegiatan.tgl_selesai)} (ikut kegiatan)`}
                 {", "}
                 {s.lokasi || `${data.kegiatan.lokasi || "-"} (ikut kegiatan)`}
@@ -210,6 +210,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: {
                   Peserta ({ps.peserta.filter((p) => p.sesi_id === s.sesi_id).length || (!evaluasi && data.items.length === 1 ? "semua" : 0)})
                 </button>
               )}
+              {!hanyaBaca && (<>
               <button type="button" className="ui-btn ui-btn-sekunder" aria-expanded={cetak === s.sesi_id} onClick={() => void bukaCetak(s.sesi_id)}>
                 Daftar Hadir
               </button>
@@ -221,19 +222,35 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: {
                   { teks: "Hapus sesi", nada: "bahaya", jalan: () => void hapus(s.sesi_id) },
                 ]}
               />
+              </>)}
             </div>
             {cetak === s.sesi_id && <DaftarHadir kegiatanId={kegiatanId} kategori={kategori} sesiId={s.sesi_id} versi={versi} />}
-            {buka === s.sesi_id && ps && (
+            {buka === s.sesi_id && ps && hanyaBaca && (() => {
+              const isiSesi = ps.petugas.filter((p) => pilih.has(p.user_id));
+              // Sesi pelatihan tunggal tanpa peserta = diikuti semua petugas (sama dengan label tombol).
+              const daftar = isiSesi.length || evaluasi || data.items.length > 1 ? isiSesi : ps.petugas;
+              return (
+                <ul className="max-h-64 w-full overflow-y-auto border-l-2 border-blue-200 pl-3">
+                  {daftar.map((p) => (
+                    <li key={p.user_id} className="py-1 text-sm text-slate-800">
+                      {p.nama} <span className="text-xs text-slate-500">{PERAN[p.peran]}, {p.pegawai === "MITRA" ? "Mitra" : "ASN"}</span>
+                    </li>
+                  ))}
+                  {!daftar.length && <li className="text-xs text-slate-500">Belum ada peserta.</li>}
+                </ul>
+              );
+            })()}
+            {buka === s.sesi_id && ps && !hanyaBaca && (
               <div className="w-full border-l-2 border-blue-200 pl-3">
                 <input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama, Pencacah, Pengawas, Mitra…" className={INPUT} />
                 <div className="my-2 flex flex-wrap items-center gap-3 text-xs">
-                  <span className="font-medium text-gray-700">{pilih.size} dipilih</span>
-                  <button type="button" className="text-blue-700 hover:underline" onClick={() => centang(tampil.map((p) => p.user_id), true)}>
+                  <span className="font-medium text-slate-700">{pilih.size} dipilih</span>
+                  <button type="button" className="text-blue-700 hover:underline inline-flex min-h-11 items-center sm:min-h-8" onClick={() => centang(tampil.map((p) => p.user_id), true)}>
                     Pilih semua yang tampil ({tampil.length})
                   </button>
-                  <button type="button" className="text-gray-600 hover:underline" onClick={() => setPilih(new Set())}>Kosongkan</button>
+                  <button type="button" className="text-slate-600 hover:underline inline-flex min-h-11 items-center sm:min-h-8" onClick={() => setPilih(new Set())}>Kosongkan</button>
                   {!evaluasi && (
-                    <label className="flex items-center gap-1 text-gray-700">
+                    <label className="flex items-center gap-1 text-slate-700">
                       <input type="checkbox" checked={hanyaBelum} onChange={(e) => setHanyaBelum(e.target.checked)} />
                       Belum dapat kelas
                     </label>
@@ -241,16 +258,16 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: {
                 </div>
                 <div className="max-h-64 overflow-y-auto">
                   {tampil.map((p) => (
-                    <label key={p.user_id} className="flex min-h-11 items-center gap-2 py-1 text-sm text-gray-800 sm:min-h-8">
+                    <label key={p.user_id} className="flex min-h-11 items-center gap-2 py-1 text-sm text-slate-800 sm:min-h-8">
                       <input type="checkbox" checked={pilih.has(p.user_id)} onChange={(e) => centang([p.user_id], e.target.checked)} />
                       <span>{p.nama}</span>
-                      <span className="text-xs text-gray-500">
+                      <span className="text-xs text-slate-500">
                         {PERAN[p.peran]}, {p.pegawai === "MITRA" ? "Mitra" : "ASN"}
                         {!evaluasi && kelasLain(p.user_id) && `, sekarang di ${kelasLain(p.user_id)}`}
                       </span>
                     </label>
                   ))}
-                  {!tampil.length && <p className="text-xs text-gray-500">Tidak ada petugas. Atur penugasan di tab Alokasi.</p>}
+                  {!tampil.length && <p className="text-xs text-slate-500">Tidak ada petugas. Atur penugasan di tab Alokasi.</p>}
                 </div>
                 <TombolProses
                   type="button"
@@ -275,7 +292,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: {
 
       {form && (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <label className="block text-xs font-medium text-gray-700">
+          <label className="block text-xs font-medium text-slate-700">
             Jenis pertemuan
             <select value={form.jenis_pertemuan_id} onChange={(e) => setForm({ ...form, jenis_pertemuan_id: e.target.value })} className={`${INPUT} mt-1`}>
               {data.jenis
@@ -285,7 +302,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: {
           </label>
           {data.daftar_lokasi.length > 0 ? (
             <div className="space-y-2">
-              <label className="block text-xs font-medium text-gray-700">
+              <label className="block text-xs font-medium text-slate-700">
                 Lokasi
                 <select
                   value={lokasiBaru ? "__baru" : form.lokasi}
@@ -323,7 +340,7 @@ export default function SesiPanel({ kegiatanId, kategori, onUbah, versi = 0 }: {
             >
               Simpan
             </TombolProses>
-            <button type="button" onClick={() => { setForm(null); setGalat(null); }} className="text-sm text-gray-600 hover:underline">Batal</button>
+            <button type="button" onClick={() => { setForm(null); setGalat(null); }} className="text-sm text-slate-600 hover:underline inline-flex min-h-11 items-center sm:min-h-8">Batal</button>
           </div>
           {galat && <p role="alert" className="text-xs text-red-600">{galat}</p>}
         </div>

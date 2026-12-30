@@ -11,9 +11,9 @@ import { NAMA_STATUS_TAHAP } from "@/lib/progres";
 export const GAYA_STATUS: Record<StatusTahap, { bar: string; teks: string; titik: string }> = {
   LENGKAP: { bar: "bg-green-500", teks: "text-green-700", titik: "bg-green-500" },
   SEBAGIAN: { bar: "bg-amber-500", teks: "text-amber-700", titik: "bg-amber-500" },
-  BELUM: { bar: "bg-gray-400", teks: "text-gray-700", titik: "bg-gray-400" },
+  BELUM: { bar: "bg-slate-400", teks: "text-slate-700", titik: "bg-slate-400" },
   TIDAK_ADA_TARGET: { bar: "bg-green-500", teks: "text-green-700", titik: "bg-green-500" },
-  TIDAK_AKTIF: { bar: "bg-gray-300", teks: "text-gray-500", titik: "bg-gray-300" },
+  TIDAK_AKTIF: { bar: "bg-slate-300", teks: "text-slate-500", titik: "bg-slate-300" },
 };
 
 export function labelPersen(t: Pick<TahapProgres, "persen">): string {
@@ -35,7 +35,7 @@ export function BarTahap({ t, terpilih = false, onKlik }: { t: TahapProgres; ter
       </span>
       <span className={`mt-1 block text-sm font-semibold sm:mt-auto ${g.teks}`}>{nilai}</span>
       <span
-        className="mt-1 block h-1.5 w-full overflow-hidden rounded-full bg-gray-200"
+        className="mt-1 block h-1.5 w-full overflow-hidden rounded-full bg-slate-200"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
@@ -59,19 +59,19 @@ function IkonItem({ i }: { i: ItemProgres }) {
   const lengkap = i.total > 0 && i.selesai >= i.total;
   if (lengkap) {
     return (
-      <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-green-500 text-[10px] leading-none text-white" aria-hidden="true">
+      <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-green-600 text-xs font-bold leading-none text-white" aria-hidden="true">
         ✓
       </span>
     );
   }
-  return <span className="mt-0.5 inline-block h-4 w-4 shrink-0 rounded-full border-2 border-amber-400" aria-hidden="true" />;
+  return <span className="mt-0.5 inline-block h-4 w-4 shrink-0 rounded-full border-2 border-dashed border-amber-500" aria-hidden="true" />;
 }
 
 /** Daftar item checklist satu tahap: apa yang sudah / belum diisi. */
 export function ChecklistTahap({ t }: { t: TahapProgres }) {
   if (t.items.length === 0) {
     return (
-      <p className="text-xs text-gray-500">
+      <p className="text-xs text-slate-500">
         {t.status === "TIDAK_AKTIF" ? "Tahap ini tidak aktif." : "Tidak ada target wajib pada tahap ini."}
         {t.jumlah_file > 0 ? ` ${t.jumlah_file} file sudah diunggah.` : ""}
       </p>
@@ -84,10 +84,10 @@ export function ChecklistTahap({ t }: { t: TahapProgres }) {
           <IkonItem i={i} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-              <span className="text-gray-800">{i.label}</span>
-              <span className="font-medium text-gray-600">{i.total > 0 ? `${i.selesai}/${i.total}` : "belum ada target"}</span>
+              <span className="text-slate-800">{i.label}</span>
+              <span className="font-medium tabular-nums text-slate-600">{i.total > 0 ? `${i.selesai} dari ${i.total}` : "belum ada target"}</span>
             </div>
-            {i.catatan && <p className="text-gray-500">{i.catatan}</p>}
+            {i.catatan && <p className="text-slate-500">{i.catatan}</p>}
             {i.kurang && i.kurang.length > 0 && (
               <p className="text-amber-700">
                 Belum: {i.kurang.join(", ")}

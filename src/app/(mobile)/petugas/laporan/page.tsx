@@ -70,7 +70,7 @@ function Isi() {
 
   return (
     <div className={`space-y-3 ${desktop ? "" : "p-4"}`}>
-      <h1 className="text-lg font-semibold text-slate-900">Laporan Perjalanan Dinas</h1>
+      <h1 className="text-xl font-semibold text-slate-900">Laporan Perjalanan Dinas</h1>
       {galat && (
         <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
           {galat} <button type="button" onClick={() => void muat()} className="min-h-11 font-semibold underline">Coba lagi</button>

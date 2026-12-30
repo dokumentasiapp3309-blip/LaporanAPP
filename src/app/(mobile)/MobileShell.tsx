@@ -158,9 +158,12 @@ export default function MobileShell({
   }
 
   const tab =
-    "group flex flex-1 flex-col items-center justify-center min-h-14 gap-0.5 py-1.5 text-xs font-medium transition-colors active:opacity-80 lg:min-h-11 lg:flex-none lg:flex-row lg:justify-start lg:gap-2 lg:rounded-xl lg:px-2 lg:text-sm lg:hover:bg-slate-100";
-  const pillAktif = "flex items-center justify-center rounded-full bg-blue-100 px-4 py-1 transition-colors";
-  const pillBiasa = "flex items-center justify-center rounded-full px-4 py-1 transition-colors group-hover:bg-slate-100";
+    "group flex min-w-0 flex-1 flex-col items-center justify-center min-h-14 gap-0.5 py-1.5 text-xs font-medium transition-colors active:opacity-80 lg:min-h-11 lg:flex-none lg:flex-row lg:justify-start lg:gap-2 lg:rounded-xl lg:px-2 lg:text-sm";
+  const tabAktif = "text-blue-700 lg:bg-blue-100 lg:font-semibold lg:text-blue-800";
+  const tabBiasa = "text-slate-500 hover:text-slate-700 lg:hover:bg-slate-100";
+  const pillAktif = "flex items-center justify-center rounded-full bg-blue-100 px-3 py-1 transition-colors sm:px-4 lg:bg-transparent lg:px-1.5";
+  const pillBiasa = "flex items-center justify-center rounded-full px-3 py-1 transition-colors group-hover:bg-slate-100 sm:px-4 lg:group-hover:bg-transparent lg:px-1.5";
+  const badgeNav = "absolute -top-1 right-0 min-w-[1.25rem] rounded-full bg-red-600 px-1 text-center text-xs font-bold leading-4 text-white";
 
   return (
     <div className="ui-mobile min-h-screen bg-slate-50 text-slate-900">
@@ -179,68 +182,68 @@ export default function MobileShell({
       </header>
 
       <div className={modePemilih ? "" : "lg:pl-56"}>
-        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:mx-0 lg:max-w-[1600px] lg:px-8 lg:pb-10 lg:pt-5"}`}>{children}</main>
+        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:mx-0 lg:max-w-6xl lg:px-8 lg:pb-10 lg:pt-5"}`}>{children}</main>
       </div>
 
       {!modePemilih && (
-        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:right-auto lg:top-[49px] lg:w-56 lg:border-r lg:border-t-0" aria-label="Menu utama">
+        <nav className="fixed inset-x-0 bottom-0 z-30 overflow-x-hidden border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:right-auto lg:top-[49px] lg:w-56 lg:border-r lg:border-t-0" aria-label="Menu utama">
           <div className="mx-auto flex max-w-xl lg:flex-col lg:gap-1 lg:p-3">
             {modePengawas ? (
               <>
-                <Link href="/pengawas" aria-current={aktifMonitoring ? "page" : undefined} className={`${tab} ${aktifMonitoring ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                <Link href="/pengawas" aria-current={aktifMonitoring ? "page" : undefined} className={`${tab} ${aktifMonitoring ? tabAktif : tabBiasa}`}>
                   <span className={`relative ${aktifMonitoring ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.chart} className="h-5 w-5" />
-                    {perluAlih > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{perluAlih}</span>}
+                    {perluAlih > 0 && <span className={badgeNav}>{perluAlih}</span>}
                   </span>
-                  <span>Monitoring{perluAlih > 0 && <span className="sr-only">, {perluAlih} sampel perlu dialihkan</span>}</span>
+                  <span className="truncate">Monitoring{perluAlih > 0 && <span className="sr-only">, {perluAlih} sampel perlu dialihkan</span>}</span>
                 </Link>
-                <Link href="/pengawas/laporan" aria-current={aktifVerifikasi ? "page" : undefined} className={`${tab} ${aktifVerifikasi ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                <Link href="/pengawas/laporan" aria-current={aktifVerifikasi ? "page" : undefined} className={`${tab} ${aktifVerifikasi ? tabAktif : tabBiasa}`}>
                   <span className={`relative ${aktifVerifikasi ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.file} className="h-5 w-5" />
-                    {perluRevisi > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{perluRevisi}</span>}
+                    {perluRevisi > 0 && <span className={badgeNav}>{perluRevisi}</span>}
                   </span>
-                  <span>Laporan{perluRevisi > 0 && <span className="sr-only">, {perluRevisi} perlu direvisi</span>}</span>
+                  <span className="truncate">Laporan{perluRevisi > 0 && <span className="sr-only">, {perluRevisi} perlu direvisi</span>}</span>
                 </Link>
-                <Link href="/pengawas/penilaian" aria-current={aktifPenilaian ? "page" : undefined} className={`${tab} ${aktifPenilaian ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                <Link href="/pengawas/penilaian" aria-current={aktifPenilaian ? "page" : undefined} className={`${tab} ${aktifPenilaian ? tabAktif : tabBiasa}`}>
                   <span className={`relative ${aktifPenilaian ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.star} className="h-5 w-5" />
-                    {perluNilai > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{perluNilai}</span>}
+                    {perluNilai > 0 && <span className={badgeNav}>{perluNilai}</span>}
                   </span>
-                  <span>Penilaian{perluNilai > 0 && <span className="sr-only">, {perluNilai} belum dinilai</span>}</span>
+                  <span className="truncate">Penilaian{perluNilai > 0 && <span className="sr-only">, {perluNilai} belum dinilai</span>}</span>
                 </Link>
               </>
             ) : (
               <>
-                <Link href="/petugas" aria-current={aktifKegiatan ? "page" : undefined} className={`${tab} ${aktifKegiatan ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                <Link href="/petugas" aria-current={aktifKegiatan ? "page" : undefined} className={`${tab} ${aktifKegiatan ? tabAktif : tabBiasa}`}>
                   <span className={aktifKegiatan ? pillAktif : pillBiasa}>
                     <Icon d={ICON.list} className="h-5 w-5" />
                   </span>
-                  <span>Kegiatan</span>
+                  <span className="truncate">Kegiatan</span>
                 </Link>
-                <Link href="/petugas/laporan" aria-current={aktifLaporan ? "page" : undefined} className={`${tab} ${aktifLaporan ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+                <Link href="/petugas/laporan" aria-current={aktifLaporan ? "page" : undefined} className={`${tab} ${aktifLaporan ? tabAktif : tabBiasa}`}>
                   <span className={`relative ${aktifLaporan ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.file} className="h-5 w-5" />
-                    {revisiSaya > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{revisiSaya}</span>}
+                    {revisiSaya > 0 && <span className={badgeNav}>{revisiSaya}</span>}
                   </span>
-                  <span>Laporan{revisiSaya > 0 && <span className="sr-only">, {revisiSaya} perlu direvisi</span>}</span>
+                  <span className="truncate">Laporan{revisiSaya > 0 && <span className="sr-only">, {revisiSaya} perlu direvisi</span>}</span>
                 </Link>
               </>
             )}
             {adaPulsa && (
-              <Link href="/petugas/pulsa" aria-current={aktifPulsa ? "page" : undefined} className={`${tab} ${aktifPulsa ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+              <Link href="/petugas/pulsa" aria-current={aktifPulsa ? "page" : undefined} className={`${tab} ${aktifPulsa ? tabAktif : tabBiasa}`}>
                 <span className={`relative ${aktifPulsa ? pillAktif : pillBiasa}`}>
                   <Icon d={ICON.pulsa} />
-                  {pulsa.perlu > 0 && <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white lg:hidden">{pulsa.perlu}</span>}
+                  {pulsa.perlu > 0 && <span className={`${badgeNav} lg:hidden`}>{pulsa.perlu}</span>}
                 </span>
-                <span>Pulsa</span>
-                {pulsa.perlu > 0 && <span className="ml-auto hidden rounded-full bg-red-600 lg:inline px-2 py-0.5 text-xs font-bold text-white">{pulsa.perlu}</span>}
+                <span className="truncate">Pulsa</span>
+                {pulsa.perlu > 0 && <span className="ml-auto hidden rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white lg:inline">{pulsa.perlu}</span>}
               </Link>
             )}
-            <button type="button" onClick={() => setAkun(true)} className={`${tab} ${akun ? "text-blue-700" : "text-slate-500 hover:text-slate-700"}`}>
+            <button type="button" onClick={() => setAkun(true)} className={`${tab} ${akun ? tabAktif : tabBiasa}`}>
               <span className={akun ? pillAktif : pillBiasa}>
                 <Icon d={ICON.user} className="h-5 w-5" />
               </span>
-              <span>Akun</span>
+              <span className="truncate">Akun</span>
             </button>
           </div>
         </nav>
@@ -283,7 +286,7 @@ export default function MobileShell({
             <div className="space-y-1.5 border-t border-slate-100 pt-2.5">
               {bolehGanti && (
                 <div className="space-y-1.5 pb-1">
-                  <p className="flex items-center gap-1.5 px-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  <p className="flex items-center gap-1.5 px-1 text-xs font-medium uppercase tracking-wide text-slate-500">
                     <Icon d={ICON.swap} className="h-3.5 w-3.5" />
                     Ganti Tampilan
                   </p>

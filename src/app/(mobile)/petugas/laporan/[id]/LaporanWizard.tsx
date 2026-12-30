@@ -22,6 +22,7 @@ import {
   type MasaTugas,
 } from "@/lib/perjadin";
 import { bacaDraf, bacaRiwayat, cariSaran, catatRiwayat, hapusDraf, hapusRiwayat, kunciDraf, simpanDraf } from "@/lib/draf";
+import { Status } from "@/components/ui";
 
 export interface ItemLaporan {
   perjadin_id: string;
@@ -79,8 +80,8 @@ const sidik = (f: Form) => JSON.stringify(f, (_, v) => (typeof v === "string" ? 
 
 const NAMA_LANGKAH = ["Perjalanan", "Kegiatan", "Foto", "Tinjau"];
 const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
-const kelasInput = "w-full rounded-lg border border-gray-300 bg-white px-3 py-3 text-base text-gray-900";
-const kelasLabel = "mb-1 block text-sm font-medium text-gray-700";
+const kelasInput = "w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-base text-slate-900";
+const kelasLabel = "mb-1 block text-sm font-medium text-slate-700";
 
 const dua = (n: number) => String(n).padStart(2, "0");
 
@@ -92,7 +93,7 @@ function PilihJam({ label, nilai, onUbah }: { label: string; nilai: string; onUb
   menit.sort();
   return (
     <div>
-      <span className="mb-1 block text-xs text-gray-600">{label.startsWith("Jam mulai") ? "Mulai" : "Selesai"}</span>
+      <span className="mb-1 block text-xs text-slate-600">{label.startsWith("Jam mulai") ? "Mulai" : "Selesai"}</span>
       <div className="flex items-center gap-1">
         <select aria-label={`${label}: jam`} className={kelasInput} value={j} onChange={(e) => onUbah(e.target.value ? `${e.target.value}:${m || "00"}` : "")}>
           <option value="">--</option>
@@ -134,13 +135,13 @@ function Kalender({
   const geser = (d: number) => setBulan(new Date(Date.UTC(y, m - 1 + d, 1)).toISOString().slice(0, 7));
   const sel: (number | null)[] = [...Array(offset).fill(null), ...Array.from({ length: jumlah }, (_, i) => i + 1)];
   return (
-    <div className="rounded-lg border border-gray-300 bg-white p-2">
+    <div className="rounded-lg border border-slate-300 bg-white p-2">
       <div className="mb-1 flex items-center justify-between">
-        <button type="button" onClick={() => geser(-1)} className="rounded px-3 py-2 text-lg text-blue-700" aria-label="Bulan sebelumnya">‹</button>
-        <span className="text-sm font-semibold text-gray-900">{BULAN[m - 1]} {y}</span>
-        <button type="button" onClick={() => geser(1)} className="rounded px-3 py-2 text-lg text-blue-700" aria-label="Bulan berikutnya">›</button>
+        <button type="button" onClick={() => geser(-1)} className="min-h-11 min-w-11 rounded px-3 py-2 text-lg text-blue-700" aria-label="Bulan sebelumnya">‹</button>
+        <span className="text-sm font-semibold text-slate-900">{BULAN[m - 1]} {y}</span>
+        <button type="button" onClick={() => geser(1)} className="min-h-11 min-w-11 rounded px-3 py-2 text-lg text-blue-700" aria-label="Bulan berikutnya">›</button>
       </div>
-      <div className="grid grid-cols-7 text-center text-xs text-gray-500">
+      <div className="grid grid-cols-7 text-center text-xs text-slate-500">
         {["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((h) => <div key={h} className="py-1">{h}</div>)}
       </div>
       <div className="grid grid-cols-7 gap-0.5 text-center">
@@ -158,7 +159,7 @@ function Kalender({
               onClick={() => onPilih(iso)}
               aria-pressed={dipilih}
               className={`aspect-square rounded-md text-sm lg:aspect-auto lg:h-9 lg:hover:ring-1 lg:hover:ring-blue-400 ${
-                dipilih ? "bg-blue-600 font-semibold text-white" : dalam ? "bg-blue-100 text-blue-900" : mati ? "text-gray-300 line-through" : "text-gray-900 active:bg-gray-100"
+                dipilih ? "bg-blue-600 font-semibold text-white" : dalam ? "bg-blue-100 text-blue-900" : mati ? "text-slate-300 line-through" : "text-slate-900 active:bg-slate-100"
               }`}
             >
               {d}
@@ -172,7 +173,7 @@ function Kalender({
 
 function BarisTanggal({ teks, onUbah }: { teks: string; onUbah: () => void }) {
   return (
-    <button type="button" onClick={onUbah} className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg border border-gray-300 bg-white px-3 text-left text-base text-gray-900">
+    <button type="button" onClick={onUbah} className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg border border-slate-300 bg-white px-3 text-left text-base text-slate-900">
       <span>{teks}</span>
       <span className="shrink-0 text-sm font-semibold text-blue-700">Ubah</span>
     </button>
@@ -181,9 +182,9 @@ function BarisTanggal({ teks, onUbah }: { teks: string; onUbah: () => void }) {
 
 function BagianTinjau({ judul, onUbah, children }: { judul: string; onUbah: () => void; children: ReactNode }) {
   return (
-    <section className="rounded-lg border border-gray-200 bg-white px-3 pb-3 text-gray-800">
+    <section className="rounded-xl border border-slate-200 bg-white px-3 pb-3 text-slate-800">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-gray-900">{judul}</h3>
+        <h3 className="font-semibold text-slate-900">{judul}</h3>
         <button type="button" onClick={onUbah} aria-label={`Ubah ${judul}`} className="min-h-11 px-2 font-semibold text-blue-700">Ubah</button>
       </div>
       <div className="space-y-1">{children}</div>
@@ -200,10 +201,10 @@ function UraianSaran({ uid, label, nilai, onUbah }: { uid: string; label: string
     <div onFocus={() => setFokus(true)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFokus(false)}>
       <textarea rows={3} maxLength={300} placeholder="Uraian kegiatan" aria-label={label} className={kelasInput} value={nilai} onChange={(e) => onUbah(e.target.value)} />
       {saran.length > 0 && (
-        <ul className="mt-1 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white text-sm">
+        <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white text-sm">
           {saran.map((t) => (
             <li key={t} className="flex items-stretch">
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => onUbah(t.slice(0, 300))} className="min-h-11 flex-1 px-3 py-2 text-left text-gray-900 hover:bg-blue-50">
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => onUbah(t.slice(0, 300))} className="min-h-11 flex-1 px-3 py-2 text-left text-slate-900 hover:bg-blue-50">
                 {t}
               </button>
               <button
@@ -214,7 +215,7 @@ function UraianSaran({ uid, label, nilai, onUbah }: { uid: string; label: string
                   hapusRiwayat(uid, t);
                   setRiwayat(bacaRiwayat(uid));
                 }}
-                className="min-w-11 px-3 text-gray-400 hover:text-red-700"
+                className="min-w-11 px-3 text-slate-400 hover:text-red-700"
               >
                 ×
               </button>
@@ -531,8 +532,8 @@ export default function LaporanWizard({
       <div className="shrink-0 border-b border-slate-200 bg-white px-4 pb-3 pt-2 lg:border-0 lg:p-0">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            {judul && <p className="truncate text-sm font-semibold text-gray-900">{judul}</p>}
-            <p className="text-xs text-gray-600">{nomor ? `Laporan ke-${nomor}` : "Laporan baru"} · Langkah {langkah + 1}/4</p>
+            {judul && <p className="truncate text-sm font-semibold text-slate-900">{judul}</p>}
+            <p className="text-xs text-slate-600">{nomor ? `Laporan ke-${nomor}` : "Laporan baru"} · Langkah {langkah + 1}/4</p>
           </div>
           <button type="button" disabled={terkunci} onClick={() => void keluar()} className="min-h-11 shrink-0 px-2 text-sm font-semibold text-blue-700 disabled:opacity-50">
             Tutup
@@ -540,10 +541,10 @@ export default function LaporanWizard({
         </div>
         <div className="mt-2 flex gap-1 lg:hidden" aria-hidden>
           {NAMA_LANGKAH.map((n, i) => (
-            <div key={n} className={`h-1.5 flex-1 rounded-full ${i <= langkah ? "bg-blue-600" : "bg-gray-200"}`} />
+            <div key={n} className={`h-1.5 flex-1 rounded-full ${i <= langkah ? "bg-blue-600" : "bg-slate-200"}`} />
           ))}
         </div>
-        <h2 className="mt-2 text-base font-semibold text-gray-900">{NAMA_LANGKAH[langkah]}</h2>
+        <h2 className="mt-2 text-base font-semibold text-slate-900">{NAMA_LANGKAH[langkah]}</h2>
       </div>
 
       <div
@@ -562,10 +563,10 @@ export default function LaporanWizard({
         <div className="space-y-3 rounded-lg border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900">
           <p>Ada isian yang belum tersimpan di perangkat ini.</p>
           <div className="flex gap-2">
-            <button type="button" onClick={() => lanjutkanDraf(tawaran)} className="min-h-11 flex-1 rounded-lg bg-blue-600 px-3 font-semibold text-white">
+            <button type="button" onClick={() => lanjutkanDraf(tawaran)} className="ui-btn ui-btn-utama min-h-11 flex-1">
               Lanjutkan isian
             </button>
-            <button type="button" onClick={() => { hapusDraf(kunci); setTawaran(null); }} className="min-h-11 flex-1 rounded-lg border border-gray-300 bg-white px-3 font-medium text-gray-700">
+            <button type="button" onClick={() => { hapusDraf(kunci); setTawaran(null); }} className="ui-btn ui-btn-sekunder min-h-11 flex-1">
               Buang
             </button>
           </div>
@@ -575,7 +576,7 @@ export default function LaporanWizard({
       {!tawaran && langkah === 0 && (
         <div className="space-y-4 lg:grid lg:grid-cols-[320px_minmax(0,1fr)] lg:items-start lg:gap-6 lg:space-y-0">
           {!awal && !perjadinId && contoh && kegiatanId === kegiatanAwal && (
-            <button type="button" onClick={() => void salin(contoh)} className="min-h-11 w-full rounded-lg border border-blue-600 bg-white px-3 py-2 text-sm font-semibold text-blue-700 lg:col-span-2">
+            <button type="button" onClick={() => void salin(contoh)} className="ui-btn ui-btn-sekunder min-h-11 w-full lg:col-span-2">
               Salin tujuan dan kegiatan dari laporan ke-{contoh.perjadin_ke}
             </button>
           )}
@@ -613,12 +614,12 @@ export default function LaporanWizard({
                     setKalender("");
                   }}
                 />
-                <p className="mt-1 text-xs text-gray-500">Tanggal yang tidak bisa dipilih: di luar masa tugas, di masa depan, atau sudah dipakai laporan lain.</p>
+                <p className="mt-1 text-xs text-slate-500">Tanggal yang tidak bisa dipilih: di luar masa tugas, di masa depan, atau sudah dipakai laporan lain.</p>
               </>
             )}
           </div>
 
-          <label className="flex min-h-11 items-center gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800">
+          <label className="flex min-h-11 items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800">
             <input
               type="checkbox"
               className="h-5 w-5"
@@ -658,7 +659,7 @@ export default function LaporanWizard({
             <div>
               <label className={kelasLabel}>Kecamatan asal</label>
               <PilihCari label="Kecamatan asal" className={kelasInput} value={asalPilih} onChange={setAsalPilih} opsi={urutKode(opsi.kecamatan, (k) => k.kode_kec).map((k) => ({ value: k.kec_id, label: labelWilayah(k.kode_kec, k.nama_kec) }))} />
-              <p className="mt-1 text-xs text-gray-500">Muncul karena kecamatan asal bawaan instansi belum diatur Admin.</p>
+              <p className="mt-1 text-xs text-slate-500">Muncul karena kecamatan asal bawaan instansi belum diatur Admin.</p>
             </div>
           )}
           <div>
@@ -681,7 +682,7 @@ export default function LaporanWizard({
               onChange={(v) => set("desa_tujuan_id", v)}
               opsi={desaPilihan.map((d) => ({ value: d.desa_id, label: labelWilayah(d.kode_desa, d.nama_desa) }))}
             />
-            {!f.kec_tujuan_id && <p className="mt-1 text-xs text-gray-500">Pilih kecamatan dulu.</p>}
+            {!f.kec_tujuan_id && <p className="mt-1 text-xs text-slate-500">Pilih kecamatan dulu.</p>}
             {f.kec_tujuan_id && desaPilihan.length === 0 && <p className="mt-1 text-xs text-amber-700">Belum ada desa untuk kecamatan ini; hubungi Admin.</p>}
           </div>
 
@@ -704,18 +705,18 @@ export default function LaporanWizard({
             <span className={kelasLabel}>Urutan kegiatan (berjam)</span>
             {f.kegiatan.map((b, i) =>
               i !== butirBuka ? (
-                <button key={i} type="button" onClick={() => setButirBuka(i)} className="flex min-h-12 w-full items-center gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left text-sm hover:bg-blue-50">
+                <button key={i} type="button" onClick={() => setButirBuka(i)} className="flex min-h-12 w-full items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-sm hover:bg-blue-50">
                   <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-gray-900">
+                    <span className="block font-medium text-slate-900">
                       {i + 1}. {b.jam_mulai || "--:--"}–{b.jam_selesai || "--:--"}
                     </span>
-                    <span className="block truncate text-gray-600">{b.uraian || "Belum ada uraian"}</span>
+                    <span className="block truncate text-slate-600">{b.uraian || "Belum ada uraian"}</span>
                   </span>
-                  {!butirLengkap(b) && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Belum lengkap</span>}
+                  {!butirLengkap(b) && <Status jenis="belum">Belum lengkap</Status>}
                 </button>
               ) : (
                 <div key={i} className="space-y-2 rounded-lg border border-blue-300 bg-white p-3">
-                  <div className="flex min-h-11 items-center justify-between text-sm font-semibold text-gray-900">
+                  <div className="flex min-h-11 items-center justify-between text-sm font-semibold text-slate-900">
                     <span>Butir {i + 1}</span>
                     {f.kegiatan.length > 1 && (
                       <button
@@ -741,7 +742,7 @@ export default function LaporanWizard({
             {f.kegiatan.length < MAKS_BUTIR_PERJADIN && (
               <button
                 type="button"
-                className="w-full rounded-lg border border-dashed border-blue-400 px-3 py-3 text-sm font-medium text-blue-700"
+                className="min-h-11 w-full rounded-lg border border-dashed border-blue-400 px-3 py-3 text-sm font-medium text-blue-700"
                 onClick={() => {
                   set("kegiatan", [...f.kegiatan, { jam_mulai: f.kegiatan[f.kegiatan.length - 1]?.jam_selesai ?? "", jam_selesai: "", uraian: "" }]);
                   setButirBuka(f.kegiatan.length);
@@ -751,7 +752,7 @@ export default function LaporanWizard({
               </button>
             )}
           </div>
-          <p className="text-xs text-gray-500">Menekan Lanjut menyimpan draf otomatis agar foto bisa diunggah.</p>
+          <p className="text-xs text-slate-500">Menekan Lanjut menyimpan draf otomatis agar foto bisa diunggah.</p>
         </div>
       )}
 
@@ -780,7 +781,7 @@ export default function LaporanWizard({
               <p>Sudah cukup.</p>
             )}
           </BagianTinjau>
-          <p className="text-gray-600">
+          <p className="text-slate-600">
             Setelah diajukan, laporan tidak bisa diubah sampai diperiksa. Nomor SPD dan kwitansi diisi oleh Ketua Tim/Operator.{" "}
             {revisi ? "Perbaikan baru terkirim setelah Anda menekan Ajukan ulang." : "Anda juga boleh menyimpan sebagai draf."}
           </p>
@@ -789,25 +790,25 @@ export default function LaporanWizard({
 
       </div>
 
-      <div className="shrink-0 space-y-2 border-t border-slate-200 bg-white px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:ml-auto lg:max-w-md lg:border-slate-100 lg:px-0 lg:pb-0 lg:pt-4">
+      <div className="sticky bottom-0 shrink-0 space-y-2 border-t border-slate-200 bg-white px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:ml-auto lg:max-w-md lg:border-slate-100 lg:px-0 lg:pb-0 lg:pt-4">
         {galat && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
         <div className="flex gap-2">
           {langkah > 0 && (
-            <button type="button" disabled={terkunci} onClick={() => { setGalat(""); setLangkah((l) => l - 1); }} className="min-h-12 flex-1 rounded-lg border border-gray-300 px-3 text-sm font-medium text-gray-700 disabled:opacity-50">
+            <button type="button" disabled={terkunci} onClick={() => { setGalat(""); setLangkah((l) => l - 1); }} className="ui-btn ui-btn-sekunder min-h-12 flex-1">
               Kembali
             </button>
           )}
           {!tawaran && langkah < 3 && (
-            <TombolProses sibuk={sibuk} teksSibuk="Menyimpan…" disabled={mengunggah} onClick={() => void lanjut()} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
+            <TombolProses sibuk={sibuk} teksSibuk="Menyimpan…" disabled={mengunggah} onClick={() => void lanjut()} className="ui-btn ui-btn-utama min-h-12 flex-1">
               Lanjut
             </TombolProses>
           )}
           {langkah === 3 && (
             <>
-              <button type="button" disabled={sibuk} onClick={() => { toast(revisi ? "Perubahan disimpan. Belum diajukan ulang." : "Draf laporan disimpan"); tutup(() => onSelesai(kegiatanId)); }} className="min-h-12 flex-1 rounded-lg border border-blue-600 px-3 text-sm font-medium text-blue-700 disabled:opacity-50">
+              <button type="button" disabled={sibuk} onClick={() => { toast(revisi ? "Perubahan disimpan. Belum diajukan ulang." : "Draf laporan disimpan"); tutup(() => onSelesai(kegiatanId)); }} className="ui-btn ui-btn-sekunder min-h-12 flex-1">
                 {revisi ? "Simpan dulu" : "Simpan draf"}
               </button>
-              <TombolProses sibuk={sibuk} teksSibuk="Mengajukan…" disabled={jumlahFoto < MIN_FOTO_PERJADIN} onClick={() => void ajukan()} className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
+              <TombolProses sibuk={sibuk} teksSibuk="Mengajukan…" disabled={jumlahFoto < MIN_FOTO_PERJADIN} onClick={() => void ajukan()} className="ui-btn ui-btn-utama min-h-12 flex-1">
                 {revisi ? "Ajukan ulang" : "Ajukan"}
               </TombolProses>
             </>

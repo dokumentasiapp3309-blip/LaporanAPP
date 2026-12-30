@@ -1,3 +1,4 @@
+import type { JenisStatus } from "@/components/ui";
 /**
  * P5.1 — Aturan status sampel & penggantian UTAMA -> CADANGAN (murni, tanpa dependensi DB; aman di client & server).
  * Dipakai `api/kegiatan/[id]/sampel/route.ts` (GET ?lihat=, PATCH) dan `SampelTugasPanel.tsx`.
@@ -271,3 +272,6 @@ export function kelompokkanSampel<T extends SampelPohon>(
   }
   return [...pengawas.values()];
 }
+
+/** Status sampel -> bentuk komponen `Status` (PANDUAN_DESAIN bagian 4). */
+export const JENIS_STATUS_SAMPEL: Record<string, JenisStatus> = { BELUM: "belum", BERHASIL: "selesai", NON_RESPON: "revisi", DIGANTI: "netral", TIDAK_DIGUNAKAN: "netral" };

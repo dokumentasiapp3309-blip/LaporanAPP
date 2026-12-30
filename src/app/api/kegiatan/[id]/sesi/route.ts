@@ -17,7 +17,8 @@ type Ctx = { params: Promise<{ id: string }> };
 const KOLOM = "sesi_id, jenis_pertemuan_id, kategori, gelombang, kelas, lokasi, tgl_mulai, tgl_selesai";
 const teks = (v: unknown, maks: number) => (typeof v === "string" ? v.trim().slice(0, maks) : "");
 
-async function akses(ctx: Ctx) {
+/** `baca`: pengelola (bukan Viewer) tetap boleh membaca sesi kegiatan ARSIP (357). */
+async function akses(ctx: Ctx, baca = false) {
   const { id } = await ctx.params;
   let userId: string | null;
   try {
@@ -28,7 +29,9 @@ async function akses(ctx: Ctx) {
   if (!userId) return galat("Sesi tidak valid. Silakan masuk lagi.", 401);
   const k = RE_UUID.test(id) ? await getKegiatanHak(userId, id) : null;
   if (!k) return galat("Kegiatan tidak ditemukan.", 404);
-  if (!k.hak.bisaUbah) return galat("Anda tidak berhak mengelola sesi kegiatan ini.", 403);
+  const bacaArsip = baca && k.kegiatan.status_kegiatan === "ARSIP" &&
+    (k.isAdmin || k.hak.peranSaya.some((p) => ["Ketua Tim", "Pembuat", "Operator"].includes(p)));
+  if (!k.hak.bisaUbah && !bacaArsip) return galat("Anda tidak berhak mengelola sesi kegiatan ini.", 403);
   if (k.kegiatan.tipe_kegiatan !== "LAPANGAN") return galat("Sesi hanya untuk kegiatan Lapangan.", 409);
   return { id, kg: k.kegiatan, userId };
 }
@@ -101,7 +104,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
 
 export async function GET(req: NextRequest, ctx: Ctx) {
   try {
-    const a = await akses(ctx);
+    const a = await akses(ctx, true);
     if (a instanceof NextResponse) return a;
     const kategori = req.nextUrl.searchParams.get("kategori") === "EVALUASI" ? "EVALUASI" : "PELATIHAN";
     if (kategori === "PELATIHAN" && !a.kg.ada_pelatihan) return NextResponse.json({ ok: true, aktif: false });

@@ -46,10 +46,10 @@ async function Isi() {
         <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-blue-700">Lihat alur kegiatan</summary>
         <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {TAHAP.map((t) => (
-            <li key={t.no} className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+            <li key={t.no} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">{t.no}</span>
-              <p className="mt-2 text-sm font-medium">{t.judul}</p>
-              <p className="mt-0.5 text-xs text-gray-500">{t.ket}</p>
+              <p className="mt-2 text-sm font-medium text-slate-900">{t.judul}</p>
+              <p className="mt-0.5 text-xs text-slate-500">{t.ket}</p>
             </li>
           ))}
         </ol>
@@ -74,8 +74,8 @@ export default function DashboardPage() {
     <Suspense
       fallback={
         <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
-          <div className="h-12 w-1/3 animate-pulse rounded bg-gray-100" />
-          <div className="h-64 animate-pulse rounded-lg bg-gray-100" />
+          <div className="h-12 w-1/3 animate-pulse rounded-lg bg-slate-200" />
+          <div className="h-64 animate-pulse rounded-xl bg-slate-200" />
         </main>
       }
     >

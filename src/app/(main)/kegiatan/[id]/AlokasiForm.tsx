@@ -29,9 +29,8 @@ interface Props {
   onSimpan: (body: Record<string, unknown>) => void;
 }
 
-const INPUT = "rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
-const BTN = "rounded-md px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
-const BTN_GARIS = `${BTN} min-h-11 sm:min-h-8 border border-gray-300 bg-white text-gray-700 hover:bg-gray-50`;
+const INPUT = "rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const BTN_GARIS = "ui-btn ui-btn-sekunder";
 
 export default function AlokasiForm(p: Props) {
   const [pmls, setPmls] = useState<string[]>([]);
@@ -170,17 +169,17 @@ export default function AlokasiForm(p: Props) {
     const pml = rencana[u.user_id];
     return (
       <Fragment key={u.user_id}>
-        {(n === 0 || namaKelompok(daftar[n - 1].status_pegawai) !== namaKelompok(u.status_pegawai)) && <p className="bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">{namaKelompok(u.status_pegawai)}</p>}
-        <label className={`flex min-h-11 items-center gap-2 px-3 py-1 text-sm ${alasan ? "text-gray-500" : "cursor-pointer hover:bg-blue-50"}`}>
+        {(n === 0 || namaKelompok(daftar[n - 1].status_pegawai) !== namaKelompok(u.status_pegawai)) && <p className="bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">{namaKelompok(u.status_pegawai)}</p>}
+        <label className={`flex min-h-11 items-center gap-2 px-3 py-1 text-sm ${alasan ? "text-slate-500" : "cursor-pointer hover:bg-blue-50"}`}>
           <input type="checkbox" disabled={!!alasan} checked={pml === aktif} onChange={() => toggle(u.user_id)} />
           <span className="min-w-0 flex-1">
             <span className="block truncate">
               {u.nama_lengkap}
-              {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+              {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-xs font-medium text-amber-800">nama sama</span>}
             </span>
-            {u.domisili && <span className="block truncate text-xs text-gray-500">{u.domisili}</span>}
+            {u.domisili && <span className="block truncate text-xs text-slate-500">{u.domisili}</span>}
           </span>
-          <span className="max-w-[40%] truncate text-xs text-gray-500">{alasan ?? (pml && pml !== aktif ? `di ${nama.get(pml)}` : tugas.has(u.user_id) ? "sudah Pencacah: hanya pasang PML" : "")}</span>
+          <span className="max-w-[40%] truncate text-xs text-slate-500">{alasan ?? (pml && pml !== aktif ? `di ${nama.get(pml)}` : tugas.has(u.user_id) ? "sudah Pencacah: hanya pasang PML" : "")}</span>
         </label>
       </Fragment>
     );
@@ -194,7 +193,7 @@ export default function AlokasiForm(p: Props) {
   return (
     <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-gray-900">Alokasi PML–PPL</h3>
+        <h3 className="text-sm font-semibold text-slate-900">Alokasi PML–PPL</h3>
         <select value="" onChange={(e) => void salin(e.target.value)} aria-label="Salin dari kegiatan lain" className={`${INPUT} min-h-11 w-full bg-white sm:min-h-8 sm:w-60`}>
           <option value="">Salin dari kegiatan lain…</option>
           {sumber.map((k) => (
@@ -209,7 +208,7 @@ export default function AlokasiForm(p: Props) {
       </div>
 
       {pmls.length === 0 ? (
-        <p className="mt-2 text-xs text-gray-600">Pilih PML dulu, lalu centang PPL yang diawasinya.</p>
+        <p className="mt-2 text-xs text-slate-600">Pilih PML dulu, lalu centang PPL yang diawasinya.</p>
       ) : (
         <div className="mt-3 grid items-start gap-3 lg:grid-cols-2">
           <div className="space-y-2">
@@ -217,12 +216,12 @@ export default function AlokasiForm(p: Props) {
               const anggota = dipilih.filter((u) => rencana[u] === pml);
               const lama = binaan(pml);
               return (
-                <div key={pml} className={`rounded-lg border bg-white p-2 ${aktif === pml ? "border-blue-600 ring-1 ring-blue-600" : "border-gray-200"}`}>
+                <div key={pml} className={`rounded-lg border bg-white p-2 ${aktif === pml ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200"}`}>
                   <div className="flex items-center gap-2 text-sm">
                     <button type="button" aria-pressed={aktif === pml} onClick={() => setAktif(pml)} className="min-h-11 min-w-0 flex-1 text-left sm:min-h-8">
-                      <span className="font-semibold text-gray-900">{nama.get(pml)}</span>
-                      <span className="ml-2 text-xs text-gray-600">{lama.length} lama + {anggota.length} ditambah</span>
-                      {domisili.get(pml) && <span className="block text-xs text-gray-500">{domisili.get(pml)}</span>}
+                      <span className="font-semibold text-slate-900">{nama.get(pml)}</span>
+                      <span className="ml-2 text-xs text-slate-600">{lama.length} lama + {anggota.length} ditambah</span>
+                      {domisili.get(pml) && <span className="block text-xs text-slate-500">{domisili.get(pml)}</span>}
                     </button>
                     <button type="button" onClick={() => hapusPml(pml)} className="min-h-11 px-2 text-xs font-medium text-red-700 hover:underline sm:min-h-8">
                       Hapus
@@ -238,7 +237,7 @@ export default function AlokasiForm(p: Props) {
                     </div>
                   )}
                   {lama.length > 0 && (
-                    <details className="mt-1 text-xs text-gray-500">
+                    <details className="mt-1 text-xs text-slate-500">
                       <summary className="cursor-pointer py-1">PPL lama ({lama.length})</summary>
                       {lama.map((u) => nama.get(u) ?? "(nonaktif)").join("; ")}
                     </details>
@@ -263,12 +262,12 @@ export default function AlokasiForm(p: Props) {
                 Semua ASN
               </button>
             </div>
-            <div className="mt-2 max-h-80 overflow-y-auto rounded-lg border border-gray-200 bg-white">
+            <div className="mt-2 max-h-80 overflow-y-auto rounded-lg border border-slate-200 bg-white">
               {bisa.map((u, n) => baris(u, n, bisa))}
-              {bisa.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang bisa dipilih.</p>}
+              {bisa.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">Tidak ada petugas yang bisa dipilih.</p>}
               {terkunci.length > 0 && (
-                <details className="border-t border-gray-200" open={kata ? true : undefined}>
-                  <summary className="cursor-pointer px-3 py-2 text-xs text-gray-600">Tidak bisa dipilih ({terkunci.length})</summary>
+                <details className="border-t border-slate-200" open={kata ? true : undefined}>
+                  <summary className="cursor-pointer px-3 py-2 text-xs text-slate-600">Tidak bisa dipilih ({terkunci.length})</summary>
                   {terkunci.map((u, n) => baris(u, n, terkunci))}
                 </details>
               )}
@@ -276,7 +275,7 @@ export default function AlokasiForm(p: Props) {
           </div>
         </div>
       )}
-      {pesan && <p role="status" className="mt-2 text-xs text-gray-700">{pesan}</p>}
+      {pesan && <p role="status" className="mt-2 text-xs text-slate-700">{pesan}</p>}
 
       <div className="mt-3 space-y-2">
         {pasangSaja > 0 && <p className="text-xs text-amber-800">{pasangSaja} Pencacah sudah bertugas: hanya PML-nya yang dipasang. Tanggal, uraian, dan maks. perjadin mereka tidak diubah.</p>}
@@ -285,7 +284,7 @@ export default function AlokasiForm(p: Props) {
       </div>
 
       <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-3 flex flex-wrap items-center justify-end gap-2 rounded-b-lg border-t border-blue-200 bg-white px-3 py-2">
-        <span className="mr-auto text-xs text-gray-600">{dipilih.length - pasangSaja} PPL baru{pasangSaja > 0 ? ` · ${pasangSaja} hanya pasang PML` : ""}</span>
+        <span className="mr-auto text-xs text-slate-600">{dipilih.length - pasangSaja} PPL baru{pasangSaja > 0 ? ` · ${pasangSaja} hanya pasang PML` : ""}</span>
         <button type="button" disabled={p.proses} onClick={() => void batal()} className={BTN_GARIS}>
           Batal
         </button>

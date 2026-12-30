@@ -96,7 +96,7 @@ export default function PulsaKartu({ kegiatanId, judul, nama, hanyaTermin }: { k
 
   return (
     <section className="space-y-3 rounded-2xl border border-slate-200 bg-white px-3.5 py-3 shadow-sm">
-      <h2 className="text-sm font-bold text-slate-900">Bukti transfer pulsa{judul ? ` · ${judul}` : ""}</h2>
+      <h2 className="text-base font-semibold text-slate-900">Bukti transfer pulsa{judul ? ` · ${judul}` : ""}</h2>
       {termin.map(([t, v]) => (
         <div key={t} className="space-y-2">
           <div className="flex items-center justify-between text-xs">
@@ -120,20 +120,20 @@ export default function PulsaKartu({ kegiatanId, judul, nama, hanyaTermin }: { k
                   <div key={x.pratinjau} className="space-y-1">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={x.pratinjau} alt={`Pratinjau ${i + 1}`} className="aspect-square w-full rounded-lg border border-slate-200 bg-white object-contain" />
-                    <button type="button" disabled={!!sibuk} onClick={() => buang(t, x.pratinjau)} className="min-h-11 w-full rounded-lg border border-red-200 bg-white text-xs font-medium text-red-700 disabled:opacity-50">
+                    <button type="button" disabled={!!sibuk} onClick={() => buang(t, x.pratinjau)} className="ui-btn ui-btn-sekunder min-h-11 w-full">
                       Hapus
                     </button>
                   </div>
                 ))}
               </div>
               <p className="text-xs text-amber-900">Setelah dikirim, foto tidak bisa dihapus sendiri.</p>
-              <button type="button" disabled={!!sibuk} onClick={() => void kirim(t)} className="w-full rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
+              <button type="button" disabled={!!sibuk} onClick={() => void kirim(t)} className="ui-btn ui-btn-utama min-h-11 w-full">
                 {sibuk === t ? <Sibuk>Mengirim…</Sibuk> : `Kirim (${antre[t].length})`}
               </button>
             </div>
           )}
           {v.wajib && !data?.arsip && v.foto.length + (antre[t]?.length ?? 0) < maks && (
-            <label className="block cursor-pointer rounded-xl border border-blue-600 px-3 py-2.5 text-center text-sm font-semibold text-blue-700 focus-within:ring-2 focus-within:ring-blue-300">
+            <label className="ui-btn ui-btn-sekunder flex min-h-11 w-full focus-within:ring-2 focus-within:ring-blue-300">
               Pilih foto
               <input
                 type="file"

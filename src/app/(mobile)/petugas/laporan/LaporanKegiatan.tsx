@@ -17,6 +17,7 @@ import { Sibuk, Skeleton, konfirmasi, toast } from "@/components/umpan-balik";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { NAMA_STATUS_LAPORAN, type StatusLaporan } from "@/lib/perjadin";
 import { NAMA_SPJ, bolehCetak } from "@/lib/spj";
+import { Status, KeadaanKosong, type JenisStatus } from "@/components/ui";
 
 interface Data {
   kegiatan: { kegiatan_id: string; nama_kegiatan: string; status_kegiatan: string };
@@ -47,12 +48,7 @@ interface HasilCetak {
   peringatan: string[];
 }
 
-const WARNA: Record<string, string> = {
-  DRAFT: "bg-gray-100 text-gray-700",
-  DIAJUKAN: "bg-blue-100 text-blue-800",
-  DISETUJUI: "bg-green-100 text-green-800",
-  REVISI: "bg-amber-100 text-amber-800",
-};
+const JENIS_LAPORAN: Record<string, JenisStatus> = { DRAFT: "belum", DIAJUKAN: "menunggu", DISETUJUI: "selesai", REVISI: "revisi" };
 const namaDok = (kode: string) => (NAMA_SPJ as Record<string, string>)[kode] ?? kode;
 
 function lokasi(it: ItemLaporan): string {
@@ -263,7 +259,7 @@ export default function LaporanKegiatan({
         {d.pdf_url && <a href={d.pdf_url} target="_blank" rel="noreferrer" className="inline-block py-1 text-blue-700 underline">PDF</a>}
         {d.pdf_url && d.docx_url && " · "}
         {d.docx_url && <a href={d.docx_url} target="_blank" rel="noreferrer" className="inline-block py-1 text-blue-700 underline">DOCX</a>}
-        {d.usang && <span className="ml-1 rounded bg-amber-100 px-1 text-[11px] text-amber-800">usang, cetak ulang</span>}
+        {d.usang && <span className="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-800">usang, cetak ulang</span>}
       </div>
     ));
   }
@@ -286,7 +282,7 @@ export default function LaporanKegiatan({
     return (
       <>
         {it.bisa_ubah && data?.opsi && (
-          <button type="button" aria-label={ubah} title={ubah} onClick={() => bukaForm({ awal: it })} className={`${kelas} mr-auto border-blue-600 bg-blue-600 px-3 text-white lg:mr-0 lg:px-0`}>
+          <button type="button" aria-label={ubah} title={ubah} onClick={() => bukaForm({ awal: it })} className={`${kelas} ui-btn-utama mr-auto px-3 lg:mr-0 lg:px-0`}>
             <IkonUbah />
             <span className="ml-1.5 text-sm font-semibold lg:sr-only">{ubah}</span>
           </button>
@@ -366,7 +362,7 @@ export default function LaporanKegiatan({
       <b>{k.terpakai}</b> perjalanan direalisasikan, <b>{k.tidak_terealisasi}</b> tidak terealisasi. Hubungi pengelola bila ingin membatalkan.
     </p>
   ) : k?.bisa_tutup && data.bisa_tulis ? (
-    <button type="button" disabled={menutup} onClick={() => void tutupSisa(sisaBelum)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-50 lg:w-auto">
+    <button type="button" disabled={menutup} onClick={() => void tutupSisa(sisaBelum)} className="ui-btn ui-btn-sekunder min-h-11 w-full lg:w-auto">
       {menutup ? <Sibuk>Menyimpan…</Sibuk> : `Sisa ${sisaBelum} perjalanan tidak terealisasi`}
     </button>
   ) : data.bisa_tulis && sisaBelum > 0 && k?.alasan_tutup ? (
@@ -424,7 +420,7 @@ export default function LaporanKegiatan({
             </p>
           </div>
           {bisaBuat && (
-            <button type="button" onClick={() => bukaForm({ awal: null })} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+            <button type="button" onClick={() => bukaForm({ awal: null })} className="ui-btn ui-btn-utama min-h-11">
               + Buat laporan
             </button>
           )}
@@ -468,9 +464,7 @@ export default function LaporanKegiatan({
                         {it.petugas_nama && <span className="block text-xs text-slate-500">{it.petugas_nama}</span>}
                       </td>
                       <td data-label="Status" className="px-3 py-3">
-                        <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${WARNA[it.status_laporan] ?? WARNA.DRAFT}`}>
-                          {NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}
-                        </span>
+                        <Status jenis={JENIS_LAPORAN[it.status_laporan] ?? "belum"}>{NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}</Status>
                       </td>
                       <td data-label="Dokumen" className="px-3 py-3 text-xs text-slate-600">
                         {blokDokumen(it, info) ?? "-"}
@@ -487,7 +481,7 @@ export default function LaporanKegiatan({
                         <td />
                         <td colSpan={5} className="space-y-2 px-3 pb-3 text-sm text-slate-700">
             {it.status_laporan === "REVISI" && (
-              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
                 <p className="font-medium">Catatan dari pemeriksa</p>
                 <p className="whitespace-pre-line">{it.catatan_verifikasi || "Tidak ada catatan. Hubungi Operator."}</p>
               </div>
@@ -528,30 +522,30 @@ export default function LaporanKegiatan({
   return (
     <div className={`space-y-3 lg:mx-auto lg:max-w-3xl lg:p-0 ${hanyaMilik ? "" : "p-4"}`}>
       {!hanyaMilik && <Link href="/petugas/laporan" className="inline-flex min-h-11 items-center text-sm font-semibold text-blue-700">← Pilih kegiatan</Link>}
-      <h1 className="text-lg font-semibold text-gray-900">{data.kegiatan.nama_kegiatan}</h1>
+      <h1 className="text-xl font-semibold text-slate-900">{data.kegiatan.nama_kegiatan}</h1>
       {dialog}
       {galat && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
       {infoSpjGagal}
-      {data.arsip && <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-700">Kegiatan diarsipkan: hanya-lihat.</p>}
+      {data.arsip && <p className="rounded-lg bg-slate-100 p-3 text-sm text-slate-700">Kegiatan diarsipkan: hanya-lihat.</p>}
       {k && (
-        <div className="rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-700">
+        <div className="rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
           Kuota laporan: <b>{k.terpakai}/{k.maks}</b> terpakai
-          {k.maks === 0 && <div className="mt-1 text-gray-500">Penugasan Anda tidak memerlukan laporan perjalanan dinas.</div>}
+          {k.maks === 0 && <div className="mt-1 text-slate-500">Penugasan Anda tidak memerlukan laporan perjalanan dinas.</div>}
         </div>
       )}
       {infoSisa}
       {infoKegiatanLain}
       {bisaBuat && (
-        <button type="button" onClick={() => bukaForm({ awal: null })} className="w-full rounded-lg bg-blue-600 px-3 py-3 text-sm font-medium text-white">
+        <button type="button" onClick={() => bukaForm({ awal: null })} className="ui-btn ui-btn-utama min-h-12 w-full">
           + Buat laporan baru
         </button>
       )}
       {data.items.some((x) => x.milik_saya && x.status_laporan === "REVISI") && (
-        <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        <p role="status" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
           Ada laporan yang perlu direvisi. Baca catatannya, tekan Revisi, perbaiki, lalu ajukan lagi.
         </p>
       )}
-      {data.items.length === 0 && <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-600">Belum ada laporan.</p>}
+      {data.items.length === 0 && <KeadaanKosong>Belum ada laporan.</KeadaanKosong>}
       {data.items.length > 0 && baris.length === 0 && <p className="rounded-lg bg-green-50 p-3 text-sm text-green-800">Semua laporan sudah disetujui.</p>}
 
       {baris.map((it) => {
@@ -559,19 +553,17 @@ export default function LaporanKegiatan({
         const boleh = it.milik_saya && !data.arsip && (info ? info.bisa_cetak : bolehCetak(it.status_laporan));
         const h = hasil[it.perjadin_id];
         return (
-          <div key={it.perjadin_id} {...klikBaris(() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id))} className="cursor-pointer space-y-2 rounded-lg border border-gray-200 bg-white p-3 shadow-sm hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
+          <div key={it.perjadin_id} {...klikBaris(() => setBuka(buka === it.perjadin_id ? null : it.perjadin_id))} className="cursor-pointer space-y-2 rounded-lg border border-slate-200 bg-white p-3 shadow-sm hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
             <div className="flex items-center justify-between gap-2">
-              <div className="font-medium text-gray-900">Laporan ke-{it.perjadin_ke}{it.petugas_nama ? ` · ${it.petugas_nama}` : ""}</div>
-              <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${WARNA[it.status_laporan] ?? WARNA.DRAFT}`}>
-                {NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}
-              </span>
+              <div className="font-medium text-slate-900">Laporan ke-{it.perjadin_ke}{it.petugas_nama ? ` · ${it.petugas_nama}` : ""}</div>
+              <Status jenis={JENIS_LAPORAN[it.status_laporan] ?? "belum"}>{NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}</Status>
             </div>
-            <div className="text-sm text-gray-600">
+            <div className="text-sm text-slate-600">
               {formatTanggalKegiatan(it.tgl_berangkat, it.tgl_kembali)} · {it.lama_hari} hari
             </div>
-            <div className="text-sm text-gray-800">{lokasi(it)}</div>
+            <div className="text-sm text-slate-800">{lokasi(it)}</div>
             {it.status_laporan === "REVISI" && (
-              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
                 <p className="font-medium">Catatan dari pemeriksa</p>
                 <p className="whitespace-pre-line">{it.catatan_verifikasi || "Tidak ada catatan. Hubungi Operator."}</p>
               </div>
@@ -584,14 +576,14 @@ export default function LaporanKegiatan({
 
             {blokHasil(h)}
             {!h && info && info.dokumen.length > 0 && (
-              <div className="space-y-0.5 text-xs text-gray-600">
+              <div className="space-y-0.5 text-xs text-slate-600">
                 <div className="font-medium">Cetakan terakhir:</div>
                 {blokDokumen(it, info)}
               </div>
             )}
 
             {buka === it.perjadin_id && (
-              <div className="space-y-2 border-t border-gray-100 pt-2 text-sm text-gray-700">
+              <div className="space-y-2 border-t border-slate-100 pt-2 text-sm text-slate-700">
                 <div className="whitespace-pre-line">Dikunjungi: {it.nama_dikunjungi}</div>
                 <ol className="list-decimal space-y-0.5 pl-5">
                   {it.kegiatan.map((b) => (

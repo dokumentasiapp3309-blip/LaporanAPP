@@ -2,6 +2,7 @@
 
 import { Sibuk, Skeleton, toast } from "@/components/umpan-balik";
 import { useCallback, useEffect, useState } from "react";
+import { Dialog, JudulHalaman, KeadaanGagal, KeadaanKosong, Status } from "@/components/ui";
 import MenuAksi, { klikBaris } from "@/components/MenuAksi";
 import { IkonFilter, IkonTambah } from "@/components/ikon";
 import { KATEGORI_NILAI, SKALA_MAX, SKALA_MIN, TARGET_PERAN } from "@/lib/validators";
@@ -17,9 +18,7 @@ function kirim(method: string, body: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
-const INPUT = "w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
-const BTN_UTAMA = "rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
-const BTN_SEKUNDER = "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50";
+const INPUT = "min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 sm:min-h-9";
 
 interface Indikator {
   indikator_id: string;
@@ -128,19 +127,31 @@ export default function IndikatorClient() {
   }
 
   return (
-    <main className="mx-auto max-w-6xl p-4 sm:p-6">
-      <h1 className="text-xl font-semibold text-gray-900">Indikator Nilai</h1>
-      <p className="mt-1 text-sm text-gray-500">
-        Pertanyaan penilaian &amp; supervisi bersifat global. Skala bintang {SKALA_MIN}–{SKALA_MAX}, bobot sama.
-      </p>
+    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <JudulHalaman
+        judul="Indikator Nilai"
+        keterangan={<>Pertanyaan penilaian &amp; supervisi bersifat global. Skala bintang {SKALA_MIN}–{SKALA_MAX}, bobot sama.</>}
+        aksi={
+          <button
+            type="button"
+            onClick={() => {
+              setGalatForm("");
+              setForm({ ...FORM_KOSONG, target_peran: fPeran || "PETUGAS", kategori: fKategori || "PENILAIAN" });
+            }}
+            className="ui-btn ui-btn-utama"
+          >
+            <IkonTambah /> Tambah indikator
+          </button>
+        }
+      />
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-        <button type="button" aria-label="Filter" title="Filter" aria-expanded={bukaFilter} onClick={() => setBukaFilter(!bukaFilter)} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white hover:bg-gray-50 sm:min-h-9 sm:min-w-9">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" aria-label="Filter" title="Filter" aria-expanded={bukaFilter} onClick={() => setBukaFilter(!bukaFilter)} className="ui-btn ui-btn-sekunder relative min-w-11 !px-2.5 sm:min-w-9">
           <IkonFilter />
           {(fPeran || fKategori || fAktif) && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-blue-600" />}
         </button>
         <div className={`order-last w-full flex-wrap gap-2 ${bukaFilter ? "flex" : "hidden"}`}>
-          <select value={fPeran} onChange={(e) => setFPeran(e.target.value)} className={`${INPUT} w-auto`} aria-label="Filter target peran">
+          <select value={fPeran} onChange={(e) => setFPeran(e.target.value)} className={INPUT} aria-label="Filter target peran">
             <option value="">Semua peran</option>
             {TARGET_PERAN.map((t) => (
               <option key={t} value={t}>
@@ -148,7 +159,7 @@ export default function IndikatorClient() {
               </option>
             ))}
           </select>
-          <select value={fKategori} onChange={(e) => setFKategori(e.target.value)} className={`${INPUT} w-auto`} aria-label="Filter kategori">
+          <select value={fKategori} onChange={(e) => setFKategori(e.target.value)} className={INPUT} aria-label="Filter kategori">
             <option value="">Semua kategori</option>
             {KATEGORI_NILAI.map((t) => (
               <option key={t} value={t}>
@@ -156,28 +167,19 @@ export default function IndikatorClient() {
               </option>
             ))}
           </select>
-          <select value={fAktif} onChange={(e) => setFAktif(e.target.value)} className={`${INPUT} w-auto`} aria-label="Filter status">
+          <select value={fAktif} onChange={(e) => setFAktif(e.target.value)} className={INPUT} aria-label="Filter status">
             <option value="">Semua status</option>
             <option value="true">Aktif</option>
             <option value="false">Nonaktif</option>
           </select>
         </div>
-        <button
-          onClick={() => {
-            setGalatForm("");
-            setForm({ ...FORM_KOSONG, target_peran: fPeran || "PETUGAS", kategori: fKategori || "PENILAIAN" });
-          }}
-          className={`${BTN_UTAMA} inline-flex min-h-11 items-center gap-2 sm:min-h-9`}
-        >
-          <IkonTambah /> Tambah indikator
-        </button>
       </div>
 
-      {galat && <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galat}</div>}
+      {galat && <KeadaanGagal pesan={galat} onCobaLagi={() => void muat()} />}
 
-      <div className="mt-4 rounded-lg border border-gray-200 bg-white shadow-sm">
+      <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
         <table className="ui-daftar min-w-full text-sm">
-          <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600">
+          <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
             <tr>
               <th className="px-4 py-3">Peran yang dinilai</th>
               <th className="px-4 py-3">Kategori</th>
@@ -187,23 +189,23 @@ export default function IndikatorClient() {
               <th className="px-4 py-3"><span className="sr-only">Aksi</span></th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-slate-100">
             {memuat && (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-gray-500">
+                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                   <Skeleton />
                 </td>
               </tr>
             )}
             {!memuat && items.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-gray-500">
-                  Belum ada indikator.
+                <td colSpan={6} className="p-4">
+                  <KeadaanKosong>Belum ada indikator.</KeadaanKosong>
                 </td>
               </tr>
             )}
             {items.map((i) => (
-              <tr key={i.indikator_id} {...klikBaris(() => bukaUbah(i))} className={i.is_aktif ? "" : "bg-gray-50 text-gray-500"}>
+              <tr key={i.indikator_id} {...klikBaris(() => bukaUbah(i))} className={i.is_aktif ? "" : "bg-slate-50 text-slate-500"}>
                 <td data-label="Peran" className="px-4 py-3">{i.target_peran}</td>
                 <td data-label="Kategori" className="px-4 py-3">{i.kategori}</td>
                 <td data-label="Urutan" className="px-4 py-3">{i.urutan ?? "-"}</td>
@@ -213,9 +215,7 @@ export default function IndikatorClient() {
                   </button>
                 </td>
                 <td className="px-4 py-3">
-                  <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${i.is_aktif ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-600"}`}>
-                    {i.is_aktif ? "Aktif" : "Nonaktif"}
-                  </span>
+                  {i.is_aktif ? "Aktif" : <Status jenis="netral">Nonaktif</Status>}
                 </td>
                 <td data-aksi className="px-4 py-3 text-right">
                   <MenuAksi
@@ -231,66 +231,65 @@ export default function IndikatorClient() {
       </div>
 
       {form && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
-          <div className="my-8 w-full max-w-xl rounded-lg bg-white shadow-xl" role="dialog" aria-modal="true" aria-label="Form indikator">
-            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
-              <h2 className="text-base font-semibold text-gray-900">{form.indikator_id ? "Ubah indikator" : "Tambah indikator"}</h2>
-              <button onClick={() => setForm(null)} aria-label="Tutup" className="rounded p-1 text-gray-500 hover:bg-gray-100">
-                ✕
+        <Dialog
+          judul={form.indikator_id ? "Ubah indikator" : "Tambah indikator"}
+          maks="max-w-xl"
+          onTutup={() => {
+            if (!menyimpan) setForm(null);
+          }}
+          aksi={
+            <>
+              <button type="button" onClick={() => setForm(null)} disabled={menyimpan} className="ui-btn ui-btn-sekunder">
+                Batal
               </button>
-            </div>
-            <div className="space-y-4 p-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-gray-700">Peran yang dinilai</span>
-                  <select value={form.target_peran} onChange={(e) => setForm({ ...form, target_peran: e.target.value })} className={INPUT}>
-                    {TARGET_PERAN.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-gray-700">Kategori</span>
-                  <select value={form.kategori} onChange={(e) => setForm({ ...form, kategori: e.target.value })} className={INPUT}>
-                    {KATEGORI_NILAI.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+              <button type="button" onClick={simpan} disabled={menyimpan} className="ui-btn ui-btn-utama">
+                {menyimpan ? <Sibuk>Menyimpan...</Sibuk> : "Simpan"}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
               <label className="block">
-                <span className="mb-1 block text-sm font-medium text-gray-700">Pertanyaan</span>
-                <textarea value={form.pertanyaan} onChange={(e) => setForm({ ...form, pertanyaan: e.target.value })} rows={3} maxLength={300} className={INPUT} placeholder="mis. Ketepatan waktu penyelesaian pencacahan" />
-                <span className="mt-1 block text-xs text-gray-500">{form.pertanyaan.length}/300. Dinilai dengan bintang {SKALA_MIN}–{SKALA_MAX}.</span>
+                <span className="mb-1 block text-sm font-medium text-slate-700">Peran yang dinilai</span>
+                <select value={form.target_peran} onChange={(e) => setForm({ ...form, target_peran: e.target.value })} className={`${INPUT} w-full`}>
+                  {TARGET_PERAN.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
               </label>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-gray-700">Urutan (opsional)</span>
-                  <input value={form.urutan} onChange={(e) => setForm({ ...form, urutan: e.target.value })} inputMode="numeric" placeholder="otomatis" className={INPUT} />
-                </label>
-                <label className="flex items-end gap-2 pb-2 text-sm text-gray-700">
-                  <input type="checkbox" checked={form.is_aktif} onChange={(e) => setForm({ ...form, is_aktif: e.target.checked })} />
-                  Aktif
-                </label>
-              </div>
-
-              {galatForm && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galatForm}</div>}
-
-              <div className="flex justify-end gap-2">
-                <button onClick={() => setForm(null)} className={BTN_SEKUNDER}>
-                  Batal
-                </button>
-                <button onClick={simpan} disabled={menyimpan} className={BTN_UTAMA}>
-                  {menyimpan ? <Sibuk>Menyimpan...</Sibuk> : "Simpan"}
-                </button>
-              </div>
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium text-slate-700">Kategori</span>
+                <select value={form.kategori} onChange={(e) => setForm({ ...form, kategori: e.target.value })} className={`${INPUT} w-full`}>
+                  {KATEGORI_NILAI.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium text-slate-700">Pertanyaan</span>
+              <textarea value={form.pertanyaan} onChange={(e) => setForm({ ...form, pertanyaan: e.target.value })} rows={3} maxLength={300} className={`${INPUT} w-full`} placeholder="mis. Ketepatan waktu penyelesaian pencacahan" />
+              <span className="mt-1 block text-xs text-slate-500">{form.pertanyaan.length}/300. Dinilai dengan bintang {SKALA_MIN}–{SKALA_MAX}.</span>
+            </label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block">
+                <span className="mb-1 block text-sm font-medium text-slate-700">Urutan (opsional)</span>
+                <input value={form.urutan} onChange={(e) => setForm({ ...form, urutan: e.target.value })} inputMode="numeric" placeholder="otomatis" className={`${INPUT} w-full`} />
+              </label>
+              <label className="flex items-end gap-2 pb-2 text-sm text-slate-700">
+                <input type="checkbox" checked={form.is_aktif} onChange={(e) => setForm({ ...form, is_aktif: e.target.checked })} />
+                Aktif
+              </label>
+            </div>
+
+            {galatForm && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galatForm}</div>}
           </div>
-        </div>
+        </Dialog>
       )}
     </main>
   );

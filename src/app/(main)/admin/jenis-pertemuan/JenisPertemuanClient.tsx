@@ -2,6 +2,7 @@
 
 import { toast, Skeleton } from "@/components/umpan-balik";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { JudulHalaman, KeadaanGagal, KeadaanKosong, Status } from "@/components/ui";
 import MenuAksi, { klikBaris } from "@/components/MenuAksi";
 
 async function api<T>(method: string, body?: unknown): Promise<T> {
@@ -15,9 +16,7 @@ async function api<T>(method: string, body?: unknown): Promise<T> {
   return j as T;
 }
 
-const INPUT = "rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
-const BTN_UTAMA = "rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
-const BTN_SEKUNDER = "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50";
+const INPUT = "min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 sm:min-h-9";
 const KATEGORI: Record<string, string> = { PELATIHAN: "Pelatihan (tab Pelatihan)", EVALUASI: "Evaluasi (tab Lapangan)" };
 
 interface Jenis {
@@ -77,11 +76,10 @@ export default function JenisPertemuanClient() {
   const kosongkan = () => setForm({ nama: "", kategori: "PELATIHAN" });
 
   return (
-    <main className="mx-auto max-w-6xl p-4 sm:p-6">
-      <h1 className="text-xl font-semibold text-gray-900">Jenis Pertemuan</h1>
-      <p className="mt-1 text-sm text-gray-500">Pilihan jenis untuk sesi pelatihan dan rapat evaluasi di dalam kegiatan.</p>
+    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <JudulHalaman judul="Jenis Pertemuan" keterangan="Pilihan jenis untuk sesi pelatihan dan rapat evaluasi di dalam kegiatan." />
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-4">
         <input ref={inputNama} value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} maxLength={80} placeholder="Nama jenis" aria-label="Nama jenis" className={`${INPUT} w-full sm:w-72`} />
         <select value={form.kategori} onChange={(e) => setForm({ ...form, kategori: e.target.value })} aria-label="Kategori" className={INPUT}>
           {Object.entries(KATEGORI).map(([k, v]) => (
@@ -90,21 +88,21 @@ export default function JenisPertemuanClient() {
             </option>
           ))}
         </select>
-        <button onClick={() => jalankan(form.jenis_pertemuan_id ? "PUT" : "POST", form, kosongkan)} disabled={sibuk || !form.nama.trim()} className={BTN_UTAMA}>
+        <button onClick={() => jalankan(form.jenis_pertemuan_id ? "PUT" : "POST", form, kosongkan)} disabled={sibuk || !form.nama.trim()} className="ui-btn ui-btn-utama">
           {form.jenis_pertemuan_id ? "Simpan" : "Tambah"}
         </button>
         {form.jenis_pertemuan_id && (
-          <button onClick={kosongkan} className={BTN_SEKUNDER}>
+          <button onClick={kosongkan} className="ui-btn ui-btn-sekunder">
             Batal
           </button>
         )}
       </div>
 
-      {galat && <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galat}</div>}
+      {galat && <KeadaanGagal pesan={galat} onCobaLagi={() => { setGalat(""); void muat(); }} />}
 
-      <div className="mt-4 rounded-lg border border-gray-200 bg-white shadow-sm">
+      <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
         <table className="ui-daftar min-w-full text-sm">
-          <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600">
+          <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
             <tr>
               <th className="px-4 py-3">Nama</th>
               <th className="px-4 py-3">Kategori</th>
@@ -112,23 +110,23 @@ export default function JenisPertemuanClient() {
               <th className="px-4 py-3"><span className="sr-only">Aksi</span></th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-slate-100">
             {(memuat || items.length === 0) && (
               <tr>
-                <td colSpan={4} className="px-4 py-6 text-center text-gray-500">
-                  {memuat ? <Skeleton /> : "Belum ada jenis pertemuan."}
+                <td colSpan={4} className="p-4">
+                  {memuat ? <Skeleton /> : <KeadaanKosong>Belum ada jenis pertemuan.</KeadaanKosong>}
                 </td>
               </tr>
             )}
             {items.map((i) => (
-              <tr key={i.jenis_pertemuan_id} {...klikBaris(() => ubah(i))} className={i.is_aktif ? "" : "bg-gray-50 text-gray-500"}>
+              <tr key={i.jenis_pertemuan_id} {...klikBaris(() => ubah(i))} className={i.is_aktif ? "" : "bg-slate-50 text-slate-500"}>
                 <td className="px-4 py-3">
                   <button type="button" onClick={() => ubah(i)} className="text-left font-medium">
                     {i.nama}
                   </button>
                 </td>
                 <td className="px-4 py-3">{KATEGORI[i.kategori] ?? i.kategori}</td>
-                <td className="px-4 py-3">{i.is_aktif ? "Aktif" : "Nonaktif"}</td>
+                <td className="px-4 py-3">{i.is_aktif ? "Aktif" : <Status jenis="netral">Nonaktif</Status>}</td>
                 <td data-aksi className="px-4 py-3 text-right">
                   <MenuAksi
                     label={`Lainnya untuk ${i.nama}`}

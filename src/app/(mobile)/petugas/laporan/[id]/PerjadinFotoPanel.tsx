@@ -124,7 +124,7 @@ export default function PerjadinFotoPanel({
   const penuh = items.length >= maks;
   return (
     <div className="space-y-3">
-      <div className="text-sm text-gray-600">
+      <div className="text-sm text-slate-600">
         Foto dokumentasi ({termuat ? `${items.length}/${maks}` : "…"}). Minimal {MIN_FOTO_PERJADIN} foto untuk mengajukan laporan.
       </div>
       {galatMuat && (
@@ -135,7 +135,7 @@ export default function PerjadinFotoPanel({
       )}
       <div className="grid grid-cols-3 gap-2 lg:grid-cols-5">
         {items.map((f) => (
-          <div key={f.foto_id} className="relative overflow-hidden rounded-lg border border-gray-200 bg-gray-100">
+          <div key={f.foto_id} className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
             <FotoThumb thumbUrl={f.thumb_url} fileUrl={f.drive_url} alt={`Foto ${f.urutan}`} label={`Foto ${f.urutan}`} />
             {bisaUbah && (
               <button
@@ -159,7 +159,7 @@ export default function PerjadinFotoPanel({
             type="button"
             disabled={sibuk || penuh || !termuat}
             onClick={() => kamera.current?.click()}
-            className="rounded-lg bg-blue-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50 lg:hidden"
+            className="ui-btn ui-btn-utama min-h-12 lg:hidden"
           >
             Ambil foto
           </button>
@@ -167,14 +167,14 @@ export default function PerjadinFotoPanel({
             type="button"
             disabled={sibuk || penuh || !termuat}
             onClick={() => galeri.current?.click()}
-            className="rounded-lg border border-blue-600 px-3 py-3 text-sm font-medium text-blue-700 disabled:opacity-50"
+            className="ui-btn ui-btn-sekunder min-h-12"
           >
             <span className="lg:hidden">Pilih dari galeri</span>
             <span className="hidden lg:inline">Pilih foto dari komputer</span>
           </button>
         </div>
       )}
-      {naik ? <ProgressUpload {...naik} /> : sibuk && <p className="text-sm text-gray-600"><Sibuk>Memproses…</Sibuk></p>}
+      {naik ? <ProgressUpload {...naik} /> : sibuk && <p className="text-sm text-slate-600"><Sibuk>Memproses…</Sibuk></p>}
       {galat && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{galat}</p>}
     </div>
   );

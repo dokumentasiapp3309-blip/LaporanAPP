@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { MODE_GLOBAL_KAB } from "@/lib/sampel-alih";
 import { konfirmasi, toast, TombolProses, Skeleton } from "@/components/umpan-balik";
-import { KeadaanGagal } from "@/components/ui";
+import { KeadaanGagal, Status } from "@/components/ui";
 
 /**
  * P5.4c — Antrean "Perlu pengalihan" (Aturan 15, mode `GLOBAL_KAB`) di tab Tahap 3, dirender oleh `SampelTugasPanel`.
@@ -149,9 +149,9 @@ export default function AntreanPengalihanPanel({
   return (
     <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-sm font-semibold text-amber-900">Perlu pengalihan ({data.total})</h4>
+        <h4 className="text-base font-semibold text-amber-900">Perlu pengalihan ({data.total})</h4>
         {(data.arsip || hanyaLihat) && (
-          <span className="rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+          <span className="rounded-md bg-amber-100/80 px-2 py-0.5 text-xs font-medium text-amber-800">
             {data.arsip ? "Diarsipkan · Hanya-lihat" : "Hanya-lihat"}
           </span>
         )}
@@ -168,7 +168,7 @@ export default function AntreanPengalihanPanel({
       )}
       {data.total === 0 && <p className="mt-2.5 text-xs text-amber-900/70">Tidak ada sampel yang perlu dialihkan.</p>}
       {data.total > data.items.length && (
-        <p className="mt-2.5 text-xs text-gray-600">
+        <p className="mt-2.5 text-xs text-slate-600">
           Menampilkan {data.items.length} dari {data.total.toLocaleString("id-ID")} sampel.
         </p>
       )}
@@ -182,20 +182,18 @@ export default function AntreanPengalihanPanel({
               <div className="flex flex-wrap items-start justify-between gap-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm font-semibold text-gray-900">{it.utama.nama_responden}</span>
-                    <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-amber-100 text-amber-800">Non-respon</span>
+                    <span className="text-sm font-semibold text-slate-900">{it.utama.nama_responden}</span>
+                    <Status jenis="revisi">Non-respon</Status>
                     {it.ditandai_habis && (
-                      <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-red-100 text-red-700">
-                        Cadangan petugas habis
-                      </span>
+                      <Status jenis="revisi">Cadangan petugas habis</Status>
                     )}
                   </div>
-                  <p className="mt-1 text-xs text-gray-500">
+                  <p className="mt-1 text-xs text-slate-500">
                     {[it.utama.alamat, it.utama.nama_desa, it.utama.nama_kec].filter(Boolean).join(", ") || "-"}
                     {it.utama.nks ? ` · NKS ${it.utama.nks}` : ""}
                     {it.utama.no_urut_ruta ? ` · Ruta ${it.utama.no_urut_ruta}` : ""}
                   </p>
-                  <p className="mt-0.5 text-xs text-gray-500">Petugas: {it.petugas_asal?.nama || "-"}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">Petugas: {it.petugas_asal?.nama || "-"}</p>
                   {it.utama.alasan_non_respon && <p className="mt-0.5 text-xs text-amber-700">Alasan: {it.utama.alasan_non_respon}</p>}
                 </div>
                 {!data.arsip && !hanyaLihat && (
@@ -203,7 +201,7 @@ export default function AntreanPengalihanPanel({
                     type="button"
                     disabled={kirim}
                     onClick={() => bukaItem(id)}
-                    className="shrink-0 rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-xs font-medium text-purple-700 hover:bg-purple-50 disabled:opacity-50"
+                    className="ui-btn ui-btn-sekunder shrink-0"
                   >
                     {aktif ? "Tutup" : "Alihkan"}
                   </button>
@@ -211,15 +209,15 @@ export default function AntreanPengalihanPanel({
               </div>
 
               {aktif && (
-                <div className="mt-3 space-y-2.5 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                <div className="mt-3 space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3">
                   {it.rekomendasi.length === 0 && (
-                    <p className="text-xs text-gray-500">Tidak ada cadangan petugas lain yang tersedia.</p>
+                    <p className="text-xs text-slate-500">Tidak ada cadangan petugas lain yang tersedia.</p>
                   )}
                   {it.rekomendasi.map((t) => (
-                    <div key={t.tugas_id ?? "bebas"} className="rounded-lg border border-gray-200 bg-white p-2.5">
-                      <p className="text-xs font-semibold text-gray-900">
+                    <div key={t.tugas_id ?? "bebas"} className="rounded-lg border border-slate-200 bg-white p-2.5">
+                      <p className="text-xs font-semibold text-slate-900">
                         {t.petugas_nama || "Tanpa pemilik"}
-                        <span className="ml-1 font-normal text-gray-500">
+                        <span className="ml-1 font-normal text-slate-500">
                           · sisa cadangan {t.sisa}
                           {t.sama_desa > 0 ? ` · ${t.sama_desa} satu desa` : ""}
                           {t.sama_kec > 0 ? ` · ${t.sama_kec} satu kecamatan` : ""}
@@ -230,7 +228,7 @@ export default function AntreanPengalihanPanel({
                           <label
                             key={c.sampel_id}
                             className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 text-xs transition-colors ${
-                              cadId === c.sampel_id ? "border-purple-400 bg-purple-50/40" : "border-gray-200 hover:bg-gray-50"
+                              cadId === c.sampel_id ? "border-purple-400 bg-purple-50/40" : "border-slate-200 hover:bg-slate-50"
                             }`}
                           >
                             <input
@@ -241,14 +239,14 @@ export default function AntreanPengalihanPanel({
                               className="mt-0.5"
                             />
                             <span>
-                              <span className="font-medium text-gray-900">{c.nama_responden}</span>
+                              <span className="font-medium text-slate-900">{c.nama_responden}</span>
                               {c.sama_desa ? (
                                 <span className="ml-1 text-emerald-700">(satu desa)</span>
                               ) : c.sama_kec ? (
                                 <span className="ml-1 text-blue-700">(satu kecamatan)</span>
                               ) : null}
                               <br />
-                              <span className="text-gray-500">
+                              <span className="text-slate-500">
                                 {[c.alamat, c.nama_desa, c.nama_kec].filter(Boolean).join(", ") || "-"}
                                 {c.nks ? ` · NKS ${c.nks}` : ""}
                               </span>

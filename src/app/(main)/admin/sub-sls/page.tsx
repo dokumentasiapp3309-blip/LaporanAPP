@@ -10,7 +10,7 @@ import SubSlsClient from "./SubSlsClient";
  */
 export default function AdminSubSlsPage() {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 text-sm text-gray-500 sm:p-6"><Skeleton /></main>}>
+    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 text-sm text-slate-500 sm:p-6"><Skeleton /></main>}>
       <Isi />
     </Suspense>
   );

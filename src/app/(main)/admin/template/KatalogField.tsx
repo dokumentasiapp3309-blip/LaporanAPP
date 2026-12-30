@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { KATALOG_FIELD, KODE_DOKUMEN, NAMA_GRUP, type GrupKatalog, type KodeDokumen } from "@/lib/field-katalog";
 
-const INPUT = "min-h-11 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const INPUT = "min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
 
 export default function KatalogField() {
   const [cari, setCari] = useState("");
@@ -30,7 +30,7 @@ export default function KatalogField() {
 
   return (
     <div className="space-y-4">
-      <details className="text-sm text-gray-600">
+      <details className="text-sm text-slate-600">
         <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Cara pakai</summary>
         <p>
         Salin field lalu tempel di Google Docs. Tulis dengan huruf kapital (mis. <code className="rounded bg-white px-1">{"{{NAMA}}"}</code>) agar isinya
@@ -58,21 +58,21 @@ export default function KatalogField() {
       </div>
 
       {galat && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{galat}</div>}
-      <p className="text-xs text-gray-500">{items.length} field</p>
+      <p className="text-xs text-slate-500">{items.length} field</p>
 
-      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+      <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
         <table className="ui-daftar w-full text-sm">
-          <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600">
+          <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
             <tr>
               <th className="px-4 py-3">Field</th>
               <th className="px-4 py-3">Keterangan</th>
               <th className="px-4 py-3">Rincian</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-slate-100">
             {items.length === 0 && (
               <tr>
-                <td colSpan={3} className="px-4 py-6 text-center text-gray-500">Tidak ada field yang cocok.</td>
+                <td colSpan={3} className="px-4 py-6 text-center text-slate-500">Tidak ada field yang cocok.</td>
               </tr>
             )}
             {items.map((f) => {
@@ -83,15 +83,15 @@ export default function KatalogField() {
                 <tr key={f.kunci} className="align-top">
                   <td className="px-4 py-3">
                     <code className="break-all text-xs">{teks}</code>
-                    <button onClick={() => salin(teks)} className="ml-2 min-h-11 min-w-16 rounded border border-gray-300 px-2 sm:min-h-8 text-xs text-gray-700 hover:bg-gray-50">
+                    <button onClick={() => salin(teks)} type="button" className="ui-btn ui-btn-sekunder ml-2 min-w-16">
                       {tersalin === teks ? "Tersalin" : "Salin"}
                     </button>
                   </td>
                   <td className="px-4 py-3">
                     {f.label}
-                    <span className="block text-xs text-gray-400">{NAMA_GRUP[f.grup]}</span>
+                    <span className="block text-xs text-slate-500">{NAMA_GRUP[f.grup]}</span>
                   </td>
-                  <td className="px-4 py-3 text-xs text-gray-600">
+                  <td className="px-4 py-3 text-xs text-slate-600">
                     <details>
                       <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Contoh dan pemakaian</summary>
                       <p>Contoh: {f.contoh}</p>

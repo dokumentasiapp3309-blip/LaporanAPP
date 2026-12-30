@@ -126,19 +126,19 @@ export default function FotoThumb({ thumbUrl, fileUrl, alt, label }: Props) {
           // eslint-disable-next-line @next/next/no-img-element
           <img src={src} alt={alt} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
         ) : status === "gagal" ? (
-          <span className="flex h-full flex-col items-center justify-center gap-0.5 px-1 text-center text-[11px] leading-tight text-slate-500">
+          <span className="flex h-full flex-col items-center justify-center gap-0.5 px-1 text-center text-xs leading-tight text-slate-500">
             <span>{label}</span>
             <span className="font-medium text-blue-700 underline">Buka foto</span>
           </span>
         ) : (
-          <span className="flex h-full items-center justify-center text-[11px] text-slate-400">Memuat…</span>
+          <span className="flex h-full items-center justify-center text-xs text-slate-400">Memuat…</span>
         )}
       </a>
       {status === "gagal" && sumber.length > 0 && (
         <button
           type="button"
           onClick={() => setUlang((u) => u + 1)}
-          className="absolute bottom-1 left-1 rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 shadow-sm"
+          className="absolute bottom-1 left-1 rounded bg-white/90 px-1.5 py-0.5 text-xs font-medium text-slate-700 shadow-sm"
         >
           Coba lagi
         </button>

@@ -2,6 +2,7 @@
 
 import { Suspense } from "react";
 import PenilaianPanel from "@/app/(main)/kegiatan/[id]/PenilaianPanel";
+import { JudulHalaman, KeadaanGagal } from "@/components/ui";
 import { Skeleton } from "@/components/umpan-balik";
 import { formatTanggalKegiatan } from "@/lib/format-tanggal";
 import { useDesktop } from "../../useDesktop";
@@ -35,15 +36,8 @@ function Isi() {
 
   return (
     <div className="space-y-3">
-      <h1 className="text-lg font-semibold text-slate-900">Penilaian</h1>
-      {galat && (
-        <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
-          {galat}{" "}
-          <button type="button" onClick={muat} className="font-semibold underline">
-            Coba lagi
-          </button>
-        </p>
-      )}
+      <JudulHalaman judul="Penilaian" />
+      {galat && <KeadaanGagal pesan={galat} onCobaLagi={muat} />}
       {!(galat && !items) && (
         <DaftarProgres
           onBuka={pilih.buka}

@@ -23,7 +23,7 @@ interface Pratinjau {
 }
 
 const TAMPIL = 200;
-const TOMBOL = "rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
+const TOMBOL = "ui-btn ui-btn-utama";
 
 export default function BagiSlsMassal(props: {
   kegiatanId: string;
@@ -109,12 +109,12 @@ export default function BagiSlsMassal(props: {
           if (asalKetik) setPratinjau(null);
         }}
         placeholder={"Ketik atau tempel ID SLS 16 digit, satu per baris atau dipisah koma\n3309010001000400\n3309010001000500"}
-        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-mono text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
       />
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          className={TOMBOL}
+          className={pratinjau ? "ui-btn ui-btn-sekunder" : TOMBOL}
           disabled={proses || !props.tugasId || !jumlahKetik}
           onClick={() => void periksa(JSON.stringify({ entri: [{ tugas_id: props.tugasId, teks }] }), true, true)}
         >
@@ -123,22 +123,22 @@ export default function BagiSlsMassal(props: {
         {!props.tugasId && jumlahKetik > 0 && <span className="text-xs text-amber-800">Pilih Pencacah dulu.</span>}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2 text-sm">
-        <span className="text-gray-700">Banyak petugas sekaligus:</span>
-        <a href={url} className="rounded-lg border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50">
+      <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 text-sm">
+        <span className="text-slate-700">Banyak petugas sekaligus:</span>
+        <a href={url} className="ui-btn ui-btn-sekunder">
           Unduh template
         </a>
-        <button type="button" disabled={proses} onClick={() => berkasRef.current?.click()} className="rounded-lg border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+        <button type="button" disabled={proses} onClick={() => berkasRef.current?.click()} className="ui-btn ui-btn-sekunder">
           Unggah template
         </button>
         <input ref={berkasRef} type="file" accept=".xlsx" className="hidden" onChange={(e) => void periksaBerkas(e.target.files?.[0])} />
       </div>
 
-      {proses && <p className="text-xs text-gray-500">Memproses…</p>}
+      {proses && <p className="text-xs text-slate-500">Memproses…</p>}
 
       {pratinjau && (
         <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-2">
-          <p className="text-xs font-medium text-gray-800">
+          <p className="text-xs font-medium text-slate-800">
             Pratinjau (belum disimpan):{" "}
             {(Object.keys(LABEL_KET_BAGI) as KetBagi[])
               .filter((k) => hitung(k))
@@ -150,25 +150,25 @@ export default function BagiSlsMassal(props: {
               {g}
             </p>
           ))}
-          <ul className="max-h-60 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200 bg-white text-xs">
+          <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 bg-white text-xs">
             {urut.slice(0, TAMPIL).map((b) => (
               <li key={`${b.id_sub_sls}|${b.tugas_id}`} className="flex flex-wrap items-center justify-between gap-1 px-3 py-1.5">
                 <span className="min-w-0">
-                  <span className="block font-medium text-gray-900">{[b.nama_sls, b.nama_desa, b.nama_kec].filter(Boolean).join(", ") || b.id_sub_sls}</span>
-                  <span className="block text-gray-500">
+                  <span className="block font-medium text-slate-900">{[b.nama_sls, b.nama_desa, b.nama_kec].filter(Boolean).join(", ") || b.id_sub_sls}</span>
+                  <span className="block text-slate-500">
                     {b.id_sub_sls} → {props.namaPetugas.get(b.tugas_id) ?? ""}
                   </span>
                 </span>
-                <span className={`rounded px-1.5 py-0.5 font-medium ${ketGalat(b.ket) ? "bg-red-100 text-red-700" : b.ket === "PINDAH" || b.ket === "TERKUNCI" ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-700"}`}>
+                <span className={`rounded px-1.5 py-0.5 font-medium ${ketGalat(b.ket) ? "bg-red-100 text-red-700" : b.ket === "PINDAH" || b.ket === "TERKUNCI" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}`}>
                   {LABEL_KET_BAGI[b.ket]}
                   {(b.ket === "PINDAH" || b.ket === "TERKUNCI") && b.pemilik_lama ? `: ${b.pemilik_lama}` : ""}
                 </span>
               </li>
             ))}
           </ul>
-          {urut.length > TAMPIL && <p className="text-xs text-gray-500">{urut.length - TAMPIL} baris lain tidak ditampilkan.</p>}
+          {urut.length > TAMPIL && <p className="text-xs text-slate-500">{urut.length - TAMPIL} baris lain tidak ditampilkan.</p>}
           {hitung("PINDAH") > 0 && (
-            <label className="flex items-center gap-2 text-xs text-gray-800">
+            <label className="flex items-center gap-2 text-xs text-slate-800">
               <input type="checkbox" checked={pindahkan} onChange={(e) => setPindahkan(e.target.checked)} />
               Pindahkan {hitung("PINDAH")} SLS yang dipegang orang lain
             </label>
@@ -178,7 +178,7 @@ export default function BagiSlsMassal(props: {
             <button type="button" className={TOMBOL} disabled={proses || adaGalat || !akanDisimpan} onClick={() => void simpan()}>
               Simpan {akanDisimpan || ""} SLS
             </button>
-            <button type="button" onClick={() => setPratinjau(null)} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700">
+            <button type="button" onClick={() => setPratinjau(null)} className="ui-btn ui-btn-sekunder">
               Batal
             </button>
           </div>

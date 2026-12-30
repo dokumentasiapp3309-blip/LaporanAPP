@@ -1,15 +1,16 @@
 "use client";
 // FD.6 — modal "Dokumen lain": centang dokumen yang akan dibuat / dibuat ulang. Yang terkunci tidak pernah dikirim.
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useLapis } from "@/components/tombolKembali";
 import { KODE_SPJ_AKTIF, NAMA_SPJ } from "@/lib/spj";
+import { Dialog } from "@/components/ui";
 
 export interface SuratTugas {
   pdf_url: string | null;
   docx_url: string | null;
 }
 
-const tautan = "font-medium text-blue-700 underline";
+const tautan = "inline-flex min-h-11 items-center font-medium text-blue-700 underline";
 const Buka = ({ pdf, docx }: { pdf: string | null; docx: string | null }) => (
   <span className="flex gap-3">
     {pdf && <a href={pdf} target="_blank" rel="noreferrer" className={tautan}>Buka PDF</a>}
@@ -27,20 +28,15 @@ export default function DokumenLainModal({
   onCetak: (kode: string[]) => void;
   onTutup: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [pilih, setPilih] = useState<string[]>([]);
   const tutup = useLapis(true, () => tutup(onTutup));
-  useEffect(() => {
-    if (!ref.current?.open) ref.current?.showModal();
-  }, []);
   // Urutan cetak mengikuti urutan daftar. Bisa dicentang bila file sudah ada atau masih bisa dibuat.
   const bisa = (k: string) => (k === "SURAT_TUGAS" ? !!surat_tugas?.pdf_url : !terkunci[k] || dokumen.some((d) => d.kode_template === k && d.pdf_url));
   const kirim = [...KODE_SPJ_AKTIF, "SURAT_TUGAS"].filter((k) => pilih.includes(k) && bisa(k));
   const ganti = (k: string, ya: boolean) => setPilih((p) => (ya ? [...p, k] : p.filter((x) => x !== k)));
 
   return (
-    <dialog ref={ref} onClose={() => tutup(onTutup)} aria-label={judul} className="m-auto w-[min(34rem,calc(100%-2rem))] rounded-2xl bg-white p-4 text-sm text-slate-800 shadow-xl backdrop:bg-black/40">
-      <h2 className="text-base font-semibold text-slate-900">{judul}</h2>
+    <Dialog judul={judul} maks="max-w-xl" onTutup={() => tutup(onTutup)}>
       <p className="text-xs text-slate-500">Centang dokumen yang akan dicetak. Yang belum ada dibuat dulu.</p>
       <ul className="mt-2 divide-y divide-slate-100">
         {KODE_SPJ_AKTIF.map((k) => {
@@ -80,12 +76,12 @@ export default function DokumenLainModal({
           )}
         </li>
       </ul>
-      <div className="sticky -bottom-4 -mx-4 -mb-4 mt-3 flex justify-end gap-2 border-t border-slate-200 bg-white p-4">
-        <button type="button" onClick={() => tutup(onTutup)} className="min-h-11 rounded-lg border border-slate-300 px-3 py-2">Tutup</button>
-        <button type="button" disabled={kirim.length === 0} onClick={() => tutup(() => onCetak(kirim))} className="min-h-11 rounded-lg bg-blue-600 px-3 py-2 font-medium text-white disabled:opacity-50">
+      <div className="sticky -bottom-5 -mx-5 -mb-5 mt-3 flex justify-end gap-2 border-t border-slate-200 bg-white p-4">
+        <button type="button" onClick={() => tutup(onTutup)} className="ui-btn ui-btn-sekunder min-h-11">Tutup</button>
+        <button type="button" disabled={kirim.length === 0} onClick={() => tutup(() => onCetak(kirim))} className="ui-btn ui-btn-utama min-h-11">
           Cetak terpilih ({kirim.length})
         </button>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

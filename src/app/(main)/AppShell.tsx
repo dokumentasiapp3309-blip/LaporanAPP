@@ -105,10 +105,10 @@ function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
 
 function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: boolean; pathname: string }) {
   return (
-    <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
+    <nav aria-label="Navigasi utama" className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
       {NAV.filter((g) => !g.adminOnly || isAdmin).map((g) => (
         <div key={g.title}>
-          <p className="px-3 pb-2 text-xs font-semibold text-gray-500">{g.title}</p>
+          <p className="px-3 pb-2 text-xs font-semibold text-slate-500">{g.title}</p>
           <ul className="space-y-0.5">
             {g.items.filter((it) => !it.cariMitra || cariMitra).map((it) => {
               const aktif = pathname === it.href || pathname.startsWith(it.href + "/");
@@ -118,11 +118,11 @@ function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: b
                   <Link
                     href={it.href}
                     aria-current={aktif ? "page" : undefined}
-                    className={`${base} relative transition-colors ${aktif ? "bg-blue-100 font-semibold text-blue-800" : "text-gray-700 hover:bg-gray-100"}`}
+                    className={`${base} relative transition-colors ${aktif ? "bg-blue-100 font-semibold text-blue-800" : "text-slate-700 hover:bg-slate-100"}`}
                   >
                     {aktif && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-blue-600" aria-hidden="true" />}
                     <Icon d={it.icon} />
-                    {it.label}
+                    <span className="min-w-0 truncate">{it.label}</span>
                   </Link>
                 </li>
               );
@@ -162,7 +162,7 @@ function GantiTampilan({ tujuan, pindah }: { tujuan: ("petugas" | "pengawas")[];
         Ganti Tampilan
       </button>
       {buka && (
-        <div className="absolute inset-x-3 top-full z-10 mt-1 space-y-1 rounded-xl border border-gray-200 bg-white p-2 shadow-lg">
+        <div className="absolute inset-x-3 top-full z-10 mt-1 space-y-1 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
           {tujuan.map((t) => (
             <button key={t} type="button" onClick={() => pindah(t)} className="ui-btn ui-btn-link w-full">
               {t === "petugas" ? "Tampilan Petugas" : "Tampilan Pengawasan"}
@@ -244,24 +244,24 @@ export default function AppShell({
   const inisial = (nama || "?").trim().charAt(0).toUpperCase();
 
   const profil = (
-    <div className="border-t border-gray-200 p-3">
+    <div className="border-t border-slate-200 p-3">
       <div className="flex items-center gap-3 px-2 py-1.5">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
           {inisial}
         </div>
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-gray-900">{nama}</p>
-          <p className="truncate text-xs text-gray-500">
+          <p className="truncate text-sm font-medium text-slate-900">{nama}</p>
+          <p className="truncate text-xs text-slate-500">
             {idPegawai} · {isAdmin ? "Admin" : "Pengguna"}
           </p>
         </div>
       </div>
-      <div className="mt-2 border-t border-gray-100 pt-2">
+      <div className="mt-2 border-t border-slate-100 pt-2">
         <button
           type="button"
           onClick={logout}
           disabled={keluar}
-          className="flex min-h-11 w-full items-center gap-3 rounded-lg lg:min-h-9 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-50"
+          className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 lg:min-h-9"
         >
           <Icon d={ICON.logout} />
           {keluar ? "Keluar..." : "Keluar"}
@@ -273,18 +273,18 @@ export default function AppShell({
   const brand = (
     <Link href="/dashboard" className="flex items-center gap-2 px-5 py-4">
       <Logo />
-      <span className="text-base font-bold tracking-wide text-gray-900">{NAMA_APLIKASI}</span>
+      <span className="text-base font-bold tracking-wide text-slate-900">{NAMA_APLIKASI}</span>
     </Link>
   );
 
   return (
-    <div className="ui-main min-h-screen bg-gray-50 text-gray-900">
+    <div className="ui-main min-h-screen bg-slate-50 text-slate-900">
       <a href="#isi" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-blue-800 focus:shadow-lg">
         Lewati ke isi
       </a>
 
       {/* Sidebar desktop */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-gray-200 bg-white lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white lg:flex">
         {brand}
         {ganti}
         <Menu isAdmin={isAdmin} cariMitra={cariMitra} pathname={pathname} />
@@ -292,17 +292,17 @@ export default function AppShell({
       </aside>
 
       {/* Top bar mobile */}
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-gray-200 bg-white px-3 py-1.5 lg:hidden">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 lg:hidden">
         <button
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Buka menu"
           aria-expanded={open}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-700 transition-colors hover:bg-slate-100"
         >
           <Icon d={ICON.menu} className="h-5 w-5" />
         </button>
-        <span className="min-w-0 flex-1 truncate text-center text-sm font-semibold text-gray-900">{judulHalaman}</span>
+        <span className="min-w-0 flex-1 truncate text-center text-sm font-semibold text-slate-900">{judulHalaman}</span>
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">{inisial}</div>
       </header>
 
@@ -317,7 +317,7 @@ export default function AppShell({
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Tutup menu"
-                className="flex h-11 w-11 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100"
+                className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100"
               >
                 <Icon d={ICON.close} />
               </button>

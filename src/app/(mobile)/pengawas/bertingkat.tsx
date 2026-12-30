@@ -2,6 +2,7 @@
 /** Daftar bertingkat Pengawas: daftar kegiatan berprogres, lalu rincian satu kegiatan (?kegiatan=…). */
 import { useSearchParams } from "next/navigation";
 import { useRef, type ReactNode } from "react";
+import { Status } from "@/components/ui";
 import { Skeleton } from "@/components/umpan-balik";
 import type { Hitung } from "@/lib/ringkasan-pengawas";
 
@@ -58,7 +59,11 @@ export function DaftarProgres({ baris, kosong, onBuka }: { baris: BarisProgres[]
       >
         <span className="block text-sm font-semibold leading-snug text-slate-900">{b.nama}</span>
         {b.keterangan && <span className="mt-0.5 block text-xs text-slate-500">{b.keterangan}</span>}
-        {!!b.revisi && <span className="mt-1.5 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">{b.revisi} perlu direvisi</span>}
+        {!!b.revisi && (
+          <span className="mt-1.5 block">
+            <Status jenis="revisi">{b.revisi} perlu direvisi</Status>
+          </span>
+        )}
         <span className="mt-3 block h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
           <span
             className={`block h-full rounded-full ${lengkap(b.hitung) ? "bg-emerald-500" : "bg-blue-500"}`}

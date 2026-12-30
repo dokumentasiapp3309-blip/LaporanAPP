@@ -41,12 +41,12 @@ export default function HalamanPulsa() {
 
   return (
     <div className="space-y-3">
-      <h1 className="text-lg font-bold text-slate-900">Bukti Pulsa</h1>
+      <h1 className="text-xl font-semibold text-slate-900">Bukti Pulsa</h1>
       {galat && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">Gagal memuat data pulsa. Muat ulang halaman.</p>}
       {!siap && !galat && <Skeleton />}
       {siap && (
         <>
-          <h2 className="text-sm font-semibold text-slate-700">Perlu dikirim ({perlu.length})</h2>
+          <h2 className="text-base font-semibold text-slate-900">Perlu dikirim ({perlu.length})</h2>
           {perlu.length ? kartu(perlu) : <p className="text-sm text-slate-500">Tidak ada yang perlu dikirim.</p>}
           {sudah.length > 0 && (
             <details>
@@ -54,7 +54,7 @@ export default function HalamanPulsa() {
               <div className="mt-2 space-y-3">
                 {kelompok(sudah).map(([id, k]) => (
                   <div key={id} className="space-y-2">
-                    <h3 className="text-sm font-bold text-slate-900">{k.nama}</h3>
+                    <h3 className="text-sm font-semibold text-slate-900">{k.nama}</h3>
                     {k.termin.map((t) => (
                       <Termin key={t} kegiatanId={id} nama={k.nama} termin={t} />
                     ))}

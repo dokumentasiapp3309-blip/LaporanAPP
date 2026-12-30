@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { verifySession } from "@/lib/auth";
+import { JudulHalaman } from "@/components/ui";
 import InstansiForm from "./InstansiForm";
 
 export default async function AdminInstansiPage() {
@@ -18,13 +19,8 @@ export default async function AdminInstansiPage() {
   }
 
   return (
-    <main className="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
-      <header>
-        <h1 className="text-xl font-semibold text-gray-900">Pengaturan Instansi</h1>
-        <p className="text-sm text-gray-600">
-          Data instansi, pejabat penandatangan, Tahun Aktif, dan pergantian tahun anggaran.
-        </p>
-      </header>
+    <main className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
+      <JudulHalaman judul="Pengaturan Instansi" keterangan="Data instansi, pejabat penandatangan, Tahun Aktif, dan pergantian tahun anggaran." />
       <InstansiForm />
     </main>
   );

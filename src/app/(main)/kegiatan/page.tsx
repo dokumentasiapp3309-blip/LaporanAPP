@@ -12,7 +12,7 @@ export default function KegiatanIndexPage() {
   return (
     <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
       <JudulHalaman judul="Kegiatan" keterangan="Pantau kelengkapan tiap tahap. Klik sebuah tahap untuk melihat apa yang belum diisi." />
-      <Suspense fallback={<div className="h-40 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />}>
+      <Suspense fallback={<div className="h-40 animate-pulse rounded-xl border border-slate-200 bg-white shadow-sm" />}>
         <KegiatanProgresClient />
       </Suspense>
     </main>

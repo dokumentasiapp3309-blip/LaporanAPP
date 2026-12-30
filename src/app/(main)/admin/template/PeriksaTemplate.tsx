@@ -33,7 +33,7 @@ export default function PeriksaTemplate({ templateId, onTersimpan }: { templateI
 
   return (
     <div className="space-y-3 text-sm">
-      <p className="text-gray-600">
+      <p className="text-slate-600">
         {hasil.jumlah} placeholder terbaca.{hasil.tersimpan ? " Daftar placeholder sudah disamakan." : " Daftar placeholder tidak diubah."}
       </p>
       {hasil.temuan.length === 0 ? (

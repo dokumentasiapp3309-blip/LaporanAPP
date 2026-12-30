@@ -86,13 +86,13 @@ export default function CetakPanel({ kegiatanId }: { kegiatanId: string }) {
   const itAntre = items?.find((x) => x.perjadin_id === antre?.id);
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm sm:p-5">
-      <h2 className="text-base font-semibold text-gray-900">Cetak dokumen petugas</h2>
+    <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-5">
+      <h2 className="text-base font-semibold text-slate-900">Cetak dokumen petugas</h2>
       <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
-        <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama petugas" aria-label="Cari nama petugas" className="min-h-11 min-w-52 flex-1 rounded-lg border border-gray-300 px-3 sm:min-h-9" />
+        <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama petugas" aria-label="Cari nama petugas" className="min-h-11 min-w-52 flex-1 rounded-lg border border-slate-300 px-3 sm:min-h-9" />
         <details>
           <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-9">Filter{semua ? " (1)" : ""}</summary>
-          <label className="flex min-h-11 items-center gap-2 text-gray-700 sm:min-h-8">
+          <label className="flex min-h-11 items-center gap-2 text-slate-700 sm:min-h-8">
             <input type="checkbox" checked={semua} onChange={(e) => setSemua(e.target.checked)} />
             Tampilkan juga yang belum bisa dicetak
           </label>
@@ -105,21 +105,21 @@ export default function CetakPanel({ kegiatanId }: { kegiatanId: string }) {
         </p>
       )}
       {!items && !galat && <Skeleton baris={4} />}
-      {items && grup.size === 0 && <p className="mt-3 text-sm text-gray-600">Tidak ada laporan yang cocok.</p>}
+      {items && grup.size === 0 && <p className="mt-3 text-sm text-slate-600">Tidak ada laporan yang cocok.</p>}
       <div className="mt-3 space-y-2">
         {[...grup].sort((a, b) => a[1][0].petugas_nama.localeCompare(b[1][0].petugas_nama, "id")).map(([uid, daftar]) => (
-          <details key={uid} open={!!q || grup.size <= 5} className="rounded-lg border border-gray-200">
-            <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-semibold text-gray-900">
-              {daftar[0].petugas_nama} <span className="font-normal text-gray-500">({daftar.length} laporan)</span>
+          <details key={uid} open={!!q || grup.size <= 5} className="rounded-lg border border-slate-200">
+            <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-semibold text-slate-900">
+              {daftar[0].petugas_nama} <span className="font-normal text-slate-500">({daftar.length} laporan)</span>
             </summary>
-            <ul className="divide-y divide-gray-100 border-t border-gray-100">
+            <ul className="divide-y divide-slate-100 border-t border-slate-100">
               {daftar.sort((a, b) => a.perjadin_ke - b.perjadin_ke).map((it) => {
                 const lap = it.dokumen.find((d) => d.kode_template === "LAP_PERJADIN");
                 const alasan = lap?.pdf_url ? undefined : it.terkunci.LAP_PERJADIN;
                 return (
                   <li key={it.perjadin_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
                     <div>
-                      <p className="text-gray-900">Laporan ke-{it.perjadin_ke} · {it.tgl_berangkat ? tglIndo(it.tgl_berangkat) : "tanpa tanggal"}</p>
+                      <p className="text-slate-900">Laporan ke-{it.perjadin_ke} · {it.tgl_berangkat ? tglIndo(it.tgl_berangkat) : "tanpa tanggal"}</p>
                       <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                         <Status jenis={it.status_laporan === "DISETUJUI" ? "selesai" : it.status_laporan === "DIAJUKAN" ? "menunggu" : it.status_laporan === "REVISI" ? "revisi" : "belum"}>
                           {NAMA_STATUS_LAPORAN[it.status_laporan as StatusLaporan] ?? it.status_laporan}

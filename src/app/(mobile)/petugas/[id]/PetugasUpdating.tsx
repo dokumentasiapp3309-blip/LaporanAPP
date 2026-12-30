@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Sibuk, Skeleton, konfirmasi, toast } from "@/components/umpan-balik";
 import { LABEL_STATUS_UPDATING, STATUS_UPDATING, type StatusUpdating } from "@/lib/updating";
+import { IkonStatus } from "@/components/ui";
 
 /**
  * 12.3 — SLS updating milik petugas (HP): tombol status Belum / Sedang didata / Selesai.
@@ -110,7 +111,7 @@ export default function PetugasUpdating({ kegiatanId }: { kegiatanId: string }) 
           {urut.map((x) => (
             <li key={x.id_sub_sls} className="px-3.5 py-2.5">
               <p className="text-sm font-semibold text-slate-900">{x.nama_sls || x.id_sub_sls}</p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-xs text-slate-500">
                 {[x.nama_desa, x.nama_kec].filter(Boolean).join(", ")} · {x.id_sub_sls}
               </p>
               <div className="mt-2 grid grid-cols-3 gap-1" role="group" aria-label={`Status ${x.nama_sls || x.id_sub_sls}`}>
@@ -121,8 +122,9 @@ export default function PetugasUpdating({ kegiatanId }: { kegiatanId: string }) 
                     aria-pressed={x.status === s}
                     disabled={!x.bisa_ubah || sibuk !== null}
                     onClick={() => void ubah(x, s)}
-                    className={`min-h-11 rounded-lg px-1 text-xs font-semibold disabled:opacity-60 ${x.status === s ? AKTIF[s] : "border border-slate-300 bg-white text-slate-600"}`}
+                    className={`inline-flex min-h-11 items-center justify-center gap-1 rounded-lg px-1 text-xs font-semibold disabled:opacity-60 ${x.status === s ? AKTIF[s] : "border border-slate-300 bg-white text-slate-600"}`}
                   >
+                    {x.status === s && <IkonStatus jenis={s === "SELESAI" ? "selesai" : s === "SEDANG" ? "menunggu" : "belum"} />}
                     {sibuk === x.id_sub_sls && x.status !== s ? <Sibuk>…</Sibuk> : LABEL_STATUS_UPDATING[s]}
                   </button>
                 ))}

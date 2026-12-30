@@ -145,7 +145,7 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
   }
 
   const penuh = items.length >= maks;
-  const tombol = besar ? "min-h-11 rounded-xl px-4 text-sm font-semibold" : "rounded-lg px-3 py-1 text-xs font-medium";
+  const tombol = besar ? "ui-btn min-h-11" : "ui-btn";
 
   return (
     <div className="space-y-2">
@@ -190,10 +190,10 @@ export default function SampelFotoPanel({ kegiatanId, sampelId, bisaUbah, besar,
         <div className="flex flex-wrap gap-2">
           <input ref={kameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => void unggah(e.target.files)} />
           <input ref={galeriRef} type="file" accept="image/jpeg,image/png" multiple className="hidden" onChange={(e) => void unggah(e.target.files)} />
-          <button type="button" disabled={!!proses || penuh} onClick={() => kameraRef.current?.click()} className={`${tombol} bg-blue-600 text-white disabled:opacity-50`}>
+          <button type="button" disabled={!!proses || penuh} onClick={() => kameraRef.current?.click()} className={`${tombol} ui-btn-utama`}>
             Ambil foto
           </button>
-          <button type="button" disabled={!!proses || penuh} onClick={() => galeriRef.current?.click()} className={`${tombol} border border-slate-300 bg-white text-slate-700 disabled:opacity-50`}>
+          <button type="button" disabled={!!proses || penuh} onClick={() => galeriRef.current?.click()} className={`${tombol} ui-btn-sekunder`}>
             Pilih dari galeri
           </button>
         </div>

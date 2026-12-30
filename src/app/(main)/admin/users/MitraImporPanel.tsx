@@ -32,27 +32,27 @@ function Kategori<T>({ judul, data, render, awalBuka = false, catatan }: {
   const [buka, setBuka] = useState(awalBuka);
   const [batas, setBatas] = useState(PER_MUAT);
   return (
-    <div className="rounded border border-gray-200">
+    <div className="rounded-lg border border-slate-200">
       <button
         type="button"
         aria-expanded={buka}
         disabled={!data.length}
         onClick={() => setBuka((b) => !b)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left text-sm font-medium disabled:text-gray-400"
+        className="flex min-h-11 w-full items-center justify-between px-3 py-2 text-left text-sm font-medium disabled:text-slate-400"
       >
         <span>{judul} ({data.length})</span>
         <span aria-hidden>{data.length ? (buka ? "▾" : "▸") : ""}</span>
       </button>
       {buka && data.length > 0 && (
-        <div className="border-t border-gray-200 p-3 text-sm">
-          {catatan && <p className="mb-2 text-xs text-gray-600">{catatan}</p>}
-          <ul className="max-h-96 divide-y divide-gray-100 overflow-auto">
+        <div className="border-t border-slate-200 p-3 text-sm">
+          {catatan && <p className="mb-2 text-xs text-slate-600">{catatan}</p>}
+          <ul className="max-h-96 divide-y divide-slate-100 overflow-auto">
             {data.slice(0, batas).map((x, i) => (
               <li key={i} className="py-1.5">{render(x, i)}</li>
             ))}
           </ul>
           {data.length > batas && (
-            <button type="button" onClick={() => setBatas((b) => b + PER_MUAT)} className="mt-2 text-xs text-blue-700 underline">
+            <button type="button" onClick={() => setBatas((b) => b + PER_MUAT)} className="mt-2 min-h-11 text-sm text-blue-700 underline">
               Tampilkan lebih banyak ({data.length - batas} lagi)
             </button>
           )}
@@ -178,15 +178,15 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
 
   const barisBeda = (o: OrangBeda) => (
     <div>
-      <p className="font-medium">{o.nama_lengkap} <span className="font-mono text-xs text-gray-500">{o.id_pegawai}</span></p>
+      <p className="font-medium">{o.nama_lengkap} <span className="font-mono text-xs text-slate-500">{o.id_pegawai}</span></p>
       {o.beda.map((d) => (
         <fieldset key={d.field} disabled={!!sibuk} className="mt-1 grid gap-1 sm:grid-cols-[9rem_1fr_1fr]">
           <legend className="sr-only">{LABEL_FIELD[d.field] ?? d.field} milik {o.nama_lengkap}</legend>
-          <span className="text-xs text-gray-600">{LABEL_FIELD[d.field] ?? d.field}</span>
+          <span className="text-xs text-slate-600">{LABEL_FIELD[d.field] ?? d.field}</span>
           {(["lama", "file"] as const).map((s) => (
             <label
               key={s}
-              className={`flex items-start gap-2 rounded border px-2 py-1 text-xs ${sumber(o.userId, d) === s ? "border-blue-500 bg-blue-50" : "border-gray-200"}`}
+              className={`flex items-start gap-2 rounded-lg border px-2 py-1 text-xs ${sumber(o.userId, d) === s ? "border-blue-500 bg-blue-50" : "border-slate-200"}`}
             >
               <input type="radio" name={`${o.userId}-${d.field}`} checked={sumber(o.userId, d) === s} onChange={() => pilih(o.userId, d.field, s)} />
               <span className="break-all"><b>{s === "lama" ? "Lama" : "File"}:</b> {nilai(d.field, s === "lama" ? d.lama : d.file)}</span>
@@ -210,17 +210,15 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
   const adaBaris = !!p && p.baru.length + p.diperbarui.length + p.aktifKembali.length + p.tetap > 0;
   const sibukBertugas = akanNonaktif.filter((n) => n.masihBertugas > 0).length;
 
-  const tombol = "rounded px-4 py-2 text-sm font-medium disabled:opacity-50";
-
   return (
-    <section className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-      <h2 className="font-medium">Impor Mitra Tahunan</h2>
-      <p className="text-sm text-gray-600">
+    <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <h2 className="text-base font-semibold text-slate-900">Impor Mitra Tahunan</h2>
+      <p className="text-sm text-slate-600">
         Unggah file seleksi mitra (maks 4 MB). Hanya Status Seleksi &quot;Diterima&quot; yang diimpor. Tidak ada yang disimpan
         sebelum Anda menekan Terapkan.
       </p>
       <form onSubmit={lihatPratinjau} className="flex flex-wrap items-center gap-3">
-        <a href="/api/mitra/impor/template" className="rounded border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
+        <a href="/api/mitra/impor/template" className="ui-btn ui-btn-sekunder">
           Unduh Template Mitra
         </a>
         <label className="flex items-center gap-2 text-sm">
@@ -233,7 +231,7 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
             value={tahun}
             disabled={!!sibuk}
             onChange={(e) => { setTahun(e.target.value); bersihkan(); }}
-            className="w-24 rounded border border-gray-300 px-2 py-1.5"
+            className="w-24 rounded-lg border border-slate-300 px-2 py-1.5"
           />
         </label>
         <input
@@ -245,15 +243,15 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
           onChange={(e) => { setFile(e.target.files?.[0] ?? null); bersihkan(); setRingkasan(null); }}
           className="text-sm"
         />
-        <button type="submit" disabled={!file || !tahun || !!sibuk} className={`${tombol} bg-blue-600 text-white hover:bg-blue-700`}>
+        <button type="submit" disabled={!file || !tahun || !!sibuk} className={p ? "ui-btn ui-btn-sekunder" : "ui-btn ui-btn-utama"}>
           {sibuk === "pratinjau" ? <Sibuk>Memeriksa...</Sibuk> : "Pratinjau"}
         </button>
       </form>
 
-      {error && <div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
 
       {ringkasan && (
-        <div role="status" className="rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+        <div role="status" className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
           <p className="font-medium">Impor selesai.</p>
           <p>
             {ringkasan.akunBaru} akun baru, {ringkasan.diperbarui} diperbarui, {ringkasan.aktifKembali} aktif kembali,{" "}
@@ -271,7 +269,7 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
             {p.tertahanGalat > 0 && `, ${p.tertahanGalat} tidak dinonaktifkan karena barisnya galat`}.
           </p>
           {p.peringatan.length > 0 && (
-            <ul className="list-disc space-y-0.5 rounded border border-amber-200 bg-amber-50 py-2 pl-7 pr-3 text-sm text-amber-800">
+            <ul className="list-disc space-y-0.5 rounded-lg border border-amber-200 bg-amber-50 py-2 pl-7 pr-3 text-sm text-amber-800">
               {p.peringatan.map((t, i) => <li key={i}>{t}</li>)}
             </ul>
           )}
@@ -318,7 +316,7 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
             data={p.baru}
             render={(b) => (
               <span>
-                Baris {b.baris} · {b.nama_lengkap} <span className="font-mono text-xs text-gray-500">{b.id_pegawai}</span>
+                Baris {b.baris} · {b.nama_lengkap} <span className="font-mono text-xs text-slate-500">{b.id_pegawai}</span>
                 {idGanti.has(b.id_pegawai) && <span className="ml-1 text-xs text-blue-700">(ganti ID, bukan akun baru)</span>}
               </span>
             )}
@@ -351,8 +349,8 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
                   }
                 />
                 <span>
-                  {n.nama_lengkap} <span className="font-mono text-xs text-gray-500">{n.id_pegawai}</span>
-                  <span className="ml-1 text-xs text-gray-600">· {n.alasan}</span>
+                  {n.nama_lengkap} <span className="font-mono text-xs text-slate-500">{n.id_pegawai}</span>
+                  <span className="ml-1 text-xs text-slate-600">· {n.alasan}</span>
                   {n.masihBertugas > 0 && <span className="ml-1 text-xs font-medium text-amber-700">· masih bertugas di {n.masihBertugas} kegiatan belum diarsipkan</span>}
                   {userGanti.has(n.userId) && <span className="ml-1 text-xs text-blue-700">· ganti ID</span>}
                 </span>
@@ -361,7 +359,7 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
           />
 
           {butuhSetuju && (
-            <label className="flex items-start gap-2 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <label className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
               <input type="checkbox" checked={setujuNonaktif} disabled={!!sibuk} onChange={(e) => ubah(() => setSetujuNonaktif(e.target.checked))} />
               Jumlah nonaktif tidak wajar. Saya sudah memeriksa dan setuju menonaktifkan {akanNonaktif.length} mitra.
             </label>
@@ -372,22 +370,22 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
               type="button"
               disabled={!adaBaris || !!sibuk || (butuhSetuju && !setujuNonaktif)}
               onClick={() => setKonfirmasi(true)}
-              className={`${tombol} bg-green-600 text-white hover:bg-green-700`}
+              className="ui-btn ui-btn-utama"
             >
               Terapkan...
             </button>
           ) : (
-            <div className="space-y-2 rounded border border-blue-200 bg-blue-50 p-3 text-sm">
+            <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
               <p>
                 Terapkan untuk tahun <b>{p.tahun}</b>: {akanBaru} akun baru, {akanUbah} diperbarui, {p.aktifKembali.length} aktif
                 kembali, {akanNonaktif.length} dinonaktifkan, {ganti.length} SOBAT ID diganti.
                 {sibukBertugas > 0 && ` Perhatian: ${sibukBertugas} yang dinonaktifkan masih bertugas.`}
               </p>
               <div className="flex gap-2">
-                <button type="button" disabled={!!sibuk} onClick={terapkan} className={`${tombol} bg-green-600 text-white hover:bg-green-700`}>
+                <button type="button" disabled={!!sibuk} onClick={terapkan} className="ui-btn ui-btn-utama">
                   {sibuk === "terapkan" ? <Sibuk>Menerapkan, jangan tutup halaman...</Sibuk> : "Ya, terapkan"}
                 </button>
-                <button type="button" disabled={!!sibuk} onClick={() => setKonfirmasi(false)} className={`${tombol} border border-gray-300 bg-white`}>
+                <button type="button" disabled={!!sibuk} onClick={() => setKonfirmasi(false)} className="ui-btn ui-btn-sekunder">
                   Batal
                 </button>
               </div>

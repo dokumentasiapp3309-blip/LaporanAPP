@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Bintang from "../Bintang";
 import ProfilForm from "@/app/(mobile)/profil/ProfilForm";
+import { KeadaanGagal, Status } from "@/components/ui";
 import { JENIS_KELAMIN, PENDIDIKAN, STATUS_KAWIN, type NilaiMitra, type ProfilMitra, type RiwayatTahun } from "@/lib/mitra";
 
 interface Kegiatan {
@@ -35,10 +36,10 @@ const inisial = (nama: string) => nama.trim().split(/\s+/).slice(0, 2).map((k) =
 
 function Angka({ label, nilai, ket }: { label: string; nilai: React.ReactNode; ket?: string }) {
   return (
-    <div className="rounded-lg border border-gray-200 bg-white px-3 py-2">
-      <p className="text-[11px] text-gray-500">{label}</p>
-      <p className="text-lg font-semibold tabular-nums text-gray-900">{nilai}</p>
-      {ket && <p className="text-[11px] text-gray-500">{ket}</p>}
+    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+      <p className="text-xs text-slate-500">{label}</p>
+      <p className="text-lg font-semibold tabular-nums text-slate-900">{nilai}</p>
+      {ket && <p className="text-xs text-slate-500">{ket}</p>}
     </div>
   );
 }
@@ -118,22 +119,34 @@ export default function MitraModal({ id, admin, onClose, onUbah }: { id: string;
 
   return (
     <dialog ref={ref} onClose={onClose} aria-label="Detail mitra" style={{ width: "min(42rem, 96vw)", maxWidth: "96vw", maxHeight: "88vh", marginTop: "6vh", marginBottom: "auto" }} className="ui-dialog mx-auto flex-col overflow-hidden rounded-2xl p-0 text-slate-900 backdrop:bg-black/40 open:flex">
-      <div className="flex items-start gap-3 border-b border-gray-200 p-4 sm:p-5">
+      <div className="flex items-start gap-3 border-b border-slate-200 p-4 sm:p-5">
         <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-100 text-base font-semibold text-blue-800">
           {d ? inisial(d.mitra.nama) : ""}
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-lg font-semibold leading-snug">{d?.mitra.nama ?? "Detail mitra"}</h2>
-          {d?.mitra.id_pegawai && <p className="text-xs tabular-nums text-gray-500">{d.mitra.id_pegawai}</p>}
-          {domisili && <p className="text-sm text-gray-600">{domisili}</p>}
-          {d && !d.mitra.is_aktif && <span className="mt-1 inline-block rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">Nonaktif</span>}
+          {d?.mitra.id_pegawai && <p className="text-xs tabular-nums text-slate-500">{d.mitra.id_pegawai}</p>}
+          {domisili && <p className="text-sm text-slate-600">{domisili}</p>}
+          {d && !d.mitra.is_aktif && (
+            <p className="mt-1">
+              <Status jenis="netral">Nonaktif</Status>
+            </p>
+          )}
         </div>
-        <button type="button" aria-label="Tutup" className="h-11 w-11 shrink-0 rounded-lg text-xl text-gray-500 hover:bg-gray-100" onClick={() => ref.current?.close()}>×</button>
+        <button type="button" aria-label="Tutup" className="h-11 w-11 shrink-0 rounded-lg text-xl text-slate-500 hover:bg-slate-100" onClick={() => ref.current?.close()}>×</button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5" style={{ scrollbarGutter: "stable" }}>
-        {galat && <p role="alert" className="text-sm text-red-700">{galat}</p>}
-        {!d && !galat && <p className="text-sm text-gray-500">Memuat...</p>}
+        {galat && (
+          <KeadaanGagal
+            pesan={galat}
+            onCobaLagi={() => {
+              setGalat("");
+              setVersi((n) => n + 1);
+            }}
+          />
+        )}
+        {!d && !galat && <p className="text-sm text-slate-500">Memuat...</p>}
 
         {d && ubah && (
           <div className="space-y-3">
@@ -166,7 +179,7 @@ export default function MitraModal({ id, admin, onClose, onUbah }: { id: string;
                   {berjalan.map((k) => (
                     <li key={k.kegiatan_id} className="py-1.5">
                       <span className="block break-words font-medium">{k.nama_kegiatan}</span>
-                      <span className="block text-xs text-gray-600">
+                      <span className="block text-xs text-slate-600">
                         {k.status_tugas.map((x) => LABEL_TUGAS[x] ?? x).join(", ")}
                         {k.tgl_selesai ? `, sampai ${k.tgl_selesai.split("-").reverse().join("-")}` : ""}
                       </span>
@@ -184,7 +197,7 @@ export default function MitraModal({ id, admin, onClose, onUbah }: { id: string;
                   </a>
                 )}
                 {admin && (
-                  <button type="button" className="min-h-11 rounded-lg border border-gray-300 px-4 font-medium hover:bg-gray-50" onClick={() => setUbah(true)}>Ubah profil</button>
+                  <button type="button" className="ui-btn ui-btn-sekunder min-h-11" onClick={() => setUbah(true)}>Ubah profil</button>
                 )}
               </div>
             )}
@@ -195,15 +208,15 @@ export default function MitraModal({ id, admin, onClose, onUbah }: { id: string;
                   <dl className="grid grid-cols-2 gap-3">
                     {ringkas.map(([label, v]) => (
                       <div key={label}>
-                        <dt className="text-xs text-gray-500">{label}</dt>
-                        <dd className="break-words font-semibold text-gray-900">{v}</dd>
+                        <dt className="text-xs text-slate-500">{label}</dt>
+                        <dd className="break-words font-semibold text-slate-900">{v}</dd>
                       </div>
                     ))}
                   </dl>
                 )}
                 <ul className="flex flex-wrap gap-2">
                   {bekal.map(([nama, v]) => (
-                    <li key={nama} className={`rounded-full px-2.5 py-1 text-xs ${v ? "bg-blue-50 font-medium text-blue-800" : "bg-gray-100 text-gray-500 line-through"}`}>
+                    <li key={nama} className={`rounded-full px-2.5 py-1 text-xs ${v ? "bg-blue-50 font-medium text-blue-800" : "bg-slate-100 text-slate-500 line-through"}`}>
                       {nama}
                       <span className="sr-only">: {v ? "ya" : "tidak"}</span>
                     </li>
@@ -214,43 +227,43 @@ export default function MitraModal({ id, admin, onClose, onUbah }: { id: string;
 
             <section>
               <h3 className="font-semibold">Riwayat kegiatan</h3>
-              {!d.riwayat.length && <p className="mt-1 text-gray-500">Belum ada riwayat.</p>}
+              {!d.riwayat.length && <p className="mt-1 text-slate-500">Belum ada riwayat.</p>}
               {d.riwayat.map((t) => (
                 <div key={t.tahun} className="mt-3">
-                  <h4 className="text-xs font-medium text-gray-500">{t.tahun}{t.terdaftar ? ", terdaftar sebagai mitra" : ""}</h4>
-                  <ul className="mt-1 divide-y divide-gray-100 border-l-2 border-blue-200 pl-3">
+                  <h4 className="text-xs font-medium text-slate-500">{t.tahun}{t.terdaftar ? ", terdaftar sebagai mitra" : ""}</h4>
+                  <ul className="mt-1 divide-y divide-slate-100 border-l-2 border-blue-200 pl-3">
                     {t.kegiatan.map((k) => (
                       <li key={k.kegiatan_id} className="flex items-start justify-between gap-3 py-2">
                         <span className="min-w-0">
                           <span className="block break-words font-medium">{k.nama_kegiatan}</span>
-                          {k.berjalan && <span className="mr-1.5 inline-block rounded bg-blue-100 px-1.5 text-[11px] font-medium text-blue-800">Berjalan</span>}
-                          <span className="text-xs text-gray-500">{k.status_tugas.map((x) => LABEL_TUGAS[x] ?? x).join(", ")}</span>
+                          {k.berjalan && <span className="mr-1.5 inline-block rounded-full bg-blue-100 px-2 text-xs font-medium text-blue-800">Berjalan</span>}
+                          <span className="text-xs text-slate-500">{k.status_tugas.map((x) => LABEL_TUGAS[x] ?? x).join(", ")}</span>
                         </span>
                         <span className="shrink-0 text-right tabular-nums">
-                          {k.nilai.gabungan ? <Bintang nilai={k.nilai.gabungan.rata} /> : <span className="text-xs text-gray-400">Belum dinilai</span>}
+                          {k.nilai.gabungan ? <Bintang nilai={k.nilai.gabungan.rata} /> : <span className="text-xs text-slate-400">Belum dinilai</span>}
                         </span>
                       </li>
                     ))}
-                    {!t.kegiatan.length && <li className="py-2 text-gray-500">Tidak ada kegiatan</li>}
+                    {!t.kegiatan.length && <li className="py-2 text-slate-500">Tidak ada kegiatan</li>}
                   </ul>
                 </div>
               ))}
             </section>
 
             {biodata.length ? (
-              <details className="ui-lipat rounded-lg border border-gray-200">
+              <details className="ui-lipat rounded-lg border border-slate-200">
                 <summary className="min-h-11 cursor-pointer px-3 py-3 font-semibold">Biodata lengkap</summary>
-                <dl className="grid grid-cols-1 gap-x-4 gap-y-3 border-t border-gray-200 p-3 sm:grid-cols-2">
+                <dl className="grid grid-cols-1 gap-x-4 gap-y-3 border-t border-slate-200 p-3 sm:grid-cols-2">
                   {biodata.map(([k, v]) => (
                     <div key={k}>
-                      <dt className="text-xs text-gray-500">{k}</dt>
+                      <dt className="text-xs text-slate-500">{k}</dt>
                       <dd className="break-words">{v == null || v === "" ? "-" : String(v)}</dd>
                     </div>
                   ))}
                 </dl>
               </details>
             ) : (
-              <p className="text-gray-500">Biodata belum diisi.</p>
+              <p className="text-slate-500">Biodata belum diisi.</p>
             )}
           </div>
         )}

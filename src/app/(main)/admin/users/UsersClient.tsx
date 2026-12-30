@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Dialog, JudulHalaman, KeadaanKosong, Status } from "@/components/ui";
 import MitraImporPanel from "./MitraImporPanel";
 import JabatanMassal from "./JabatanMassal";
 import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
@@ -309,189 +310,189 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
     }
   }
 
-  const input = "w-full rounded border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none";
+  const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-500";
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">Master Petugas</h1>
-        <div className="flex gap-2">
-          <div className="relative" data-menu>
-            <button
-              type="button"
-              aria-expanded={bukaAksiMassal}
-              onClick={() => setBukaAksiMassal(!bukaAksiMassal)}
-              className="inline-flex min-h-11 items-center gap-2 rounded border border-gray-300 bg-white px-3 text-sm hover:bg-gray-50 sm:min-h-9"
-            >
-              <IkonBerkas /> Impor &amp; massal
+    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <JudulHalaman
+        judul="Master Petugas"
+        keterangan="Kelola akun ASN & Mitra, impor data Excel, role, dan reset password."
+        aksi={
+          <div className="flex flex-wrap gap-2">
+            <div className="relative" data-menu>
+              <button
+                type="button"
+                aria-expanded={bukaAksiMassal}
+                onClick={() => setBukaAksiMassal(!bukaAksiMassal)}
+                className="ui-btn ui-btn-sekunder"
+              >
+                <IkonBerkas /> Impor &amp; massal
+              </button>
+              {bukaAksiMassal && (
+                <div className="absolute left-0 z-20 mt-1 w-52 rounded-lg border border-slate-200 bg-white py-1 shadow-lg sm:left-auto sm:right-0">
+                  {([["excel", "Import Excel"], ["jabatan", "Ubah Jabatan Mitra"], ["mitra", "Impor Mitra Tahunan"]] as const).map(([k, teks]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => {
+                        setPanel(k);
+                        setBukaAksiMassal(false);
+                      }}
+                      className="flex min-h-11 w-full items-center px-3 text-left text-sm text-slate-700 hover:bg-blue-50"
+                    >
+                      {teks}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button type="button" onClick={bukaTambah} className={`ui-btn ${panel ? "ui-btn-sekunder" : "ui-btn-utama"}`}>
+              <IkonTambah /> Tambah Petugas
             </button>
-            {bukaAksiMassal && (
-              <div className="absolute left-0 z-20 mt-1 w-52 rounded-lg border border-gray-200 bg-white py-1 shadow-lg sm:left-auto sm:right-0">
-                {([["excel", "Import Excel"], ["jabatan", "Ubah Jabatan Mitra"], ["mitra", "Impor Mitra Tahunan"]] as const).map(([k, teks]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => {
-                      setPanel(k);
-                      setBukaAksiMassal(false);
-                    }}
-                    className="flex min-h-11 w-full items-center px-3 text-left text-sm hover:bg-blue-50"
-                  >
-                    {teks}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
-          <button onClick={bukaTambah} className="inline-flex min-h-11 items-center gap-2 rounded bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 sm:min-h-9">
-            <IkonTambah /> Tambah Petugas
-          </button>
-        </div>
-      </header>
+        }
+      />
 
 
       {form && (
-        <dialog
-          ref={(d) => {
-            if (d && !d.open) d.showModal();
-          }}
-          onCancel={(e) => {
-            e.preventDefault();
+        <Dialog
+          judul={form.user_id ? "Ubah Petugas" : "Tambah Petugas"}
+          onTutup={() => {
             if (!saving) setForm(null);
           }}
-          className="m-auto w-[calc(100%-2rem)] max-w-2xl rounded-xl p-0 backdrop:bg-black/40"
+          aksi={
+            <>
+              <button type="button" disabled={saving} onClick={() => setForm(null)} className="ui-btn ui-btn-sekunder">
+                Batal
+              </button>
+              <button type="submit" form="form-petugas" disabled={saving} className="ui-btn ui-btn-utama">
+                {saving ? <Sibuk>Menyimpan...</Sibuk> : "Simpan"}
+              </button>
+            </>
+          }
         >
-        <form onSubmit={simpan} className="space-y-4 p-4 sm:p-6">
-          <h2 className="font-medium">{form.user_id ? "Ubah Petugas" : "Tambah Petugas"}</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-sm">
-              ID Pegawai (NIP / ID Sobat) *
-              <input className={input} value={form.id_pegawai} required onChange={(e) => setForm({ ...form, id_pegawai: e.target.value })} />
-            </label>
-            <label className="text-sm">
-              Nama Lengkap *
-              <input className={input} value={form.nama_lengkap} required onChange={(e) => setForm({ ...form, nama_lengkap: e.target.value })} />
-            </label>
-            <label className="text-sm">
-              Status Pegawai *
-              <select className={input} value={form.status_pegawai} onChange={(e) => setForm({ ...form, status_pegawai: e.target.value as "ASN" | "MITRA" })}>
-                <option value="ASN">ASN</option>
-                <option value="MITRA">MITRA</option>
-              </select>
-            </label>
-            <label className="text-sm">
-              Jabatan
-              <input className={input} value={form.jabatan} onChange={(e) => setForm({ ...form, jabatan: e.target.value })} />
-            </label>
-            <label className="text-sm">
-              Role Global
-              <select
-                className={input}
-                value={form.role_global}
-                disabled={form.user_id === currentUserId}
-                onChange={(e) => setForm({ ...form, role_global: e.target.value as RoleGlobal })}
-              >
-                <option value="USER">USER</option>
-                <option value="KETUA_TIM">Ketua Tim</option>
-                <option value="ADMIN">ADMIN</option>
-                <option value="VIEWER">Viewer (hanya-lihat)</option>
-              </select>
-            </label>
-          </div>
-          <details>
-            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-blue-700 sm:min-h-8">Data tambahan (NIK, pangkat, golongan)</summary>
-            <div className="grid gap-3 pt-1 sm:grid-cols-2">
-            <label className="text-sm">
-              NIK (16 digit, kosong = -)
-              <input className={input} value={form.nik} inputMode="numeric" maxLength={16} onChange={(e) => setForm({ ...form, nik: e.target.value })} />
-            </label>
-            <label className="text-sm">
-              Pangkat
-              <input className={input} value={form.pangkat} onChange={(e) => setForm({ ...form, pangkat: e.target.value })} />
-            </label>
-            <label className="text-sm">
-              Golongan
-              <input className={input} value={form.golongan} onChange={(e) => setForm({ ...form, golongan: e.target.value })} />
-            </label>
+          <form id="form-petugas" onSubmit={simpan} className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm text-slate-700">
+                ID Pegawai (NIP / ID Sobat) *
+                <input className={input} value={form.id_pegawai} required onChange={(e) => setForm({ ...form, id_pegawai: e.target.value })} />
+              </label>
+              <label className="text-sm text-slate-700">
+                Nama Lengkap *
+                <input className={input} value={form.nama_lengkap} required onChange={(e) => setForm({ ...form, nama_lengkap: e.target.value })} />
+              </label>
+              <label className="text-sm text-slate-700">
+                Status Pegawai *
+                <select className={input} value={form.status_pegawai} onChange={(e) => setForm({ ...form, status_pegawai: e.target.value as "ASN" | "MITRA" })}>
+                  <option value="ASN">ASN</option>
+                  <option value="MITRA">MITRA</option>
+                </select>
+              </label>
+              <label className="text-sm text-slate-700">
+                Jabatan
+                <input className={input} value={form.jabatan} onChange={(e) => setForm({ ...form, jabatan: e.target.value })} />
+              </label>
+              <label className="text-sm text-slate-700 sm:col-span-2">
+                Role Global
+                <select
+                  className={input}
+                  value={form.role_global}
+                  disabled={form.user_id === currentUserId}
+                  onChange={(e) => setForm({ ...form, role_global: e.target.value as RoleGlobal })}
+                >
+                  <option value="USER">USER</option>
+                  <option value="KETUA_TIM">Ketua Tim</option>
+                  <option value="ADMIN">ADMIN</option>
+                  <option value="VIEWER">Viewer (hanya-lihat)</option>
+                </select>
+              </label>
             </div>
-          </details>
-          {galatForm && (
-            <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galatForm}</p>
-          )}
-          <div className="flex gap-2">
-            <button type="submit" disabled={saving} className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-              {saving ? <Sibuk>Menyimpan...</Sibuk> : "Simpan"}
-            </button>
-            <button type="button" onClick={() => setForm(null)} className="rounded border border-gray-300 px-4 py-2 text-sm">
-              Batal
-            </button>
-          </div>
-        </form>
-        </dialog>
+            <details>
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-blue-700 sm:min-h-8">Data tambahan (NIK, pangkat, golongan)</summary>
+              <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                <label className="text-sm text-slate-700">
+                  NIK (16 digit, kosong = -)
+                  <input className={input} value={form.nik} inputMode="numeric" maxLength={16} onChange={(e) => setForm({ ...form, nik: e.target.value })} />
+                </label>
+                <label className="text-sm text-slate-700">
+                  Pangkat
+                  <input className={input} value={form.pangkat} onChange={(e) => setForm({ ...form, pangkat: e.target.value })} />
+                </label>
+                <label className="text-sm text-slate-700">
+                  Golongan
+                  <input className={input} value={form.golongan} onChange={(e) => setForm({ ...form, golongan: e.target.value })} />
+                </label>
+              </div>
+            </details>
+            {galatForm && (
+              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galatForm}</p>
+            )}
+          </form>
+        </Dialog>
       )}
 
       {panel && (
         <div className="flex justify-end">
-          <button type="button" onClick={() => setPanel(null)} className="min-h-11 text-sm font-medium text-blue-700 sm:min-h-8">
+          <button type="button" onClick={() => setPanel(null)} className="min-h-11 text-sm font-medium text-blue-700 hover:underline sm:min-h-8">
             Tutup panel
           </button>
         </div>
       )}
       <div hidden={panel !== "excel"}>
-      <section className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-        <h2 className="font-medium">Import Excel</h2>
-        <p className="text-sm text-gray-600">
-          Unduh template, isi di sheet <b>Data</b>, lalu unggah. Bila ada kesalahan di file, tidak ada data yang disimpan.
-          Petugas baru berpassword 123456. Kolom role_global (USER / KETUA_TIM) boleh kosong: petugas baru jadi USER, role petugas lama tetap.
-        </p>
-        <form onSubmit={importExcel} className="flex flex-wrap items-center gap-3">
-          <a href="/api/admin/users/template" className="rounded border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
-            Unduh Template
-          </a>
-          <input
-            key={fileKey}
-            type="file"
-            accept=".xlsx"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="text-sm"
-          />
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={perbarui} onChange={(e) => setPerbarui(e.target.checked)} />
-            Perbarui data petugas yang sudah ada
-          </label>
-          <button type="submit" disabled={!file || importing} className="rounded bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50">
-            {importing ? <Sibuk>Mengimpor...</Sibuk> : "Import"}
-          </button>
-        </form>
+        <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <h2 className="text-base font-semibold text-slate-900">Import Excel</h2>
+          <p className="text-sm text-slate-600">
+            Unduh template, isi di sheet <b>Data</b>, lalu unggah. Bila ada kesalahan di file, tidak ada data yang disimpan.
+            Petugas baru berpassword 123456. Kolom role_global (USER / KETUA_TIM) boleh kosong: petugas baru jadi USER, role petugas lama tetap.
+          </p>
+          <form onSubmit={importExcel} className="flex flex-wrap items-center gap-3">
+            <a href="/api/admin/users/template" className="ui-btn ui-btn-sekunder">
+              Unduh Template
+            </a>
+            <input
+              key={fileKey}
+              type="file"
+              accept=".xlsx"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="text-sm"
+            />
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" checked={perbarui} onChange={(e) => setPerbarui(e.target.checked)} />
+              Perbarui data petugas yang sudah ada
+            </label>
+            <button type="submit" disabled={!file || importing} className="ui-btn ui-btn-utama">
+              {importing ? <Sibuk>Mengimpor...</Sibuk> : "Import"}
+            </button>
+          </form>
 
-        {importHasil && importHasil.ok && (
-          <div className="rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800">
-            Import selesai: {importHasil.dibuat} baru, {importHasil.diperbarui} diperbarui, {importHasil.dilewati} dilewati
-            (sudah ada) dari {importHasil.totalBaris} baris.
-          </div>
-        )}
-        {importHasil && !importHasil.ok && (
-          <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-            <p className="font-medium">{importHasil.error}</p>
-            {importHasil.errors && importHasil.errors.length > 0 && (
-              <>
-                <p className="mt-1">
-                  {importHasil.jumlahError} kesalahan
-                  {importHasil.jumlahError! > importHasil.errors.length ? ` (menampilkan ${importHasil.errors.length} pertama)` : ""}:
-                </p>
-                <ul className="mt-1 max-h-60 list-disc space-y-0.5 overflow-auto pl-5">
-                  {importHasil.errors.map((er, i) => (
-                    <li key={i}>
-                      {er.baris > 0 ? `Baris ${er.baris}` : "File"}
-                      {er.kolom ? ` · ${er.kolom}` : ""}: {er.pesan}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </div>
-        )}
-      </section>
+          {importHasil && importHasil.ok && (
+            <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+              Import selesai: {importHasil.dibuat} baru, {importHasil.diperbarui} diperbarui, {importHasil.dilewati} dilewati
+              (sudah ada) dari {importHasil.totalBaris} baris.
+            </div>
+          )}
+          {importHasil && !importHasil.ok && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              <p className="font-medium">{importHasil.error}</p>
+              {importHasil.errors && importHasil.errors.length > 0 && (
+                <>
+                  <p className="mt-1">
+                    {importHasil.jumlahError} kesalahan
+                    {importHasil.jumlahError! > importHasil.errors.length ? ` (menampilkan ${importHasil.errors.length} pertama)` : ""}:
+                  </p>
+                  <ul className="mt-1 max-h-60 list-disc space-y-0.5 overflow-auto pl-5">
+                    {importHasil.errors.map((er, i) => (
+                      <li key={i}>
+                        {er.baris > 0 ? `Baris ${er.baris}` : "File"}
+                        {er.kolom ? ` · ${er.kolom}` : ""}: {er.pesan}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
+        </section>
       </div>
       <div hidden={panel !== "jabatan"}>
         <JabatanMassal onSelesai={() => void muat()} />
@@ -502,111 +503,134 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
 
       <section className="space-y-3">
         <form onSubmit={cari} className="flex flex-wrap items-center gap-2">
-          <input
-            className="min-h-11 min-w-0 flex-1 rounded border border-gray-300 px-3 text-sm sm:min-h-9 sm:max-w-xs"
-            placeholder="Cari ID atau nama..."
-            value={qInput}
-            onChange={(e) => setQInput(e.target.value)}
-          />
-          <button type="submit" aria-label="Cari" title="Cari" className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white hover:bg-gray-50 sm:min-h-9 sm:min-w-9">
+          <div className="relative min-w-0 flex-1 sm:max-w-xs">
+            <input
+              className="min-h-11 w-full rounded-lg border border-slate-300 bg-white pl-3 pr-11 text-sm text-slate-900 sm:min-h-9"
+              placeholder="Cari ID atau nama..."
+              value={qInput}
+              onChange={(e) => setQInput(e.target.value)}
+            />
+            {qInput && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQInput("");
+                  setPage(1);
+                  setQ("");
+                }}
+                aria-label="Hapus pencarian"
+                className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-slate-400 transition-colors hover:text-slate-700"
+              >
+                ×
+              </button>
+            )}
+          </div>
+          <button type="submit" aria-label="Cari" title="Cari" className="ui-btn ui-btn-sekunder min-w-11 !px-2.5 sm:min-w-9">
             <IkonCari />
           </button>
-          <button type="button" aria-label="Filter" title="Filter" aria-expanded={bukaFilter} onClick={() => setBukaFilter(!bukaFilter)} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white hover:bg-gray-50 sm:min-h-9 sm:min-w-9">
+          <button type="button" aria-label="Filter" title="Filter" aria-expanded={bukaFilter} onClick={() => setBukaFilter(!bukaFilter)} className="ui-btn ui-btn-sekunder relative min-w-11 !px-2.5 sm:min-w-9">
             <IkonFilter />
             {(status !== "" || aktif !== "true" || role !== "" || belumGanti) && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-blue-600" />}
           </button>
           {bukaFilter && (
-            <div className="order-last flex w-full flex-wrap gap-2">
-          <select aria-label="Status pegawai" className="min-h-11 rounded border border-gray-300 px-2 sm:min-h-9 text-sm" value={status} onChange={(e) => { setPage(1); setStatus(e.target.value); }}>
-            <option value="">Semua status</option>
-            <option value="ASN">ASN</option>
-            <option value="MITRA">MITRA</option>
-          </select>
-          <select aria-label="Status akun" className="min-h-11 rounded border border-gray-300 px-2 sm:min-h-9 text-sm" value={aktif} onChange={(e) => { setPage(1); setAktif(e.target.value); }}>
-            <option value="true">Aktif</option>
-            <option value="false">Nonaktif</option>
-            <option value="">Aktif &amp; nonaktif</option>
-          </select>
-          <select aria-label="Role" className="min-h-11 rounded border border-gray-300 px-2 text-sm sm:min-h-9" value={role} onChange={(e) => { setPage(1); setRole(e.target.value); }}>
-            <option value="">Semua role</option>
-            <option value="USER">USER</option>
-            <option value="KETUA_TIM">Ketua Tim</option>
-            <option value="ADMIN">ADMIN</option>
-            <option value="VIEWER">Viewer</option>
-          </select>
-          <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-9">
-            <input type="checkbox" checked={belumGanti} onChange={(e) => { setPage(1); setBelumGanti(e.target.checked); }} />
-            Belum ganti password
-          </label>
+            <div className="order-last flex w-full flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-3">
+              <select aria-label="Status pegawai" className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm sm:min-h-9" value={status} onChange={(e) => { setPage(1); setStatus(e.target.value); }}>
+                <option value="">Semua status</option>
+                <option value="ASN">ASN</option>
+                <option value="MITRA">MITRA</option>
+              </select>
+              <select aria-label="Status akun" className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm sm:min-h-9" value={aktif} onChange={(e) => { setPage(1); setAktif(e.target.value); }}>
+                <option value="true">Aktif</option>
+                <option value="false">Nonaktif</option>
+                <option value="">Aktif &amp; nonaktif</option>
+              </select>
+              <select aria-label="Role" className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm sm:min-h-9" value={role} onChange={(e) => { setPage(1); setRole(e.target.value); }}>
+                <option value="">Semua role</option>
+                <option value="USER">USER</option>
+                <option value="KETUA_TIM">Ketua Tim</option>
+                <option value="ADMIN">ADMIN</option>
+                <option value="VIEWER">Viewer</option>
+              </select>
+              <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700 sm:min-h-9">
+                <input type="checkbox" checked={belumGanti} onChange={(e) => { setPage(1); setBelumGanti(e.target.checked); }} />
+                Belum ganti password
+              </label>
             </div>
           )}
-          <span className="ml-auto text-sm text-gray-600">{total} petugas</span>
+          <span className="ml-auto text-sm tabular-nums text-slate-600">{total} petugas</span>
         </form>
 
-        <div className="rounded-lg border border-gray-200 bg-white">
-          <table className="block w-full text-left text-sm sm:table">
-            <thead className="hidden bg-gray-50 text-xs uppercase text-gray-600 sm:table-header-group">
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+          <table className="ui-daftar w-full text-left text-sm">
+            <thead className="bg-slate-100 text-xs text-slate-700">
               <tr>
-                <th className="px-3 py-2">Nama</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Jabatan</th>
-                <th className="px-3 py-2">Role</th>
-                <th className="px-3 py-2">Akun</th>
+                <th className="px-3 py-2 font-semibold">Nama</th>
+                <th className="px-3 py-2 font-semibold">Status</th>
+                <th className="px-3 py-2 font-semibold">Jabatan</th>
+                <th className="px-3 py-2 font-semibold">Role</th>
+                <th className="px-3 py-2 font-semibold">Akun</th>
                 <th className="px-3 py-2"><span className="sr-only">Aksi</span></th>
               </tr>
             </thead>
-            <tbody className="block divide-y divide-gray-100 sm:table-row-group">
+            <tbody className="divide-y divide-slate-100">
               {loading && users.length === 0 && (
-                <tr className="block sm:table-row"><td colSpan={6} className="block sm:table-cell px-3 py-6 text-center text-gray-500"><Skeleton /></td></tr>
+                <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500"><Skeleton /></td></tr>
               )}
               {!loading && users.length === 0 && (
-                <tr className="block sm:table-row"><td colSpan={6} className="block sm:table-cell px-3 py-6 text-center text-gray-500">Tidak ada data.</td></tr>
+                <tr>
+                  <td colSpan={6} className="p-4">
+                    <KeadaanKosong>Tidak ada data petugas yang cocok.</KeadaanKosong>
+                  </td>
+                </tr>
               )}
               {users.map((u) => (
                 <tr
                   key={u.user_id}
+                  data-klik
                   onClick={(e) => {
                     if (!(e.target as HTMLElement).closest("[data-menu]")) bukaEdit(u);
                   }}
-                  className={`grid cursor-pointer grid-cols-[1fr_auto] items-start gap-x-2 p-3 hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)] active:bg-blue-100 sm:table-row sm:p-0 ${u.is_aktif ? "" : "bg-gray-50 text-gray-500"}`}
+                  className={`transition-colors ${u.is_aktif ? "" : "bg-slate-50 text-slate-500"}`}
                 >
-                  <td className="col-start-1 block sm:table-cell sm:px-3 sm:py-2">
-                    <button type="button" className="text-left font-medium" aria-label={`Ubah ${u.nama_lengkap}`}>{u.nama_lengkap}</button>
-                    <span className="block font-mono text-xs text-gray-500">{u.id_pegawai}</span>
+                  <td className="px-3 py-2">
+                    <button type="button" className="text-left font-medium text-blue-700 hover:underline" aria-label={`Ubah ${u.nama_lengkap}`}>{u.nama_lengkap}</button>
+                    <span className="block font-mono text-xs text-slate-500">{u.id_pegawai}</span>
                   </td>
-                  <td className="col-start-1 block text-xs sm:table-cell sm:px-3 sm:py-2 sm:text-sm">{u.status_pegawai}</td>
-                  <td className="col-start-1 block text-xs sm:table-cell sm:px-3 sm:py-2 sm:text-sm">{u.jabatan}</td>
-                  <td className="col-start-1 block text-xs sm:table-cell sm:px-3 sm:py-2 sm:text-sm">{u.role_global === "VIEWER" ? "Viewer" : u.role_global === "KETUA_TIM" ? "Ketua Tim" : u.role_global}</td>
-                  <td className="col-start-1 block text-xs sm:table-cell sm:px-3 sm:py-2 sm:text-sm">
-                    {u.is_aktif ? "Aktif" : "Nonaktif"}
-                    {u.must_change_password && <span className="ml-1 text-xs text-amber-600">(belum ganti password)</span>}
+                  <td data-label="Status" className="px-3 py-2 text-xs sm:text-sm">{u.status_pegawai}</td>
+                  <td data-label="Jabatan" className="px-3 py-2 text-xs sm:text-sm">{u.jabatan}</td>
+                  <td data-label="Role" className="px-3 py-2 text-xs sm:text-sm">{u.role_global === "VIEWER" ? "Viewer" : u.role_global === "KETUA_TIM" ? "Ketua Tim" : u.role_global}</td>
+                  <td data-label="Akun" className="px-3 py-2 text-xs sm:text-sm">
+                    <span className="inline-flex flex-wrap items-center gap-1">
+                      {u.is_aktif ? "Aktif" : <Status jenis="netral">Nonaktif</Status>}
+                      {u.must_change_password && <Status jenis="belum">Belum ganti password</Status>}
+                    </span>
                   </td>
-                  <td className="col-start-2 row-start-1 block text-right sm:table-cell sm:px-3 sm:py-2">
+                  <td data-aksi className="px-3 py-2 text-right">
                     {u.user_id !== currentUserId && (
-                    <div className="relative inline-block cursor-auto text-left" data-menu>
-                      <button
-                        type="button"
-                        aria-label={`Lainnya untuk ${u.nama_lengkap}`}
-                        title="Lainnya"
-                        aria-expanded={menuId === u.user_id}
-                        disabled={prosesId === u.user_id}
-                        onClick={() => setMenuId(menuId === u.user_id ? null : u.user_id)}
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white hover:bg-gray-50 sm:min-h-8 sm:min-w-8"
-                      >
-                        {prosesId === u.user_id ? "…" : <IkonLainnya />}
-                      </button>
-                      {menuId === u.user_id && (
-                        <div className="absolute right-0 z-20 mt-1 w-44 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMenuId(null);
-                              void resetPassword(u);
-                            }}
-                            className="flex min-h-11 w-full items-center gap-2 px-3 text-xs font-medium text-amber-700 hover:bg-amber-50"
-                          >
-                            <IkonKunci /> Reset Password
-                          </button>
+                      <div className="relative inline-block cursor-auto text-left" data-menu>
+                        <button
+                          type="button"
+                          aria-label={`Lainnya untuk ${u.nama_lengkap}`}
+                          title="Lainnya"
+                          aria-expanded={menuId === u.user_id}
+                          disabled={prosesId === u.user_id}
+                          onClick={() => setMenuId(menuId === u.user_id ? null : u.user_id)}
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 sm:min-h-8 sm:min-w-8"
+                        >
+                          {prosesId === u.user_id ? "…" : <IkonLainnya />}
+                        </button>
+                        {menuId === u.user_id && (
+                          <div className="absolute right-0 z-20 mt-1 w-44 rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuId(null);
+                                void resetPassword(u);
+                              }}
+                              className="flex min-h-11 w-full items-center gap-2 px-3 text-xs font-medium text-amber-800 hover:bg-amber-50"
+                            >
+                              <IkonKunci /> Reset Password
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -617,9 +641,9 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
                             >
                               <IkonDaya /> {u.is_aktif ? "Nonaktifkan" : "Aktifkan"}
                             </button>
-                        </div>
-                      )}
-                    </div>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -628,12 +652,12 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
           </table>
         </div>
 
-        <div className="flex items-center justify-between text-sm">
-          <button disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)} className="rounded border border-gray-300 px-3 py-1.5 disabled:opacity-40">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
+          <button type="button" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)} className="ui-btn ui-btn-sekunder">
             ‹ Sebelumnya
           </button>
-          <span>Halaman {page} dari {totalHalaman}</span>
-          <button disabled={page >= totalHalaman || loading} onClick={() => setPage((p) => p + 1)} className="rounded border border-gray-300 px-3 py-1.5 disabled:opacity-40">
+          <span className="tabular-nums">Halaman {page} dari {totalHalaman}</span>
+          <button type="button" disabled={page >= totalHalaman || loading} onClick={() => setPage((p) => p + 1)} className="ui-btn ui-btn-sekunder">
             Berikutnya ›
           </button>
         </div>

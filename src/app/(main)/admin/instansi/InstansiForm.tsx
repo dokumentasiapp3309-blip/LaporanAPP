@@ -5,6 +5,7 @@ import PilihCari from "@/components/PilihCari";
 import { labelWilayah, urutKode } from "@/lib/wilayah";
 import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
 import { IkonPeringatan } from "@/components/ikon";
+import { KeadaanGagal } from "@/components/ui";
 import { useCallback, useEffect, useState } from "react";
 
 interface Instansi {
@@ -53,11 +54,11 @@ const KOSONG: Instansi = {
   default_pejabat_ttd_st_id: null,
 };
 
-const judulGrup = "text-sm font-semibold text-gray-900";
+const judulGrup = "text-base font-semibold text-slate-900";
 
 const input =
-  "mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
-const label = "block text-sm font-medium text-gray-700";
+  "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const label = "block text-sm font-medium text-slate-700";
 
 export default function InstansiForm() {
   const [data, setData] = useState<Loaded | null>(null);
@@ -179,23 +180,23 @@ export default function InstansiForm() {
   }
 
   if (loading && !data) return <Skeleton />;
-  if (!data) return <p className="text-sm text-red-700">Data belum bisa dimuat. Muat ulang halaman.</p>;
+  if (!data) return <KeadaanGagal pesan="Data belum bisa dimuat. Coba muat lagi." onCobaLagi={() => void load()} />;
 
   const { users, kecamatan } = data.opsi;
   const userLabel = (u: UserOpt) => `${u.nama_lengkap} (${u.id_pegawai})`;
   const belumAda = !data.instansi;
 
   return (
-    <div className="space-y-8">
-      <form onSubmit={simpan} className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 sm:p-6">
+    <div className="space-y-4">
+      <form onSubmit={simpan} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
         {belumAda && (
-          <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
             Pengaturan instansi belum ada. Isi dan simpan untuk membuatnya.
           </p>
         )}
 
         {data.pejabatNonaktif.length > 0 && (
-          <p role="alert" className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+          <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
             Pejabat tersimpan sudah nonaktif. Pilih pengganti lalu Simpan. {data.pejabatNonaktif.join("; ")}.
           </p>
         )}
@@ -230,12 +231,12 @@ export default function InstansiForm() {
               onChange={(e) => set("kode_kab", e.target.value.replace(/\D/g, ""))} required />
           </div>
           </div>
-        <p className="text-xs text-gray-500">
+        <p className="text-xs text-slate-500">
           Kode provinsi/kabupaten dipakai untuk validasi import Sub SLS 16 digit. Ubah hanya bila benar-benar perlu.
         </p>
         </details>
 
-        <h2 className={`border-t border-gray-100 pt-4 ${judulGrup}`}>Pejabat &amp; default</h2>
+        <h2 className={`border-t border-slate-100 pt-4 ${judulGrup}`}>Pejabat &amp; default</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className={label} htmlFor="bendahara_id">Bendahara</label>
@@ -268,23 +269,23 @@ export default function InstansiForm() {
           </div>
         </div>
 
-        <h2 className={`border-t border-gray-100 pt-4 ${judulGrup}`}>Tahun aktif</h2>
+        <h2 className={`border-t border-slate-100 pt-4 ${judulGrup}`}>Tahun aktif</h2>
         <div className="max-w-xs">
           <label className={label} htmlFor="tahun_aktif">Tahun Aktif</label>
           <input id="tahun_aktif" type="number" min={2000} max={2100} className={input} value={form.tahun_aktif}
             onChange={(e) => set("tahun_aktif", Number(e.target.value))} required />
-          <p className="mt-1 text-xs text-gray-500">
+          <p className="mt-1 text-xs text-slate-500">
             Dashboard hanya menampilkan kegiatan tahun ini. Untuk pergantian tahun beserta pengarsipan, gunakan bagian di bawah.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-wrap items-center gap-3 rounded-b-xl border-t border-slate-200 bg-white px-4 py-3">
           <button type="submit" disabled={saving}
-            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
+            className="ui-btn ui-btn-utama">
             {saving ? <Sibuk>Menyimpan…</Sibuk> : "Simpan"}
           </button>
           {data.instansi?.updated_at && (
-            <span className="text-xs text-gray-500">
+            <span className="text-xs text-slate-500">
               Terakhir diubah {new Date(data.instansi.updated_at).toLocaleString("id-ID")}
             </span>
           )}
@@ -292,12 +293,12 @@ export default function InstansiForm() {
       </form>
 
       {!belumAda && (
-        <details className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 sm:p-6">
-          <summary className="cursor-pointer text-base font-semibold text-gray-900">
+        <details className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <summary className="min-h-11 cursor-pointer content-center text-base font-semibold text-slate-900 sm:min-h-8">
             <IkonPeringatan className="mr-2 inline h-4 w-4 text-amber-600" />
             Ganti Tahun &amp; Arsipkan Kegiatan Tahun Sebelumnya
           </summary>
-          <p className="text-sm text-gray-700">
+          <p className="text-sm text-slate-700">
             Tahun Aktif saat ini <strong>{data.instansi?.tahun_aktif}</strong>. Kegiatan belum diarsipkan sebelum tahun{" "}
             {tahunBaru} (akan diarsipkan): <strong>{jumlahSebelum(data.belumArsip, tahunBaru)}</strong>.
           </p>
@@ -309,11 +310,11 @@ export default function InstansiForm() {
                 onChange={(e) => setTahunBaru(Number(e.target.value))} />
             </div>
             <button type="button" onClick={arsipkan} disabled={archiving}
-              className="rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-60">
+              className="ui-btn ui-btn-sekunder">
               {archiving ? <Sibuk>Memproses…</Sibuk> : "Arsipkan Kegiatan Tahun Sebelumnya"}
             </button>
           </div>
-          <p className="text-xs text-gray-600">
+          <p className="text-xs text-slate-600">
             Kegiatan tidak dihapus: statusnya menjadi ARSIP dan tetap bisa dibuka di tab Arsip.
           </p>
         </details>

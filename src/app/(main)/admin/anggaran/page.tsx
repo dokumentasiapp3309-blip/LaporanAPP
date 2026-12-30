@@ -1,3 +1,4 @@
+import { JudulHalaman } from "@/components/ui";
 import { Skeleton } from "@/components/umpan-balik";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
@@ -27,21 +28,19 @@ async function Isi() {
   }
 
   return (
-    <main className="mx-auto max-w-6xl p-4 sm:p-6">
-      <h1 className="text-xl font-semibold text-gray-900">Tarif &amp; Anggaran</h1>
-      <p className="mt-1 text-sm text-gray-500">
-        Kelola master anggaran (program, kegiatan, output, komponen, akun) dan tarif transport lokal per kecamatan.
-      </p>
-      <div className="mt-6">
-        <AnggaranClient />
-      </div>
+    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+      <JudulHalaman
+        judul="Tarif & Anggaran"
+        keterangan="Kelola master anggaran (program, kegiatan, output, komponen, akun) dan tarif transport lokal per kecamatan."
+      />
+      <AnggaranClient />
     </main>
   );
 }
 
 export default function AdminAnggaranPage() {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 sm:p-6 text-sm text-gray-500"><Skeleton /></main>}>
+    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 text-sm text-slate-500 sm:p-6"><Skeleton /></main>}>
       <Isi />
     </Suspense>
   );

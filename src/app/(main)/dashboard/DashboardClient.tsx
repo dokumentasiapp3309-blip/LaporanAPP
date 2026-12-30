@@ -660,20 +660,27 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
 
   return (
     <>
-      <p className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm text-gray-600">
-        <span>
-          Kegiatan aktif <strong className="tabular-nums text-gray-900">{kegiatanAktif ?? "—"}</strong>
-        </span>
-        <span>
-          Rata-rata nilai petugas <strong className="tabular-nums text-gray-900">{nilai?.rata_petugas?.toLocaleString("id-ID") ?? "—"}</strong>
-          <span className="ml-1 text-xs text-gray-500">
-            {nilaiDitolak ? "(khusus pengelola kegiatan)" : galatNilai ? "(gagal dimuat)" : !nilai ? "(memuat…)" : nilai.petugas.length ? `(${nilai.petugas.length} petugas, skala 1–10)` : "(belum ada nilai)"}
-          </span>
-        </span>
-      </p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-500">Kegiatan aktif</p>
+            <p className="mt-0.5 text-xs text-slate-500">{tahunAktif ? `Tahun anggaran ${tahunAktif}` : "Tahun berjalan"}</p>
+          </div>
+          <strong className="shrink-0 text-2xl font-semibold tabular-nums text-slate-900">{kegiatanAktif ?? "—"}</strong>
+        </div>
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-500">Rata-rata nilai petugas</p>
+            <p className="mt-0.5 truncate text-xs text-slate-500">
+              {nilaiDitolak ? "Khusus pengelola kegiatan" : galatNilai ? "Gagal dimuat" : !nilai ? "Memuat…" : nilai.petugas.length ? `${nilai.petugas.length} petugas · skala 1–10` : "Belum ada nilai"}
+            </p>
+          </div>
+          <strong className="shrink-0 text-2xl font-semibold tabular-nums text-slate-900">{nilai?.rata_petugas?.toLocaleString("id-ID") ?? "—"}</strong>
+        </div>
+      </div>
 
-      <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex items-center justify-between gap-2 border-b border-gray-200 px-3 py-2.5 sm:px-4 sm:py-3 lg:px-5">
+      <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5 sm:px-4 sm:py-3 lg:px-5">
           <Segmen label="Daftar kegiatan" aktif={tab} onPilih={(v) => { setTab(v); setPage(1); }} pilihan={[{ id: "aktif", nama: `Kegiatan ${tahunAktif ?? ""}` }, { id: "arsip", nama: "Arsip" }]} />
           {bolehBuat && (
             <button
@@ -686,20 +693,20 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 lg:px-5">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 lg:px-5">
           <div className="relative min-w-0 flex-1 sm:max-w-sm lg:max-w-md xl:max-w-lg">
             <input
               value={qInput}
               onChange={(e) => setQInput(e.target.value)}
               placeholder="Cari nama atau kode kegiatan…"
-              className={`${input} pr-8`}
+              className={`${input} pr-10`}
             />
             {qInput && (
               <button
                 type="button"
                 onClick={() => setQInput("")}
                 aria-label="Hapus pencarian"
-                className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-gray-400 transition-colors hover:text-gray-700"
+                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-slate-400 transition-colors hover:text-slate-700"
               >
                 ×
               </button>
@@ -722,13 +729,13 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
               ))}
             </select>
           )}
-          <div className="hidden items-center gap-2 text-xs text-gray-500 sm:ml-auto sm:flex">
+          <div className="hidden items-center gap-2 text-xs text-slate-500 sm:ml-auto sm:flex">
             {memuat ? (
               <span>Memuat daftar…</span>
             ) : !galat ? (
               <span className="whitespace-nowrap">
-                Menampilkan <span className="font-medium text-gray-700">{items.length}</span> dari{" "}
-                <span className="font-medium text-gray-700">{total}</span> kegiatan
+                Menampilkan <span className="font-medium text-slate-700">{items.length}</span> dari{" "}
+                <span className="font-medium text-slate-700">{total}</span> kegiatan
                 {tab === "arsip" && tahun ? ` · Tahun ${tahun}` : ""}
                 {q ? ` · Filter “${q}”` : ""}
               </span>
@@ -738,14 +745,14 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
 
         {galat && <div className="m-3"><KeadaanGagal pesan={galat} onCobaLagi={() => void muat()} /></div>}
 
-        <div className="divide-y divide-gray-100">
+        <div className="divide-y divide-slate-100">
           {memuat &&
             [0, 1, 2].map((i) => (
               <div key={i} className="flex items-center gap-3 px-3 py-3 sm:gap-4 sm:px-4 sm:py-3.5">
-                <div className="h-9 w-9 shrink-0 animate-pulse rounded-lg bg-gray-100 sm:h-10 sm:w-10" />
+                <div className="h-9 w-9 shrink-0 animate-pulse rounded-lg bg-slate-100 sm:h-10 sm:w-10" />
                 <div className="flex-1 space-y-2">
-                  <div className="h-3 w-2/3 animate-pulse rounded bg-gray-100" />
-                  <div className="h-3 w-1/3 animate-pulse rounded bg-gray-100" />
+                  <div className="h-3 w-2/3 animate-pulse rounded bg-slate-100" />
+                  <div className="h-3 w-1/3 animate-pulse rounded bg-slate-100" />
                 </div>
               </div>
             ))}
@@ -753,7 +760,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
           {!memuat &&
             items.map((it) => {
               const adaAksi = it.hak.bisaDuplikasi || it.hak.bisaUbah || it.hak.bisaArsip || it.hak.bisaHapus;
-                            const menuTerbuka = menuAksiId === it.kegiatan_id;
+              const menuTerbuka = menuAksiId === it.kegiatan_id;
               return (
                 <article
                   key={it.kegiatan_id}
@@ -763,7 +770,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                     {/* Baris 1: Judul + badge status/tipe + tombol menu Aksi mobile */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-                        <h3 className="min-w-0 text-sm font-semibold leading-snug text-gray-900">
+                        <h3 className="min-w-0 text-sm font-semibold leading-snug text-slate-900">
                           <Link href={`/kegiatan/${it.kegiatan_id}`} className="after:absolute after:inset-0 hover:text-blue-700">
                             {it.nama_kegiatan}
                           </Link>
@@ -774,13 +781,13 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
 
                     </div>
 
-                    <p className="mt-1 text-xs text-gray-500">
+                    <p className="mt-1 text-xs text-slate-500">
                       {rentang(it.tgl_mulai, it.tgl_selesai)} · Ketua Tim: {it.ketua_tim_nama ?? "-"}
                       {it.peran_saya.length > 0 && (
-                        <span className="ml-2 rounded bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700">Peran: {it.peran_saya.join(", ")}</span>
+                        <span className="ml-2 rounded-full bg-blue-50 px-2 py-0.5 font-medium text-blue-700">Peran: {it.peran_saya.join(", ")}</span>
                       )}
                     </p>
-                    <details className="relative z-10 w-fit max-w-full cursor-auto text-xs text-gray-500">
+                    <details className="relative z-10 w-fit max-w-full cursor-auto text-xs text-slate-500">
                       <summary className="flex min-h-11 cursor-pointer items-center font-medium text-blue-700 sm:min-h-8">Detail</summary>
                       <ul className="space-y-0.5 pb-1">
                         <li>Kode: {it.kode_kegiatan}</li>
@@ -814,14 +821,14 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                 className="ui-btn ui-btn-sekunder"
                               >
                                 Lainnya
-                                <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5 text-gray-400" aria-hidden="true">
+                                <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5 text-slate-400" aria-hidden="true">
                                   <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
                                 </svg>
                               </button>
                               {menuTerbuka && (
                                 <div
                                   role="menu"
-                                  className="absolute right-0 z-20 mt-1 w-36 overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+                                  className="absolute right-0 z-20 mt-1 w-44 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
                                 >
                                   {it.hak.bisaDuplikasi && (
                                     <button
@@ -831,7 +838,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                         setMenuAksiId(null);
                                         bukaDuplikasi(it);
                                       }}
-                                      className="flex w-full items-center min-h-11 px-3 text-left text-xs font-medium text-blue-700 hover:bg-blue-50"
+                                      className="flex min-h-11 w-full items-center px-3 text-left text-sm font-medium text-blue-700 hover:bg-blue-50"
                                     >
                                       Duplikasi
                                     </button>
@@ -844,7 +851,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                         setMenuAksiId(null);
                                         bukaUbah(it);
                                       }}
-                                      className="flex min-h-11 w-full items-center px-3 text-left text-xs font-medium text-gray-700 hover:bg-gray-50 sm:hidden"
+                                      className="flex min-h-11 w-full items-center px-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 sm:hidden"
                                     >
                                       Ubah
                                     </button>
@@ -858,7 +865,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                         setErrKonf("");
                                         setKonfAksi({ jenis: "arsip", item: it });
                                       }}
-                                      className="flex w-full items-center min-h-11 px-3 text-left text-xs font-medium text-amber-700 hover:bg-amber-50"
+                                      className="flex min-h-11 w-full items-center px-3 text-left text-sm font-medium text-amber-800 hover:bg-amber-50"
                                     >
                                       Arsipkan
                                     </button>
@@ -872,7 +879,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                                         setErrKonf("");
                                         setKonfAksi({ jenis: "hapus", item: it });
                                       }}
-                                      className="flex w-full items-center min-h-11 px-3 text-left text-xs font-medium text-red-700 hover:bg-red-50"
+                                      className="flex min-h-11 w-full items-center px-3 text-left text-sm font-medium text-red-700 hover:bg-red-50"
                                     >
                                       Hapus
                                     </button>
@@ -881,7 +888,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
                               )}
                             </>
                           ) : (
-                            <span className="text-xs text-gray-400">Hanya-lihat</span>
+                            <span className="text-xs text-slate-400">Hanya-lihat</span>
                           )}
                         </div>
                       )}
@@ -896,7 +903,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat }: { tahunAktif:
         )}
 
         {total > pageSize && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 px-3 py-3 text-xs text-gray-600 sm:px-4 sm:text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-3 py-3 text-xs text-slate-600 sm:px-4 sm:text-sm">
             <span>
               Halaman {page} dari {jumlahHalaman} · {total} kegiatan
             </span>

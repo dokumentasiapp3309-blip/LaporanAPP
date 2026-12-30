@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { konfirmasi, toast, TombolProses, MemuatPanel } from "@/components/umpan-balik";
 import PilihCari from "@/components/PilihCari";
-import { KeadaanGagal } from "@/components/ui";
+import { KeadaanGagal, Dialog } from "@/components/ui";
 
 /** 14.2 — Modal alokasi/realokasi sampel (data & aturan dari route sampel/alokasi). */
 
@@ -107,12 +107,6 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
     if (!kirim) onTutup(berubah);
   }, [kirim, berubah, onTutup]);
 
-  useEffect(() => {
-    const tekan = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && tutup();
-    window.addEventListener("keydown", tekan);
-    return () => window.removeEventListener("keydown", tekan);
-  }, [tutup]);
-
   const namaPemilik = useMemo(() => new Map((data?.petugas ?? []).map((p) => [p.tugas_id, p.nama])), [data]);
   const daftarKec = useMemo(() => opsi(data?.items ?? [], (i) => i.kec_id, labelKec), [data]);
   const daftarDesa = useMemo(() => opsi((data?.items ?? []).filter((i) => i.kec_id === kec), (i) => i.desa_id, labelDesa), [data, kec]);
@@ -204,14 +198,16 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 sm:p-4">
-      <div role="dialog" aria-modal="true" aria-label="Alokasi sampel" className="flex h-full w-full max-w-3xl flex-col bg-white sm:h-auto sm:max-h-full sm:rounded-xl bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-          <h3 className="text-base font-semibold text-slate-800">Alokasi sampel</h3>
-          <button type="button" autoFocus onClick={tutup} disabled={kirim} className="rounded-lg border border-slate-300 px-3 py-1 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-            Tutup
-          </button>
-        </div>
+    <Dialog
+      lebar
+      judul="Alokasi sampel"
+      onTutup={tutup}
+      kepala={
+        <button type="button" onClick={tutup} disabled={kirim} className="ui-btn ui-btn-sekunder">
+          Tutup
+        </button>
+      }
+    >
 
         <div className="grid gap-2 px-4 pt-3 sm:grid-cols-3">
           <div className="text-xs text-slate-600 sm:col-span-3">
@@ -334,7 +330,7 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
             ))}
           </ul>
           {tampil.length > batas && (
-            <button type="button" onClick={() => setBatas(batas + PER_HALAMAN)} className="my-2 text-sm text-blue-700 hover:underline">
+            <button type="button" onClick={() => setBatas(batas + PER_HALAMAN)} className="my-2 text-sm text-blue-700 hover:underline inline-flex min-h-11 items-center sm:min-h-8">
               Tampilkan lebih banyak ({tampil.length - batas} lagi)
             </button>
           )}
@@ -373,7 +369,6 @@ export default function AlokasiSampelModal({ kegiatanId, onTutup, awal }: { kegi
             </TombolProses>
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

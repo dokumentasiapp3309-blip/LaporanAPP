@@ -1,6 +1,6 @@
 "use client";
 
-import { Status } from "@/components/ui";
+import { Status, IkonStatus, KeadaanKosong } from "@/components/ui";
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -46,11 +46,11 @@ interface Pilihan {
   kode?: string;
 }
 
-const INPUT = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 disabled:bg-gray-50";
+const INPUT = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50";
 const WARNA: Record<StatusUpdating, string> = {
-  BELUM: "bg-amber-50 text-amber-900",
-  SEDANG: "bg-blue-50 text-blue-800",
-  SELESAI: "bg-green-100 text-green-700",
+  BELUM: "bg-amber-100 text-amber-900",
+  SEDANG: "bg-blue-100 text-blue-800",
+  SELESAI: "bg-green-100 text-green-800",
 };
 const TANPA = "tanpa";
 
@@ -224,7 +224,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-base font-semibold text-slate-800">{mode === "bagi" ? "SLS untuk Updating" : "Updating SLS"}</h3>
+        <h3 className="text-base font-semibold text-slate-900">{mode === "bagi" ? "SLS untuk Updating" : "Updating SLS"}</h3>
         {mode === "pantau" ? (
           <button type="button" onClick={() => void muat()} className="ui-btn ui-btn-sekunder">
             Muat ulang
@@ -253,16 +253,19 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
               className={`rounded-lg p-2 text-center ${WARNA[s]} ${fStatus === s ? "ring-2 ring-blue-500" : ""}`}
             >
               <span className="block text-lg font-semibold">{jumlah[s]}</span>
-              <span className="block text-xs">{LABEL_STATUS_UPDATING[s]}</span>
+              <span className="flex items-center justify-center gap-1 text-xs">
+                <IkonStatus jenis={s === "SELESAI" ? "selesai" : s === "SEDANG" ? "menunggu" : "belum"} />
+                {LABEL_STATUS_UPDATING[s]}
+              </span>
             </button>
           ))}
         </div>
         {total > 0 && (
-          <p className="mt-2 text-xs text-gray-500">
+          <p className="mt-2 text-xs text-slate-500">
             {jumlah.SELESAI} dari {total} SLS selesai ({Math.floor((jumlah.SELESAI / total) * 100)}%).
           </p>
         )}
-          <p className="mt-1 text-xs text-gray-500">
+          <p className="mt-1 text-xs text-slate-500">
             Pembagian SLS dilakukan di tab Alokasi.{" "}
             <Link href={`/kegiatan/${kegiatanId}/monitoring?tab=updating`} className="font-medium text-blue-700 hover:underline">
               Buka halaman monitoring →
@@ -274,12 +277,12 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
       {galat && <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
 
       {bisaKelola && (
-        <div className={`mt-3 rounded-lg border border-gray-200 p-3 ${formBuka ? "" : "hidden"}`}>
+        <div className={`mt-3 rounded-lg border border-slate-200 p-3 ${formBuka ? "" : "hidden"}`}>
           {data.petugas.length === 0 ? (
             <p className="text-xs text-amber-800">Belum ada Pencacah. Tambahkan dulu penugasannya di atas.</p>
           ) : (
             <>
-              <p className="mb-1 text-xs font-medium text-gray-700">Pencacah</p>
+              <p className="mb-1 text-xs font-medium text-slate-700">Pencacah</p>
               <PilihOrang
                 daftar={data.petugas.map((p) => ({ user_id: p.tugas_id, nama_lengkap: p.nama, status_pegawai: p.status_pegawai, domisili: p.domisili }))}
                 kembar={namaKembar(data.petugas.map((p) => ({ user_id: p.tugas_id, nama_lengkap: p.nama })))}
@@ -293,8 +296,8 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
                 namaPetugas={new Map(data.petugas.map((p) => [p.tugas_id, p.nama]))}
                 onSimpan={muat}
               />
-              <details className="mt-3 border-t border-gray-100 pt-3">
-                <summary className="cursor-pointer text-sm font-medium text-gray-800">Tidak tahu ID-nya? Cari lewat wilayah</summary>
+              <details className="mt-3 border-t border-slate-100 pt-3">
+                <summary className="cursor-pointer text-sm font-medium text-slate-800">Tidak tahu ID-nya? Cari lewat wilayah</summary>
                 <div className="mt-2 space-y-2">
                   <div className="grid gap-2 sm:grid-cols-2">
                 <select aria-label="Kecamatan" className={INPUT} value={kecId} disabled={!kec} onChange={(e) => setKecId(e.target.value)}>
@@ -317,29 +320,29 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
               {desaId && (
                 <>
                   {belumDibagi.length > 0 && (
-                    <button type="button" onClick={() => setBaru(belumDibagi.slice(0, MAKS_SLS_SEKALI))} className="text-xs font-medium text-blue-700 hover:underline">
+                    <button type="button" onClick={() => setBaru(belumDibagi.slice(0, MAKS_SLS_SEKALI))} className="text-xs font-medium text-blue-700 hover:underline inline-flex min-h-11 items-center sm:min-h-8">
                       {belumDibagi.length > MAKS_SLS_SEKALI ? `Pilih ${MAKS_SLS_SEKALI} pertama dari ${belumDibagi.length} yang belum dibagi` : `Pilih semua yang belum dibagi (${belumDibagi.length})`}
                     </button>
                   )}
-                  <div className="max-h-52 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
+                  <div className="max-h-52 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
                     {(sls ?? []).map((x) => (
-                      <label key={x.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-gray-50">
+                      <label key={x.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-slate-50">
                         <input type="checkbox" checked={baru.includes(x.id)} disabled={pemilik.has(x.id)} onChange={() => setBaru((b) => balik(b, x.id))} />
-                        <span className="min-w-0 flex-1 text-gray-900">
-                          {x.nama || "(tanpa nama)"} <span className="text-xs text-gray-400">{x.id}</span>
+                        <span className="min-w-0 flex-1 text-slate-900">
+                          {x.nama || "(tanpa nama)"} <span className="text-xs text-slate-400">{x.id}</span>
                         </span>
-                        {pemilik.has(x.id) && <span className="text-xs text-gray-500">{pemilik.get(x.id)}</span>}
+                        {pemilik.has(x.id) && <span className="text-xs text-slate-500">{pemilik.get(x.id)}</span>}
                       </label>
                     ))}
                     {!sls && <MemuatPanel nama="SLS" />}
-                    {sls?.length === 0 && <p className="px-3 py-3 text-xs text-gray-500">Tidak ada SLS aktif di desa ini.</p>}
+                    {sls?.length === 0 && <p className="px-3 py-3 text-xs text-slate-500">Tidak ada SLS aktif di desa ini.</p>}
                   </div>
                 </>
               )}
               <TombolProses sibuk={proses}
                                 disabled={!tujuan || baru.length === 0 || baru.length > MAKS_SLS_SEKALI}
                 onClick={() => void tulis("POST", { tugas_id: tujuan, id_sub_sls: baru, dilihat: dilihat(baru) }, (j) => `${j.dibagi} SLS dibagikan ke ${data.petugas.find((p) => p.tugas_id === tujuan)?.nama ?? "-"}`, baru)}
-                className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                className="ui-btn ui-btn-utama"
               >
                 Bagi {baru.length || ""} SLS
               </TombolProses>
@@ -351,7 +354,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
       )}
 
       {total === 0 ? (
-        <p className="mt-3 text-sm text-gray-500">Belum ada SLS yang dibagi.</p>
+        <div className="mt-3"><KeadaanKosong>Belum ada SLS yang dibagi.</KeadaanKosong></div>
       ) : (
         <div className="mt-3 space-y-2">
           <select aria-label="Saring petugas" className={`${INPUT} sm:max-w-xs`} value={saringPetugas} onChange={(e) => setFPetugas(e.target.value)}>
@@ -365,7 +368,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
 
           {bisaKelola && dipilih.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2 text-xs">
-              <span className="font-medium text-gray-700">{dipilih.length} dipilih</span>
+              <span className="font-medium text-slate-700">{dipilih.length} dipilih</span>
               {dipilih.length > MAKS_SLS_SEKALI && <span className="w-full text-amber-800">Maksimal {MAKS_SLS_SEKALI} SLS sekali proses. Kurangi pilihan.</span>}
               <div className="min-w-0 flex-1 basis-56">
                 <PilihOrang
@@ -385,7 +388,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
                     `${j.dibagi} SLS dipindahkan ke ${data.petugas.find((p) => p.tugas_id === tujuanPindah)?.nama ?? "-"}${j.terkunci ? `; ${j.terkunci} tidak dipindah karena sudah ada sampel.` : ""}`,
                   dipilih);
                 }}
-                className="rounded-md bg-blue-600 px-3 py-1 font-medium text-white disabled:opacity-50"
+                className="ui-btn ui-btn-sekunder"
               >
                 Pindahkan
               </TombolProses>
@@ -398,14 +401,14 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
                     j.dipertahankan ? `${j.dihapus} dibatalkan; ${j.dipertahankan} dipertahankan (bukan Belum atau sudah ada sampel).` : `${j.dihapus} pembagian dibatalkan.`,
                   dipilih);
                 }}
-                className="rounded-md border border-red-300 bg-white px-3 py-1 font-medium text-red-700 disabled:opacity-50"
+                className="ui-btn ui-btn-bahaya"
               >
                 Batalkan pembagian
               </button>
             </div>
           )}
 
-          <div className="max-h-96 overflow-auto rounded-lg border border-gray-200">
+          <div className="max-h-96 overflow-auto rounded-lg border border-slate-200">
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 bg-slate-50 text-slate-600">
                 <tr>
@@ -424,7 +427,7 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
                   <th className="p-2">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-slate-100">
                 {tampil.map((x) => (
                   <tr key={x.id_sub_sls}>
                     {bisaKelola && (
@@ -433,20 +436,20 @@ export default function UpdatingPanel({ kegiatanId, bisaUbah, mode, versi = 0 }:
                       </td>
                     )}
                     <td className="p-2 align-top">
-                      <span className="block font-medium text-gray-900">{x.nama_sls || x.id_sub_sls}</span>
-                      <span className="block text-gray-500">{[x.nama_desa, x.nama_kec].filter(Boolean).join(", ")}</span>
-                      <span className="block text-gray-400">{x.id_sub_sls}</span>
+                      <span className="block font-medium text-slate-900">{x.nama_sls || x.id_sub_sls}</span>
+                      <span className="block text-slate-500">{[x.nama_desa, x.nama_kec].filter(Boolean).join(", ")}</span>
+                      <span className="block text-slate-400">{x.id_sub_sls}</span>
                     </td>
-                    <td className="p-2 align-top text-gray-800">{x.nama_petugas || <span className="text-amber-800">Tanpa petugas</span>}</td>
+                    <td className="p-2 align-top text-slate-800">{x.nama_petugas || <span className="text-amber-800">Tanpa petugas</span>}</td>
                     <td className="p-2 align-top">
                       <Status jenis={x.status === "SELESAI" ? "selesai" : x.status === "SEDANG" ? "menunggu" : "belum"}>{LABEL_STATUS_UPDATING[x.status]}</Status>
-                      {x.status_at && <span className="mt-0.5 block text-[11px] text-gray-400">{waktu(x.status_at)}</span>}
+                      {x.status_at && <span className="mt-0.5 block text-xs text-slate-400">{waktu(x.status_at)}</span>}
                     </td>
                   </tr>
                 ))}
                 {tampil.length === 0 && (
                   <tr>
-                    <td colSpan={bisaKelola ? 4 : 3} className="p-3 text-center text-gray-500">
+                    <td colSpan={bisaKelola ? 4 : 3} className="p-3 text-center text-slate-500">
                       Tidak ada SLS yang cocok dengan saringan.
                     </td>
                   </tr>

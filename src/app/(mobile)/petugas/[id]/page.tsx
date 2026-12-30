@@ -6,15 +6,16 @@ import PulsaBeranda from "../../PulsaBeranda";
 import PetugasUpdating from "./PetugasUpdating";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, periksaUbahStatus } from "@/lib/sampel-status";
+import { JENIS_STATUS_SAMPEL, NAMA_STATUS_SAMPEL, bisaBatalGanti, bisaDiganti, periksaUbahStatus } from "@/lib/sampel-status";
 import { kelompokkanSampel, persenDitangani, type ItemMobile } from "@/lib/sampel-mobile";
 import { periksaBerhasilButuhFoto } from "@/lib/sampel-foto";
 import { MODE_GLOBAL_KAB, hapusPenandaHabis, labelTitipan, periksaHabisCadangan, punyaPenandaHabis } from "@/lib/sampel-alih";
 import SampelFotoPanel from "@/app/(main)/kegiatan/[id]/SampelFotoPanel";
 import MenuAksi, { type Aksi } from "@/components/MenuAksi";
 import { useLapis } from "@/components/tombolKembali";
+import { useKunciFokus } from "@/components/kunciFokus";
 import { Sibuk, Skeleton, konfirmasi, toast } from "@/components/umpan-balik";
-import { KeadaanGagal } from "@/components/ui";
+import { KeadaanGagal, Status } from "@/components/ui";
 
 /**
  * P5.1b — /petugas/[id]: sampel milik petugas, dikelompokkan Kecamatan -> Desa (akordeon) + kolom cari.
@@ -75,17 +76,10 @@ interface Form {
 /** Latar baris sampel menurut status (status lain tetap polos). */
 const LATAR_BARIS: Record<string, string> = {
   BERHASIL: "bg-emerald-50 hover:bg-emerald-100/60",
-  NON_RESPON: "bg-amber-50 hover:bg-amber-100/60",
+  NON_RESPON: "bg-red-50 hover:bg-red-100/60",
 };
 
-const WARNA_STATUS: Record<string, string> = {
-  BELUM: "bg-slate-100 text-slate-700",
-  BERHASIL: "bg-emerald-100 text-emerald-800",
-  NON_RESPON: "bg-amber-100 text-amber-800",
-  DIGANTI: "bg-purple-100 text-purple-800",
-  TIDAK_DIGUNAKAN: "bg-slate-100 text-slate-400",
-};
-const TOMBOL = "min-h-11 rounded-xl px-4 text-sm font-semibold disabled:opacity-50";
+const TOMBOL = "ui-btn min-h-11";
 
 function kunciRuta(v: string | null | undefined): { kosong: boolean; angka: number | null; teks: string } {
   const s = String(v ?? "").trim();
@@ -269,6 +263,17 @@ export default function DetailSampelPetugas() {
     setForm(null);
   }
   useLapis(!!form, () => void tutupLembar());
+  const refLembar = useKunciFokus(!!form);
+  // Esc sama dengan tombol Kembali; diabaikan bila dialog, menu, atau daftar pilihan sedang terbuka.
+  useEffect(() => {
+    if (!form) return;
+    const tekan = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]") || refLembar.current?.querySelector('[aria-expanded="true"]')) return;
+      void tutupLembar();
+    };
+    window.addEventListener("keydown", tekan);
+    return () => window.removeEventListener("keydown", tekan);
+  });
 
   async function simpanForm() {
     if (!form) return;
@@ -335,7 +340,7 @@ export default function DetailSampelPetugas() {
       <PulsaBeranda kegiatanId={String(params.id)} />
 
       <div className="rounded-2xl border border-slate-200 bg-white px-3.5 py-3 shadow-sm">
-        <h1 className="text-base font-bold leading-snug text-slate-900">{meta?.nama_kegiatan || (muat ? "Memuat…" : "Kegiatan")}</h1>
+        <h1 className="break-words text-xl font-semibold leading-snug text-slate-900">{meta?.nama_kegiatan || (muat ? "Memuat…" : "Kegiatan")}</h1>
         {meta && (
           <div className="mt-2">
             <div className="flex items-center justify-between text-xs">
@@ -347,8 +352,8 @@ export default function DetailSampelPetugas() {
             </div>
             {(meta.arsip || meta.wajib_foto_sampel) && (
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {meta.arsip && <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">Arsip · hanya-lihat</span>}
-                {meta.wajib_foto_sampel && <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800">Wajib foto (min. 1 sebelum Berhasil)</span>}
+                {meta.arsip && <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">Arsip · hanya-lihat</span>}
+                {meta.wajib_foto_sampel && <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-800">Wajib foto (min. 1 sebelum Berhasil)</span>}
               </div>
             )}
           </div>
@@ -365,7 +370,7 @@ export default function DetailSampelPetugas() {
             {belumDitandai > 0 ? "Tandai agar pengawas/pengelola mengalihkan ke cadangan petugas lain." : "Sudah ditandai: menunggu pengalihan oleh pengawas/pengelola."}
           </p>
           {belumDitandai > 0 && (
-            <button type="button" disabled={kirim} onClick={() => void habisCadangan()} className={`${TOMBOL} mt-3 w-full bg-red-600 text-white`}>
+            <button type="button" disabled={kirim} onClick={() => void habisCadangan()} className={`${TOMBOL} ui-btn-sekunder mt-3 w-full`}>
               {kirim ? <Sibuk>Mengirim…</Sibuk> : "Cadangan saya habis"}
             </button>
           )}
@@ -403,7 +408,7 @@ export default function DetailSampelPetugas() {
                 setSaring(kode);
                 setBuka({});
               }}
-              className={`min-h-11 rounded-lg text-sm font-semibold ${saring === kode ? "bg-blue-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}
+              className={`min-h-11 rounded-lg border-2 text-sm font-semibold ${saring === kode ? "border-blue-600 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-700"}`}
             >
               {label} ({semuaTampil.filter((x) => cocok(x, kode)).length})
             </button>
@@ -436,7 +441,7 @@ export default function DetailSampelPetugas() {
 
       {tampil.map((kec) => (
         <section key={kec.nama_kec} className="space-y-2">
-          <h2 className="px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Kecamatan {kec.nama_kec}</h2>
+          <h2 className="px-1 pt-2 text-base font-semibold text-slate-900">Kecamatan {kec.nama_kec}</h2>
           {kec.desa.map((d) => {
             const terbuka = pencarian ? true : buka[d.kunci] ?? (saring !== "SEMUA" || d.belum > 0);
             const itemsTerurut = [...d.items].sort(bandingRuta);
@@ -525,7 +530,7 @@ export default function DetailSampelPetugas() {
     }
 
     return (
-      <div className="fixed inset-0 z-40 lg:flex lg:items-center lg:justify-center lg:bg-black/40 lg:p-6" role="dialog" aria-modal="true" aria-label={`Sampel ${i.nama_responden}`}>
+      <div ref={refLembar} className="fixed inset-0 z-40 lg:flex lg:items-center lg:justify-center lg:bg-black/40 lg:p-6" role="dialog" aria-modal="true" aria-label={`Sampel ${i.nama_responden}`}>
         <div className="flex h-full w-full flex-col bg-white lg:h-auto lg:max-h-full lg:max-w-2xl lg:rounded-2xl lg:shadow-xl">
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
             <button type="button" disabled={kirim || fotoSibuk} onClick={() => void tutupLembar()} className="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-700 disabled:opacity-50">
@@ -536,7 +541,7 @@ export default function DetailSampelPetugas() {
 
           <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
             <div>
-              <h2 className="break-words text-lg font-bold text-slate-900">{i.nama_responden}</h2>
+              <h2 className="break-words text-base font-semibold text-slate-900">{i.nama_responden}</h2>
               <p className="mt-1">
                 <BadgeSampel i={i} />
               </p>
@@ -607,22 +612,22 @@ export default function DetailSampelPetugas() {
               {lihat ? (
                 <>
                   {i.status_sampel !== "NON_RESPON" && (
-                    <button type="button" disabled={kirim || fotoSibuk} onClick={() => bukaForm(i, "BERHASIL")} className={`${TOMBOL} min-h-12 flex-1 bg-emerald-600 text-white`}>
+                    <button type="button" disabled={kirim || fotoSibuk} onClick={() => bukaForm(i, "BERHASIL")} className={`${TOMBOL} ui-btn-utama min-h-12 flex-1`}>
                       {i.status_sampel === "BERHASIL" ? "Ubah catatan" : "Berhasil"}
                     </button>
                   )}
                   {i.status_sampel !== "BERHASIL" && (
-                    <button type="button" disabled={kirim || fotoSibuk} onClick={() => bukaForm(i, "NON_RESPON")} className={`${TOMBOL} min-h-12 flex-1 bg-amber-500 text-white`}>
+                    <button type="button" disabled={kirim || fotoSibuk} onClick={() => bukaForm(i, "NON_RESPON")} className={`${TOMBOL} ui-btn-sekunder min-h-12 flex-1`}>
                       {i.status_sampel === "NON_RESPON" ? "Ubah alasan" : "Non-respon"}
                     </button>
                   )}
                 </>
               ) : (
                 <>
-                  <button type="button" disabled={kirim || fotoSibuk || butuhFoto} onClick={() => void simpanForm()} className={`${TOMBOL} min-h-12 flex-1 bg-blue-600 text-white`}>
+                  <button type="button" disabled={kirim || fotoSibuk || butuhFoto} onClick={() => void simpanForm()} className={`${TOMBOL} ui-btn-utama min-h-12 flex-1`}>
                     {kirim ? <Sibuk>Menyimpan…</Sibuk> : f.jenis === "GANTI" ? "Ganti sampel" : f.jenis === "BERHASIL" ? "Simpan: Berhasil" : "Simpan: Non-respon"}
                   </button>
-                  <button type="button" disabled={kirim || fotoSibuk} onClick={() => bukaForm(i, "LIHAT")} className={`${TOMBOL} min-h-12 border border-slate-300 bg-white text-slate-700`}>
+                  <button type="button" disabled={kirim || fotoSibuk} onClick={() => bukaForm(i, "LIHAT")} className={`${TOMBOL} ui-btn-sekunder min-h-12`}>
                     Batal
                   </button>
                 </>
@@ -638,7 +643,7 @@ export default function DetailSampelPetugas() {
 function BadgeSampel({ i }: { i: Item }) {
   return (
     <span className="inline-flex flex-wrap gap-1.5">
-      <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${WARNA_STATUS[i.status_sampel] ?? "bg-slate-100 text-slate-700"}`}>{NAMA_STATUS_SAMPEL[i.status_sampel] ?? i.status_sampel}</span>
+      <Status jenis={JENIS_STATUS_SAMPEL[i.status_sampel] ?? "netral"}>{NAMA_STATUS_SAMPEL[i.status_sampel] ?? i.status_sampel}</Status>
       <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-slate-600">{i.jenis_sampel === "UTAMA" ? "Utama" : "Cadangan"}</span>
     </span>
   );

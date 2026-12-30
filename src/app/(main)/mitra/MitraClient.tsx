@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { JudulHalaman, KeadaanGagal, KeadaanKosong } from "@/components/ui";
 import Bintang from "../Bintang";
 import MitraModal from "./MitraModal";
 import { PENDIDIKAN, type NilaiMitra, type Pendidikan } from "@/lib/mitra";
@@ -25,7 +26,7 @@ interface Wilayah {
 
 const AWAL = { q: "", dalam: "", kec: "", desa: "", jk: "", umur_min: "", umur_max: "", bebas: "", urut: "nama", pendidikan: "", nilai: "" };
 const UKURAN = 25;
-const KOTAK = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-400";
+const KOTAK = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400";
 
 async function ambilWilayah(query: string): Promise<Wilayah[]> {
   const res = await fetch(`/api/mitra/wilayah${query}`);
@@ -93,7 +94,7 @@ export default function MitraClient({ admin }: { admin: boolean }) {
   const halaman = Math.max(1, Math.ceil((data?.total ?? 0) / UKURAN));
 
   const pilih = (label: string, k: keyof typeof AWAL, opsi: [string, string][], lain?: Partial<typeof AWAL>, mati = false) => (
-    <label className="text-xs text-gray-600">
+    <label className="text-xs text-slate-600">
       {label}
       <select className={KOTAK} disabled={mati} value={f[k]} onChange={(e) => ubah({ ...lain, [k]: e.target.value })}>
         {opsi.map(([v, t]) => (
@@ -103,7 +104,7 @@ export default function MitraClient({ admin }: { admin: boolean }) {
     </label>
   );
   const angka = (label: string, k: "umur_min" | "umur_max") => (
-    <label className="text-xs text-gray-600">
+    <label className="text-xs text-slate-600">
       {label}
       <input type="number" min={15} max={90} className={KOTAK} value={f[k]} onChange={(e) => ubah({ [k]: e.target.value })} />
     </label>
@@ -125,29 +126,44 @@ export default function MitraClient({ admin }: { admin: boolean }) {
 
   return (
     <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">Cari Mitra</h1>
-        {admin && !!data?.total && (
-          <a href={`/api/mitra/unduh?${unduh}`} download className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm">
-            Unduh Excel
-          </a>
-        )}
-      </div>
+      <JudulHalaman
+        judul="Cari Mitra"
+        keterangan="Temukan mitra berdasarkan domisili, nilai rata-rata, dan ketersediaan tugas."
+        aksi={
+          admin && !!data?.total ? (
+            <a href={`/api/mitra/unduh?${unduh}`} download className="ui-btn ui-btn-sekunder shrink-0 whitespace-nowrap">
+              Unduh Excel
+            </a>
+          ) : undefined
+        }
+      />
 
-      <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap gap-2">
-          <input
-            className={`${KOTAK} min-h-11 basis-full sm:flex-1 sm:basis-0`}
-            placeholder={admin ? "Cari nama atau SOBAT ID" : "Cari nama"}
-            aria-label="Cari mitra"
-            value={f.q}
-            onChange={(e) => ubah({ q: e.target.value })}
-          />
+          <div className="relative min-w-0 basis-full sm:flex-1 sm:basis-0">
+            <input
+              className={`${KOTAK} min-h-11 pr-11`}
+              placeholder={admin ? "Cari nama atau SOBAT ID" : "Cari nama"}
+              aria-label="Cari mitra"
+              value={f.q}
+              onChange={(e) => ubah({ q: e.target.value })}
+            />
+            {f.q && (
+              <button
+                type="button"
+                onClick={() => ubah({ q: "" })}
+                aria-label="Hapus pencarian"
+                className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-slate-400 transition-colors hover:text-slate-700"
+              >
+                ×
+              </button>
+            )}
+          </div>
           <select aria-label="Urutkan" className={`${KOTAK} min-h-11 !w-auto flex-1 sm:flex-none`} value={f.urut} onChange={(e) => ubah({ urut: e.target.value })}>
             <option value="nama">Urut nama</option>
             <option value="nilai">Nilai tertinggi</option>
           </select>
-          <button type="button" aria-expanded={filter} onClick={() => setFilter((v) => !v)} className="min-h-11 rounded-lg border border-gray-300 px-4 text-sm font-medium">
+          <button type="button" aria-expanded={filter} onClick={() => setFilter((v) => !v)} className="ui-btn ui-btn-sekunder min-h-11">
             Filter{aktif.length ? ` (${aktif.length})` : ""}
           </button>
         </div>
@@ -164,7 +180,7 @@ export default function MitraClient({ admin }: { admin: boolean }) {
           </div>
         )}
         {filter && (
-          <div className="space-y-3 border-t border-gray-100 pt-3">
+          <div className="space-y-3 border-t border-slate-100 pt-3">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {pilih("Domisili", "dalam", [["", "Semua"], ["ya", "Dalam Boyolali"], ["tidak", "Luar Boyolali"]], { kec: "", desa: "" })}
           {pilih("Kecamatan", "kec", [["", "Semua"], ...kec.map((k): [string, string] => [k.nama.toUpperCase(), `(${k.kode}) ${k.nama}`])], { desa: "", dalam: "ya" }, f.dalam === "tidak")}
@@ -176,7 +192,7 @@ export default function MitraClient({ admin }: { admin: boolean }) {
           {pilih("Penugasan hari ini", "bebas", [["", "Semua"], ["1", "Tidak sedang bertugas"]])}
         </div>
         <fieldset className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <legend className="text-xs text-gray-600">Pendidikan</legend>
+          <legend className="text-xs text-slate-600">Pendidikan</legend>
           {Object.entries(PENDIDIKAN).map(([k, t]) => (
             <label key={k} className="flex items-center gap-1.5">
               <input
@@ -192,55 +208,61 @@ export default function MitraClient({ admin }: { admin: boolean }) {
         )}
       </div>
 
-      {galat && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-          {galat}{" "}
-          <button type="button" className="underline" onClick={() => setUlang((n) => n + 1)}>Coba lagi</button>
-        </div>
-      )}
+      {galat && <KeadaanGagal pesan={galat} onCobaLagi={() => setUlang((n) => n + 1)} />}
 
-      <p className="text-sm text-gray-600" aria-live="polite">
+      <p className="text-sm text-slate-600" aria-live="polite">
         {memuat ? "Memuat..." : galat ? "" : `${data?.total ?? 0} mitra`}
       </p>
 
-      <ul className={`divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white md:hidden ${memuat ? "opacity-50" : ""}`}>
+      <ul className={`divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white shadow-sm md:hidden ${memuat ? "opacity-50" : ""}`}>
         {data?.items.map((m) => (
           <li key={m.user_id}>
-            <button type="button" onClick={() => setBuka(m.user_id)} className="flex w-full items-start justify-between gap-3 p-3 text-left">
+            <button type="button" onClick={() => setBuka(m.user_id)} className="flex w-full items-start justify-between gap-3 p-3 text-left transition-colors hover:bg-blue-50">
               <span className="min-w-0">
-                <span className="block break-words font-medium text-gray-900">{m.nama}</span>
-                <span className="block text-xs text-gray-600">
+                <span className="block break-words font-medium text-slate-900">{m.nama}</span>
+                <span className="block text-xs text-slate-600">
                   {[m.umur != null && `${m.umur} th`, m.jenis_kelamin, m.desa_nama, m.kec_nama].filter(Boolean).join(", ")}
                 </span>
-                <span className="block text-xs text-gray-500">{m.sedang_bertugas ? `Bertugas di ${m.sedang_bertugas} kegiatan` : "Tidak sedang bertugas"}</span>
+                <span className="block text-xs text-slate-500">{m.sedang_bertugas ? `Bertugas di ${m.sedang_bertugas} kegiatan` : "Tidak sedang bertugas"}</span>
               </span>
               <span className="shrink-0 text-right">
                 <Bintang nilai={m.nilai.gabungan?.rata ?? null} />
-                {m.nilai.gabungan && <span className="block text-[11px] text-gray-500">dari {m.nilai.gabungan.jumlah_kegiatan} kegiatan</span>}
+                {m.nilai.gabungan && <span className="block text-xs text-slate-500">dari {m.nilai.gabungan.jumlah_kegiatan} kegiatan</span>}
               </span>
             </button>
           </li>
         ))}
-        {data && !data.items.length && <li className="p-6 text-center text-sm text-gray-500">Tidak ada mitra yang cocok. Longgarkan filter.</li>}
+        {data && !data.items.length && (
+          <li className="p-3">
+            <KeadaanKosong>Tidak ada mitra yang cocok. Longgarkan filter.</KeadaanKosong>
+          </li>
+        )}
       </ul>
 
-      <div className="hidden overflow-x-auto rounded-xl border border-gray-200 bg-white md:block">
-        <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="border-b border-gray-200 bg-gray-50 text-gray-600">
+      <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm md:block">
+        <table className="ui-daftar w-full min-w-[720px] text-left text-sm">
+          <thead className="border-b border-slate-200 bg-slate-100 text-slate-700">
             <tr>
               {["Nama", "Umur", "JK", "Pendidikan", "Domisili", "Nilai rata-rata", "Tugas berjalan"].map((t) => (
-                <th key={t} className="px-3 py-2 font-medium">{t}</th>
+                <th key={t} className="px-3 py-2 font-semibold">{t}</th>
               ))}
             </tr>
           </thead>
-          <tbody className={`divide-y divide-gray-100 ${memuat ? "opacity-50" : ""}`}>
+          <tbody className={`divide-y divide-slate-100 ${memuat ? "opacity-50" : ""}`}>
             {data?.items.map((m) => (
-              <tr key={m.user_id} className="cursor-pointer align-top hover:bg-blue-50/40" onClick={() => setBuka(m.user_id)}>
+              <tr key={m.user_id} data-klik className="align-top transition-colors" onClick={() => setBuka(m.user_id)}>
                 <td className="px-3 py-2">
-                  <button type="button" className="text-left font-medium text-blue-700 hover:underline" onClick={() => setBuka(m.user_id)}>
+                  <button
+                    type="button"
+                    className="text-left font-medium text-blue-700 hover:underline"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setBuka(m.user_id);
+                    }}
+                  >
                     {m.nama}
                   </button>
-                  {admin && <p className="text-xs text-gray-500">{m.id_pegawai}</p>}
+                  {admin && <p className="text-xs text-slate-500">{m.id_pegawai}</p>}
                 </td>
                 <td className="px-3 py-2">{m.umur ?? "-"}</td>
                 <td className="px-3 py-2">{m.jenis_kelamin ?? "-"}</td>
@@ -250,7 +272,7 @@ export default function MitraClient({ admin }: { admin: boolean }) {
                   {m.nilai.gabungan ? (
                     <>
                       <Bintang nilai={m.nilai.gabungan.rata} />
-                      <p className="text-xs text-gray-500">dari {m.nilai.gabungan.jumlah_kegiatan} kegiatan</p>
+                      <p className="text-xs text-slate-500">dari {m.nilai.gabungan.jumlah_kegiatan} kegiatan</p>
                     </>
                   ) : (
                     <Bintang nilai={null} />
@@ -261,19 +283,21 @@ export default function MitraClient({ admin }: { admin: boolean }) {
             ))}
             {data && !data.items.length && (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-gray-500">Tidak ada mitra yang cocok. Longgarkan filter.</td>
+                <td colSpan={7} className="p-4">
+                  <KeadaanKosong>Tidak ada mitra yang cocok. Longgarkan filter.</KeadaanKosong>
+                </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
 
-      <div className="flex items-center justify-end gap-3 text-sm">
-        <button type="button" className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+      <div className="flex flex-wrap items-center justify-end gap-2 text-sm text-slate-700 sm:gap-3">
+        <button type="button" className="ui-btn ui-btn-sekunder" disabled={page <= 1} onClick={() => setPage(page - 1)}>
           Sebelumnya
         </button>
-        <span>Halaman {page} dari {halaman}</span>
-        <button type="button" className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 disabled:opacity-40" disabled={page >= halaman} onClick={() => setPage(page + 1)}>
+        <span className="tabular-nums">Halaman {page} dari {halaman}</span>
+        <button type="button" className="ui-btn ui-btn-sekunder" disabled={page >= halaman} onClick={() => setPage(page + 1)}>
           Berikutnya
         </button>
       </div>

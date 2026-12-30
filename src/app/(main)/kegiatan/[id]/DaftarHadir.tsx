@@ -29,7 +29,7 @@ interface Hasil {
   peringatan: string[];
 }
 
-const INPUT = "rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900";
+const INPUT = "rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900";
 
 export default function DaftarHadir({
   kegiatanId,
@@ -134,22 +134,22 @@ export default function DaftarHadir({
   }
 
   return (
-    <div className={sesiId ? "w-full border-l-2 border-blue-200 pl-3" : "rounded-xl border border-gray-200 bg-white p-4"}>
-      {!sesiId && <h2 className="mb-2 text-base font-semibold text-gray-900">Daftar Hadir</h2>}
+    <div className={sesiId ? "w-full border-l-2 border-blue-200 pl-3" : "rounded-xl border border-slate-200 bg-white p-4"}>
+      {!sesiId && <h2 className="mb-2 text-base font-semibold text-slate-900">Daftar Hadir</h2>}
       {!data.template_siap && <p className="mb-2 text-xs text-amber-800">Template DAFTAR_HADIR belum diisi Admin (menu Template &amp; Upload).</p>}
 
       {sesi && (
-        <p className={`text-xs ${belumAdaPeserta ? "text-amber-700" : "text-gray-700"}`}>
+        <p className={`text-xs ${belumAdaPeserta ? "text-amber-700" : "text-slate-700"}`}>
           {belumAdaPeserta ? "Sesi ini belum punya peserta. Isi lewat tombol Peserta." : `${otomatis.length} peserta sesi otomatis masuk.`}
         </p>
       )}
-      <p className="mt-2 text-xs font-medium text-gray-700">
+      <p className="mt-2 text-xs font-medium text-slate-700">
         {sesi ? "Tambahan (panitia, narasumber, tamu)" : "Peserta"}: {tambahan.length}
       </p>
       <div className="mt-1 max-h-64 max-w-lg space-y-1 overflow-y-auto">
         {tambahan.map((i) => (
           <div key={i} className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-xs text-gray-800">{nama.get(i)}</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-slate-800">{nama.get(i)}</span>
             <input
               value={jabatan[i] ?? ""}
               onChange={(e) => setJabatan({ ...jabatan, [i]: e.target.value })}
@@ -157,13 +157,13 @@ export default function DaftarHadir({
               maxLength={50}
               placeholder="Jabatan (otomatis)"
               aria-label={`Jabatan ${nama.get(i)}`}
-              className="w-44 rounded-lg border border-gray-300 px-2 py-1 text-xs text-gray-900"
+              className="w-44 rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-900"
             />
             <button
               type="button"
               aria-label={`Keluarkan ${nama.get(i)}`}
               onClick={() => setUbahan(tambahan.filter((x) => x !== i))}
-              className="min-h-11 min-w-11 text-sm text-gray-500 hover:text-red-700 sm:min-h-8 sm:min-w-8"
+              className="min-h-11 min-w-11 text-sm text-slate-500 hover:text-red-700 sm:min-h-8 sm:min-w-8"
             >
               ×
             </button>
@@ -175,12 +175,12 @@ export default function DaftarHadir({
       </datalist>
       <input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Tambah orang: cari nama atau jabatan…" className={`${INPUT} mt-2 w-full max-w-sm`} />
       {q && (
-        <div className="mt-1 max-h-40 max-w-sm overflow-y-auto rounded-lg border border-gray-200">
+        <div className="mt-1 max-h-40 max-w-sm overflow-y-auto rounded-lg border border-slate-200">
           {temuan.map((u) => (
             <button
               key={u.user_id}
               type="button"
-              className="block min-h-11 w-full px-3 py-1.5 text-left text-sm text-gray-900 hover:bg-blue-50 sm:min-h-8"
+              className="block min-h-11 w-full px-3 py-1.5 text-left text-sm text-slate-900 hover:bg-blue-50 sm:min-h-8"
               onClick={() => {
                 setUbahan([...tambahan, u.user_id]);
                 setCari("");
@@ -189,7 +189,7 @@ export default function DaftarHadir({
               {u.nama_lengkap}
             </button>
           ))}
-          {!temuan.length && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada yang cocok.</p>}
+          {!temuan.length && <p className="px-3 py-2 text-xs text-slate-500">Tidak ada yang cocok.</p>}
         </div>
       )}
 
@@ -213,7 +213,7 @@ export default function DaftarHadir({
         >
           Cetak kosong
         </TombolProses>
-        <label className="flex items-center gap-2 text-xs text-gray-600">
+        <label className="flex items-center gap-2 text-xs text-slate-600">
           <input type="number" min={1} max={data.baris_kosong.maks} value={baris} onChange={(e) => setBaris(e.target.value)} className={`${INPUT} w-20`} />
           baris
         </label>

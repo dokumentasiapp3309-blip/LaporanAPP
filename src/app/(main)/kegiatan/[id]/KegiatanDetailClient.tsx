@@ -65,6 +65,8 @@ interface DokumenResponse {
 interface Props {
   kegiatanId: string;
   tipeKegiatan: "RAPAT_RUTIN" | "LAPANGAN";
+  /** Admin/Ketua Tim/Pembuat/Operator, bukan Viewer; tetap true saat ARSIP. */
+  pengelola: boolean;
   /** Dari server (hak.bisaUbah); server tetap memeriksa ulang di setiap permintaan. */
   bisaUbah: boolean;
   /** PL.3 — sakelar pulsa hidup dan user boleh memantau. */
@@ -91,9 +93,9 @@ function bagianDari(kode: string): string {
 }
 
 const BATAS_KOMPRES_BYTE = 2 * 1024 * 1024;
-const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
+const CARD = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm";
 const INPUT =
-  "rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
+  "rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
 
 function formatWaktu(iso: string | null): string {
   if (!iso) return "";
@@ -116,7 +118,7 @@ async function siapkanFile(file: File): Promise<File> {
   }
 }
 
-export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah, adaPulsa, adaPelatihan, adaTranslok, adaUpdating }: Props) {
+export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUbah, pengelola, adaPulsa, adaPelatihan, adaTranslok, adaUpdating }: Props) {
   const [versiVerifikasi, setVersiVerifikasi] = useState(0); // P6.5b: muat ulang panel SPD & Rekap
   const [versiTugas, setVersiTugas] = useState(0);
   const [versiSt, setVersiSt] = useState(0);
@@ -204,12 +206,15 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
   const kurang = tanpaTranslok ? [] : (aktifProgres?.items.filter((i) => i.selesai < i.total) ?? []);
   const penugasan = tahapProgres(2)?.items.find((i) => i.kode === "T2_PENUGASAN");
 
+  // Kegiatan arsip: pengelola masih melihat daftar sesi (hanya-baca).
+  const lihatSesi = lapangan && pengelola && !bisaUbah;
+
   // Urutan bagian per tahap = urutan kerja; bagian yang tidak boleh diakses tidak dibuat.
   const daftarBagian: { id: string; nama: string }[] = [];
   const tambah = (id: string, nama: string, ada = true) => ada && daftarBagian.push({ id, nama });
   if (tahap === 1) {
     tambah("dokumen", "Dokumen");
-    tambah("sesi", lapangan ? "Sesi & Daftar Hadir" : "Daftar Hadir", bisaUbah);
+    tambah("sesi", lihatSesi ? "Sesi" : lapangan ? "Sesi & Daftar Hadir" : "Daftar Hadir", bisaUbah || lihatSesi);
   } else if (tahap === 2) {
     tambah("st", "Surat Tugas");
     tambah("updating", "Updating SLS", adaUpdating);
@@ -217,12 +222,12 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
     tambah("dokumen", "Dokumen");
   } else if (tahap === 3) {
     tambah("sampel", "Sampel");
-    tambah("sesi", "Rapat Evaluasi", bisaUbah);
+    tambah("sesi", "Rapat Evaluasi", bisaUbah || lihatSesi);
     tambah("dokumen", "Dokumen");
   } else if (tahap === 4) {
     tambah("verifikasi", "Verifikasi", adaTranslok);
     tambah("spd", "Nomor SPD", adaTranslok);
-    tambah("rekap", "Rekap Translok", adaTranslok);
+    tambah("rekap", "Rekap Translok", adaTranslok && pengelola);
     tambah("cetak", "Cetak Dokumen", adaTranslok && bisaUbah);
     tambah("pulsa", "Pulsa", adaPulsa);
     tambah("dokumen", "Dokumen", adaTranslok);
@@ -260,7 +265,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
   // Yang sudah punya hitungan "n kurang" di tab tidak diulang di atasnya.
   const adaTab = daftarBagian.length > 1;
-  const kurangLain = kurang.filter((i) => !adaTab || !daftarBagian.some((b) => b.id === bagianDari(i.kode)));
+  const kurangLain = kurang.filter((i) => (pengelola || i.kode !== "T4_REKAP") && !adaTab || !daftarBagian.some((b) => b.id === bagianDari(i.kode)));
 
   const alat = [
     { id: TAB_PULSA, nama: "Pulsa", ada: adaPulsa && !lapangan },
@@ -272,12 +277,12 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
 
   return (
     <section className="mt-4 space-y-4">
-      {!bisaUbah && <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">Mode hanya-lihat.</p>}
+      {!bisaUbah && <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">Mode hanya-lihat.</p>}
 
       {menunggu > 0 && !(tahap === 4 && aktifBagian === "verifikasi") && (
-        <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-blue-300 bg-blue-50 px-3 py-2.5 text-sm text-blue-900 sm:gap-3">
           <IkonStatus jenis="menunggu" />
-          <span className="mr-auto">{menunggu} laporan perjalanan menunggu persetujuan Anda</span>
+          <span className="min-w-0 flex-1">{menunggu} laporan perjalanan menunggu persetujuan Anda</span>
           <button
             type="button"
             onClick={() => {
@@ -300,19 +305,19 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               aria-pressed={tahap === TAB_ALOKASI}
               className={`min-h-11 rounded-lg border-2 p-2 text-left sm:w-36 ${tahap === TAB_ALOKASI ? "border-blue-600 bg-blue-50 shadow-sm" : "border-transparent bg-white ring-1 ring-inset ring-slate-200"}`}
             >
-              <span className="block text-xs font-medium text-gray-700">Langkah awal: Alokasi</span>
-              <span className={`block text-sm font-semibold ${penugasan?.selesai ? "text-green-700" : "text-gray-700"}`}>
+              <span className="block text-xs font-medium text-slate-700">Langkah awal: Alokasi</span>
+              <span className={`block text-sm font-semibold ${penugasan?.selesai ? "text-green-700" : "text-slate-700"}`}>
                 {!penugasan ? "…" : penugasan.selesai ? `✓ ${penugasan.catatan ?? "Terisi"}` : "Belum diisi"}
               </span>
             </button>
-            <span aria-hidden="true" className="hidden self-center text-gray-400 sm:block">›</span>
+            <span aria-hidden="true" className="hidden self-center text-slate-400 sm:block">›</span>
             <div className="hidden flex-1 grid-cols-5 gap-2 sm:grid">
               {[1, 2, 3, 4, 5].map((n) => {
                 const tp = tahapProgres(n);
                 if (!daftarTahap.includes(n) || !tp || (n === 4 && !adaTranslok)) {
                   const berlaku = daftarTahap.includes(n);
                   return (
-                    <button key={n} type="button" disabled={!berlaku} onClick={() => pilihTahap(n)} className="rounded-lg border border-gray-200 bg-gray-50 p-2 text-left text-xs text-gray-600">
+                    <button key={n} type="button" disabled={!berlaku} onClick={() => pilihTahap(n)} className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-left text-xs text-slate-600">
                       {n}. {NAMA_TAHAP[n]}
                       <span className="block">{!berlaku ? "Tidak aktif" : n === 4 && !adaTranslok ? "Pulsa" : ""}</span>
                     </button>
@@ -321,11 +326,11 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                 return <BarTahap key={n} t={tp} terpilih={tahap === n} onKlik={() => pilihTahap(n)} />;
               })}
             </div>
-            <div className="flex justify-between gap-1 sm:hidden">
+            <div className="flex justify-between gap-1 overflow-x-hidden sm:hidden">
               {[1, 2, 3, 4, 5].map((n) => {
                 const st = n === 4 && !adaTranslok ? undefined : tahapProgres(n)?.status;
                 const warna =
-                  st === "LENGKAP" || st === "TIDAK_ADA_TARGET" ? "border-green-300 bg-green-50 text-green-800" : st === "SEBAGIAN" ? "border-amber-300 bg-amber-50 text-amber-800" : "border-gray-300 bg-white text-gray-700";
+                  st === "LENGKAP" || st === "TIDAK_ADA_TARGET" ? "border-green-300 bg-green-50 text-green-800" : st === "SEBAGIAN" ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-300 bg-white text-slate-700";
                 return (
                   <button
                     key={n}
@@ -334,7 +339,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                     onClick={() => pilihTahap(n)}
                     aria-pressed={tahap === n}
                     aria-label={`Tahap ${n} ${NAMA_TAHAP[n]}${st ? `, ${NAMA_STATUS_TAHAP[st]}` : ""}`}
-                    className={`min-h-11 flex-1 rounded-lg border-2 text-sm font-semibold disabled:opacity-40 ${tahap === n ? "border-blue-600 bg-blue-600 text-white" : warna}`}
+                    className={`min-h-11 min-w-0 flex-1 rounded-lg border-2 text-sm font-semibold disabled:opacity-40 ${tahap === n ? "border-blue-600 bg-blue-600 text-white" : warna}`}
                   >
                     {st === "LENGKAP" || st === "TIDAK_ADA_TARGET" ? `✓ ${n}` : n}
                   </button>
@@ -344,9 +349,9 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          {diTahap && lapangan && <p className="mr-auto text-sm font-semibold text-gray-900 sm:hidden">{tahap}. {NAMA_TAHAP[tahap]}</p>}
+          {diTahap && lapangan && <p className="mr-auto text-sm font-semibold text-slate-900 sm:hidden">{tahap}. {NAMA_TAHAP[tahap]}</p>}
           {!lapangan && alat.length > 0 && (
-            <button type="button" onClick={() => pilihTahap(1)} aria-pressed={diTahap} className={`min-h-11 rounded-lg border px-3 text-sm font-medium sm:min-h-9 ${diTahap ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-300 bg-white"}`}>
+            <button type="button" onClick={() => pilihTahap(1)} aria-pressed={diTahap} className={`min-h-11 rounded-lg border px-3 text-sm font-medium sm:min-h-9 ${diTahap ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-300 bg-white"}`}>
               Rapat
             </button>
           )}
@@ -356,12 +361,12 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               type="button"
               onClick={() => pilihTahap(a.id)}
               aria-pressed={tahap === a.id}
-              className={`min-h-11 rounded-lg border px-3 text-sm font-medium sm:min-h-9 ${tahap === a.id ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-300 bg-white text-gray-700"}`}
+              className={`min-h-11 rounded-lg border px-3 text-sm font-medium sm:min-h-9 ${tahap === a.id ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-700"}`}
             >
               {a.nama}
             </button>
           ))}
-          {progres && progres.persen_total !== null && <p className="ml-auto text-sm text-gray-600">Total {progres.persen_total}%</p>}
+          {progres && progres.persen_total !== null && <p className="ml-auto text-sm text-slate-600">Total {progres.persen_total}%</p>}
         </div>
       </nav>
 
@@ -374,7 +379,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
               type="button"
               onClick={() => kerjakan(i.kode)}
               title={i.kurang?.join(", ")}
-              className="min-h-11 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-left text-gray-800 hover:border-amber-500 sm:min-h-8"
+              className="min-h-11 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-left text-slate-800 hover:border-amber-500 sm:min-h-8"
             >
               {i.label}: <span className="font-semibold tabular-nums">{i.selesai} dari {i.total}</span>
             </button>
@@ -404,7 +409,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
         [...new Set([...terisi, tahap])].map((n) => (
           <div key={n} hidden={n !== tahap} className="space-y-4" onChange={() => !terisi.includes(n) && setTerisi((v) => [...v, n])}>
           {n === 1 &&
-            bisaUbah &&
+            (bisaUbah || lihatSesi) &&
             isi(
               n,
               "sesi",
@@ -413,6 +418,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   <SesiPanel
                       versi={versiTugas}
                     kegiatanId={kegiatanId}
+                    hanyaBaca={lihatSesi}
                     kategori="PELATIHAN"
                     onUbah={() => {
                       setVersiSesi((v) => v + 1);
@@ -421,7 +427,7 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   />
                 )}
                 {/* Hanya tampil bila belum ada sesi pelatihan; bila ada, cetak dari baris sesi. */}
-                <DaftarHadir kegiatanId={kegiatanId} kategori="PELATIHAN" versi={versiSesi + versiTugas} />
+                {bisaUbah && <DaftarHadir kegiatanId={kegiatanId} kategori="PELATIHAN" versi={versiSesi + versiTugas} />}
               </>,
             )}
           {n === 2 && (
@@ -459,13 +465,14 @@ export default function KegiatanDetailClient({ kegiatanId, tipeKegiatan, bisaUba
                   {lapangan && <DokumentasiUmumPanel kegiatanId={kegiatanId} />}
                 </>,
               )}
-              {bisaUbah &&
+              {(bisaUbah || lihatSesi) &&
                 isi(
                   n,
                   "sesi",
                   <SesiPanel
                       versi={versiTugas}
                     kegiatanId={kegiatanId}
+                    hanyaBaca={lihatSesi}
                     kategori="EVALUASI"
                     onUbah={() => {
                       setVersiSesi((v) => v + 1);
@@ -553,17 +560,17 @@ function PilihSesi({ jenis, sesi, aktif, hitungWajib, mati, onPilih }: {
             aria-pressed={b.sesi_id === aktif}
             disabled={mati}
             onClick={() => onPilih(b.sesi_id)}
-            className={`rounded-lg border p-2 text-left text-xs disabled:opacity-60 ${b.sesi_id === aktif ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600" : "border-gray-200 bg-white"}`}
+            className={`rounded-lg border p-2 text-left text-xs disabled:opacity-60 ${b.sesi_id === aktif ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600" : "border-slate-200 bg-white"}`}
           >
-            <span className="block text-gray-900">{b.label}</span>
+            <span className="block text-slate-900">{b.label}</span>
             {b.persen === null ? (
-              <span className="mt-1 block text-gray-600">{b.file} file</span>
+              <span className="mt-1 block text-slate-600">{b.file} file</span>
             ) : (
               <>
                 <span className={`mt-1 block font-semibold ${b.persen === 100 ? "text-green-700" : "text-amber-700"}`}>
                   {b.persen === 100 ? "✓ " : ""}Wajib: {b.ada} dari {wajib.length}
                 </span>
-                <span className="mt-1 block h-1.5 rounded bg-gray-200">
+                <span className="mt-1 block h-1.5 rounded bg-slate-200">
                   <span className={`block h-1.5 rounded ${b.persen === 100 ? "bg-green-600" : "bg-amber-500"}`} style={{ width: `${b.persen}%` }} />
                 </span>
               </>
@@ -717,10 +724,10 @@ function DokumenPanel({
   return (
     <div className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-gray-900">Dokumen {NAMA_TAHAP[tahap]}</h2>
+        <h2 className="text-base font-semibold text-slate-900">Dokumen {NAMA_TAHAP[tahap]}</h2>
         {kirim && <ProgressUpload nama={kirim.nama} persen={kirim.persen} />}
       </div>
-      <p className="mt-1 text-xs leading-relaxed text-gray-500">
+      <p className="mt-1 text-xs leading-relaxed text-slate-500">
         Maksimal {maksMb} MB per file. Gambar JPG/PNG yang besar dikompres otomatis sebelum diunggah.
         {!boleh && " Mode hanya-lihat aktif."}
         {tahap === 4 && " Laporan perjalanan dinas diisi petugas lewat aplikasi (menu Laporan)."}
@@ -788,7 +795,7 @@ function DokumenPanel({
                       {ada > 0 ? (
                   <details>
                   <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-700 sm:min-h-8">Lihat file ({j.dokumen.length})</summary>
-                  <ul className="divide-y divide-gray-200">
+                  <ul className="divide-y divide-slate-200">
                     {j.dokumen.map((d) => (
                       <li key={d.doc_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
                         <div className="min-w-0">

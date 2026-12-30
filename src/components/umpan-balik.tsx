@@ -91,7 +91,7 @@ export function UmpanBalikHost() {
             e.preventDefault();
             tutup(false);
           }}
-          className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-black/40"
+          className="ui-dialog m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-black/40"
         >
           <h2 id="ub-judul" className="text-base font-semibold">{d.judul}</h2>
           {d.pesan && <p className="mt-2 whitespace-pre-line text-sm text-slate-600">{d.pesan}</p>}
@@ -156,7 +156,7 @@ export function Sibuk({ children }: { children: ReactNode }) {
 export function MemuatPanel({ nama, baris = 3 }: { nama: string; baris?: number }) {
   return (
     <div className="w-full">
-      <p role="status" className="flex items-center gap-2 px-4 pt-2 text-sm text-gray-700">
+      <p role="status" className="flex items-center gap-2 px-4 pt-2 text-sm text-slate-700">
         <Spinner /> Memuat {nama}…
       </p>
       <Skeleton baris={baris} />

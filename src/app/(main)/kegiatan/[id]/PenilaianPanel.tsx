@@ -1,6 +1,6 @@
 "use client";
 
-import { Status } from "@/components/ui";
+import { Status, KeadaanKosong } from "@/components/ui";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PERISTIWA_RINGKASAN } from "@/app/(mobile)/usePerluAlih";
@@ -94,8 +94,8 @@ export default function PenilaianPanel({
   if (tanpaAkses) return null;
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm sm:p-5">
-      <h2 className="text-base font-semibold text-gray-900">{judul ?? "Penilaian & supervisi"}</h2>
+    <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-5">
+      <h2 className="text-base font-semibold text-slate-900">{judul ?? "Penilaian & supervisi"}</h2>
       {galat && (
         <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
           {galat}{" "}
@@ -106,22 +106,22 @@ export default function PenilaianPanel({
       )}
       {ringkas && data?.pantau && data.target.length > 0 && <RingkasanPenilaian target={data.target} />}
       {!lipatSelesai && data && data.target.length > 0 && (
-        <label className="mt-2 flex min-h-11 items-center gap-2 text-sm text-gray-700 sm:min-h-9">
+        <label className="mt-2 flex min-h-11 items-center gap-2 text-sm text-slate-700 sm:min-h-9">
           <input type="checkbox" checked={hanyaBelum} onChange={(e) => setHanyaBelum(e.target.checked)} />
           Tampilkan yang belum saya nilai saja
         </label>
       )}
       {!data && !galat && <Skeleton baris={4} />}
-      {data?.arsip && <p className="mt-2 text-xs text-gray-500">Kegiatan diarsipkan, nilai hanya bisa dilihat.</p>}
+      {data?.arsip && <p className="mt-2 text-xs text-slate-500">Kegiatan diarsipkan, nilai hanya bisa dilihat.</p>}
       {data && data.target.length === 0 && (
-        <p className="mt-2 text-sm text-gray-600">Belum ada orang yang bisa dinilai. Buat penugasan dan tentukan pengawasnya di Tahap 2.</p>
+        <div className="mt-2"><KeadaanKosong>Belum ada orang yang bisa dinilai. Buat penugasan dan tentukan pengawasnya di Tahap 2.</KeadaanKosong></div>
       )}
 
       {data && (ringkas ? data.target.length > 0 : data.target.some((t) => t.cari)) && (
         <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
-          {data.target.some((t) => t.cari) && <p className="text-gray-700">Cari orang untuk disupervisi. Yang sudah Anda nilai selalu tampil.</p>}
+          {data.target.some((t) => t.cari) && <p className="text-slate-700">Cari orang untuk disupervisi. Yang sudah Anda nilai selalu tampil.</p>}
           <div className="flex flex-wrap gap-2">
-            <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Nama" aria-label="Cari nama" className="min-h-11 min-w-40 flex-1 rounded-lg border border-gray-300 bg-white px-3 sm:min-h-9" />
+            <input type="search" value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Nama" aria-label="Cari nama" className="min-h-11 min-w-40 flex-1 rounded-lg border border-slate-300 bg-white px-3 sm:min-h-9" />
             <div className="w-full sm:w-64">
               <PilihCari
                 label="Saring PML"
@@ -129,7 +129,7 @@ export default function PenilaianPanel({
                 onChange={setPml}
                 kosong="Semua PML"
                 opsi={[...labelPml(data.target)].map(([value, label]) => ({ value, label }))}
-                className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 sm:min-h-9"
+                className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 sm:min-h-9"
               />
             </div>
           </div>
@@ -150,9 +150,9 @@ export default function PenilaianPanel({
           return (
             <section key={kategori} className="mt-4">
               <div className="flex items-baseline justify-between gap-2">
-                <h3 className="text-sm font-semibold text-gray-900">{NAMA_KATEGORI[kategori]}</h3>
+                <h3 className="text-sm font-semibold text-slate-900">{NAMA_KATEGORI[kategori]}</h3>
                 {jatah > 0 && (
-                  <span className="text-xs text-gray-500">
+                  <span className="text-xs text-slate-500">
                     Anda sudah menilai {sudah}
                     {utuh ? ` dari ${jatah}` : " orang"}
                   </span>
@@ -168,7 +168,7 @@ export default function PenilaianPanel({
                   Nilai semua {kategori === "PENILAIAN" ? "petugas" : "pengawas"}
                 </button>
               )}
-              <ul className="mt-2 divide-y divide-gray-100 rounded-lg border border-gray-200 empty:hidden">
+              <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 empty:hidden">
                 {daftar.filter((t) => !((hanyaBelum || (lipatSelesai && !tampilSudah)) && t.saya && buka !== `${t.kategori}:${t.dinilai_id}`)).map((t) => {
                   const kunci = `${kategori}:${t.dinilai_id}`;
                   const bisa = t.boleh && indikator.length > 0;
@@ -179,8 +179,8 @@ export default function PenilaianPanel({
                       className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 ${bisa ? "cursor-pointer hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]" : ""}`}
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-gray-900">{t.nama}</p>
-                        {ringkas && <p className="truncate text-xs text-gray-500">{t.pml ? `Pengawas: ${t.pml}` : "Tanpa pengawas"}</p>}
+                        <p className="truncate text-sm font-medium text-slate-900">{t.nama}</p>
+                        {ringkas && <p className="truncate text-xs text-slate-500">{t.pml ? `Pengawas: ${t.pml}` : "Tanpa pengawas"}</p>}
                         {(t.saya || (t.boleh && indikator.length > 0)) && (
                           <p className="mt-1">
                             <Status jenis={t.saya ? "selesai" : "belum"}>{t.saya ? `Nilai Anda ${t.saya.skor_rata_rata.toFixed(2)}` : "Belum Anda nilai"}</Status>
@@ -189,7 +189,7 @@ export default function PenilaianPanel({
                       </div>
                       {data.pantau && (
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="text-gray-500">Rata-rata</span>
+                          <span className="text-slate-500">Rata-rata</span>
                           <Bintang nilai={t.rata} />
                           {kategori === "PENILAIAN" && t.pml && <Tanda nama="Pengawas" sudah={t.dinilai_pml} />}
                           <Tanda nama="Ketua Tim" sudah={t.dinilai_ketua} />
@@ -277,9 +277,9 @@ export default function PenilaianPanel({
 
 function Tanda({ nama, sudah }: { nama: string; sudah: boolean }) {
   return (
-    <span className={`rounded-full border px-2 py-0.5 ${sudah ? "border-green-300 bg-green-50 text-green-800" : "border-gray-300 text-gray-600"}`}>
-      {nama} {sudah ? "✓" : "belum"}
-    </span>
+    <Status jenis={sudah ? "selesai" : "belum"}>
+      {nama} {sudah ? "sudah" : "belum"}
+    </Status>
   );
 }
 
@@ -302,7 +302,7 @@ export function Modal({ judul, onTutup, children, penuh }: { judul: string; onTu
     >
       <div className="mb-2 flex items-start justify-between gap-3">
         <h2 className="text-base font-semibold">{judul}</h2>
-        <button type="button" onClick={onTutup} aria-label="Tutup" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg hover:bg-gray-100">
+        <button type="button" onClick={onTutup} aria-label="Tutup" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg hover:bg-slate-100">
           ✕
         </button>
       </div>
@@ -369,28 +369,28 @@ function Formulir({
   }
 
   return (
-    <div className="mt-3 flex flex-[1_0_auto] flex-col gap-4 border-t border-gray-100 pt-3">
+    <div className="mt-3 flex flex-[1_0_auto] flex-col gap-4 border-t border-slate-100 pt-3">
       {indikator.map((i, n) => (
         <fieldset key={i.indikator_id}>
-          <legend className="text-sm text-gray-800">
+          <legend className="text-sm text-slate-800">
             {n + 1}. {i.pertanyaan}
           </legend>
           <BintangPilih nilai={skor[i.indikator_id] ?? 0} mati={proses} onPilih={(b) => setSkor((x) => ({ ...x, [i.indikator_id]: b }))} />
         </fieldset>
       ))}
-      <label className="block text-xs font-medium text-gray-700">
+      <label className="block text-xs font-medium text-slate-700">
         Catatan (opsional)
         <textarea
           value={catatan}
           maxLength={MAKS_CATATAN}
           rows={3}
           onChange={(e) => setCatatan(e.target.value)}
-          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal text-gray-900"
+          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900"
         />
       </label>
       {galat && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{galat}</p>}
-      <div className="sticky -bottom-4 -mx-4 -mb-4 mt-auto flex flex-col gap-2 border-t border-gray-200 bg-white px-4 py-3 sm:-bottom-5 sm:-mx-5 sm:-mb-5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <span className="text-sm font-medium text-gray-700">
+      <div className="sticky -bottom-4 -mx-4 -mb-4 mt-auto flex flex-col gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:-bottom-5 sm:-mx-5 sm:-mb-5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <span className="text-sm font-medium text-slate-700">
           {lengkap ? `Rata-rata ${rataRata(indikator.map((i) => skor[i.indikator_id])).toFixed(2)}` : `${terisi.length} dari ${indikator.length} pertanyaan diisi`}
         </span>
         <div className="flex gap-2 [&>*]:flex-1">

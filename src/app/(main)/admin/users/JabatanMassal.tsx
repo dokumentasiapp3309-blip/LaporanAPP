@@ -41,12 +41,10 @@ export default function JabatanMassal({ onSelesai }: { onSelesai: () => void }) 
     }
   }
 
-  const tombol = "rounded px-4 py-2 text-sm font-medium disabled:opacity-50";
-
   return (
-    <section className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-      <h2 className="font-medium">Ubah Jabatan Mitra</h2>
-      <p className="text-sm text-gray-600">Berlaku untuk semua akun mitra, termasuk yang nonaktif. ASN tidak berubah.</p>
+    <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <h2 className="text-base font-semibold text-slate-900">Ubah Jabatan Mitra</h2>
+      <p className="text-sm text-slate-600">Berlaku untuk semua akun mitra, termasuk yang nonaktif. ASN tidak berubah.</p>
       <form
         onSubmit={(e) => { e.preventDefault(); void kirim(true); }}
         className="flex flex-wrap items-center gap-3"
@@ -58,7 +56,7 @@ export default function JabatanMassal({ onSelesai }: { onSelesai: () => void }) 
           maxLength={100}
           disabled={sibuk}
           onChange={(e) => { setJabatan(e.target.value); setJumlah(null); }}
-          className="w-64 rounded border border-gray-300 px-3 py-2 text-sm"
+          className="w-64 rounded-lg border border-slate-300 px-3 py-2 text-sm"
         />
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -69,19 +67,19 @@ export default function JabatanMassal({ onSelesai }: { onSelesai: () => void }) 
           />
           Hanya yang jabatannya masih kosong
         </label>
-        <button type="submit" disabled={sibuk || !jabatan.trim() || jumlah !== null} className={`${tombol} bg-blue-600 text-white hover:bg-blue-700`}>
+        <button type="submit" disabled={sibuk || !jabatan.trim() || jumlah !== null} className={jumlah === null ? "ui-btn ui-btn-utama" : "ui-btn ui-btn-sekunder"}>
           Ubah...
         </button>
       </form>
 
       {jumlah !== null && (
-        <div className="space-y-2 rounded border border-blue-200 bg-blue-50 p-3 text-sm">
+        <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
           <p>Ubah jabatan <b>{jumlah}</b> mitra menjadi <b>{jabatan.trim()}</b>?</p>
           <div className="flex gap-2">
-            <button type="button" disabled={sibuk} onClick={() => void kirim(false)} className={`${tombol} bg-blue-600 text-white hover:bg-blue-700`}>
+            <button type="button" disabled={sibuk} onClick={() => void kirim(false)} className="ui-btn ui-btn-utama">
               {sibuk ? <Sibuk>Mengubah...</Sibuk> : "Ya, ubah"}
             </button>
-            <button type="button" disabled={sibuk} onClick={() => setJumlah(null)} className={`${tombol} border border-gray-300 bg-white`}>
+            <button type="button" disabled={sibuk} onClick={() => setJumlah(null)} className="ui-btn ui-btn-sekunder">
               Batal
             </button>
           </div>

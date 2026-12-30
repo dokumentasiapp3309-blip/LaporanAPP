@@ -5,7 +5,8 @@ import Link from "next/link";
 import PulsaBeranda from "../PulsaBeranda";
 import { useEffect, useState } from "react";
 import { useRingkasanPengawas } from "../usePerluAlih";
-import { KeadaanGagal } from "@/components/ui";
+import { KeadaanGagal, Status } from "@/components/ui";
+import { Skeleton } from "@/components/umpan-balik";
 
 /** P5.3c — /pengawas: kegiatan Lapangan tempat saya Pengawas (binaan) dan/atau Supervisi (semua petugas), dengan progres pendataan. */
 
@@ -59,26 +60,42 @@ export default function PengawasBeranda() {
   return (
     <div className="space-y-3">
       <div className="lg:col-span-2">
-        <h1 className="text-lg font-bold text-slate-900">Monitoring Kegiatan</h1>
+        <h1 className="text-xl font-semibold text-slate-900">Monitoring Kegiatan</h1>
         <p className="text-xs text-slate-500">Pilih kegiatan untuk melihat progres pendataan petugas.</p>
       </div>
 
-      {(
-        [
-          [perluNilai, "/pengawas/penilaian", "Penilaian belum diisi"],
-          [perluRevisi, "/pengawas/laporan", "Laporan Anda perlu direvisi"],
-        ] as const
-      ).map(([n, href, teks]) =>
-        n > 0 ? (
-          <Link key={href} href={href} className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-900">
-            <span>{teks}</span>
-            <span className="flex items-center gap-2">
-              <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">{n}</span>
-              <span aria-hidden="true">→</span>
-            </span>
-          </Link>
-        ) : null,
-      )}
+      {/* Blok "Perlu dikerjakan" disembunyikan bila tidak ada tautan. */}
+      <section className="space-y-2 [&:not(:has(a))]:hidden">
+        <h2 className="text-base font-semibold text-slate-900">Perlu dikerjakan</h2>
+        {(ringkasan ?? [])
+          .filter((k) => k.perlu_alih > 0)
+          .map((k) => (
+            <Link key={k.kegiatan_id} href={`/pengawas/${k.kegiatan_id}`} className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-900">
+              <span className="min-w-0 break-words">Sampel perlu dialihkan · {k.nama_kegiatan}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">{k.perlu_alih}</span>
+                <span aria-hidden="true">→</span>
+              </span>
+            </Link>
+          ))}
+        {(
+          [
+            [perluNilai, "/pengawas/penilaian", "Penilaian belum diisi"],
+            [perluRevisi, "/pengawas/laporan", "Laporan Anda perlu direvisi"],
+          ] as const
+        ).map(([n, href, teks]) =>
+          n > 0 ? (
+            <Link key={href} href={href} className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-900">
+              <span className="min-w-0 break-words">{teks}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">{n}</span>
+                <span aria-hidden="true">→</span>
+              </span>
+            </Link>
+          ) : null,
+        )}
+        <PulsaBeranda />
+      </section>
 
       {galatRingkasan && <KeadaanGagal pesan={`Status penilaian dan revisi belum termuat. ${galatRingkasan}`} onCobaLagi={muatRingkasan} />}
       {galat && (
@@ -90,7 +107,7 @@ export default function PengawasBeranda() {
           }}
         />
       )}
-      {!items && !galat && <p className="text-sm text-slate-500">Memuat…</p>}
+      {!items && !galat && <Skeleton baris={4} />}
       {items && items.length === 0 && (
         <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
           Belum ada kegiatan lapangan yang Anda awasi atau supervisi.
@@ -104,35 +121,39 @@ export default function PengawasBeranda() {
         // Pengawas tanpa pencacah belum punya monitoring (API menolak); arahkan ke laporannya sendiri.
         if (k.jumlah_petugas === 0 && !k.peran.includes("SUPERVISI")) {
           return (
-            <Link key={k.kegiatan_id} href={`/pengawas/laporan?kegiatan=${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm active:bg-slate-50 lg:hover:border-blue-300">
-              <p className="text-base font-semibold leading-snug text-slate-900">{k.nama_kegiatan}</p>
+            <Link key={k.kegiatan_id} href={`/pengawas/laporan?kegiatan=${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)] active:bg-blue-50">
+              <p className="break-words text-base font-semibold leading-snug text-slate-900">{k.nama_kegiatan}</p>
               <p className="mt-0.5 text-xs text-slate-500">Belum ada pencacah yang ditugaskan kepada Anda.</p>
               <p className="mt-2 text-right text-sm font-medium text-blue-700">Buka laporan saya →</p>
             </Link>
           );
         }
         return (
-          <Link key={k.kegiatan_id} href={`/pengawas/${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm active:bg-slate-50 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_200px] lg:items-center lg:gap-8 lg:hover:border-blue-300">
-            <div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {k.peran.map((r) => (
-                <span key={r} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${r === "SUPERVISI" ? "bg-indigo-100 text-indigo-800" : "bg-blue-100 text-blue-800"}`}>
-                  {r === "SUPERVISI" ? "Supervisor" : "Pengawas"}
-                </span>
-              ))}
-            </div>
-            <p className="mt-1 text-base font-semibold leading-snug text-slate-900">{k.nama_kegiatan}</p>
-            {!!k.perlu_alih && <p className="mt-1 inline-block rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">{k.perlu_alih} sampel perlu dialihkan</p>}
-            <p className="mt-0.5 text-xs text-slate-500">
-              {[tgl(k.tgl_mulai), tgl(k.tgl_selesai)].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" – ") || "Tanggal belum diisi"}
-              {" · "}
-              {k.jumlah_petugas} petugas
-            </p>
+          <Link key={k.kegiatan_id} href={`/pengawas/${k.kegiatan_id}`} className="block rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)] active:bg-blue-50 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_200px] lg:items-center lg:gap-8">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {k.peran.map((r) => (
+                  <span key={r} className={`rounded-full px-2 py-0.5 text-xs font-medium ${r === "SUPERVISI" ? "bg-indigo-100 text-indigo-800" : "bg-blue-100 text-blue-800"}`}>
+                    {r === "SUPERVISI" ? "Supervisor" : "Pengawas"}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-1 break-words text-base font-semibold leading-snug text-slate-900">{k.nama_kegiatan}</p>
+              {!!k.perlu_alih && (
+                <p className="mt-1">
+                  <Status jenis="revisi">{k.perlu_alih} sampel perlu dialihkan</Status>
+                </p>
+              )}
+              <p className="mt-0.5 text-xs text-slate-500">
+                {[tgl(k.tgl_mulai), tgl(k.tgl_selesai)].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" – ") || "Tanggal belum diisi"}
+                {" · "}
+                {k.jumlah_petugas} petugas
+              </p>
             </div>
             <div className="mt-3 lg:mt-0">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-700">{p.utama > 0 ? `Selesai ${p.ditangani} / ${p.utama} sampel (termasuk non-respon)` : "Belum ada sampel"}</span>
-                <span className="font-semibold text-slate-900">{p.persen}%</span>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-slate-700">{p.utama > 0 ? `Selesai ${p.ditangani} dari ${p.utama} sampel (termasuk non-respon)` : "Belum ada sampel"}</span>
+                <span className="shrink-0 font-semibold tabular-nums text-slate-900">{p.persen}%</span>
               </div>
               <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
                 <div className={`h-full rounded-full ${selesai ? "bg-emerald-500" : "bg-blue-500"}`} style={{ width: `${p.persen}%` }} />
@@ -144,7 +165,6 @@ export default function PengawasBeranda() {
       })}
 
       <SuratTugasSaya />
-      <PulsaBeranda />
     </div>
   );
 }

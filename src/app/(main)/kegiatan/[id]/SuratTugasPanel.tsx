@@ -1,6 +1,6 @@
 "use client";
 
-import { Segmen } from "@/components/ui";
+import { Segmen, KeadaanKosong } from "@/components/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NAMA_STATUS_TUGAS, type StatusTugas } from "@/lib/validators";
 import MenuAksi, { klikBaris } from "@/components/MenuAksi";
@@ -70,9 +70,9 @@ const bawaanLamp = (kel: Kelompok[]) =>
   kel.filter((k) => dapatDipilihLamp(k) && (!k.st || k.belum_masuk > 0)).map((k) => k.kunci);
 const aktifDari = (d: Pick<Data, "kelompok" | "kelompok_gabung">, gabung: boolean) => (gabung ? d.kelompok_gabung : d.kelompok);
 
-const CARD = "rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-sm";
+const CARD = "rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm";
 const inp =
-  "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
+  "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20";
 
 function TautanBerkas({ st }: { st: StInfo }) {
   return (
@@ -180,8 +180,8 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   if (data.items.length === 0 && data.yatim.length === 0) {
     return bisaUbahInduk && data.hak.bisaUbah ? (
       <div className={CARD}>
-        <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
-        <p className="mt-1 text-xs text-gray-600">Belum ada penugasan petugas. Buat penugasan dulu, lalu surat tugas bisa dibuat di sini.</p>
+        <h2 className="text-base font-semibold text-slate-900">Surat Tugas</h2>
+        <div className="mt-3"><KeadaanKosong>Belum ada penugasan petugas. Buat penugasan dulu, lalu surat tugas bisa dibuat di sini.</KeadaanKosong></div>
       </div>
     ) : null;
   }
@@ -402,7 +402,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
   return (
     <div className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-gray-900">Surat Tugas</h2>
+        <h2 className="text-base font-semibold text-slate-900">Surat Tugas</h2>
         {!bisaUbah && (
           <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
             Hanya-lihat
@@ -414,12 +414,12 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
         <Segmen label="Mode surat tugas" aktif={mode} mati={proses} onPilih={gantiMode} pilihan={[{ id: "PER_ORANG", nama: "Per orang" }, { id: "LAMPIRAN", nama: "Lampiran" }]} />
       </div>
 
-      <p className="mt-2.5 text-sm font-medium text-gray-700">
+      <p className="mt-2.5 text-sm font-medium text-slate-700">
         {data.items.filter((i) => i.st).length} dari {data.items.length} petugas sudah punya surat
       </p>
       {unik.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span className="text-xs text-gray-600">Unduh {unik.length} surat {dipilihAda ? "terpilih" : "yang tampil"}:</span>
+          <span className="text-xs text-slate-600">Unduh {unik.length} surat {dipilihAda ? "terpilih" : "yang tampil"}:</span>
           {(["pdf_url", "docx_url"] as const).map((j) => (
             <button key={j} type="button" disabled={proses} onClick={() => void unduh(j)} className="ui-btn ui-btn-sekunder">
               {j === "pdf_url" ? "PDF" : "DOCX"}
@@ -428,8 +428,8 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
         </div>
       )}
 
-      <details className="mt-2 text-xs leading-relaxed text-gray-500">
-        <summary className="min-h-11 cursor-pointer py-3 font-medium text-gray-700 sm:min-h-0 sm:py-1">Cara kerja</summary>
+      <details className="mt-2 text-xs leading-relaxed text-slate-500">
+        <summary className="min-h-11 cursor-pointer py-3 font-medium text-slate-700 sm:min-h-0 sm:py-1">Cara kerja</summary>
         {lampiran
           ? "Default: satu surat per status tugas (Pencacah / Pengawas / Supervisor) untuk Mitra dan ASN secara terpisah, masing-masing bernomor sendiri; centang \"Gabungkan\" untuk satu surat per status tugas. Petugas dicantumkan di tabel lampiran (PDF & DOCX). Memilih kelompok yang sudah punya surat membuatnya ulang dengan daftar petugas terbaru."
           : "Satu surat tugas per petugas dengan nomor berbeda (PDF & DOCX). Memilih petugas yang sudah punya surat membuatnya ulang."}{" "}
@@ -461,14 +461,14 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
       )}
 
       {bisaUbah && (
-        <div className="mt-3 grid gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 sm:grid-cols-2">
+        <div className="mt-3 grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-gray-700">Tanggal surat</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Tanggal surat</label>
             <input type="date" value={tgl} onChange={(e) => setTgl(e.target.value)} className={`${inp} w-full`} />
             {mulaiAwal && tgl > mulaiAwal && <p className="mt-1 text-xs text-amber-800">Tanggal surat sesudah tanggal mulai tugas ({mulaiAwal}).</p>}
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-gray-700">Pejabat penandatangan</label>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Pejabat penandatangan</label>
             <PilihCari
               value={pejabat}
               onChange={setPejabat}
@@ -478,7 +478,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-medium text-gray-700">
+            <label className="mb-1 block text-xs font-medium text-slate-700">
               Isi nomor otomatis untuk {lampiran ? "kelompok" : "petugas"} terpilih (pakai {"{n}"} sebagai nomor urut)
             </label>
             <div className="flex flex-wrap gap-2">
@@ -518,23 +518,23 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
             </select>
               </div>
             </details>
-            <span className="ml-auto self-center text-xs text-gray-500">
+            <span className="ml-auto self-center text-xs text-slate-500">
               Tampil {terlihat.length} dari {data.items.length}
             </span>
           </div>
           {bisaUbah && tersembunyi > 0 && <p className="mt-1 text-xs text-amber-800">{tersembunyi} petugas tercentang tidak terlihat karena pencarian, tetapi tetap ikut dibuat.</p>}
 
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-medium text-gray-700">{bisaUbah ? `${terpilihTampil.length} petugas dipilih` : `${tampil.length} petugas`}</span>
+            <span className="font-medium text-slate-700">{bisaUbah ? `${terpilihTampil.length} petugas dipilih` : `${tampil.length} petugas`}</span>
             {bisaUbah && (
               <>
-                <button type="button" onClick={() => setPilih(bawaanOrang(terlihat))} className="font-medium text-blue-700 hover:underline">
+                <button type="button" onClick={() => setPilih(bawaanOrang(terlihat))} className="font-medium text-blue-700 hover:underline inline-flex min-h-11 items-center sm:min-h-8">
                   Pilih yang belum punya surat
                 </button>
-                <button type="button" onClick={() => setPilih(terlihat.filter(dapatDipilih).map((i) => i.tugas_id))} className="font-medium text-blue-700 hover:underline">
+                <button type="button" onClick={() => setPilih(terlihat.filter(dapatDipilih).map((i) => i.tugas_id))} className="font-medium text-blue-700 hover:underline inline-flex min-h-11 items-center sm:min-h-8">
                   Pilih semua
                 </button>
-                <button type="button" onClick={() => setPilih([])} className="text-gray-600 hover:underline">
+                <button type="button" onClick={() => setPilih([])} className="text-slate-600 hover:underline inline-flex min-h-11 items-center sm:min-h-8">
                   Kosongkan
                 </button>
               </>
@@ -542,9 +542,9 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           </div>
 
           {terlihat.length === 0 ? (
-            <p className="mt-2 rounded-lg border border-gray-200 px-3 py-3 text-sm text-gray-500">Tidak ada petugas yang cocok.</p>
+            <div className="mt-2"><KeadaanKosong>Tidak ada petugas yang cocok.</KeadaanKosong></div>
           ) : (
-            <table className="ui-daftar mt-2 w-full rounded-lg border border-gray-200 text-left text-sm">
+            <table className="ui-daftar mt-2 w-full rounded-lg border border-slate-200 text-left text-sm">
               <thead className="bg-slate-50 text-xs text-slate-600">
                 <tr>
                   {bisaUbah && <th className="w-12 px-3 py-2"><span className="sr-only">Pilih</span></th>}
@@ -554,7 +554,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                   <th className="w-16 px-3 py-2"><span className="sr-only">Aksi</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-slate-100">
                 {terlihat.map((i) => (
                   <tr key={i.tugas_id} {...(bisaUbah && dapatDipilih(i) ? klikBaris(() => ganti(i.tugas_id)) : {})}>
                     {bisaUbah && (
@@ -563,8 +563,8 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                       </td>
                     )}
                     <td className="px-3 py-2">
-                      <div className="font-medium text-gray-900">{i.nama}</div>
-                      <div className="text-xs text-gray-500">
+                      <div className="font-medium text-slate-900">{i.nama}</div>
+                      <div className="text-xs text-slate-500">
                         {NAMA_STATUS_TUGAS[i.status_tugas] ?? i.status_tugas}
                         {i.status_pegawai ? `, ${i.status_pegawai === "ASN" ? "ASN" : "Mitra"}` : ""}
                       </div>
@@ -583,17 +583,17 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                           className={`${inp} min-h-11 w-full max-w-64 sm:min-h-9`}
                         />
                       ) : (
-                        <span className="text-gray-600">{i.st?.no_surat ?? "-"}</span>
+                        <span className="text-slate-600">{i.st?.no_surat ?? "-"}</span>
                       )}
                     </td>
                     <td className="px-3 py-2 text-xs" data-label="Berkas">
                       {i.st ? (
                         <span className="inline-flex flex-wrap items-center gap-2">
-                          {i.st.mode_cetak !== "PER_ORANG" && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">Mode Lampiran</span>}
+                          {i.st.mode_cetak !== "PER_ORANG" && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">Mode Lampiran</span>}
                           <TautanBerkas st={i.st} />
                         </span>
                       ) : (
-                        <span className="text-gray-500">Belum dibuat</span>
+                        <span className="text-slate-500">Belum dibuat</span>
                       )}
                     </td>
                     <td className="px-3 py-2" data-aksi>
@@ -606,7 +606,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           )}
 
           {bisaUbah && (
-            <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-gray-200 bg-white px-4 py-3 sm:-mx-5 sm:px-5">
+            <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-slate-200 bg-white px-4 py-3 sm:-mx-5 sm:px-5">
               <TombolProses
                 type="button"
                 sibuk={proses}
@@ -616,7 +616,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
               >
                 Buat {terpilihTampil.length} surat tugas
               </TombolProses>
-              {info && <span className="text-xs text-gray-600">{info}</span>}
+              {info && <span className="text-xs text-slate-600">{info}</span>}
             </div>
           )}
         </>
@@ -624,42 +624,42 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
 
       {lampiran && (
         <>
-          <label className="mt-3 flex items-center gap-2 text-xs text-gray-700">
+          <label className="mt-3 flex items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" checked={gabung} disabled={proses} onChange={(e) => gantiGabung(e.target.checked)} />
             Gabungkan ASN &amp; Mitra dalam satu surat per status tugas
           </label>
           <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-medium text-gray-700">{bisaUbah ? `${pilihLamp.length} kelompok dipilih` : `${aktifLamp.length} kelompok`}</span>
+            <span className="font-medium text-slate-700">{bisaUbah ? `${pilihLamp.length} kelompok dipilih` : `${aktifLamp.length} kelompok`}</span>
             {bisaUbah && (
               <>
                 <button
                   type="button"
                   onClick={() => setPilihLamp(bawaanLamp(aktifLamp))}
-                  className="font-medium text-blue-700 hover:underline"
+                  className="font-medium text-blue-700 hover:underline inline-flex min-h-11 items-center sm:min-h-8"
                 >
                   Pilih yang belum lengkap
                 </button>
-                <button type="button" onClick={() => setPilihLamp(aktifLamp.filter(dapatDipilihLamp).map((k) => k.kunci))} className="font-medium text-blue-700 hover:underline">
+                <button type="button" onClick={() => setPilihLamp(aktifLamp.filter(dapatDipilihLamp).map((k) => k.kunci))} className="font-medium text-blue-700 hover:underline inline-flex min-h-11 items-center sm:min-h-8">
                   Pilih semua
                 </button>
-                <button type="button" onClick={() => setPilihLamp([])} className="text-gray-600 hover:underline">
+                <button type="button" onClick={() => setPilihLamp([])} className="text-slate-600 hover:underline inline-flex min-h-11 items-center sm:min-h-8">
                   Kosongkan
                 </button>
               </>
             )}
           </div>
 
-          <div className="mt-2 rounded-lg border border-gray-200 divide-y divide-gray-100">
+          <div className="mt-2 rounded-lg border border-slate-200 divide-y divide-slate-100">
             {aktifLamp.map((k) => (
               <div key={k.kunci} {...(bisaUbah && dapatDipilihLamp(k) ? klikBaris(() => gantiLamp(k.kunci)) : {})} className={`flex flex-wrap items-center gap-2.5 px-3 py-2.5 text-sm ${bisaUbah && dapatDipilihLamp(k) ? "cursor-pointer hover:bg-blue-50" : ""}`}>
                 {bisaUbah && (
                   <input type="checkbox" aria-label={`Pilih ${k.nama_kelompok}`} className="h-5 w-5" checked={terpilihLamp.has(k.kunci)} disabled={!dapatDipilihLamp(k)} onChange={() => gantiLamp(k.kunci)} />
                 )}
                 <div className="min-w-0 flex-1 basis-48">
-                  <div className="font-medium text-gray-900">
-                    {k.nama_kelompok} <span className="font-normal text-gray-500">· {k.jumlah} petugas</span>
+                  <div className="font-medium text-slate-900">
+                    {k.nama_kelompok} <span className="font-normal text-slate-500">· {k.jumlah} petugas</span>
                   </div>
-                  <details className="text-xs text-gray-500">
+                  <details className="text-xs text-slate-500">
                     <summary className="cursor-pointer py-1">
                       {k.nama.slice(0, 4).join(", ")}
                       {k.nama.length > 4 ? `, +${k.nama.length - 4} lainnya` : ""}
@@ -695,12 +695,12 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
                 <div className="flex items-center gap-2 text-xs">
                   {k.st ? (
                     <>
-                      {!bisaUbah && <span className="text-gray-600">{k.st.no_surat}</span>}
+                      {!bisaUbah && <span className="text-slate-600">{k.st.no_surat}</span>}
                       <TautanBerkas st={k.st} />
                       {bisaUbah && tombolHapus(k.st, `lampiran ${k.nama_kelompok}, semua anggotanya`)}
                     </>
                   ) : (
-                    <span className="text-gray-400">Belum dibuat</span>
+                    <span className="text-slate-400">Belum dibuat</span>
                   )}
                 </div>
               </div>
@@ -708,7 +708,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
           </div>
 
           {bisaUbah && (
-            <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-gray-200 bg-white px-4 py-3 sm:-mx-5 sm:px-5">
+            <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center gap-3 border-t border-slate-200 bg-white px-4 py-3 sm:-mx-5 sm:px-5">
               <TombolProses
                 type="button"
                 sibuk={proses}
@@ -718,7 +718,7 @@ export default function SuratTugasPanel({ kegiatanId, onUbah, bisaUbah: bisaUbah
               >
                 Buat {pilihLamp.length} surat tugas lampiran
               </TombolProses>
-              {info && <span className="text-xs text-gray-600">{info}</span>}
+              {info && <span className="text-xs text-slate-600">{info}</span>}
             </div>
           )}
         </>

@@ -32,9 +32,9 @@ export default function KegiatanDetailPage({ params }: { params: Promise<{ id: s
 function Kerangka() {
   return (
     <main className="mx-auto max-w-6xl p-4 sm:p-6">
-      <div className="h-5 w-40 animate-pulse rounded bg-gray-200" />
-      <div className="mt-4 h-28 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
-      <div className="mt-4 h-64 animate-pulse rounded-lg border border-gray-200 bg-white shadow-sm" />
+      <div className="h-5 w-40 animate-pulse rounded bg-slate-200" />
+      <div className="mt-4 h-28 animate-pulse rounded-xl border border-slate-200 bg-white shadow-sm" />
+      <div className="mt-4 h-64 animate-pulse rounded-xl border border-slate-200 bg-white shadow-sm" />
     </main>
   );
 }
@@ -76,39 +76,39 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
     <main className="mx-auto max-w-6xl p-4 sm:p-6">
       <TautanKembali />
 
-      <section className="mt-2 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <section className="mt-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <h1 className="text-xl font-semibold text-slate-900">{String(kegiatan.nama_kegiatan ?? "")}</h1>
+          <h1 className="min-w-0 break-words text-xl font-semibold text-slate-900">{String(kegiatan.nama_kegiatan ?? "")}</h1>
           <LencanaKegiatan status={status || "-"} />
         </div>
-        <p className="mt-1 text-sm text-gray-600">
+        <p className="mt-1 text-sm text-slate-600">
           {periode} · Ketua Tim: {ketuaNama}
         </p>
         <details className="text-sm">
           <summary className="flex min-h-11 cursor-pointer items-center text-blue-700 sm:min-h-8">Info kegiatan</summary>
-          <p className="text-gray-600">
+          <p className="text-slate-600">
             {String(kegiatan.kode_kegiatan ?? "-")} · {tipe === "LAPANGAN" ? "Kegiatan Lapangan" : "Rapat Rutin"}
           </p>
-        <dl className="mt-2 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
-          {(tipe === "RAPAT_RUTIN" || kegiatan.ada_pelatihan !== false) && (
+          <dl className="mt-2 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            {(tipe === "RAPAT_RUTIN" || kegiatan.ada_pelatihan !== false) && (
+              <div>
+                <dt className="text-xs text-slate-500">Lokasi Pelatihan</dt>
+                <dd className="text-slate-900">{String(kegiatan.lokasi_pelatihan || "-")}</dd>
+              </div>
+            )}
             <div>
-              <dt className="text-xs text-gray-500">Lokasi Pelatihan</dt>
-              <dd className="text-gray-900">{String(kegiatan.lokasi_pelatihan || "-")}</dd>
+              <dt className="text-xs text-slate-500">Peran Anda</dt>
+              <dd className="text-slate-900">{hak.peranSaya.length ? hak.peranSaya.join(", ") : "-"}</dd>
             </div>
-          )}
-          <div>
-            <dt className="text-xs text-gray-500">Peran Anda</dt>
-            <dd className="text-gray-900">{hak.peranSaya.length ? hak.peranSaya.join(", ") : "-"}</dd>
-          </div>
-        </dl>
+          </dl>
         </details>
         {tipe === "LAPANGAN" && kegiatan.ada_translok === false && hak.bisaUbah && !arsip && (
-          <p className="mt-3 rounded border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">
+          <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
             Translok nonaktif. Aktifkan lewat Ubah Kegiatan.
           </p>
         )}
         {arsip && (
-          <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
             Kegiatan ini sudah diarsipkan: hanya bisa dilihat, dokumen tidak dapat diunggah atau dihapus.
           </p>
         )}
@@ -116,6 +116,7 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
       </section>
 
       <KegiatanDetailClient kegiatanId={id} tipeKegiatan={tipe} bisaUbah={hak.bisaUbah}
+        pengelola={hasil.isAdmin || hak.peranSaya.some((p) => ["Ketua Tim", "Pembuat", "Operator"].includes(p))}
         adaPelatihan={kegiatan.ada_pelatihan !== false}
         adaTranslok={kegiatan.ada_translok !== false}
         adaUpdating={kegiatan.ada_updating === true}

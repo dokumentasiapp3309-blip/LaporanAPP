@@ -31,7 +31,7 @@ interface Item {
 
 const NAMA_TIPE: Record<Tipe, string> = { RAPAT_RUTIN: "Rapat Rutin", LAPANGAN: "Lapangan" };
 const input =
-  "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+  "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
 
 function fmtTgl(s: string): string {
   if (!s) return "-";
@@ -169,8 +169,8 @@ export default function KegiatanProgresClient() {
   const jumlahHalaman = Math.max(1, Math.ceil(total / pageSize));
 
   return (
-    <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-gray-200 px-3 py-2.5 sm:px-4 sm:py-3">
+    <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3 py-2.5 sm:px-4 sm:py-3">
         <Segmen label="Daftar kegiatan" aktif={tab} onPilih={(v) => { setTab(v); setPage(1); }} pilihan={[{ id: "aktif", nama: `Kegiatan ${tahunAktif ?? ""}` }, { id: "arsip", nama: "Arsip" }]} />
         {viewer ? (
           <span className="inline-flex rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200">
@@ -183,20 +183,20 @@ export default function KegiatanProgresClient() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5 border-b border-gray-100 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-slate-100 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
         <div className="relative min-w-0 flex-1 sm:max-w-xs lg:max-w-sm">
           <input
             value={qInput}
             onChange={(e) => setQInput(e.target.value)}
             placeholder="Cari nama atau kode kegiatan…"
-            className={`${input} pr-8`}
+            className={`${input} pr-10`}
           />
           {qInput && (
             <button
               type="button"
               onClick={() => setQInput("")}
               aria-label="Hapus pencarian"
-              className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-gray-400 transition-colors hover:text-gray-700"
+              className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-slate-400 transition-colors hover:text-slate-700"
             >
               ×
             </button>
@@ -210,7 +210,7 @@ export default function KegiatanProgresClient() {
               setTahun(e.target.value);
               setPage(1);
             }}
-            className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900"
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
           >
             <option value="">Semua tahun</option>
             {[0, 1, 2, 3, 4, 5].map((n) => (
@@ -220,7 +220,7 @@ export default function KegiatanProgresClient() {
             ))}
           </select>
         )}
-        <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700">
+        <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={belumLengkap} onChange={(e) => setBelumLengkap(e.target.checked)} />
           Hanya yang belum lengkap (halaman ini)
         </label>
@@ -228,22 +228,22 @@ export default function KegiatanProgresClient() {
 
       {galat && <div className="m-3"><KeadaanGagal pesan={galat} onCobaLagi={() => void muat()} /></div>}
       {galatProgres && (
-        <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <div className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 sm:mx-4">
           <span>{galatProgres}</span>
-          <button onClick={() => void muatProgres(items)} className="font-medium underline">
+          <button type="button" onClick={() => void muatProgres(items)} className="font-medium underline">
             Coba lagi
           </button>
         </div>
       )}
 
-      <div className="divide-y divide-gray-100">
+      <div className="divide-y divide-slate-100">
         {memuat &&
           [0, 1, 2].map((i) => (
-              <div key={i} className="space-y-3 px-3 py-3 sm:px-4 sm:py-4">
-              <div className="h-3 w-1/2 animate-pulse rounded bg-gray-100" />
+            <div key={i} className="space-y-3 px-3 py-3 sm:px-4 sm:py-4">
+              <div className="h-3 w-1/2 animate-pulse rounded bg-slate-100" />
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {[0, 1, 2, 3, 4].map((n) => (
-                  <div key={n} className="h-14 animate-pulse rounded-lg bg-gray-100" />
+                  <div key={n} className="h-14 animate-pulse rounded-lg bg-slate-100" />
                 ))}
               </div>
             </div>
@@ -255,11 +255,11 @@ export default function KegiatanProgresClient() {
             const buka = terbuka[it.kegiatan_id] ?? null;
             const tahapBuka = pr?.tahap.find((t) => t.tahap === buka) ?? null;
             return (
-              <article key={it.kegiatan_id} className="relative px-4 py-4 hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)]">
+              <article key={it.kegiatan_id} className="relative px-3 py-3 transition-colors hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)] sm:px-4 sm:py-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-gray-900">
+                      <h3 className="text-sm font-semibold text-slate-900">
                         <Link href={`/kegiatan/${it.kegiatan_id}`} className="after:absolute after:inset-0 hover:text-blue-700">
                           {it.nama_kegiatan}
                         </Link>
@@ -267,10 +267,10 @@ export default function KegiatanProgresClient() {
                       <LencanaKegiatan status={it.status_kegiatan} />
                       <span className="text-xs text-slate-500">{NAMA_TIPE[it.tipe_kegiatan]}</span>
                     </div>
-                    <p className="mt-1 text-xs text-gray-500">
+                    <p className="mt-1 text-xs text-slate-500">
                       {[it.kode_kegiatan, rentang(it.tgl_mulai, it.tgl_selesai), it.lokasi_pelatihan].filter(Boolean).join(" · ")}
                     </p>
-                    <p className="mt-1 text-xs text-gray-500">
+                    <p className="mt-1 text-xs text-slate-500">
                       Ketua Tim: {it.ketua_tim_nama ?? "-"}
                       {it.peran_saya.length > 0 && <span className="text-blue-700"> · Peran Anda: {it.peran_saya.join(", ")}</span>}
                     </p>
@@ -285,12 +285,12 @@ export default function KegiatanProgresClient() {
                         <span className="text-sm font-semibold text-slate-700">{pr.persen_total}%</span>
                       ) : null
                     ) : (
-                      memuatProgres && <div className="h-6 w-28 animate-pulse rounded-full bg-gray-100" />
+                      memuatProgres && <div className="h-6 w-28 animate-pulse rounded-full bg-slate-100" />
                     )}
                   </div>
                 </div>
 
-                <div className={`relative z-10 mt-3 grid gap-2 ${it.tipe_kegiatan === "LAPANGAN" ? "grid-cols-1 sm:grid-cols-5" : "grid-cols-1 sm:max-w-xs"}`}>
+                <div className={`relative z-10 mt-3 grid gap-2 ${it.tipe_kegiatan === "LAPANGAN" ? "grid-cols-2 sm:grid-cols-5" : "grid-cols-1 sm:max-w-xs"}`}>
                   {pr
                     ? pr.tahap.map((t) => (
                         <BarTahap
@@ -301,12 +301,12 @@ export default function KegiatanProgresClient() {
                         />
                       ))
                     : memuatProgres && (it.tipe_kegiatan === "LAPANGAN" ? [1, 2, 3, 4, 5] : [1]).map((n) => (
-                        <div key={n} className="h-[3.75rem] animate-pulse rounded-lg border border-gray-100 bg-gray-50" />
+                        <div key={n} className="h-[3.75rem] animate-pulse rounded-lg border border-slate-100 bg-slate-50" />
                       ))}
                 </div>
 
                 {pr && pr.perlu_perhatian > 0 && (
-                  <ul className="mt-2 space-y-1 text-xs text-gray-700">
+                  <ul className="mt-2 space-y-1 text-xs text-slate-700">
                     {pr.tahap
                       .filter((t) => t.status === "BELUM" || t.status === "SEBAGIAN")
                       .map((t) => {
@@ -325,12 +325,12 @@ export default function KegiatanProgresClient() {
                 )}
 
                 {tahapBuka && (
-                  <div className="relative z-10 mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <h4 className="text-xs font-semibold text-gray-800">
+                  <div className="relative z-10 mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-semibold text-slate-800">
                         Tahap {tahapBuka.tahap}. {tahapBuka.nama}
                       </h4>
-                      <Link href={`/kegiatan/${it.kegiatan_id}?tahap=${tahapBuka.tahap}`} className="text-xs text-blue-700 hover:underline">
+                      <Link href={`/kegiatan/${it.kegiatan_id}?tahap=${tahapBuka.tahap}`} className="text-xs font-medium text-blue-700 hover:underline">
                         Buka tahap ini →
                       </Link>
                     </div>
@@ -357,15 +357,15 @@ export default function KegiatanProgresClient() {
       )}
 
       {total > pageSize && (
-        <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-sm text-gray-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-3 py-3 text-sm text-slate-600 sm:px-4">
           <span>
             Halaman {page} dari {jumlahHalaman} · {total} kegiatan
           </span>
           <div className="flex gap-2">
-            <button disabled={page <= 1 || memuat} onClick={() => setPage(page - 1)} className="ui-btn ui-btn-sekunder">
+            <button type="button" disabled={page <= 1 || memuat} onClick={() => setPage(page - 1)} className="ui-btn ui-btn-sekunder">
               Sebelumnya
             </button>
-            <button disabled={page >= jumlahHalaman || memuat} onClick={() => setPage(page + 1)} className="ui-btn ui-btn-sekunder">
+            <button type="button" disabled={page >= jumlahHalaman || memuat} onClick={() => setPage(page + 1)} className="ui-btn ui-btn-sekunder">
               Berikutnya
             </button>
           </div>

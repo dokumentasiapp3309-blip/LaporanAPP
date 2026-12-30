@@ -3,6 +3,7 @@
 import { Suspense, useState } from "react";
 import LaporanKegiatan from "@/app/(mobile)/petugas/laporan/LaporanKegiatan";
 import VerifikasiPanel from "@/app/(main)/kegiatan/[id]/VerifikasiPanel";
+import { JudulHalaman, KeadaanGagal, TabHalaman } from "@/components/ui";
 import { Skeleton } from "@/components/umpan-balik";
 import { useDesktop } from "../../useDesktop";
 import { useRingkasanPengawas } from "../../usePerluAlih";
@@ -49,29 +50,25 @@ function Isi() {
 
   return (
     <div className="space-y-3">
-      <h1 className="text-lg font-semibold text-slate-900">Laporan</h1>
-      <div className="flex gap-2">
-        {([["saya", "Laporan saya"], ["petugas", "Laporan pencacah"]] as const).map(([kode, label]) => (
-          <button
-            key={kode}
-            type="button"
-            aria-pressed={tab === kode}
-            onClick={() => setTab(kode)}
-            className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-sm font-medium lg:flex-none ${tab === kode ? "bg-blue-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}
-          >
-            {label}
-            {kode === "saya" && jumlahRevisi > 0 && <span className="ml-2 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">{jumlahRevisi}</span>}
-          </button>
-        ))}
-      </div>
-      {galat && (
-        <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
-          {galat}{" "}
-          <button type="button" onClick={muat} className="font-semibold underline">
-            Coba lagi
-          </button>
-        </p>
-      )}
+      <JudulHalaman judul="Laporan" />
+      <TabHalaman
+        aktif={tab}
+        onPilih={(x) => setTab(x as "petugas" | "saya")}
+        tab={[
+          {
+            id: "saya",
+            nama: "Laporan saya",
+            tambahan: jumlahRevisi > 0 && (
+              <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">
+                {jumlahRevisi}
+                <span className="sr-only"> perlu direvisi</span>
+              </span>
+            ),
+          },
+          { id: "petugas", nama: "Laporan pencacah" },
+        ]}
+      />
+      {galat && <KeadaanGagal pesan={galat} onCobaLagi={muat} />}
       {!(galat && !items) && <DaftarProgres onBuka={pilih.buka} baris={baris} kosong={tab === "saya" ? "Tidak ada kegiatan yang memerlukan laporan Anda." : "Tidak ada laporan pencacah."} />}
     </div>
   );

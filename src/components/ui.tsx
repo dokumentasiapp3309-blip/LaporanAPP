@@ -74,6 +74,7 @@ const STATUS = {
   revisi: { teks: "Perlu diperbaiki", warna: "text-red-700", latar: "bg-red-100 text-red-800", d: "M12 3 2 20h20zM12 10v4m0 3h.01", putus: false },
   menunggu: { teks: "Menunggu", warna: "text-blue-700", latar: "bg-blue-100 text-blue-800", d: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 7v5l3 2", putus: false },
   selesai: { teks: "Selesai", warna: "text-green-700", latar: "bg-green-100 text-green-800", d: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM8 12l3 3 5-6", putus: false },
+  netral: { teks: "Tidak dipakai", warna: "text-slate-500", latar: "bg-slate-100 text-slate-700", d: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM8 12h8", putus: false },
 };
 export type JenisStatus = keyof typeof STATUS;
 
@@ -106,15 +107,19 @@ export function BarisTugas({ status, nama, keterangan, aksi, children }: { statu
           <h3 className="break-words text-sm font-semibold text-slate-900">{nama}</h3>
           {keterangan && <p className="text-xs text-slate-600">{keterangan}</p>}
         </div>
-        {aksi}
+        {aksi && <div className="shrink-0">{aksi}</div>}
       </div>
       {children && <div className="pl-8">{children}</div>}
     </li>
   );
 }
 
-/** Kerangka dialog: fokus terkunci dan Esc ditangani browser. Tombol ditaruh di `aksi`. */
-export function Dialog({ judul, onTutup, aksi, children }: { judul: string; onTutup: () => void; aksi?: ReactNode; children: ReactNode }) {
+/**
+ * Kerangka dialog: fokus terkunci dan Esc ditangani browser. Tombol ditaruh di `aksi`.
+ * `lebar`: dialog besar (layar penuh di HP); isi mengatur gulirnya sendiri, `kepala` di kanan judul.
+ * Selama proses simpan, `onTutup` cukup diabaikan oleh pemakai: dialog tetap terbuka.
+ */
+export function Dialog({ judul, onTutup, aksi, children, lebar, kepala, maks = "max-w-lg" }: { judul: string; onTutup: () => void; aksi?: ReactNode; children: ReactNode; lebar?: boolean; kepala?: ReactNode; maks?: "max-w-lg" | "max-w-xl" | "max-w-4xl" }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -125,14 +130,37 @@ export function Dialog({ judul, onTutup, aksi, children }: { judul: string; onTu
       ref={ref}
       aria-labelledby={id}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return; // "cancel" dari input berkas diabaikan
         e.preventDefault();
         onTutup();
       }}
-      className="ui-dialog m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-black/40"
+      onClose={(e) => {
+        // Sebagian browser menutup paksa pada Esc kedua: buka lagi, lalu biarkan pemakai memutuskan.
+        if (e.target !== e.currentTarget || !ref.current?.isConnected || ref.current.open) return;
+        ref.current.showModal();
+        onTutup();
+      }}
+      className={`ui-dialog m-auto rounded-2xl bg-white text-slate-900 shadow-xl backdrop:bg-black/40 ${
+        lebar
+          ? "w-full max-w-3xl flex-col overflow-visible p-0 open:flex max-sm:m-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:max-w-none max-sm:rounded-none sm:max-h-[90dvh] sm:w-[calc(100%-2rem)]"
+          : `max-h-[90dvh] w-[calc(100%-2rem)] ${maks} overflow-y-auto p-5`
+      }`}
     >
-      <h2 id={id} className="text-base font-semibold">{judul}</h2>
-      <div className="mt-3">{children}</div>
-      {aksi && <div className="mt-5 flex justify-end gap-2">{aksi}</div>}
+      {lebar ? (
+        <>
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+            <h2 id={id} className="text-base font-semibold">{judul}</h2>
+            {kepala}
+          </div>
+          {children}
+        </>
+      ) : (
+        <>
+          <h2 id={id} className="text-base font-semibold">{judul}</h2>
+          <div className="mt-3">{children}</div>
+        </>
+      )}
+      {aksi && <div className="mt-5 flex flex-wrap justify-end gap-2">{aksi}</div>}
     </dialog>
   );
 }
@@ -157,9 +185,15 @@ export function KeadaanGagal({ pesan, onCobaLagi }: { pesan: string; onCobaLagi:
 
 /** Fase kegiatan (bukan status tugas): tenang, tanpa ikon. */
 export function LencanaKegiatan({ status }: { status: string }) {
-  const warna: Record<string, string> = { AKTIF: "bg-blue-50 text-blue-800", SELESAI: "bg-green-50 text-green-800" };
+  const key = status.toUpperCase();
+  const warna: Record<string, string> = {
+    DRAFT: "bg-slate-100 text-slate-700 ring-slate-300/70",
+    AKTIF: "bg-blue-50 text-blue-800 ring-blue-200",
+    SELESAI: "bg-green-50 text-green-800 ring-green-200",
+    ARSIP: "bg-amber-50 text-amber-800 ring-amber-200",
+  };
   return (
-    <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${warna[status] ?? "bg-slate-100 text-slate-700"}`}>
+    <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${warna[key] ?? "bg-slate-100 text-slate-700 ring-slate-300/70"}`}>
       {status.charAt(0) + status.slice(1).toLowerCase()}
     </span>
   );

@@ -86,19 +86,19 @@ export default function NilaiSemua({
 
   return (
     <Modal judul={judul} onTutup={() => void tutup()}>
-      <p className="text-sm text-gray-600">Isi nilai dasar, lalu bedakan atau lewati orang yang kinerjanya berbeda.</p>
+      <p className="text-sm text-slate-600">Isi nilai dasar, lalu bedakan atau lewati orang yang kinerjanya berbeda.</p>
       <div className="mt-3 space-y-3">
         {indikator.map((i, n) => (
           <fieldset key={i.indikator_id}>
-            <legend className="text-sm text-gray-800">
+            <legend className="text-sm text-slate-800">
               {n + 1}. {i.pertanyaan}
             </legend>
             <BintangPilih nilai={dasar[i.indikator_id] ?? 0} mati={!!jalan} onPilih={(b) => setDasar((x) => ({ ...x, [i.indikator_id]: b }))} />
           </fieldset>
         ))}
       </div>
-      <h3 className="mt-4 text-sm font-semibold text-gray-900">Belum Anda nilai ({orang.length})</h3>
-      <ul className="mt-1 divide-y divide-gray-100 rounded-lg border border-gray-200">
+      <h3 className="mt-4 text-sm font-semibold text-slate-900">Belum Anda nilai ({orang.length})</h3>
+      <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200">
         {orang.map((o) => (
           <li key={o.dinilai_id} className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm">
             <span className="min-w-0 truncate">{o.nama}</span>
@@ -107,7 +107,7 @@ export default function NilaiSemua({
               value={khusus[o.dinilai_id] ?? ""}
               disabled={!!jalan}
               onChange={(e) => setKhusus((x) => ({ ...x, [o.dinilai_id]: e.target.value }))}
-              className="min-h-11 shrink-0 rounded-lg border border-gray-300 bg-white px-2 sm:min-h-9"
+              className="min-h-11 shrink-0 rounded-lg border border-slate-300 bg-white px-2 sm:min-h-9"
             >
               <option value="">Nilai dasar</option>
               {Array.from({ length: SKOR_MAKS }, (_, x) => SKOR_MAKS - x).map((b) => (
@@ -121,7 +121,7 @@ export default function NilaiSemua({
         ))}
       </ul>
       {jalan && (
-        <div role="status" className="mt-3 text-sm text-gray-700">
+        <div role="status" className="mt-3 text-sm text-slate-700">
           Menyimpan {jalan.ke} dari {jalan.dari}. Jangan tutup halaman.
           <progress value={jalan.ke} max={jalan.dari} className="h-2 w-full accent-blue-600" />
         </div>

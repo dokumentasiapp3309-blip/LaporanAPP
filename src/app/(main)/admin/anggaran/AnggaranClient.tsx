@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Dialog, KeadaanGagal, KeadaanKosong, Status, TabHalaman } from "@/components/ui";
 import MenuAksi, { klikBaris } from "@/components/MenuAksi";
 import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
 import { IkonBerkas, IkonCari, IkonTambah } from "@/components/ikon";
@@ -65,34 +66,22 @@ async function panggil<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
-const btn =
-  "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50";
-const btnPrimary =
-  "rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50";
-const input = "w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:outline-none";
+const btn = "ui-btn ui-btn-sekunder";
+const btnPrimary = "ui-btn ui-btn-utama";
+const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none";
 
 export default function AnggaranClient() {
   const [tab, setTab] = useState<"anggaran" | "tarif">("anggaran");
   return (
-    <div>
-      <div className="mb-4 flex gap-1 border-b border-gray-200">
-        {(
-          [
-            ["anggaran", "Anggaran"],
-            ["tarif", "Tarif Transport"],
-          ] as const
-        ).map(([k, l]) => (
-          <button
-            key={k}
-            onClick={() => setTab(k)}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm ${
-              tab === k ? "border-blue-600 font-medium text-blue-700" : "border-transparent text-gray-500 hover:text-gray-700"
-            }`}
-          >
-            {l}
-          </button>
-        ))}
-      </div>
+    <div className="space-y-4">
+      <TabHalaman
+        aktif={tab}
+        onPilih={(id) => setTab(id as "anggaran" | "tarif")}
+        tab={[
+          { id: "anggaran", nama: "Anggaran" },
+          { id: "tarif", nama: "Tarif Transport" },
+        ]}
+      />
       {tab === "anggaran" ? <PanelAnggaran /> : <PanelTarif />}
     </div>
   );
@@ -225,8 +214,8 @@ function PanelAnggaran() {
 
   return (
     <div className="space-y-4">
-      <div hidden={!bukaImpor} className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-        <h2 className="text-sm font-semibold text-gray-900">Import dari Excel</h2>
+      <div hidden={!bukaImpor} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 className="text-base font-semibold text-slate-900">Import dari Excel</h2>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <a href="/api/admin/anggaran/template" className={btn}>
             Unduh template
@@ -237,15 +226,15 @@ function PanelAnggaran() {
             onChange={(e) => setBerkas(e.target.files?.[0] ?? null)}
             className="text-sm"
           />
-          <label className="flex items-center gap-2 text-sm text-gray-700">
+          <label className="flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" checked={perbarui} onChange={(e) => setPerbarui(e.target.checked)} />
             Perbarui label bila kombinasi sudah ada
           </label>
-          <button onClick={unggah} disabled={!berkas || importing} className={btnPrimary}>
+          <button type="button" onClick={unggah} disabled={!berkas || importing} className={btn}>
             {importing ? <Sibuk>Mengunggah...</Sibuk> : "Unggah"}
           </button>
         </div>
-        {importMsg && <p className="mt-3 text-sm text-gray-700">{importMsg}</p>}
+        {importMsg && <p className="mt-3 text-sm text-slate-700">{importMsg}</p>}
         {importErr.length > 0 && (
           <ul className="mt-2 max-h-48 list-disc overflow-y-auto pl-5 text-xs text-red-700">
             {importErr.map((e, i) => (
@@ -258,80 +247,97 @@ function PanelAnggaran() {
         )}
       </div>
 
-      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center gap-3 border-b border-gray-200 p-4">
+      <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 p-4">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               setPage(1);
               setQ(qInput);
             }}
-            className="flex gap-2"
+            className="flex min-w-0 flex-1 gap-2 sm:flex-none"
           >
-            <input
-              value={qInput}
-              onChange={(e) => setQInput(e.target.value)}
-              placeholder="Cari label, program, akun..."
-              className={`${input} min-w-0 sm:w-64`}
-            />
-            <button className={btn} aria-label="Cari" title="Cari">
+            <div className="relative min-w-0 flex-1 sm:w-64">
+              <input
+                value={qInput}
+                onChange={(e) => setQInput(e.target.value)}
+                placeholder="Cari label, program, akun..."
+                className={`${input} pr-10`}
+              />
+              {qInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQInput("");
+                    setPage(1);
+                    setQ("");
+                  }}
+                  aria-label="Hapus pencarian"
+                  className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-slate-400 transition-colors hover:text-slate-700"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            <button type="submit" className={`${btn} min-w-11 !px-2.5 sm:min-w-9`} aria-label="Cari" title="Cari">
               <IkonCari />
             </button>
           </form>
           <select
+            aria-label="Status anggaran"
             value={aktif}
             onChange={(e) => {
               setPage(1);
               setAktif(e.target.value);
             }}
-            className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm"
+            className="min-h-9 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
           >
             <option value="true">Aktif</option>
             <option value="false">Nonaktif</option>
             <option value="semua">Semua</option>
           </select>
-          <div className="ml-auto flex gap-2">
-            <button type="button" aria-expanded={bukaImpor} onClick={() => setBukaImpor(!bukaImpor)} className="inline-flex min-h-11 items-center gap-2 rounded border border-gray-300 bg-white px-3 text-sm hover:bg-gray-50 sm:min-h-9">
-          <IkonBerkas /> Impor
-        </button>
-            <button onClick={() => buka()} className={`${btnPrimary} inline-flex min-h-11 items-center gap-2 sm:min-h-9`}>
+          <div className="flex flex-wrap gap-2 sm:ml-auto">
+            <button type="button" aria-expanded={bukaImpor} onClick={() => setBukaImpor(!bukaImpor)} className={btn}>
+              <IkonBerkas /> Impor
+            </button>
+            <button type="button" onClick={() => buka()} className={btnPrimary}>
               <IkonTambah /> Tambah anggaran
             </button>
           </div>
         </div>
 
-        {error && <p className="px-4 pt-3 text-sm text-red-700">{error}</p>}
+        {error && <div className="p-4"><KeadaanGagal pesan={error} onCobaLagi={() => void muat()} /></div>}
 
-        <div>
+        <div className="overflow-x-auto">
           <table className="ui-daftar w-full text-left text-sm">
-            <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+            <thead className="bg-slate-100 text-xs text-slate-700">
               <tr>
-                <th className="px-4 py-2">Label</th>
-                <th className="px-4 py-2">Rincian</th>
-                <th className="px-4 py-2">Status</th>
+                <th className="px-4 py-2 font-semibold">Label</th>
+                <th className="px-4 py-2 font-semibold">Rincian</th>
+                <th className="px-4 py-2 font-semibold">Status</th>
                 <th className="px-4 py-2">
                   <span className="sr-only">Aksi</span>
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={4} className="px-4 py-6 text-center text-gray-500">
+                  <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
                     <Skeleton />
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-4 py-6 text-center text-gray-500">
-                    Belum ada data.
+                  <td colSpan={4} className="p-4">
+                    <KeadaanKosong>Belum ada data anggaran.</KeadaanKosong>
                   </td>
                 </tr>
               ) : (
                 items.map((a) => (
-                  <tr key={a.anggaran_id} {...klikBaris(() => buka(a))} className={a.is_aktif ? "" : "text-gray-400"}>
+                  <tr key={a.anggaran_id} {...klikBaris(() => buka(a))} className={a.is_aktif ? "" : "bg-slate-50 text-slate-500"}>
                     <td className="px-4 py-2">
-                      <button type="button" onClick={() => buka(a)} aria-label={`Ubah ${a.label_ringkas}`} className="text-left font-medium">
+                      <button type="button" onClick={() => buka(a)} aria-label={`Ubah ${a.label_ringkas}`} className="text-left font-medium text-blue-700 hover:underline">
                         {a.label_ringkas}
                       </button>
                     </td>
@@ -341,14 +347,14 @@ function PanelAnggaran() {
                         <dl className="space-y-0.5 pb-1 text-xs">
                           {FIELDS.filter((f) => f.key !== "label_ringkas").map((f) => (
                             <div key={f.key}>
-                              <dt className="inline text-gray-500">{f.label}: </dt>
-                              <dd className="inline">{a[f.key]}</dd>
+                              <dt className="inline text-slate-500">{f.label}: </dt>
+                              <dd className="inline text-slate-800">{a[f.key]}</dd>
                             </div>
                           ))}
                         </dl>
                       </details>
                     </td>
-                    <td className="px-4 py-2">{a.is_aktif ? "Aktif" : "Nonaktif"}</td>
+                    <td data-label="Status" className="px-4 py-2">{a.is_aktif ? "Aktif" : <Status jenis="netral">Nonaktif</Status>}</td>
                     <td data-aksi className="px-4 py-2 text-right">
                       <MenuAksi
                         label={`Lainnya untuk ${a.label_ringkas}`}
@@ -363,16 +369,16 @@ function PanelAnggaran() {
           </table>
         </div>
 
-        <div className="flex items-center justify-between border-t border-gray-200 p-3 text-sm text-gray-600">
-          <span>{total} data</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-3 text-sm text-slate-600">
+          <span className="tabular-nums">{total} data</span>
           <div className="flex items-center gap-2">
-            <button className={btn} disabled={page <= 1} onClick={() => setPage(page - 1)}>
+            <button type="button" className={btn} disabled={page <= 1} onClick={() => setPage(page - 1)}>
               Sebelumnya
             </button>
-            <span>
+            <span className="tabular-nums">
               {page} / {maxPage}
             </span>
-            <button className={btn} disabled={page >= maxPage} onClick={() => setPage(page + 1)}>
+            <button type="button" className={btn} disabled={page >= maxPage} onClick={() => setPage(page + 1)}>
               Berikutnya
             </button>
           </div>
@@ -380,32 +386,36 @@ function PanelAnggaran() {
       </div>
 
       {form && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-white p-5 shadow-xl">
-            <h3 className="text-base font-semibold text-gray-900">{form.id ? "Ubah anggaran" : "Tambah anggaran"}</h3>
-            <div className="mt-4 space-y-3">
-              {FIELDS.map((f) => (
-                <label key={f.key} className="block text-sm text-gray-700">
-                  {f.label}
-                  <input
-                    className={`${input} mt-1`}
-                    value={form.v[f.key] ?? ""}
-                    onChange={(e) => setForm({ ...form, v: { ...form.v, [f.key]: e.target.value } })}
-                  />
-                </label>
-              ))}
-            </div>
-            {formErr && <p className="mt-3 text-sm text-red-700">{formErr}</p>}
-            <div className="mt-5 flex justify-end gap-2">
-              <button className={btn} onClick={() => setForm(null)} disabled={saving}>
+        <Dialog
+          judul={form.id ? "Ubah anggaran" : "Tambah anggaran"}
+          onTutup={() => {
+            if (!saving) setForm(null);
+          }}
+          aksi={
+            <>
+              <button type="button" className={btn} onClick={() => setForm(null)} disabled={saving}>
                 Batal
               </button>
-              <button className={btnPrimary} onClick={simpan} disabled={saving}>
+              <button type="button" className={btnPrimary} onClick={simpan} disabled={saving}>
                 {saving ? <Sibuk>Menyimpan...</Sibuk> : "Simpan"}
               </button>
-            </div>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            {FIELDS.map((f) => (
+              <label key={f.key} className="block text-sm text-slate-700">
+                {f.label}
+                <input
+                  className={`${input} mt-1`}
+                  value={form.v[f.key] ?? ""}
+                  onChange={(e) => setForm({ ...form, v: { ...form.v, [f.key]: e.target.value } })}
+                />
+              </label>
+            ))}
           </div>
-        </div>
+          {formErr && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-2.5 text-sm text-red-700">{formErr}</p>}
+        </Dialog>
       )}
     </div>
   );
@@ -528,14 +538,14 @@ function PanelTarif() {
           default di bawah lalu klik &quot;Buat tarif ke semua kecamatan&quot;.
         </div>
       )}
-      <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-end gap-4">
-          <label className="text-sm text-gray-700">
+          <label className="text-sm text-slate-700">
             Kecamatan asal
             <select
               value={asal}
               onChange={(e) => muat(e.target.value)}
-              className="mt-1 block rounded-lg border border-gray-300 px-3 py-1.5 text-sm"
+              className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
             >
               {urutKode(data?.kecamatan ?? [], (k) => k.kode_kec).map((k) => (
                 <option key={k.kec_id} value={k.kec_id}>
@@ -545,7 +555,7 @@ function PanelTarif() {
               ))}
             </select>
           </label>
-          <label className="text-sm text-gray-700">
+          <label className="text-sm text-slate-700">
             Nominal (Rp)
             <input
               type="number"
@@ -557,6 +567,7 @@ function PanelTarif() {
           </label>
           {asal && data && asal === data.default_kec_asal_id && <span className="pb-2 text-sm font-medium text-green-700">✓ Kecamatan asal default</span>}
           <button
+            type="button"
             className={btnPrimary}
             disabled={!asal || !nominalOk || bekerja}
             onClick={() => void buatSemua()}
@@ -572,29 +583,29 @@ function PanelTarif() {
             ]}
           />
         </div>
-        <p className="mt-3 text-xs text-gray-500">
+        <p className="mt-3 text-xs text-slate-500">
           Tarif flat awal Rp 100.000. Tombol &quot;Buat tarif&quot; hanya menambah pasangan yang belum ada; tarif lama tidak ditimpa.
         </p>
       </div>
 
-      {error && <p className="text-sm text-red-700">{error}</p>}
+      {error && <KeadaanGagal pesan={error} onCobaLagi={() => void muat(asal, true)} />}
 
-      <div className="rounded-lg border border-gray-200 bg-white shadow-sm">
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
         <table className="ui-daftar w-full text-left text-sm">
-          <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+          <thead className="bg-slate-100 text-xs text-slate-700">
             <tr>
-              <th className="px-4 py-2">Kecamatan tujuan</th>
-              <th className="px-4 py-2">Tarif (Rp)</th>
-              <th className="px-4 py-2">Berlaku mulai</th>
-              <th className="px-4 py-2">Status</th>
+              <th className="px-4 py-2 font-semibold">Kecamatan tujuan</th>
+              <th className="px-4 py-2 font-semibold">Tarif (Rp)</th>
+              <th className="px-4 py-2 font-semibold">Berlaku mulai</th>
+              <th className="px-4 py-2 font-semibold">Status</th>
               <th className="px-4 py-2" />
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-slate-100">
             {!data?.items.length ? (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-gray-500">
-                  Belum ada tarif untuk kecamatan asal ini. Gunakan tombol &quot;Buat tarif ke semua kecamatan&quot;.
+                <td colSpan={5} className="p-4">
+                  <KeadaanKosong>Belum ada tarif untuk kecamatan asal ini. Gunakan tombol &quot;Buat tarif ke semua kecamatan&quot;.</KeadaanKosong>
                 </td>
               </tr>
             ) : (
@@ -602,7 +613,7 @@ function PanelTarif() {
                 const nilai = edit[t.tarif_id];
                 const berubah = nilai !== undefined && nilai !== String(t.tarif_rp);
                 return (
-                  <tr key={t.tarif_id} className={t.is_aktif ? "" : "text-gray-400"}>
+                  <tr key={t.tarif_id} className={t.is_aktif ? "" : "bg-slate-50 text-slate-500"}>
                     <td className="px-4 py-2 font-medium">{t.nama_tujuan}</td>
                     <td className="px-4 py-2">
                       <input
@@ -614,28 +625,29 @@ function PanelTarif() {
                       />
                     </td>
                     <td data-label="Berlaku mulai" className="px-4 py-2">{t.berlaku_mulai ?? "-"}</td>
-                    <td data-label="Status" className="px-4 py-2">{t.is_aktif ? "Aktif" : "Nonaktif"}</td>
-                    <td className="space-x-2 whitespace-nowrap px-4 py-2 sm:text-right">
+                    <td data-label="Status" className="px-4 py-2">{t.is_aktif ? "Aktif" : <Status jenis="netral">Nonaktif</Status>}</td>
+                    <td data-aksi className="space-x-2 whitespace-nowrap px-4 py-2 sm:text-right">
                       {berubah && (
                         <button
+                          type="button"
                           disabled={bekerja || nilai.trim() === ""}
-                          className="text-blue-600 hover:underline disabled:opacity-50"
+                          className="font-medium text-blue-700 hover:underline disabled:opacity-50"
                           onClick={() => void simpanBaris(t, nilai)}
                         >
                           Simpan
                         </button>
                       )}
-                        <MenuAksi
-                          label={`Lainnya untuk ${t.nama_tujuan}`}
-                          sibuk={bekerja}
-                          aksi={[
-                            {
-                              teks: t.is_aktif ? "Nonaktifkan" : "Aktifkan",
-                              nada: t.is_aktif ? "bahaya" : "baik",
-                              jalan: () => void kirim("PUT", { tarif_id: t.tarif_id, is_aktif: !t.is_aktif }, () => (t.is_aktif ? "Tarif dinonaktifkan." : "Tarif diaktifkan.")),
-                            },
-                          ]}
-                        />
+                      <MenuAksi
+                        label={`Lainnya untuk ${t.nama_tujuan}`}
+                        sibuk={bekerja}
+                        aksi={[
+                          {
+                            teks: t.is_aktif ? "Nonaktifkan" : "Aktifkan",
+                            nada: t.is_aktif ? "bahaya" : "baik",
+                            jalan: () => void kirim("PUT", { tarif_id: t.tarif_id, is_aktif: !t.is_aktif }, () => (t.is_aktif ? "Tarif dinonaktifkan." : "Tarif diaktifkan.")),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 );

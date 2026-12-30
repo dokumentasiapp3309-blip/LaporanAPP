@@ -62,7 +62,7 @@ interface Form {
   max_perjadin: string;
 }
 
-const INPUT = "rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const INPUT = "rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
 
 /** `bisaUbah` (opsional, dari server lewat halaman detail) dikunci DAN dengan `data.hak.bisaUbah` (P5.3g: Viewer hanya-lihat). */
 export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahInduk = true, versi = 0, adaTranslok = true }: { adaTranslok?: boolean; kegiatanId: string; onUbah: () => void; bisaUbah?: boolean; versi?: number }) {
@@ -349,7 +349,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
             Pasang PML
           </button>
         )}
-        <button type="button" disabled={proses} onClick={() => bukaUbah(i)} aria-label={`Ubah penugasan ${i.nama_petugas}`} title="Ubah" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-50 sm:min-h-8 sm:min-w-8">
+        <button type="button" disabled={proses} onClick={() => bukaUbah(i)} aria-label={`Ubah penugasan ${i.nama_petugas}`} title="Ubah" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-slate-300 bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-50 sm:min-h-8 sm:min-w-8">
           <IkonUbah />
         </button>
         <MenuAksi label={`Aksi lain untuk ${i.nama_petugas}`} sibuk={proses} aksi={aksi} />
@@ -365,10 +365,10 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
         </label>
       )}
       <div className="min-w-0 flex-1 py-1">
-        <span className="text-sm font-medium text-gray-900">{i.nama_petugas}</span>
+        <span className="text-sm font-medium text-slate-900">{i.nama_petugas}</span>
         {kembar.has(i.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-xs font-medium text-amber-800">nama sama</span>}
-        {i.domisili && <span className="ml-2 text-xs text-gray-500">{i.domisili}</span>}
-        {catatan(i).map((w) => <span key={w} className="block break-words text-xs text-gray-700">{w}</span>)}
+        {i.domisili && <span className="ml-2 text-xs text-slate-500">{i.domisili}</span>}
+        {catatan(i).map((w) => <span key={w} className="block break-words text-xs text-slate-700">{w}</span>)}
         {bisaUbah && peringatan(i).filter((w) => w !== "Belum ada pengawas").map((w) => <span key={w} className="block text-xs text-amber-700">{w}</span>)}
         {i.sudah_st && <span className="block text-xs text-green-700">Sudah ada ST</span>}
       </div>
@@ -388,10 +388,10 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
 
   return (
     <TranslokAktif.Provider value={adaTranslok}>
-    <div ref={akar} className="mt-3 scroll-mt-16 rounded-lg border border-gray-200 bg-white p-3 shadow-sm sm:p-4">
+    <div ref={akar} className="mt-3 scroll-mt-16 rounded-lg border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-gray-900">
-          Penugasan <span className="text-sm font-normal text-gray-500">{data.items.length} orang{!data.hak.lihat_semua ? " (terkait Anda)" : ""}</span>
+        <h2 className="text-base font-semibold text-slate-900">
+          Penugasan <span className="text-sm font-normal text-slate-500">{data.items.length} orang{!data.hak.lihat_semua ? " (terkait Anda)" : ""}</span>
         </h2>
         {bisaUbah && !terbuka && (
           <div className="flex flex-wrap gap-2">
@@ -407,7 +407,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
 
 
       {bisaUbah && perluOpsi && !opsi && (
-        <div role="status" className="sticky bottom-0 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-gray-300 bg-white p-2 text-xs text-gray-600">
+        <div role="status" className="sticky bottom-0 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-300 bg-white p-2 text-xs text-slate-600">
           <span>{galatOpsi ?? "Memuat daftar petugas…"}</span>
           {galatOpsi && (
             <button type="button" onClick={() => { setGalatOpsi(null); setUlangOpsi((n) => n + 1); }} className="ui-btn ui-btn-sekunder">
@@ -447,25 +447,25 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
 
       {bisaUbah && form && opsi && (
         <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
-          <h3 className="text-sm font-semibold text-gray-900">{editId ? `Ubah penugasan: ${itemEdit?.nama_petugas ?? ""}` : "Tambah penugasan"}</h3>
+          <h3 className="text-sm font-semibold text-slate-900">{editId ? `Ubah penugasan: ${itemEdit?.nama_petugas ?? ""}` : "Tambah penugasan"}</h3>
 
           {!editId && (
             <div className="mt-2">
               <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-medium text-gray-700">
+                <span className="font-medium text-slate-700">
                   {pilihPetugas.length} petugas dipilih (maks {data.maks_sekali})
                 </span>
-                <button type="button" onClick={() => setPilihPetugas([])} className="text-gray-600 hover:underline">
+                <button type="button" onClick={() => setPilihPetugas([])} className="text-slate-600 hover:underline inline-flex min-h-11 items-center sm:min-h-8">
                   Kosongkan
                 </button>
               </div>
               <input value={cariPetugas} onChange={(e) => setCariPetugas(e.target.value)} placeholder="Cari nama, jabatan, desa, kecamatan…" className={`${INPUT} mb-2 w-full max-w-xs`} />
-              <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white">
+              <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white">
                 {petugasTersaring.map((u, n) => {
                   const kunciPml = form.status_tugas !== "PENGAWASAN" && sudahPml.has(u.user_id);
                   const ditugaskan = sudahDitugaskan.has(u.user_id) || kunciPml;
                   return (
-                    <Fragment key={u.user_id}>{(n === 0 || namaKelompok(petugasTersaring[n - 1].status_pegawai) !== namaKelompok(u.status_pegawai)) && <p className="bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">{namaKelompok(u.status_pegawai)}</p>}<label className={`flex items-center gap-2 px-3 py-1.5 text-sm ${ditugaskan ? "opacity-50" : "cursor-pointer hover:bg-gray-50"}`}>
+                    <Fragment key={u.user_id}>{(n === 0 || namaKelompok(petugasTersaring[n - 1].status_pegawai) !== namaKelompok(u.status_pegawai)) && <p className="bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">{namaKelompok(u.status_pegawai)}</p>}<label className={`flex items-center gap-2 px-3 py-1.5 text-sm ${ditugaskan ? "opacity-50" : "cursor-pointer hover:bg-slate-50"}`}>
                       <input
                         type="checkbox"
                         disabled={ditugaskan}
@@ -477,20 +477,20 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
                           {u.nama_lengkap}
                           {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-xs font-medium text-amber-800">nama sama</span>}
                         </span>
-                        {u.domisili && <span className="block truncate text-xs text-gray-500">{u.domisili}</span>}
+                        {u.domisili && <span className="block truncate text-xs text-slate-500">{u.domisili}</span>}
                       </span>
-                      <span className="truncate text-xs text-gray-400">{ditugaskan ? (kunciPml ? "sudah PML" : "sudah ditugaskan") : [u.jabatan, u.status_pegawai].filter((x) => x && x !== "-").join(" · ")}</span>
+                      <span className="truncate text-xs text-slate-400">{ditugaskan ? (kunciPml ? "sudah PML" : "sudah ditugaskan") : [u.jabatan, u.status_pegawai].filter((x) => x && x !== "-").join(" · ")}</span>
                     </label></Fragment>
                   );
                 })}
-                {petugasCocok.length > petugasTersaring.length && <p className="px-3 py-2 text-xs text-gray-600">{petugasCocok.length - petugasTersaring.length} lainnya: ketik untuk mempersempit.</p>}
-                {petugasTersaring.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada petugas yang cocok.</p>}
+                {petugasCocok.length > petugasTersaring.length && <p className="px-3 py-2 text-xs text-slate-600">{petugasCocok.length - petugasTersaring.length} lainnya: ketik untuk mempersempit.</p>}
+                {petugasTersaring.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">Tidak ada petugas yang cocok.</p>}
               </div>
             </div>
           )}
 
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <label className="text-xs font-medium text-gray-700">
+            <label className="text-xs font-medium text-slate-700">
               Status tugas
               <select value={form.status_tugas} onChange={(e) => gantiStatus(e.target.value as StatusTugas)} className={`${INPUT} mt-1 block w-full`}>
                 {STATUS_TUGAS.map((s) => (
@@ -504,7 +504,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
               {editId ? <BlokIsian nilai={form} maks={data.maks_perjadin} onUbah={ubahIsian} /> : <LipatIsian judul="Isian" nilai={form} maks={data.maks_perjadin} onUbah={ubahIsian} />}
             </div>
             {form.status_tugas === "PENDATAAN" && (
-              <div className="text-xs font-medium text-gray-700 sm:col-span-2">
+              <div className="text-xs font-medium text-slate-700 sm:col-span-2">
                 Pengawas (wajib)
                 {selectPengawas(form.pengawas_id, (v) => setForm({ ...form, pengawas_id: v }), opsi.users, editId ? [itemEdit?.user_id ?? ""] : pilihPetugas)}
                 {pmlBaruForm && (
@@ -517,7 +517,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
           </div>
 
           {editId && itemEdit?.status_tugas === form.status_tugas && (
-            <label className="mt-3 flex items-start gap-2 text-xs text-gray-700">
+            <label className="mt-3 flex items-start gap-2 text-xs text-slate-700">
               <input type="checkbox" checked={terapkan} onChange={(e) => setTerapkan(e.target.checked)} />
               <span>Terapkan juga ke semua {NAMA_STATUS_TUGAS[form.status_tugas]}. Hanya uraian, tanggal{adaTranslok ? ", dan maks. perjadin" : ""} yang Anda ubah.</span>
             </label>
@@ -540,7 +540,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
         <>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {bisaUbah && (
-              <label className="flex min-h-11 items-center gap-1.5 px-2 text-xs text-gray-600">
+              <label className="flex min-h-11 items-center gap-1.5 px-2 text-xs text-slate-600">
                 <input type="checkbox" checked={bisaDicentang.length > 0 && centang.length === bisaDicentang.length && bisaDicentang.every((id) => centang.includes(id))} disabled={bisaDicentang.length === 0} onChange={(e) => setCentang(e.target.checked ? bisaDicentang : [])} />
                 Semua Pencacah
               </label>
@@ -551,7 +551,7 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
             </button>
           </div>
           {data.hak.lihat_semua && ringkasStatus.map(({ s, v }) => (
-            <details key={s} className="mt-1 text-xs text-gray-600">
+            <details key={s} className="mt-1 text-xs text-slate-600">
               <summary className="cursor-pointer py-1">
                 {NAMA_STATUS_TUGAS[s]}: {tglSingkat(v.tgl_mulai_tugas, v.tgl_selesai_tugas)}
                 {adaTranslok ? ` · ${v.max_perjadin} perjadin` : ""} · uraian
@@ -568,26 +568,26 @@ export default function PenugasanPanel({ kegiatanId, onUbah, bisaUbah: bisaUbahI
               const tanpa = g.kunci === "~1";
               const jumlah = g.kunci.startsWith("~") ? `${anggota.length} orang` : `PML · ${anggota.filter((i) => i.status_tugas === "PENDATAAN").length} PPL`;
               return (
-                <div key={g.kunci} className={`rounded-lg border ${tanpa ? "border-amber-300" : "border-gray-200"}`}>
+                <div key={g.kunci} className={`rounded-lg border ${tanpa ? "border-amber-300" : "border-slate-200"}`}>
                   <div {...(kepala && bisaUbah ? klikBaris(() => bukaUbah(kepala)) : {})} className={`flex items-center gap-2 px-2 ${tanpa ? "bg-amber-50" : "bg-blue-50"} rounded-t-lg ${kepala && bisaUbah ? "cursor-pointer hover:shadow-[inset_4px_0_0_var(--color-blue-600)]" : ""}`}>
-                    <button type="button" aria-expanded={bukaGrup} aria-label={`${bukaGrup ? "Tutup" : "Buka"} ${g.nama}`} onClick={() => setTutup((l) => (l.includes(g.kunci) ? l.filter((x) => x !== g.kunci) : [...l, g.kunci]))} className="min-h-11 min-w-8 shrink-0 text-gray-600">
+                    <button type="button" aria-expanded={bukaGrup} aria-label={`${bukaGrup ? "Tutup" : "Buka"} ${g.nama}`} onClick={() => setTutup((l) => (l.includes(g.kunci) ? l.filter((x) => x !== g.kunci) : [...l, g.kunci]))} className="min-h-11 min-w-8 shrink-0 text-slate-600">
                       {bukaGrup ? "▾" : "▸"}
                     </button>
-                    {kepala ? isiBaris(kepala) : <span className="min-h-11 flex-1 content-center text-sm font-semibold text-gray-900">{tanpa ? "Tanpa PML" : g.nama}</span>}
+                    {kepala ? isiBaris(kepala) : <span className="min-h-11 flex-1 content-center text-sm font-semibold text-slate-900">{tanpa ? "Tanpa PML" : g.nama}</span>}
                     <span className={`shrink-0 text-xs font-medium ${tanpa ? "text-amber-800" : "text-blue-800"}`}>{jumlah}</span>
                   </div>
-                  {bukaGrup && anggota.length > 0 && <ul className="divide-y divide-gray-100">{anggota.map(barisOrang)}</ul>}
+                  {bukaGrup && anggota.length > 0 && <ul className="divide-y divide-slate-100">{anggota.map(barisOrang)}</ul>}
                 </div>
               );
             })}
-            {grupTampil.length === 0 && <p className="text-sm text-gray-500">Tidak ada yang cocok.</p>}
+            {grupTampil.length === 0 && <p className="text-sm text-slate-500">Tidak ada yang cocok.</p>}
           </div>
         </>
       ))}
 
       {bisaUbah && opsi && !terbuka && centang.length > 0 && (
         <div className="sticky bottom-0 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-blue-300 bg-white p-2 text-xs shadow-lg">
-          <span className="font-medium text-gray-700">
+          <span className="font-medium text-slate-700">
             {centang.length === 1 ? data.items.find((i) => i.tugas_id === centang[0])?.nama_petugas : `${centang.length} dipilih`}
           </span>
           <div className="min-w-0 flex-1 basis-56">

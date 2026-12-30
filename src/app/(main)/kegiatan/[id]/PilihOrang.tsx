@@ -58,31 +58,31 @@ export default function PilihOrang({ daftar, kembar, nilai = "", onPilih, placeh
               if (buka && kata && pertama) pilih(pertama.user_id);
             }
           }}
-          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
         />
         {nilai && (
-          <button type="button" onClick={() => pilih("")} aria-label="Kosongkan pilihan" className="rounded-lg border border-gray-300 bg-white px-2 text-sm text-gray-600">×</button>
+          <button type="button" onClick={() => pilih("")} aria-label="Kosongkan pilihan" className="rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-600 min-h-11 min-w-11 sm:min-h-8 sm:min-w-8">×</button>
         )}
       </div>
       {buka && (
         // preventDefault menjaga fokus di kotak cari saat daftar diklik atau digulir.
-        <div onMouseDown={(e) => e.preventDefault()} className={`absolute left-0 right-0 z-20 ${keAtas ? "bottom-full mb-1" : "mt-1"} max-h-72 overflow-y-auto rounded-lg border border-gray-300 bg-white shadow-lg`}>
+        <div onMouseDown={(e) => e.preventDefault()} className={`absolute left-0 right-0 z-20 ${keAtas ? "bottom-full mb-1" : "mt-1"} max-h-72 overflow-y-auto rounded-lg border border-slate-300 bg-white shadow-lg`}>
           {kelompok.map((g) => g.isi.length > 0 && (
             <div key={g.judul}>
-              <p className="sticky top-0 bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">{g.judul} ({g.isi.length})</p>
+              <p className="sticky top-0 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">{g.judul} ({g.isi.length})</p>
               {g.isi.slice(0, BATAS).map((u) => (
-                <button key={u.user_id} type="button" onClick={() => pilih(u.user_id)} className="block w-full px-3 py-1.5 text-left text-sm text-gray-900 hover:bg-blue-50">
+                <button key={u.user_id} type="button" onClick={() => pilih(u.user_id)} className="block w-full px-3 py-1.5 text-left text-sm text-slate-900 hover:bg-blue-50 min-h-11 sm:min-h-8">
                   <span className="block">
                     {u.nama_lengkap}
-                    {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-800">nama sama</span>}
+                    {kembar.has(u.user_id) && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-xs font-medium text-amber-800">nama sama</span>}
                   </span>
-                  {(u.domisili || u.ket) && <span className="block text-xs text-gray-500">{[u.domisili, u.ket].filter(Boolean).join(" · ")}</span>}
+                  {(u.domisili || u.ket) && <span className="block text-xs text-slate-500">{[u.domisili, u.ket].filter(Boolean).join(" · ")}</span>}
                 </button>
               ))}
-              {g.isi.length > BATAS && <p className="px-3 py-1 text-xs text-gray-500">{g.isi.length - BATAS} lainnya: ketik untuk mempersempit.</p>}
+              {g.isi.length > BATAS && <p className="px-3 py-1 text-xs text-slate-500">{g.isi.length - BATAS} lainnya: ketik untuk mempersempit.</p>}
             </div>
           ))}
-          {cocok.length === 0 && <p className="px-3 py-2 text-xs text-gray-500">Tidak ada yang cocok.</p>}
+          {cocok.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">Tidak ada yang cocok.</p>}
         </div>
       )}
     </div>
