@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { bolehKegiatanDesktop, getKegiatanHak, verifySession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID } from "@/lib/validators";
+import CatatanPenutupan from "./CatatanPenutupan";
 import KegiatanDetailClient from "./KegiatanDetailClient";
 import { TautanKembali, TombolBatalArsip } from "./AksiDetail";
 
@@ -31,7 +32,7 @@ export default function KegiatanDetailPage({ params }: { params: Promise<{ id: s
 
 function Kerangka() {
   return (
-    <main className="mx-auto max-w-6xl p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] p-4 sm:p-6">
       <div className="h-5 w-40 animate-pulse rounded bg-slate-200" />
       <div className="mt-4 h-28 animate-pulse rounded-xl border border-slate-200 bg-white shadow-sm" />
       <div className="mt-4 h-64 animate-pulse rounded-xl border border-slate-200 bg-white shadow-sm" />
@@ -73,7 +74,7 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
       : formatTanggal(kegiatan.tgl_mulai ?? kegiatan.tgl_selesai);
 
   return (
-    <main className="mx-auto max-w-6xl p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] p-4 sm:p-6">
       <TautanKembali />
 
       <section className="mt-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -114,6 +115,8 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
         )}
         {arsip && hasil.isAdmin && <TombolBatalArsip kegiatanId={id} />}
       </section>
+
+      <CatatanPenutupan kegiatanId={id} />
 
       <KegiatanDetailClient kegiatanId={id} tipeKegiatan={tipe} bisaUbah={hak.bisaUbah}
         pengelola={hasil.isAdmin || hak.peranSaya.some((p) => ["Ketua Tim", "Pembuat", "Operator"].includes(p))}

@@ -313,7 +313,7 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
   const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-500";
 
   return (
-    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] space-y-4 p-4 sm:p-6">
       <JudulHalaman
         judul="Master Petugas"
         keterangan="Kelola akun ASN & Mitra, impor data Excel, role, dan reset password."

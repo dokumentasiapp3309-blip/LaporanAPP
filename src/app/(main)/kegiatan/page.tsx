@@ -10,7 +10,7 @@ import KegiatanProgresClient from "./KegiatanProgresClient";
  */
 export default function KegiatanIndexPage() {
   return (
-    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] space-y-4 p-4 sm:p-6">
       <JudulHalaman judul="Kegiatan" keterangan="Pantau kelengkapan tiap tahap. Klik sebuah tahap untuk melihat apa yang belum diisi." />
       <Suspense fallback={<div className="h-40 animate-pulse rounded-xl border border-slate-200 bg-white shadow-sm" />}>
         <KegiatanProgresClient />

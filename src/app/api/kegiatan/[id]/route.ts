@@ -103,6 +103,7 @@ export async function GET(_req: Request, ctx: Ctx) {
       item: {
         ...h.kegiatan,
         folder_drive_id: undefined, // tidak dikirim ke browser
+        catatan_selesai: undefined, // dibaca lewat /selesai (hak khusus)
         dasar_surat_tanggal: dasar.dasar_surat_tanggal ? tgl(dasar.dasar_surat_tanggal) : null,
         ketua_tim_nama: h.kegiatan.ketua_tim_id ? nama.get(String(h.kegiatan.ketua_tim_id)) ?? "-" : null,
         operators: opIds.map((u) => ({ user_id: u, nama: nama.get(u) ?? "-" })),
@@ -192,6 +193,10 @@ export async function PUT(req: Request, ctx: Ctx) {
 
     const samaOperator =
       d.operator_ids.length === opLama.length && d.operator_ids.every((x) => opLama.includes(x));
+    // Status Selesai hanya lewat /selesai (wajib alasan per tahap).
+    if (d.status_kegiatan !== k.status_kegiatan && (d.status_kegiatan === "SELESAI" || k.status_kegiatan === "SELESAI")) {
+      return NextResponse.json({ error: "Gunakan menu “Tandai selesai” atau “Batalkan selesai” untuk mengubah status ini." }, { status: 422 });
+    }
     if (!h.hak.bisaKelolaTim) {
       if (ketuaBaru !== ketuaLama || !samaOperator || d.status_kegiatan !== k.status_kegiatan) {
         return NextResponse.json(

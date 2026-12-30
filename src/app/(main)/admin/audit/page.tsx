@@ -35,7 +35,7 @@ export default function AdminAuditPage() {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto max-w-6xl p-6 text-sm text-slate-500">
+        <main className="mx-auto max-w-[90rem] p-6 text-sm text-slate-500">
           <Skeleton baris={6} />
         </main>
       }

@@ -641,7 +641,7 @@ async function simpan() {
 export default function TemplateClient() {
   const [tab, setTab] = useState<"template" | "jenis" | "field">("template");
   return (
-    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] space-y-4 p-4 sm:p-6">
       <JudulHalaman judul="Template &amp; Upload" keterangan="Template Google Docs dan daftar dokumen default per tahap kegiatan." />
       <TabHalaman
         aktif={tab}

@@ -11,7 +11,7 @@ async function Isi() {
   if (s.mustChange) redirect("/ganti-password");
   if (s.role !== "ADMIN") {
     return (
-      <main className="mx-auto max-w-6xl p-4 sm:p-6">
+      <main className="mx-auto max-w-[90rem] p-4 sm:p-6">
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           Halaman ini khusus Admin.
         </div>
@@ -25,7 +25,7 @@ export default function AdminJenisPertemuanPage() {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto max-w-6xl p-4 sm:p-6">
+        <main className="mx-auto max-w-[90rem] p-4 sm:p-6">
           <Skeleton />
         </main>
       }

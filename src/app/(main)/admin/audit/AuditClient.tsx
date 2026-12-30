@@ -93,7 +93,7 @@ export default function AuditClient() {
   const halaman = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   return (
-    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] space-y-4 p-4 sm:p-6">
       <JudulHalaman judul="Log Aktivitas" keterangan="Catatan perubahan data oleh pengguna." />
 
       <form

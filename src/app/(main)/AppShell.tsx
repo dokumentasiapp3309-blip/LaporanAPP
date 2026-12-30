@@ -13,6 +13,7 @@ interface NavItem {
   href: string;
   icon: string; // path SVG 24x24 (stroke)
   cariMitra?: boolean; // hanya Admin, Viewer, Ketua Tim
+  rekap?: boolean; // hanya Admin, Viewer
 }
 
 interface NavGroup {
@@ -43,6 +44,7 @@ const JUDUL_HALAMAN: { prefix: string; title: string }[] = [
   { prefix: "/kegiatan", title: "Kegiatan" },
   { prefix: "/monitoring", title: "Monitoring" },
   { prefix: "/mitra", title: "Cari Mitra" },
+  { prefix: "/rekap-transport", title: "Rekap Transport" },
   { prefix: "/admin/instansi", title: "Instansi" },
   { prefix: "/admin/users", title: "Petugas" },
   { prefix: "/admin/sub-sls", title: "Sub SLS" },
@@ -66,6 +68,7 @@ const NAV: NavGroup[] = [
       { label: "Dashboard", href: "/dashboard", icon: ICON.home },
       { label: "Kegiatan", href: "/kegiatan", icon: ICON.calendar },
       { label: "Monitoring", href: "/monitoring", icon: ICON.chart },
+      { label: "Rekap Transport", href: "/rekap-transport", icon: ICON.file, rekap: true },
       { label: "Cari Mitra", href: "/mitra", icon: ICON.search, cariMitra: true },
     ],
   },
@@ -103,14 +106,14 @@ function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
   );
 }
 
-function Menu({ isAdmin, cariMitra, pathname }: { isAdmin: boolean; cariMitra: boolean; pathname: string }) {
+function Menu({ isAdmin, cariMitra, rekap, pathname }: { isAdmin: boolean; cariMitra: boolean; rekap: boolean; pathname: string }) {
   return (
     <nav aria-label="Navigasi utama" className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
       {NAV.filter((g) => !g.adminOnly || isAdmin).map((g) => (
         <div key={g.title}>
           <p className="px-3 pb-2 text-xs font-semibold text-slate-500">{g.title}</p>
           <ul className="space-y-0.5">
-            {g.items.filter((it) => !it.cariMitra || cariMitra).map((it) => {
+            {g.items.filter((it) => (!it.cariMitra || cariMitra) && (!it.rekap || rekap)).map((it) => {
               const aktif = pathname === it.href || pathname.startsWith(it.href + "/");
               const base = "flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm lg:min-h-9";
               return (
@@ -180,12 +183,14 @@ export default function AppShell({
   isAdmin,
   pilihan,
   cariMitra = false,
+  rekap = false,
   children,
 }: {
   nama: string;
   idPegawai: string;
   isAdmin: boolean;
   cariMitra?: boolean;
+  rekap?: boolean;
   /** P5.3c: pilihan tampilan dari server (layout); menentukan tombol pindah tampilan. */
   pilihan: string[];
   children: React.ReactNode;
@@ -287,7 +292,7 @@ export default function AppShell({
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white lg:flex">
         {brand}
         {ganti}
-        <Menu isAdmin={isAdmin} cariMitra={cariMitra} pathname={pathname} />
+        <Menu isAdmin={isAdmin} cariMitra={cariMitra} rekap={rekap} pathname={pathname} />
         {profil}
       </aside>
 
@@ -323,7 +328,7 @@ export default function AppShell({
               </button>
             </div>
             {ganti}
-            <Menu isAdmin={isAdmin} cariMitra={cariMitra} pathname={pathname} />
+            <Menu isAdmin={isAdmin} cariMitra={cariMitra} rekap={rekap} pathname={pathname} />
             {profil}
           </aside>
         </div>

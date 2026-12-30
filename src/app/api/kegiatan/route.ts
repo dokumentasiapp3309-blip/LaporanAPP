@@ -46,6 +46,7 @@ export async function GET(req: Request) {
     const tab = sp.get("tab") === "arsip" ? "arsip" : "aktif";
     const q = cleanSearchTerm(sp.get("q") ?? "");
     const tahunQ = Number(sp.get("tahun"));
+    const ketuaQ = sp.get("ketua") ?? "";
     const page = Math.max(1, parseInt(sp.get("page") ?? "1", 10) || 1);
     const pageSize = Math.min(50, Math.max(1, parseInt(sp.get("pageSize") ?? "20", 10) || 20));
     const [tahunAktif, scope, bolehBuat] = await Promise.all([ambilTahunAktif(), filterCakupanDesktop(s.userId), bolehBuatKegiatan(s.userId)]);
@@ -62,6 +63,7 @@ export async function GET(req: Request) {
     };
 
     let qy = dasar(KOLOM, { count: "exact" });
+    if (RE_UUID.test(ketuaQ)) qy = qy.eq("ketua_tim_id", ketuaQ); // hanya menyaring; cakupan tetap berlaku
     if (q) qy = qy.or(`nama_kegiatan.ilike.%${q}%,kode_kegiatan.ilike.%${q}%`);
     const from = (page - 1) * pageSize;
     // A3: kartu "Kegiatan Aktif" dihitung bersamaan dengan daftar.
@@ -194,6 +196,7 @@ export async function POST(req: Request) {
     const v = validateKegiatanInput(body);
     if (!v.ok) return NextResponse.json({ error: v.errors[0], errors: v.errors }, { status: 422 });
     const d = v.data;
+    if (d.status_kegiatan === "SELESAI") return NextResponse.json({ error: "Kegiatan baru tidak dapat langsung berstatus Selesai." }, { status: 422 });
 
     // Non-Admin selalu menjadi Ketua Tim kegiatan yang dibuatnya; Admin wajib memilih.
     const ketuaId = akun.isAdmin ? d.ketua_tim_id : s.userId;

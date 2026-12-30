@@ -1,6 +1,7 @@
 import "server-only";
 import * as XLSX from "xlsx";
 import { MAKS_PANJANG_ANGGARAN } from "@/lib/validators";
+import { NAMA_BULAN, susunMatriks, type DataRekapTransport } from "@/lib/rekap-transport";
 
 /**
  * excel.ts — Template & import massal Excel (.xlsx) + export Rekap Translok.
@@ -802,4 +803,36 @@ export function exportMitraExcel(judul: string[], baris: unknown[][]): Buffer {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Mitra");
   return XLSX.write(wb, { bookType: "xlsx", type: "buffer" }) as Buffer;
+}
+
+// ---------------------------------------------------------------------------
+// exportRekapTransportExcel (jumlah translok per bulan, tanpa nominal)
+// ---------------------------------------------------------------------------
+export function exportRekapTransportExcel(d: DataRekapTransport): Buffer {
+  const wb = XLSX.utils.book_new();
+  const lembar = (nama: string, baris: (string | number)[][], lebar: number[]) => {
+    const ws = XLSX.utils.aoa_to_sheet(baris);
+    ws["!cols"] = lebar.map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(wb, ws, nama);
+  };
+  const angka = (b: { bulan: number[]; total: number }) => [...b.bulan, b.total];
+  const kolomAngka = Array<number>(13).fill(7);
+
+  const petugas = susunMatriks(d, "petugas");
+  const isi: (string | number)[][] = [["Nama", ...NAMA_BULAN, "Total"]];
+  for (const mitra of [false, true]) {
+    const bagian = petugas.filter((b) => b.mitra === mitra);
+    if (bagian.length) isi.push([mitra ? "MITRA" : "ASN"], ...bagian.map((b) => [b.nama, ...angka(b)]));
+  }
+  lembar("Per Petugas", isi, [36, ...kolomAngka]);
+  lembar("Per Kegiatan", [["Kegiatan", ...NAMA_BULAN, "Total"], ...susunMatriks(d, "kegiatan").map((b) => [b.nama, ...angka(b)])], [50, ...kolomAngka]);
+  lembar(
+    "Rincian",
+    [
+      ["Nama", "Status Pegawai", "Kegiatan", "Tgl Berangkat", "Status Laporan"],
+      ...d.item.map((i) => [d.petugas[i.user_id]?.nama ?? "-", d.petugas[i.user_id]?.mitra ? "Mitra" : "ASN", d.kegiatan[i.kegiatan_id] ?? "-", i.tgl_berangkat, i.status]),
+    ],
+    [36, 16, 50, 15, 16],
+  );
+  return toBuffer(wb);
 }

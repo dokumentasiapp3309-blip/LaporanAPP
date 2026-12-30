@@ -23,7 +23,7 @@ async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AppShell nama={s.nama} idPegawai={s.idPegawai} isAdmin={s.role === "ADMIN"} cariMitra={cariMitra} pilihan={peran ? daftarPilihanTampilan(peran) : []}>
+    <AppShell nama={s.nama} idPegawai={s.idPegawai} isAdmin={s.role === "ADMIN"} cariMitra={cariMitra} rekap={s.role === "ADMIN" || s.role === "VIEWER"} pilihan={peran ? daftarPilihanTampilan(peran) : []}>
       {children}
     </AppShell>
   );

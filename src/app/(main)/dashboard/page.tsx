@@ -34,13 +34,13 @@ async function Isi() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+    <main className="mx-auto w-full max-w-[90rem] space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
       <JudulHalaman
         judul={`Halo, ${s?.nama ?? "Pengguna"}`}
         keterangan={`${namaInstansi ? `${namaInstansi} · ` : ""}Tahun aktif ${tahunAktif ?? "—"}`}
       />
 
-      <DashboardClient tahunAktif={tahunAktif} bolehBuat={bolehBuat}>
+      <DashboardClient tahunAktif={tahunAktif} bolehBuat={bolehBuat} lihatSemua={s?.role === "ADMIN" || s?.role === "VIEWER"}>
       <details>
         <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-blue-700">Lihat alur kegiatan</summary>
         <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -73,7 +73,7 @@ export default function DashboardPage() {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+        <main className="mx-auto w-full max-w-[90rem] space-y-4 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
           <div className="h-12 w-1/3 animate-pulse rounded-lg bg-slate-200" />
           <div className="h-64 animate-pulse rounded-xl bg-slate-200" />
         </main>

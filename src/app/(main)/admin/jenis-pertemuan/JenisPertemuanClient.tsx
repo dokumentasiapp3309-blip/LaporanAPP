@@ -76,7 +76,7 @@ export default function JenisPertemuanClient() {
   const kosongkan = () => setForm({ nama: "", kategori: "PELATIHAN" });
 
   return (
-    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] space-y-4 p-4 sm:p-6">
       <JudulHalaman judul="Jenis Pertemuan" keterangan="Pilihan jenis untuk sesi pelatihan dan rapat evaluasi di dalam kegiatan." />
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-4">

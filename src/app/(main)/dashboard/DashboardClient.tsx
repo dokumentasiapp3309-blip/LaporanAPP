@@ -6,7 +6,12 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { konfirmasi, Sibuk, toast, MemuatPanel } from "@/components/umpan-balik";
 import type { RekapNilai } from "@/lib/rekap-nilai";
+import type { ProgresKegiatan } from "@/lib/progres";
+import { hariIniWIB } from "@/lib/tanggal";
 import RekapNilaiPanel from "./RekapNilaiPanel";
+import SelesaiDialog from "./SelesaiDialog";
+import { KartuKetua, KartuRingkasan } from "./RingkasanPanel";
+import type { Ringkasan } from "@/lib/dashboard-ringkasan";
 import PulsaPengaturan, { TanyaWajib, ambilNilaiPulsa, ringkasPenerima, type NilaiPulsa } from "./PulsaPengaturan";
 
 /* P3.1 — Daftar kegiatan (Tahun Aktif / Arsip) + form tambah/ubah + arsipkan + hapus (Admin). */
@@ -110,6 +115,14 @@ interface DupState {
   hasil?: { id: string; kode: string; peringatan: string[] };
 }
 
+/** Sisa hari sampai tgl selesai (WIB). Kegiatan selesai/arsip tidak dihitung. */
+function SisaHari({ selesai, status }: { selesai: string; status: string }) {
+  if (status === "SELESAI" || status === "ARSIP") return <span className="text-slate-400">–</span>;
+  const n = Math.round((Date.parse(selesai.slice(0, 10)) - Date.parse(hariIniWIB())) / 86_400_000);
+  if (n < 0) return <span className="font-semibold text-red-700">Lewat {-n} hari</span>;
+  return <span className={n <= 7 ? "font-semibold text-amber-700" : "text-slate-600"}>{n === 0 ? "Hari ini" : `${n} hari`}</span>;
+}
+
 const FORM_KOSONG: FormState = {
   tipe_kegiatan: "LAPANGAN",
   kode_kegiatan: "",
@@ -177,7 +190,7 @@ async function panggil(url: string, init?: RequestInit) {
   return { ok: r.ok, status: r.status, j };
 }
 
-export default function DashboardClient({ tahunAktif, bolehBuat, children }: { tahunAktif: number | null; bolehBuat: boolean; children?: React.ReactNode }) {
+export default function DashboardClient({ tahunAktif, bolehBuat, lihatSemua, children }: { tahunAktif: number | null; bolehBuat: boolean; lihatSemua: boolean; children?: React.ReactNode }) {
   // Isi di bawah daftar baru ditampilkan sesudah muat pertama, supaya tidak terdorong.
   const [pernahMuat, setPernahMuat] = useState(false);
   const [tab, setTab] = useState<"aktif" | "arsip">("aktif");
@@ -188,7 +201,6 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
   const [items, setItems] = useState<Item[]>([]);
   const [total, setTotal] = useState(0);
   const [pageSize, setPageSize] = useState(20);
-  const [kegiatanAktif, setKegiatanAktif] = useState<number | null>(null);
   const [memuat, setMemuat] = useState(true);
   const [galat, setGalat] = useState("");
   const [opsi, setOpsi] = useState<Opsi | null>(null);
@@ -205,6 +217,52 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
   const [errKonf, setErrKonf] = useState("");
   const [prosesKonf, setProsesKonf] = useState(false);
   const router = useRouter();
+
+  const [ringkasan, setRingkasan] = useState<Ringkasan | null>(null);
+  const [galatRingkasan, setGalatRingkasan] = useState("");
+  const [ketua, setKetua] = useState("");
+  const [tutupKeg, setTutupKeg] = useState<{ item: Item; batal: boolean } | null>(null);
+  const [versiNilai, setVersiNilai] = useState(0);
+
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      setGalatRingkasan("");
+      const r = await panggil("/api/kegiatan/ringkasan");
+      if (batal) return;
+      if (r.ok) setRingkasan(r.j);
+      else setGalatRingkasan(r.j?.error ?? "Gagal memuat ringkasan.");
+    })();
+    return () => {
+      batal = true;
+    };
+  }, [versiNilai]);
+
+  // Progres baris yang tampil (API yang sudah ada, maks. 20 id per permintaan).
+  const [progres, setProgres] = useState<{ items: Record<string, ProgresKegiatan>; selesai: boolean; gagal: boolean }>({ items: {}, selesai: false, gagal: false });
+  useEffect(() => {
+    let batal = false;
+    const ids = items.map((i) => i.kegiatan_id);
+    (async () => {
+      const hasil = { items: {} as Record<string, ProgresKegiatan>, selesai: true, gagal: false };
+      setProgres({ ...hasil, selesai: false });
+      for (let i = 0; i < ids.length; i += 20) {
+        try {
+          const j = await panggil(`/api/kegiatan/progres?ids=${ids.slice(i, i + 20).join(",")}`);
+          if (!j.ok) hasil.gagal = true;
+          else {
+            Object.assign(hasil.items, j.j?.items);
+          }
+        } catch {
+          hasil.gagal = true;
+        }
+      }
+      if (!batal) setProgres(hasil);
+    })();
+    return () => {
+      batal = true;
+    };
+  }, [items]);
   const [dup, setDup] = useState<DupState | null>(null);
   const [errDup, setErrDup] = useState("");
   const [prosesDup, setProsesDup] = useState(false);
@@ -297,6 +355,7 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
     const p = new URLSearchParams({ tab, page: String(page) });
     if (q) p.set("q", q);
     if (tab === "arsip" && tahun) p.set("tahun", tahun);
+    if (tab === "aktif" && ketua) p.set("ketua", ketua);
     const r = await panggil(`/api/kegiatan?${p.toString()}`);
     if (urut !== urutMuat.current) return; // respons lama: abaikan
     // Item terakhir di halaman ini sudah diarsipkan/dihapus: mundur satu halaman.
@@ -312,11 +371,10 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
       setItems(r.j.items ?? []);
       setTotal(r.j.total ?? 0);
       setPageSize(r.j.pageSize ?? 20);
-      if (tab === "aktif" && typeof r.j.kegiatan_aktif === "number") setKegiatanAktif(r.j.kegiatan_aktif);
     }
     setMemuat(false);
     setPernahMuat(true);
-  }, [tab, page, q, tahun]);
+  }, [tab, page, q, tahun, ketua]);
 
   useEffect(() => {
     muat();
@@ -344,7 +402,6 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
   const [nilai, setNilai] = useState<RekapNilai | null>(null);
   const [galatNilai, setGalatNilai] = useState("");
   const [nilaiDitolak, setNilaiDitolak] = useState(false);
-  const [versiNilai, setVersiNilai] = useState(0);
 
   useEffect(() => {
     let batal = false;
@@ -663,24 +720,35 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-slate-500">Kegiatan aktif</p>
-            <p className="mt-0.5 text-xs text-slate-500">{tahunAktif ? `Tahun anggaran ${tahunAktif}` : "Tahun berjalan"}</p>
-          </div>
-          <strong className="shrink-0 text-2xl font-semibold tabular-nums text-slate-900">{kegiatanAktif ?? "—"}</strong>
-        </div>
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-slate-500">Rata-rata nilai petugas</p>
-            <p className="mt-0.5 truncate text-xs text-slate-500">
-              {nilaiDitolak ? "Khusus pengelola kegiatan" : galatNilai ? "Gagal dimuat" : !nilai ? "Memuat…" : nilai.petugas.length ? `${nilai.petugas.length} petugas · skala 1–10` : "Belum ada nilai"}
-            </p>
-          </div>
-          <strong className="shrink-0 text-2xl font-semibold tabular-nums text-slate-900">{nilai?.rata_petugas?.toLocaleString("id-ID") ?? "—"}</strong>
-        </div>
-      </div>
+      {tutupKeg && (
+        <SelesaiDialog
+          id={tutupKeg.item.kegiatan_id}
+          nama={tutupKeg.item.nama_kegiatan}
+          batal={tutupKeg.batal}
+          onTutup={() => setTutupKeg(null)}
+          onBerhasil={() => {
+            setTutupKeg(null);
+            muat();
+            setVersiNilai((v) => v + 1);
+          }}
+        />
+      )}
+      {galatRingkasan ? <KeadaanGagal pesan={galatRingkasan} onCobaLagi={() => setVersiNilai((v) => v + 1)} /> : <KartuRingkasan data={ringkasan} />}
+      <p className="text-xs text-slate-500">
+        Rata-rata nilai petugas:{" "}
+        {nilaiDitolak ? "khusus pengelola kegiatan" : galatNilai ? "gagal dimuat" : !nilai ? "memuat…" : nilai.petugas.length ? `${nilai.rata_petugas?.toLocaleString("id-ID") ?? "—"} dari ${nilai.petugas.length} petugas (skala 1–10)` : "belum ada nilai"}
+      </p>
+
+      {lihatSemua && tab === "aktif" && ringkasan && !galatRingkasan && (
+        <KartuKetua
+          data={ringkasan}
+          terpilih={ketua}
+          onPilih={(id) => {
+            setKetua(id);
+            setPage(1);
+          }}
+        />
+      )}
 
       <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5 sm:px-4 sm:py-3 lg:px-5">
@@ -748,60 +816,70 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
 
         {galat && <div className="m-3"><KeadaanGagal pesan={galat} onCobaLagi={() => void muat()} /></div>}
 
-        <div className="divide-y divide-slate-100">
-          {memuat &&
-            [0, 1, 2].map((i) => (
-              <div key={i} className="flex items-center gap-3 px-3 py-3 sm:gap-4 sm:px-4 sm:py-3.5">
-                <div className="h-9 w-9 shrink-0 animate-pulse rounded-lg bg-slate-100 sm:h-10 sm:w-10" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-3 w-2/3 animate-pulse rounded bg-slate-100" />
-                  <div className="h-3 w-1/3 animate-pulse rounded bg-slate-100" />
-                </div>
-              </div>
-            ))}
+        {memuat && <div className="p-4"><MemuatPanel nama="daftar kegiatan" baris={4} /></div>}
 
-          {!memuat &&
-            items.map((it) => {
-              const adaAksi = it.hak.bisaDuplikasi || it.hak.bisaUbah || it.hak.bisaArsip || it.hak.bisaHapus;
-              const menuTerbuka = menuAksiId === it.kegiatan_id;
-              return (
-                <article
-                  key={it.kegiatan_id}
-                  className="relative flex cursor-pointer flex-col gap-2 px-3 py-3 transition-colors hover:bg-blue-50 hover:shadow-[inset_4px_0_0_var(--color-blue-600)] active:bg-blue-100 sm:flex-row sm:items-start sm:justify-between sm:gap-4 sm:px-4 sm:py-3.5 lg:items-center lg:gap-6 lg:px-5 lg:py-4"
-                >
-                  <div className="min-w-0 flex-1">
-                    {/* Baris 1: Judul + badge status/tipe + tombol menu Aksi mobile */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-                        <h3 className="min-w-0 text-sm font-semibold leading-snug text-slate-900">
-                          <Link href={`/kegiatan/${it.kegiatan_id}`} className="after:absolute after:inset-0 hover:text-blue-700">
-                            {it.nama_kegiatan}
-                          </Link>
-                        </h3>
+        {!memuat && items.length > 0 && (
+          <table className="ui-daftar w-full text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
+              <tr>
+                <th className="px-4 py-2 font-semibold lg:px-5">Kegiatan</th>
+                <th className="hidden px-3 py-2 font-semibold lg:table-cell">Ketua Tim</th>
+                <th className="px-3 py-2 font-semibold">Periode</th>
+                <th className="px-3 py-2 font-semibold">Sisa waktu</th>
+                <th className="px-3 py-2 font-semibold">Progres</th>
+                <th className="px-4 py-2 lg:px-5"><span className="sr-only">Aksi</span></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {items.map((it) => {
+                const adaAksi = it.hak.bisaDuplikasi || it.hak.bisaUbah || it.hak.bisaArsip || it.hak.bisaHapus;
+                const menuTerbuka = menuAksiId === it.kegiatan_id;
+                const p = progres.items[it.kegiatan_id];
+                const tunggu = tab === "aktif" ? (ringkasan?.menunggu[it.kegiatan_id] ?? 0) : 0;
+                return (
+                  <tr
+                    key={it.kegiatan_id}
+                    data-klik
+                    className="max-sm:!pr-3"
+                    onClick={(e) => {
+                      if (!(e.target as HTMLElement).closest("a,button,[data-aksi-menu]")) router.push(`/kegiatan/${it.kegiatan_id}`);
+                    }}
+                  >
+                    <td className="px-4 py-3 lg:px-5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link href={`/kegiatan/${it.kegiatan_id}`} className="font-semibold text-slate-900 hover:text-blue-700">
+                          {it.nama_kegiatan}
+                        </Link>
                         <LencanaKegiatan status={it.status_kegiatan} />
-                        <span className="shrink-0 text-xs text-slate-500">{NAMA_TIPE[it.tipe_kegiatan]}</span>
                       </div>
-
-                    </div>
-
-                    <p className="mt-1 text-xs text-slate-500">
-                      {rentang(it.tgl_mulai, it.tgl_selesai)} · Ketua Tim: {it.ketua_tim_nama ?? "-"}
-                      {it.peran_saya.length > 0 && (
-                        <span className="ml-2 rounded-full bg-blue-50 px-2 py-0.5 font-medium text-blue-700">Peran: {it.peran_saya.join(", ")}</span>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {it.kode_kegiatan} · {NAMA_TIPE[it.tipe_kegiatan]}
+                        {it.peran_saya.length > 0 && ` · Peran: ${it.peran_saya.join(", ")}`}
+                        <span className="hidden sm:inline lg:hidden"> · Ketua Tim: {it.ketua_tim_nama ?? "-"}</span>
+                      </p>
+                    </td>
+                    <td data-label="Ketua Tim" className="px-3 py-3 text-slate-700 sm:hidden lg:table-cell">{it.ketua_tim_nama ?? "-"}</td>
+                    <td data-label="Periode" className="px-3 py-3 text-slate-600">{rentang(it.tgl_mulai, it.tgl_selesai)}</td>
+                    <td data-label="Sisa waktu" className="whitespace-nowrap px-3 py-3">
+                      <SisaHari selesai={it.tgl_selesai} status={it.status_kegiatan} />
+                    </td>
+                    <td data-label="Progres" className="px-3 py-3">
+                      {!p ? (
+                        <span className="text-xs text-slate-500">{progres.gagal ? "Gagal dimuat" : progres.selesai ? "–" : "Memuat…"}</span>
+                      ) : (
+                        <div className="inline-block min-w-32 align-middle">
+                          <div className="flex items-center gap-2">
+                            <div className="h-2 w-24 overflow-hidden rounded-full bg-slate-200" aria-hidden="true">
+                              <div className="h-full bg-blue-600" style={{ width: `${p.persen_total ?? 0}%` }} />
+                            </div>
+                            <span className="text-xs tabular-nums text-slate-700">{p.persen_total === null ? "–" : `${p.persen_total}%`}</span>
+                          </div>
+                          {tunggu > 0 && <p className="mt-1 text-xs font-medium text-blue-700">{tunggu} menunggu verifikasi</p>}
+                        </div>
                       )}
-                    </p>
-                    <details className="relative z-10 w-fit max-w-full cursor-auto text-xs text-slate-500">
-                      <summary className="flex min-h-11 cursor-pointer items-center font-medium text-blue-700 sm:min-h-8">Detail</summary>
-                      <ul className="space-y-0.5 pb-1">
-                        <li>Kode: {it.kode_kegiatan}</li>
-                        {it.lokasi_pelatihan && <li>Lokasi: {it.lokasi_pelatihan}</li>}
-                        {it.operators.length > 0 && <li>Operator: {it.operators.map((o) => o.nama).join(", ")}</li>}
-                        {it.anggaran_label && <li>Anggaran: {it.anggaran_label}</li>}
-                      </ul>
-                    </details>
-                  </div>
-
-                  <div className="flex shrink-0 items-center justify-end gap-2 empty:hidden">
+                    </td>
+                    <td className="px-4 py-3 lg:px-5">
+                  <div className="flex items-center gap-2 sm:justify-end">
                     {it.hak.bisaUbah && (
                       <button
                         type="button"
@@ -859,6 +937,19 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
                                       Ubah
                                     </button>
                                   )}
+                                  {it.hak.bisaArsip && (it.status_kegiatan === "AKTIF" || it.status_kegiatan === "SELESAI") && (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setMenuAksiId(null);
+                                        setTutupKeg({ item: it, batal: it.status_kegiatan === "SELESAI" });
+                                      }}
+                                      className="flex min-h-11 w-full items-center px-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
+                                    >
+                                      {it.status_kegiatan === "SELESAI" ? "Batalkan selesai" : "Tandai selesai"}
+                                    </button>
+                                  )}
                                   {it.hak.bisaArsip && (
                                     <button
                                       type="button"
@@ -896,10 +987,13 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
                         </div>
                       )}
                   </div>
-                </article>
-              );
-            })}
-        </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
 
         {!memuat && !galat && items.length === 0 && (
           <div className="p-3"><KeadaanKosong>{q ? "Tidak ada kegiatan yang cocok dengan pencarian." : tab === "aktif" ? (bolehBuat ? "Belum ada kegiatan. Klik “+ Kegiatan Baru” untuk memulai." : "Belum ada kegiatan.") : "Belum ada kegiatan di arsip."}</KeadaanKosong></div>
@@ -1079,13 +1173,13 @@ export default function DashboardClient({ tahunAktif, bolehBuat, children }: { t
                       <label className={label}>Status</label>
                       <select
                         value={form.status_kegiatan}
-                        disabled={!kelolaTim}
+                        disabled={!kelolaTim || form.status_kegiatan === "SELESAI"}
                         onChange={(e) => setForm({ ...form, status_kegiatan: e.target.value })}
                         className={input}
                       >
                         <option value="DRAFT">Draft</option>
                         <option value="AKTIF">Aktif</option>
-                        <option value="SELESAI">Selesai</option>
+                        {form.status_kegiatan === "SELESAI" && <option value="SELESAI">Selesai</option>}
                       </select>
                     </div>
                   </div>

@@ -11,7 +11,7 @@ const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
 
 export default function GaleriPage({ params }: { params: Promise<{ id: string }> }) {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 sm:p-6"><div className="h-64 animate-pulse rounded-lg border border-gray-200 bg-white" /></main>}>
+    <Suspense fallback={<main className="mx-auto max-w-[90rem] p-4 sm:p-6"><div className="h-64 animate-pulse rounded-lg border border-gray-200 bg-white" /></main>}>
       <Isi params={params} />
     </Suspense>
   );
@@ -29,7 +29,7 @@ async function Isi({ params }: { params: Promise<{ id: string }> }) {
   if (!boleh || hasil.kegiatan.tipe_kegiatan !== "LAPANGAN") notFound();
 
   return (
-    <main className="mx-auto max-w-6xl p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] p-4 sm:p-6">
       <JudulHalaman judul="Galeri Lapangan" keterangan={String(hasil.kegiatan.nama_kegiatan ?? "")} kembali={{ href: `/kegiatan/${id}?tahap=3`, label: "Kembali ke kegiatan" }} />
       <GaleriClient kegiatanId={id} namaKegiatan={String(hasil.kegiatan.nama_kegiatan ?? "")} />
     </main>

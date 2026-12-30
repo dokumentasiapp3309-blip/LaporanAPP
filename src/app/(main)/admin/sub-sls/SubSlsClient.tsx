@@ -169,7 +169,7 @@ export default function SubSlsClient() {
   }
 
   return (
-    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] space-y-4 p-4 sm:p-6">
       <JudulHalaman
         judul="Master Sub SLS"
         keterangan="Daftar wilayah Sub SLS dan impor dari Excel."

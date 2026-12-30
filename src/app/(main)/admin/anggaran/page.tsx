@@ -19,7 +19,7 @@ async function Isi() {
     await requireAdmin();
   } catch {
     return (
-      <main className="mx-auto max-w-6xl p-4 sm:p-6">
+      <main className="mx-auto max-w-[90rem] p-4 sm:p-6">
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           Halaman ini khusus Admin.
         </div>
@@ -28,7 +28,7 @@ async function Isi() {
   }
 
   return (
-    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
+    <main className="mx-auto max-w-[90rem] space-y-4 p-4 sm:p-6">
       <JudulHalaman
         judul="Tarif & Anggaran"
         keterangan="Kelola master anggaran (program, kegiatan, output, komponen, akun) dan tarif transport lokal per kecamatan."
@@ -40,7 +40,7 @@ async function Isi() {
 
 export default function AdminAnggaranPage() {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-6xl p-4 text-sm text-slate-500 sm:p-6"><Skeleton /></main>}>
+    <Suspense fallback={<main className="mx-auto max-w-[90rem] p-4 text-sm text-slate-500 sm:p-6"><Skeleton /></main>}>
       <Isi />
     </Suspense>
   );
