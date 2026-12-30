@@ -157,7 +157,6 @@ export default function LaporanKegiatan({
   }
 
   const [menghapus, setMenghapus] = useState<string | null>(null);
-  const [tampilSelesai, setTampilSelesai] = useState(false);
   // 13.2: tandai sisa jatah tidak terealisasi.
   const [menutup, setMenutup] = useState(false);
   async function tutupSisa(jumlah: number) {
@@ -396,18 +395,10 @@ export default function LaporanKegiatan({
 
   // ---------------- tampilan desktop: tabel
   const saringan = data.items;
-  // Pengawas: yang perlu direvisi di atas, yang sudah disetujui dilipat.
-  const jumlahSelesai = hanyaMilik ? saringan.filter((it) => it.status_laporan === "DISETUJUI").length : 0;
+  // Semua laporan ditampilkan (supaya mudah dicetak); yang perlu direvisi di atas.
   const baris = hanyaMilik
-    ? saringan
-        .filter((it) => tampilSelesai || it.status_laporan !== "DISETUJUI")
-        .sort((a, b) => Number(b.status_laporan === "REVISI") - Number(a.status_laporan === "REVISI"))
+    ? [...saringan].sort((a, b) => Number(b.status_laporan === "REVISI") - Number(a.status_laporan === "REVISI"))
     : saringan;
-  const tombolSelesai = jumlahSelesai > 0 && (
-    <button type="button" aria-expanded={tampilSelesai} onClick={() => setTampilSelesai(!tampilSelesai)} className="flex min-h-11 items-center px-1 text-sm font-semibold text-blue-700">
-      {tampilSelesai ? "Sembunyikan yang disetujui" : `Sudah disetujui (${jumlahSelesai})`}
-    </button>
-  );
   if (desktop) {
     return (
       <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -431,7 +422,7 @@ export default function LaporanKegiatan({
         {infoSpjGagal}
         {galat && <p role="alert" className="bg-red-50 px-4 py-2 text-sm text-red-700">{galat}</p>}
         {baris.length === 0 ? (
-          <p className="px-4 py-4 text-sm text-slate-500">{jumlahSelesai ? "Semua laporan sudah disetujui." : "Belum ada laporan."}</p>
+          <p className="px-4 py-4 text-sm text-slate-500">Belum ada laporan.</p>
         ) : (
           <div className="overflow-x-auto lg:overflow-visible">
           <table className="ui-kartu w-full text-left text-sm sm:min-w-[36rem]">
@@ -514,7 +505,6 @@ export default function LaporanKegiatan({
           </table>
           </div>
         )}
-        {tombolSelesai && <div className="border-t border-slate-100 px-4">{tombolSelesai}</div>}
       </section>
     );
   }
@@ -546,7 +536,6 @@ export default function LaporanKegiatan({
         </p>
       )}
       {data.items.length === 0 && <KeadaanKosong>Belum ada laporan.</KeadaanKosong>}
-      {data.items.length > 0 && baris.length === 0 && <p className="rounded-lg bg-green-50 p-3 text-sm text-green-800">Semua laporan sudah disetujui.</p>}
 
       {baris.map((it) => {
         const info = spj[it.perjadin_id];
@@ -602,7 +591,6 @@ export default function LaporanKegiatan({
           </div>
         );
       })}
-      {tombolSelesai}
     </div>
   );
 }

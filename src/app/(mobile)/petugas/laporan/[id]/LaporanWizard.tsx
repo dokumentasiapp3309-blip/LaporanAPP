@@ -227,6 +227,9 @@ function UraianSaran({ uid, label, nilai, onUbah }: { uid: string; label: string
   );
 }
 
+const tglPeriode = (iso: string) =>
+  new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
 /** Masa tugas pada kegiatan yang dipilih. */
 const masaDari = (opsi: OpsiForm, id: string): MasaTugas => opsi.kegiatan.find((k) => k.kegiatan_id === id)?.masa ?? { mulai: null, selesai: null };
 
@@ -614,7 +617,12 @@ export default function LaporanWizard({
                     setKalender("");
                   }}
                 />
-                <p className="mt-1 text-xs text-slate-500">Tanggal yang tidak bisa dipilih: di luar masa tugas, di masa depan, atau sudah dipakai laporan lain.</p>
+                {(masa.mulai || masa.selesai) && (
+                  <p className="mt-1 text-xs font-medium text-slate-700">
+                    Periode tugas: {masa.mulai ? tglPeriode(masa.mulai) : "…"} s.d. {masa.selesai ? tglPeriode(masa.selesai) : "…"}
+                  </p>
+                )}
+                <p className="mt-1 text-xs text-slate-500">Tanggal yang tidak bisa dipilih: di luar periode tugas, di masa depan, atau sudah dipakai laporan lain.</p>
               </>
             )}
           </div>

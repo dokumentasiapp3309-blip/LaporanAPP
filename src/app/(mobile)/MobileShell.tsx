@@ -183,7 +183,7 @@ export default function MobileShell({
       </header>
 
       <div className={modePemilih ? "" : "lg:pl-56"}>
-        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:mx-0 lg:max-w-6xl lg:px-8 lg:pb-10 lg:pt-5"}`}>{children}</main>
+        <main className={`mx-auto w-full max-w-xl px-4 pt-3 ${modePemilih ? "pb-8" : "pb-[calc(6rem+env(safe-area-inset-bottom))] lg:max-w-[100rem] lg:px-8 lg:pb-10 lg:pt-5"}`}>{children}</main>
       </div>
 
       {!modePemilih && (
