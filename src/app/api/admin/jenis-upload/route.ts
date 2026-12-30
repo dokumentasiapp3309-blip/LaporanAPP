@@ -56,6 +56,15 @@ async function barisSekelompok(tipe: string, tahap: number, kecualiId?: string):
   return ((data ?? []) as BarisUrutan[]).filter((r) => r.jenis_id !== kecualiId);
 }
 
+/** Nama kembar juga dicek lintas tipe: baris SEMUA tampil bersama LAPANGAN maupun RAPAT_RUTIN. */
+async function namaKembar(tipe: string, tahap: number, nama: string, kecualiId?: string): Promise<boolean> {
+  let q = getSupabaseAdmin().from("master_jenis_upload").select("jenis_id, nama_dokumen").eq("tahap", tahap);
+  if (tipe !== "SEMUA") q = q.in("tipe_kegiatan", [tipe, "SEMUA"]);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data ?? []).some((r) => r.jenis_id !== kecualiId && String(r.nama_dokumen).trim().toLowerCase() === nama.toLowerCase());
+}
+
 function rapikan(row: Record<string, unknown>) {
   return { ...row, tahap: Number(row.tahap), urutan: row.urutan === null ? null : Number(row.urutan) };
 }
@@ -89,10 +98,10 @@ export async function POST(req: Request) {
     if (!v.ok) return NextResponse.json({ error: v.errors.join(" "), errors: v.errors }, { status: 400 });
     const d: JenisUploadInput = v.data;
 
-    const lain = await barisSekelompok(d.tipe_kegiatan, d.tahap);
-    if (lain.some((r) => r.nama_dokumen.trim().toLowerCase() === d.nama_dokumen.toLowerCase())) {
-      return NextResponse.json({ error: "Nama dokumen yang sama sudah ada pada tipe & tahap ini." }, { status: 409 });
+    if (await namaKembar(d.tipe_kegiatan, d.tahap, d.nama_dokumen)) {
+      return NextResponse.json({ error: "Nama dokumen yang sama sudah ada pada tahap ini (termasuk tipe SEMUA)." }, { status: 409 });
     }
+    const lain = await barisSekelompok(d.tipe_kegiatan, d.tahap);
     const urutan = d.urutan ?? lain.reduce((m, r) => Math.max(m, Number(r.urutan ?? 0)), 0) + 1;
 
     const { data, error } = await getSupabaseAdmin()
@@ -134,10 +143,25 @@ export async function PUT(req: Request) {
     if (!v.ok) return NextResponse.json({ error: v.errors.join(" "), errors: v.errors }, { status: 400 });
     const d = v.data;
 
-    const lain = await barisSekelompok(d.tipe_kegiatan, d.tahap, id);
-    if (lain.some((r) => r.nama_dokumen.trim().toLowerCase() === d.nama_dokumen.toLowerCase())) {
-      return NextResponse.json({ error: "Nama dokumen yang sama sudah ada pada tipe & tahap ini." }, { status: 409 });
+    const tipeBerubah = d.tipe_kegiatan !== lama.tipe_kegiatan;
+    const tahapBerubah = d.tahap !== Number(lama.tahap);
+    // Hanya dicek bila nama/tipe/tahap berubah, agar baris kembar lama tetap bisa diubah hal lainnya.
+    const namaBerubah = d.nama_dokumen.toLowerCase() !== String(lama.nama_dokumen).trim().toLowerCase();
+    if ((namaBerubah || tipeBerubah || tahapBerubah) && (await namaKembar(d.tipe_kegiatan, d.tahap, d.nama_dokumen, id))) {
+      return NextResponse.json({ error: "Nama dokumen yang sama sudah ada pada tahap ini (termasuk tipe SEMUA)." }, { status: 409 });
     }
+    // Sudah berisi file: tahap tetap; tipe hanya boleh diperluas ke SEMUA.
+    if (tahapBerubah || (tipeBerubah && d.tipe_kegiatan !== "SEMUA")) {
+      const { count, error: eDok } = await db.from("dokumen_kegiatan").select("doc_id", { count: "exact", head: true }).eq("jenis_id", id);
+      if (eDok) throw eDok;
+      if ((count ?? 0) > 0) {
+        return NextResponse.json(
+          { error: `Tipe/tahap tidak dapat diubah: sudah dipakai ${count} dokumen kegiatan. Buat jenis baru bila perlu.` },
+          { status: 409 }
+        );
+      }
+    }
+    const lain = await barisSekelompok(d.tipe_kegiatan, d.tahap, id);
     const urutan = d.urutan ?? lain.reduce((m, r) => Math.max(m, Number(r.urutan ?? 0)), 0) + 1;
 
     const { data, error } = await db

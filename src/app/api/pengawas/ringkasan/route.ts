@@ -5,12 +5,12 @@ import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { antreanPengalihan, type SampelAlih } from "@/lib/sampel-alih";
 import { hitungLaporan, sasaranWajib, type RingkasanKegiatan, type TugasRingkas } from "@/lib/ringkasan-pengawas";
 import { hariIniWIB } from "@/lib/tanggal";
+import { galat } from "@/lib/galat";
 
 /**
  * Ringkasan hanya-baca untuk Pengawas/Supervisor: daftar bertingkat Laporan & Penilaian serta angka merah menu.
  * Sengaja hanya mengambil kolom ID/status agar hemat egress; rincian dimuat saat satu kegiatan dibuka.
  */
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 type Tugas = TugasRingkas & { kegiatan_id: string };
 interface Keg {

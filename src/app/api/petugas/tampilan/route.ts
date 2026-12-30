@@ -10,6 +10,7 @@ import {
   pilihTampilanDefault,
   tampilanValid,
 } from "@/lib/tampilan";
+import { galat } from "@/lib/galat";
 
 /**
  * P5.1b/P5.3c — Menetapkan & membaca tampilan awal pengguna (Aturan 16, 19c).
@@ -20,7 +21,6 @@ import {
  * Cookie hanya mengatur halaman awal, BUKAN hak akses (hak dicek per kegiatan di API).
  * Boleh dipanggil saat wajib ganti password (hanya perlu sesi).
  */
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 export async function GET() {
   const sesi = await verifySession();

@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { catatAudit } from "@/lib/audit";
+import { ambilSemua } from "@/lib/supabase-util";
 
 /**
  * P2.1 — CRUD pengaturan_instansi (baris tunggal id = 1). Khusus ADMIN.
- * GET -> { instansi, opsi: { users[], kecamatan[] }, kegiatanBelumArsip }
+ * GET -> { instansi, opsi: { users[], kecamatan[] }, belumArsip{tahun: jumlah}, pejabatNonaktif[] }
  * PUT -> { instansi }
  */
 
@@ -36,36 +37,46 @@ export async function GET() {
       .maybeSingle();
     if (error) throw error;
 
-    const [usersRes, kecRes] = await Promise.all([
-      db
-        .from("users")
-        .select("user_id, id_pegawai, nama_lengkap, jabatan")
-        .eq("is_aktif", true)
-        .order("nama_lengkap", { ascending: true }),
+    type Pegawai = { user_id: string; id_pegawai: string; nama_lengkap: string; jabatan: string | null };
+    const [users, kecRes, kegiatan] = await Promise.all([
+      ambilSemua<Pegawai>((a, b) =>
+        db.from("users").select("user_id, id_pegawai, nama_lengkap, jabatan").eq("is_aktif", true)
+          .order("nama_lengkap", { ascending: true }).order("user_id").range(a, b),
+      ),
       db
         .from("master_kecamatan")
         .select("kec_id, kode_kec, nama_kec")
         .eq("is_aktif", true)
         .order("nama_kec", { ascending: true }),
+      ambilSemua<{ tahun_anggaran: number }>((a, b) =>
+        db.from("kegiatan").select("tahun_anggaran").neq("status_kegiatan", "ARSIP").order("kegiatan_id").range(a, b),
+      ),
     ]);
-    if (usersRes.error) throw usersRes.error;
     if (kecRes.error) throw kecRes.error;
 
-    let kegiatanBelumArsip = 0;
-    if (instansi) {
-      const { count, error: cErr } = await db
-        .from("kegiatan")
-        .select("kegiatan_id", { count: "exact", head: true })
-        .lt("tahun_anggaran", instansi.tahun_aktif)
-        .neq("status_kegiatan", "ARSIP");
-      if (cErr) throw cErr;
-      kegiatanBelumArsip = count ?? 0;
+    // Jumlah kegiatan belum arsip per tahun anggaran (dipakai hitungan sebelum mengarsipkan).
+    const belumArsip: Record<string, number> = {};
+    for (const k of kegiatan) belumArsip[k.tahun_anggaran] = (belumArsip[k.tahun_anggaran] ?? 0) + 1;
+
+    // Pejabat tersimpan yang sudah tidak ada di daftar akun aktif.
+    const aktif = new Set(users.map((u) => u.user_id));
+    const jabatanTersimpan = [
+      ["Bendahara", instansi?.bendahara_id],
+      ["PPK", instansi?.ppk_id],
+      ["Pejabat TTD Surat Tugas", instansi?.default_pejabat_ttd_st_id],
+    ].filter((x): x is [string, string] => !!x[1] && !aktif.has(x[1] as string));
+    let pejabatNonaktif: string[] = [];
+    if (jabatanTersimpan.length) {
+      const { data: n, error: nErr } = await db.from("users").select("user_id, nama_lengkap").in("user_id", jabatanTersimpan.map((x) => x[1]));
+      if (nErr) throw nErr;
+      pejabatNonaktif = jabatanTersimpan.map(([peran, id]) => `${peran}: ${n?.find((u) => u.user_id === id)?.nama_lengkap ?? "akun tidak ditemukan"}`);
     }
 
     return NextResponse.json({
       instansi: instansi ?? null,
-      opsi: { users: usersRes.data ?? [], kecamatan: kecRes.data ?? [] },
-      kegiatanBelumArsip,
+      opsi: { users, kecamatan: kecRes.data ?? [] },
+      belumArsip,
+      pejabatNonaktif,
     });
   } catch (e) {
     return errorResponse(e);

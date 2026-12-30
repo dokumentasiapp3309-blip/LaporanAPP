@@ -211,7 +211,8 @@ function PanelAnggaran() {
         return;
       }
       setImportMsg(
-        `Selesai: ${d.totalBaris} baris dibaca, ${d.dibuat} baru, ${d.diperbarui} diperbarui, ${d.dilewati} dilewati.`
+        `Selesai: ${d.totalBaris} baris dibaca, ${d.dibuat} baru, ${d.diperbarui} diperbarui, ${d.dilewati} dilewati.` +
+          (d.nonaktif ? ` ${d.nonaktif} baris cocok dengan anggaran nonaktif dan tetap nonaktif.` : "")
       );
       setBerkas(null);
       await muat();
@@ -424,14 +425,14 @@ function PanelTarif() {
   const [nominal, setNominal] = useState("100000");
   const [bekerja, setBekerja] = useState(false);
 
-  const muat = useCallback(async (kec?: string) => {
+  const muat = useCallback(async (kec?: string, pertahankanIsian = false) => {
     setLoading(true);
     setError("");
     try {
       const d = await panggil<TarifData>(`/api/admin/tarif${kec ? `?kec_asal_id=${kec}` : ""}`);
       setData(d);
       setAsal(d.kec_asal_id ?? "");
-      setEdit({});
+      if (!pertahankanIsian) setEdit({});
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -454,7 +455,14 @@ function PanelTarif() {
         body: JSON.stringify(body),
       });
       setInfo(sukses(d));
-      await muat(asal);
+      // Hanya isian yang baru disimpan yang dibuang; isian baris lain tetap.
+      if (body.tarif_rp !== undefined && typeof body.tarif_id === "string") {
+        const id = body.tarif_id;
+        setEdit((lama) => Object.fromEntries(Object.entries(lama).filter(([k]) => k !== id)));
+      } else if (body.tarif_rp !== undefined && method === "PUT") {
+        setEdit({}); // ubah massal menimpa semua baris
+      }
+      await muat(asal, true);
     } catch (e) {
       toast((e as Error).message, { gagal: true });
     } finally {
@@ -464,6 +472,21 @@ function PanelTarif() {
 
   const nominalAngka = Number(nominal);
   const nominalOk = nominal.trim() !== "" && Number.isFinite(nominalAngka) && nominalAngka >= 0;
+
+  async function tanyaNol(untuk: string) {
+    return konfirmasi({ judul: "Simpan tarif Rp 0?", pesan: `Tarif ${untuk} akan menjadi Rp 0.`, bahaya: true });
+  }
+
+  async function buatSemua() {
+    if (nominalAngka === 0 && !(await tanyaNol("yang baru dibuat"))) return;
+    await kirim("POST", { kec_asal_id: asal, tarif_rp: nominalAngka }, (d) => `${d.dibuat} tarif dibuat, ${d.dilewati} sudah ada (dilewati).`);
+  }
+
+  async function simpanBaris(t: TarifItem, nilai: string) {
+    if (nilai.trim() === "") return;
+    if (Number(nilai) === 0 && !(await tanyaNol(`ke ${t.nama_tujuan}`))) return;
+    await kirim("PUT", { tarif_id: t.tarif_id, tarif_rp: Number(nilai) }, () => "Tarif disimpan.");
+  }
 
   async function jadikanDefault() {
     const nama = data?.kecamatan.find((k) => k.kec_id === asal)?.nama_kec ?? "kecamatan ini";
@@ -536,11 +559,7 @@ function PanelTarif() {
           <button
             className={btnPrimary}
             disabled={!asal || !nominalOk || bekerja}
-            onClick={() =>
-              kirim("POST", { kec_asal_id: asal, tarif_rp: nominalAngka }, (d) =>
-                `${d.dibuat} tarif dibuat, ${d.dilewati} sudah ada (dilewati).`
-              )
-            }
+            onClick={() => void buatSemua()}
           >
             Buat tarif ke semua kecamatan
           </button>
@@ -599,11 +618,9 @@ function PanelTarif() {
                     <td className="space-x-2 whitespace-nowrap px-4 py-2 sm:text-right">
                       {berubah && (
                         <button
-                          disabled={bekerja}
-                          className="text-blue-600 hover:underline"
-                          onClick={() =>
-                            kirim("PUT", { tarif_id: t.tarif_id, tarif_rp: Number(nilai) }, () => "Tarif disimpan.")
-                          }
+                          disabled={bekerja || nilai.trim() === ""}
+                          className="text-blue-600 hover:underline disabled:opacity-50"
+                          onClick={() => void simpanBaris(t, nilai)}
                         >
                           Simpan
                         </button>

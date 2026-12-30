@@ -91,6 +91,16 @@ export function validateUserInput(raw: unknown): ValidationResult<UserInput> {
 }
 
 /** Bersihkan kata kunci pencarian agar aman dipakai di filter PostgREST `or(...ilike...)`. */
+/** Batas panjang teks master anggaran (form dan impor Excel). */
+export const MAKS_PANJANG_ANGGARAN = {
+  program: 300,
+  kegiatan_anggaran: 300,
+  output: 300,
+  komponen: 300,
+  akun: 50,
+  label_ringkas: 150,
+} as const;
+
 export function cleanSearchTerm(q: string): string {
   return q.replace(/[,()%*\\"]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 }

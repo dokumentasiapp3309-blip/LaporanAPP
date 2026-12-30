@@ -6,6 +6,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
 import { catatAudit } from "@/lib/audit";
+import { galat } from "@/lib/galat";
 
 /**
  * P4.4 — Import Excel sampel lapangan.
@@ -18,7 +19,6 @@ import { catatAudit } from "@/lib/audit";
 
 const MAKS_GALAT_DITAMPILKAN = 200;
 const UKURAN_BATCH_INSERT = 500;
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 interface GalatBaris {
   baris: number;

@@ -3,13 +3,13 @@ import { getAkunAktif, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { hitungLaporan, type TugasRingkas } from "@/lib/ringkasan-pengawas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { galat } from "@/lib/galat";
 
 /**
  * Ringkasan hanya-baca untuk Petugas: laporan perjadin milik sendiri yang diminta revisi.
  * Cakupan sama dengan /api/petugas/kegiatan (LAPANGAN, bukan ARSIP, penugasan PENDATAAN).
  *  GET -> { items[{ kegiatan_id, nama_kegiatan, revisi }] }
  */
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 export async function GET(req: Request) {
   let userId: string | null;

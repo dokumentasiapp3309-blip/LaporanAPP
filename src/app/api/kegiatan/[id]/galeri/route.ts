@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { tautanBerkas, tautanDariUrlDrive } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
+import { galat } from "@/lib/galat";
 
 /**
  * 16.5 — Galeri foto lapangan (pengelola & Viewer): foto sampel + dokumentasi umum (21.4).
@@ -15,7 +16,6 @@ import { RE_UUID } from "@/lib/validators";
 type Ctx = { params: Promise<{ id: string }> };
 const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
 const UKURAN_HALAMAN = 10;
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 interface Sampel {
   sampel_id: string;

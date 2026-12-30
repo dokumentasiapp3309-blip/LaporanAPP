@@ -96,9 +96,13 @@ export async function PUT(req: Request, { params }: Ctx) {
     if (!(await ambilMitra(id))) return galat(404, "Mitra tidak ditemukan.");
     const v = validasiProfil(await req.json().catch(() => null));
     if (!v.ok) return galat(400, v.errors.join(" "));
-    const salah = await simpanProfil(id, v.data, false);
+    const sebelum = await ambilProfil(id);
+    const salah = await simpanProfil(id, v.data);
     if (salah) return galat(400, salah);
-    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "MITRA_UBAH", entitas: "users", entitasId: id, kegiatanId: null, ringkasan: "Ubah data mitra", metadata: null });
+    // Hanya nama kolom yang berubah; isinya data pribadi.
+    const sesudah = await ambilProfil(id).catch(() => null);
+    const kolom = Object.entries(sesudah ?? {}).filter(([k, x]) => x !== (sebelum?.[k as keyof typeof sebelum] ?? null)).map(([k]) => k);
+    catatAudit(req, { userId: (await verifySession())?.userId, aksi: "MITRA_UBAH", entitas: "users", entitasId: id, kegiatanId: null, ringkasan: "Ubah data mitra", metadata: { kolom } });
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("[api/mitra/id PUT]", e);

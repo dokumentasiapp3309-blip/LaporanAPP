@@ -16,6 +16,10 @@ export async function POST(req: Request) {
     const targetId = typeof body?.user_id === "string" ? body.user_id : "";
     if (!RE_UUID.test(targetId)) return NextResponse.json({ error: "user_id wajib diisi dan harus valid." }, { status: 400 });
 
+    if (targetId === admin.userId) {
+      return NextResponse.json({ error: "Tidak bisa mereset password sendiri. Pakai menu Ganti Password." }, { status: 400 });
+    }
+
     const ok = await resetPasswordByAdmin(admin.userId, targetId);
     if (!ok) return NextResponse.json({ error: "Petugas tidak ditemukan." }, { status: 404 });
     catatAudit(req, { userId: admin.userId, aksi: "RESET_PASSWORD", entitas: "users", entitasId: targetId, ringkasan: "Reset password pengguna", metadata: null });

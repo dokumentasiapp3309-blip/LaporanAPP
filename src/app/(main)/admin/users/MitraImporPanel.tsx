@@ -138,6 +138,7 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
         pilihField,
         gantiId: ganti,
         konfirmasiNonaktif: setujuNonaktif,
+        nonaktifDilihat: pratinjau.nonaktif.map((n) => n.userId),
       });
       if (r.ok && r.data?.ringkasan) {
         bersihkan();
@@ -285,7 +286,7 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
             judul="Kemungkinan SOBAT ID berubah"
             data={p.kandidatGantiId}
             awalBuka
-            catatan="Cocok nama dan tanggal lahir. Centang bila orangnya sama: ID akun lama diganti dan riwayat tetap. Beda data lainnya mengikuti bawaan (isian mitra dipertahankan, selain itu dari file). Bila tidak dicentang, baris file menjadi akun baru."
+            catatan="Cocok nama dan tanggal lahir. Centang bila orangnya sama: ID akun lama diganti dan riwayat tetap. Beda data lainnya mengikuti bawaan (isian mitra atau ubahan Admin dipertahankan, selain itu dari file). Bila tidak dicentang, baris file menjadi akun baru."
             render={(k) => {
               const dipilih = ganti.some((g) => g.userId === k.userId && g.idBaru === k.idBaru);
               return (
@@ -352,7 +353,7 @@ export default function MitraImporPanel({ onSelesai }: { onSelesai: () => void }
                 <span>
                   {n.nama_lengkap} <span className="font-mono text-xs text-gray-500">{n.id_pegawai}</span>
                   <span className="ml-1 text-xs text-gray-600">· {n.alasan}</span>
-                  {n.masihBertugas > 0 && <span className="ml-1 text-xs font-medium text-amber-700">· sedang bertugas di {n.masihBertugas} kegiatan</span>}
+                  {n.masihBertugas > 0 && <span className="ml-1 text-xs font-medium text-amber-700">· masih bertugas di {n.masihBertugas} kegiatan belum diarsipkan</span>}
                   {userGanti.has(n.userId) && <span className="ml-1 text-xs text-blue-700">· ganti ID</span>}
                 </span>
               </label>

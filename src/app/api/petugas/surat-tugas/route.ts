@@ -9,8 +9,8 @@ import { requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { tautanBerkas } from "@/lib/berkas";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
+import { galat } from "@/lib/galat";
 
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 interface BarisSt {
   st_id: string;

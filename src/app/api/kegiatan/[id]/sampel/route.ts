@@ -50,6 +50,7 @@ import {
   sebaranPersen,
 } from "@/lib/monitoring";
 import { catatAudit } from "@/lib/audit";
+import { galat } from "@/lib/galat";
 
 /**
  * P4.4 — Ringkasan sampel lapangan untuk panel Tahap 2 (P5.1/P5.3 akan memperluas route ini).
@@ -59,7 +60,6 @@ import { catatAudit } from "@/lib/audit";
  */
 
 const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;

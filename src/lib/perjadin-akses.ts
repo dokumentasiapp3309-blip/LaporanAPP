@@ -6,10 +6,9 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { idPengguna } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
 import type { MasaTugas } from "@/lib/perjadin";
+import { galatStatus as galat } from "@/lib/galat";
 
-export function galat(status: number, error: string) {
-  return NextResponse.json({ ok: false, error }, { status });
-}
+export { galat };
 
 export async function ambilSesi(): Promise<{ res: NextResponse } | { uid: string }> {
   try {

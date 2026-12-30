@@ -16,6 +16,7 @@ import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK,
   periksaFileUpload,
 } from "@/lib/validators";
 import { catatAudit } from "@/lib/audit";
+import { galatStatus as galat } from "@/lib/galat";
 
 /**
  * P3.2 — Dokumen kegiatan (tabel dokumen_kegiatan) sesuai daftar default Admin
@@ -74,9 +75,6 @@ async function sesiTahap(kegiatanId: string, kegiatan: Record<string, unknown>, 
   return kategori === "PELATIHAN" && daftar.length < 2 ? [] : daftar;
 }
 
-function galat(status: number, error: string) {
-  return NextResponse.json({ ok: false, error }, { status });
-}
 
 /** Sesi wajib login & sudah ganti password; kembali SessionUser atau Response galat. */
 async function ambilSesi(): Promise<SessionUser | NextResponse> {

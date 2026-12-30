@@ -68,23 +68,22 @@ function bandingkan(akun: Akun, p: Profil | undefined, b: BarisMitra): BedaImpor
   return beda;
 }
 
-/** userId -> jumlah kegiatan lapangan yang sedang berjalan (definisi sama dengan Cari Mitra). */
-async function sedangBertugas(userIds: string[]): Promise<Map<string, number>> {
+/** userId -> jumlah kegiatan belum diarsipkan tempat orang itu bertugas (petugas atau pengawas). */
+async function masihBertugasDi(userIds: string[]): Promise<Map<string, number>> {
   const hasil = new Map<string, Set<string>>();
   if (!userIds.length) return new Map();
   const db = getSupabaseAdmin();
-  const hari = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
   const berjalan = await ambilSemua<{ kegiatan_id: string }>((a, b) =>
-    db.from("kegiatan").select("kegiatan_id").eq("tipe_kegiatan", "LAPANGAN").neq("status_kegiatan", "ARSIP")
-      .lte("tgl_mulai", hari).gte("tgl_selesai", hari).order("kegiatan_id").range(a, b),
+    db.from("kegiatan").select("kegiatan_id").neq("status_kegiatan", "ARSIP").order("kegiatan_id").range(a, b),
   );
   const dicari = new Set(userIds);
   for (const ids of potong(berjalan.map((k) => k.kegiatan_id), 50)) {
-    const tugas = await ambilSemua<{ user_id: string; kegiatan_id: string }>((a, b) =>
-      db.from("penugasan_petugas").select("user_id, kegiatan_id").in("kegiatan_id", ids).order("tugas_id").range(a, b),
+    const tugas = await ambilSemua<{ user_id: string; pengawas_id: string | null; kegiatan_id: string }>((a, b) =>
+      db.from("penugasan_petugas").select("user_id, pengawas_id, kegiatan_id").in("kegiatan_id", ids).order("tugas_id").range(a, b),
     );
     for (const t of tugas)
-      if (dicari.has(t.user_id)) hasil.set(t.user_id, (hasil.get(t.user_id) ?? new Set()).add(t.kegiatan_id));
+      for (const u of [t.user_id, t.pengawas_id])
+        if (u && dicari.has(u)) hasil.set(u, (hasil.get(u) ?? new Set()).add(t.kegiatan_id));
   }
   return new Map([...hasil].map(([u, s]) => [u, s.size]));
 }
@@ -137,7 +136,7 @@ export async function buatPratinjau(file: HasilImporMitra, tahun: number): Promi
   h.tertahanGalat = takAda.filter((u) => u.is_aktif).length - bebasGalat.filter((u) => u.is_aktif).length;
 
   const calon = bebasGalat.filter((u) => u.is_aktif);
-  const bertugas = await sedangBertugas(calon.map((u) => u.user_id));
+  const bertugas = await masihBertugasDi(calon.map((u) => u.user_id));
   h.nonaktif = calon.map((u) => ({
     ...orang(u),
     masihBertugas: bertugas.get(u.user_id) ?? 0,
@@ -160,7 +159,7 @@ export async function buatPratinjau(file: HasilImporMitra, tahun: number): Promi
   h.perluKonfirmasi = aktif > 0 && h.nonaktif.length / aktif > AMBANG_NONAKTIF;
   if (h.perluKonfirmasi)
     h.peringatan.push(`${h.nonaktif.length} dari ${aktif} mitra aktif akan dinonaktifkan (lebih dari ${AMBANG_NONAKTIF * 100}%). Periksa apakah file sudah lengkap.`);
-  if (sibuk) h.peringatan.push(`${sibuk} mitra yang akan dinonaktifkan masih sedang bertugas.`);
+  if (sibuk) h.peringatan.push(`${sibuk} mitra yang akan dinonaktifkan masih bertugas di kegiatan yang belum diarsipkan.`);
   if (file.galat.length)
     h.peringatan.push(`${file.galat.length} baris galat tidak diimpor. Bila ID atau nama di baris itu salah, pemiliknya bisa masuk daftar nonaktif; periksa dulu.`);
   if (!file.baris.length) h.peringatan.push("Tidak ada baris yang bisa diimpor dari file ini.");
@@ -172,12 +171,20 @@ export interface PilihanImpor {
   pilihField: Record<string, Record<string, "lama" | "file">>; // userId -> field beda -> pilihan
   gantiId: { userId: string; idBaru: string }[];
   konfirmasiNonaktif: boolean; // wajib bila nonaktif melebihi ambang
+  nonaktifDilihat: string[]; // userId di daftar nonaktif pratinjau
 }
 export interface RingkasanImpor {
   idDiganti: number; akunBaru: number; diperbarui: number; aktifKembali: number;
   dinonaktifkan: number; dikecualikan: number; tercatatTahun: number; galat: number; dilewati: number;
 }
 export class PerluKonfirmasi extends Error {}
+export class PratinjauUsang extends Error {}
+
+/** Diisi selama proses, agar impor yang terhenti tetap bisa diaudit. */
+export interface JejakImpor {
+  tahap: string; // kosong = belum menulis apa pun
+  gantiId: { userId: string; loginLama: string; loginBaru: string }[];
+}
 
 const BATCH = 500;
 const PARALEL = 20;
@@ -197,7 +204,7 @@ async function paralel<T>(arr: T[], fn: (x: T) => Promise<void>) {
  * `passwordHash` dipanggil hanya bila ada akun baru.
  */
 export async function terapkanImpor(
-  file: HasilImporMitra, tahun: number, pilihan: PilihanImpor, passwordHash: () => Promise<string>,
+  file: HasilImporMitra, tahun: number, pilihan: PilihanImpor, passwordHash: () => Promise<string>, jejak: JejakImpor,
 ): Promise<RingkasanImpor> {
   const db = getSupabaseAdmin();
   let p = await buatPratinjau(file, tahun);
@@ -213,16 +220,25 @@ export async function terapkanImpor(
 
   // Diperiksa sebelum menulis apa pun.
   const akanNonaktif = p.nonaktif.filter((n) => !kecuali.has(n.userId) && !dipakai.has(n.userId));
+  const dilihat = new Set(pilihan.nonaktifDilihat);
+  if (akanNonaktif.some((n) => !dilihat.has(n.userId)))
+    throw new PratinjauUsang("Daftar mitra yang akan dinonaktifkan berubah sejak pratinjau. Belum ada yang disimpan. Tekan Pratinjau lagi.");
   if (p.perluKonfirmasi && akanNonaktif.length && !pilihan.konfirmasiNonaktif)
     throw new PerluKonfirmasi(`${akanNonaktif.length} mitra akan dinonaktifkan. Konfirmasi diperlukan.`);
 
-  for (const g of ganti) cek(await db.from("users").update({ id_pegawai: g.idBaru }).eq("user_id", g.userId), "ganti ID");
+  for (const g of ganti) {
+    const loginLama = p.kandidatGantiId.find((k) => k.userId === g.userId)!.idLama;
+    jejak.tahap = "ganti ID";
+    cek(await db.from("users").update({ id_pegawai: g.idBaru }).eq("user_id", g.userId), "ganti ID");
+    jejak.gantiId.push({ userId: g.userId, loginLama, loginBaru: g.idBaru });
+  }
   if (ganti.length) p = await buatPratinjau(file, tahun); // pemilik ID baru kini cocok sebagai mitra lama
 
   const perId = new Map(file.baris.map((b) => [b.id_pegawai, b]));
   const kini = new Date().toISOString();
 
   // Akun baru + profilnya.
+  jejak.tahap = "akun baru";
   if (p.baru.length) {
     const password_hash = await passwordHash();
     for (const bagian of potong(p.baru, BATCH)) {
@@ -240,6 +256,7 @@ export async function terapkanImpor(
   }
 
   // Perbarui mitra lama (termasuk yang akan aktif kembali).
+  jejak.tahap = "perbarui data";
   const ubah = [...p.diperbarui, ...p.aktifKembali]
     .map((o) => ({
       o,
@@ -273,11 +290,13 @@ export async function terapkanImpor(
   const setAktif = async (ids: string[], is_aktif: boolean, tahap: string) => {
     for (const bagian of potong(ids, 200)) cek(await db.from("users").update({ is_aktif }).in("user_id", bagian), tahap);
   };
+  jejak.tahap = "status aktif";
   await setAktif(p.aktifKembali.map((o) => o.userId), true, "aktifkan kembali");
-  const nonaktif = p.nonaktif.filter((n) => !kecuali.has(n.userId)).map((n) => n.userId);
+  const nonaktif = p.nonaktif.filter((n) => !kecuali.has(n.userId) && dilihat.has(n.userId)).map((n) => n.userId);
   await setAktif(nonaktif, false, "nonaktifkan");
 
   // Catat tahun untuk semua mitra yang ada di file.
+  jejak.tahap = "catat tahun";
   const semua = await ambilSemua<{ user_id: string; id_pegawai: string; status_pegawai: string }>((a, b) =>
     db.from("users").select("user_id, id_pegawai, status_pegawai").order("user_id").range(a, b));
   const catat = semua.filter((u) => u.status_pegawai === "MITRA" && perId.has(u.id_pegawai)).map((u) => ({ user_id: u.user_id, tahun }));

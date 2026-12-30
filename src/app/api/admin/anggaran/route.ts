@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
-import { cleanSearchTerm, RE_UUID } from "@/lib/validators";
+import { cleanSearchTerm, MAKS_PANJANG_ANGGARAN, RE_UUID } from "@/lib/validators";
 import { catatAudit } from "@/lib/audit";
+import { ambilSemua } from "@/lib/supabase-util";
 
 /**
  * P2.4 — CRUD master_anggaran (khusus ADMIN). Soft delete lewat is_aktif.
@@ -13,14 +14,6 @@ import { catatAudit } from "@/lib/audit";
 
 const KOLOM_TEKS = ["program", "kegiatan_anggaran", "output", "komponen", "akun", "label_ringkas"] as const;
 type KolomTeks = (typeof KOLOM_TEKS)[number];
-const MAKS_PANJANG: Record<KolomTeks, number> = {
-  program: 300,
-  kegiatan_anggaran: 300,
-  output: 300,
-  komponen: 300,
-  akun: 50,
-  label_ringkas: 150,
-};
 const SELECT_COLS = "anggaran_id, program, kegiatan_anggaran, output, komponen, akun, label_ringkas, is_aktif";
 
 function errAuth(e: unknown): NextResponse | null {
@@ -43,8 +36,8 @@ function bacaTeks(body: Record<string, unknown>, wajib: boolean): { data: Partia
       errors.push(`${k} wajib diisi.`);
       continue;
     }
-    if (s.length > MAKS_PANJANG[k]) {
-      errors.push(`${k} maksimal ${MAKS_PANJANG[k]} karakter.`);
+    if (s.length > MAKS_PANJANG_ANGGARAN[k]) {
+      errors.push(`${k} maksimal ${MAKS_PANJANG_ANGGARAN[k]} karakter.`);
       continue;
     }
     data[k] = s;
@@ -63,12 +56,16 @@ async function cariGanda(
   gabungan: Record<string, unknown>,
   kecualiId?: string
 ): Promise<boolean> {
-  const { data } = await getSupabaseAdmin()
-    .from("master_anggaran")
-    .select("anggaran_id, program, kegiatan_anggaran, output, komponen, akun")
-    .eq("akun", String(gabungan.akun));
+  // Semua baris dibaca agar pembandingan akun sama dengan kolom lain; galat baca dilempar.
+  const data = await ambilSemua<Record<string, unknown>>((dari, sampai) =>
+    getSupabaseAdmin()
+      .from("master_anggaran")
+      .select("anggaran_id, program, kegiatan_anggaran, output, komponen, akun")
+      .order("anggaran_id")
+      .range(dari, sampai),
+  );
   const target = kunci(gabungan);
-  return (data ?? []).some((r) => r.anggaran_id !== kecualiId && kunci(r) === target);
+  return data.some((r) => r.anggaran_id !== kecualiId && kunci(r) === target);
 }
 
 export async function GET(req: Request) {
@@ -140,7 +137,11 @@ export async function PUT(req: Request) {
     if (!body || !RE_UUID.test(id)) return NextResponse.json({ ok: false, error: "anggaran_id wajib dan harus valid." }, { status: 400 });
 
     const db = getSupabaseAdmin();
-    const { data: lama } = await db.from("master_anggaran").select(SELECT_COLS).eq("anggaran_id", id).maybeSingle();
+    const { data: lama, error: lamaErr } = await db.from("master_anggaran").select(SELECT_COLS).eq("anggaran_id", id).maybeSingle();
+    if (lamaErr) {
+      console.error("[anggaran PUT] baca", lamaErr);
+      return NextResponse.json({ ok: false, error: "Gagal membaca data anggaran." }, { status: 500 });
+    }
     if (!lama) return NextResponse.json({ ok: false, error: "Anggaran tidak ditemukan." }, { status: 404 });
 
     const { data, errors } = bacaTeks(body, false);
@@ -156,7 +157,9 @@ export async function PUT(req: Request) {
     if (Object.keys(update).length === 0) {
       return NextResponse.json({ ok: false, error: "Tidak ada perubahan." }, { status: 400 });
     }
-    if (await cariGanda({ ...lama, ...data }, id)) {
+    // Menonaktifkan saja tidak perlu cek kembar (justru cara membereskan data kembar).
+    const hanyaNonaktif = update.is_aktif === false && Object.keys(data).length === 0;
+    if (!hanyaNonaktif && (await cariGanda({ ...lama, ...data }, id))) {
       return NextResponse.json({ ok: false, error: "Kombinasi anggaran yang sama sudah ada." }, { status: 409 });
     }
     const { data: item, error } = await db
@@ -169,7 +172,7 @@ export async function PUT(req: Request) {
       console.error("[anggaran PUT]", error);
       return NextResponse.json({ ok: false, error: "Gagal mengubah anggaran." }, { status: 500 });
     }
-    catatAudit(req, { userId: admin.userId, aksi: "ANGGARAN_UBAH", entitas: "master_anggaran", entitasId: id, ringkasan: `Ubah anggaran ${item.label_ringkas}`, metadata: update });
+    catatAudit(req, { userId: admin.userId, aksi: "ANGGARAN_UBAH", entitas: "master_anggaran", entitasId: id, ringkasan: `Ubah anggaran ${item.label_ringkas}`, metadata: { lama, baru: update }, maksMetadata: 6000 });
     return NextResponse.json({ item });
   } catch (e) {
     return errAuth(e) ?? NextResponse.json({ ok: false, error: "Terjadi kesalahan server." }, { status: 500 });

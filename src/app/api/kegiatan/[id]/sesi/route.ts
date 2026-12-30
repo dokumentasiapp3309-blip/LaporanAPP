@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { RE_UUID, tanggalValid } from "@/lib/validators";
 import { catatAudit } from "@/lib/audit";
+import { galat } from "@/lib/galat";
 
 /**
  * 11.2a — Sesi pertemuan (kelas pelatihan, rapat evaluasi), kegiatan LAPANGAN.
@@ -14,7 +15,6 @@ import { catatAudit } from "@/lib/audit";
 
 type Ctx = { params: Promise<{ id: string }> };
 const KOLOM = "sesi_id, jenis_pertemuan_id, kategori, gelombang, kelas, lokasi, tgl_mulai, tgl_selesai";
-const galat = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status });
 const teks = (v: unknown, maks: number) => (typeof v === "string" ? v.trim().slice(0, maks) : "");
 
 async function akses(ctx: Ctx) {

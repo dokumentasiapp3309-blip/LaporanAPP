@@ -9,6 +9,7 @@ import { periksaFileFoto } from "@/lib/sampel-foto";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { idPengguna } from "@/lib/supabase-util";
 import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/lib/validators";
+import { galat } from "@/lib/galat";
 
 /**
  * Backlog 21 — Dokumentasi umum (foto tanpa sampel), kegiatan Lapangan.
@@ -23,7 +24,6 @@ import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID, bersihkanNamaFile, ekst
 
 type Ctx = { params: Promise<{ id: string }> };
 const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 async function ambilSesi(): Promise<string | NextResponse> {
   try {

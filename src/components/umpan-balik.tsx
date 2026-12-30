@@ -59,6 +59,16 @@ export function UmpanBalikHost() {
     return () => void pendengar.delete(f);
   }, []);
 
+  // Popover = lapisan teratas, agar pesan tidak tertutup dialog modal. Dibuka ulang tiap ada pesan baru.
+  const wadahToast = useRef<HTMLDivElement>(null);
+  const toastTerbaru = nomor; // hanya naik saat ada pesan baru
+  useEffect(() => {
+    const el = wadahToast.current;
+    if (!el?.showPopover || toastTerbaru === 0) return;
+    if (el.matches(":popover-open")) el.hidePopover();
+    el.showPopover();
+  }, [toastTerbaru]);
+
   // showModal: fokus terkunci, Escape, dan fokus kembali ke pemicu ditangani browser.
   useEffect(() => {
     if (d && ref.current && !ref.current.open) ref.current.showModal();
@@ -98,7 +108,7 @@ export function UmpanBalikHost() {
         </dialog>
       )}
 
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-4 top-16 z-[60] flex flex-col items-end gap-3 sm:left-auto lg:top-4">
+      <div ref={wadahToast} popover="manual" aria-live="polite" className="pointer-events-none fixed inset-x-4 bottom-auto top-16 z-[60] m-0 flex h-auto w-auto flex-col items-end gap-3 overflow-visible border-0 bg-transparent p-0 sm:left-auto lg:top-4">
         {toasts.map((t) => (
           <div key={t.id} role={t.gagal ? "alert" : "status"} className={`ui-toast pointer-events-auto w-full overflow-hidden rounded-xl text-white shadow-2xl sm:w-96 ${t.gagal ? "bg-red-700" : "bg-green-700"} ${t.keluar ? "ui-toast-keluar" : ""}`}>
             <div className="flex items-start gap-3 py-2 pl-3 pr-1">

@@ -166,7 +166,7 @@ function Lipatan({ judul, hitung, terbuka, onKlik, kelas, children }: { judul: R
 }
 
 /** Sampel satu Sub SLS (dimuat saat dibuka; dimuat ulang bila `versi` berubah). */
-type ItemTabel = Item & { id_sub_sls: string | null; pengawas_kunci: string; pengawas_nama: string; petugas_kunci: string; nama_sls: string };
+type ItemTabel = Item & { id_sub_sls: string | null; pengawas_kunci: string; pengawas_nama: string; petugas_kunci: string; petugas_nama: string; nama_sls: string };
 
 /** Jumlah baris yang digabung mulai dari baris ke-n (0 = sudah tercakup sel di atasnya). */
 function rentang(items: ItemTabel[], n: number, kunci: (i: ItemTabel) => string, terbuka: string | null) {

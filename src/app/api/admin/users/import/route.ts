@@ -134,6 +134,9 @@ export async function POST(req: Request) {
     }
 
     let dibuat = 0;
+    let diperbarui = 0;
+    const catatTerhenti = (tahap: "tambah" | "perbarui") =>
+      catatAudit(req, { userId: admin.userId, aksi: "USER_IMPOR", entitas: "users", entitasId: null, ringkasan: `Impor pengguna terhenti (tahap ${tahap}): ${dibuat} baru, ${diperbarui} diperbarui tersimpan`, metadata: { totalBaris: hasil.totalBaris, dibuat, diperbarui, terhenti: tahap } });
     if (baru.length > 0) {
       const password_hash = await bcrypt.hash(DEFAULT_PASSWORD, 10);
       for (let i = 0; i < baru.length; i += CHUNK_INSERT) {
@@ -147,6 +150,7 @@ export async function POST(req: Request) {
         const { error } = await db.from("users").insert(potongan);
         if (error) {
           console.error("[admin/users/import] insert", error);
+          catatTerhenti("tambah");
           return NextResponse.json(
             {
               error: `Import terhenti di tengah proses (${dibuat} petugas sudah tersimpan). Unggah ulang file yang sama: baris yang sudah ada akan dilewati.`,
@@ -158,7 +162,6 @@ export async function POST(req: Request) {
       }
     }
 
-    let diperbarui = 0;
     if (perbarui && lama.length > 0) {
       for (let i = 0; i < lama.length; i += PARALEL_UPDATE) {
         const hasilBatch = await Promise.all(
@@ -172,7 +175,10 @@ export async function POST(req: Request) {
           })
         );
         const gagal = hasilBatch.find((x) => x);
+        // Hitung juga baris yang berhasil di potongan yang gagal.
+        diperbarui += hasilBatch.filter((x) => !x).length;
         if (gagal) {
+          catatTerhenti("perbarui");
           console.error("[admin/users/import] update", gagal);
           return NextResponse.json(
             {
@@ -181,7 +187,6 @@ export async function POST(req: Request) {
             { status: 500 }
           );
         }
-        diperbarui += hasilBatch.length;
       }
     }
 

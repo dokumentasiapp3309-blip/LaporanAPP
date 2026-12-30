@@ -41,7 +41,15 @@ export async function GET(req: Request) {
     .order("id_sub_sls")
     .range((page - 1) * pageSize, page * pageSize - 1);
 
-  if (q) query = RE_16.test(q) ? query.eq("id_sub_sls", q) : query.ilike("nama_sls", `%${q}%`);
+  if (RE_16.test(q)) query = query.eq("id_sub_sls", q);
+  else if (/^\d{4,15}$/.test(q)) query = query.or(`id_sub_sls.like.${q}%,nama_sls.ilike.%${q}%`);
+  else if (q) {
+    const { data: desa, error: eDesa } = await db.from("master_desa").select("desa_id").ilike("nama_desa", `%${q}%`).limit(100);
+    if (eDesa) return NextResponse.json({ error: "Gagal membaca data desa." }, { status: 500 });
+    query = desa?.length
+      ? query.or(`nama_sls.ilike.%${q}%,desa_id.in.(${desa.map((d) => d.desa_id).join(",")})`)
+      : query.ilike("nama_sls", `%${q}%`);
+  }
   if (kecId) query = query.eq("kec_id", kecId);
   if (aktif === "true" || aktif === "false") query = query.eq("is_aktif", aktif === "true");
 

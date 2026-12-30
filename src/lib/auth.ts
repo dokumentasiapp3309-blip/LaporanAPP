@@ -6,6 +6,8 @@ import { cache } from "react";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { catatAudit } from "@/lib/audit";
 import { ambilSemua } from "@/lib/supabase-util";
+import { RE_UUID } from "@/lib/validators";
+import { hitungHakKegiatan, type HakKegiatan, type HitungHakInput } from "@/lib/hak-kegiatan";
 
 /**
  * AUTH & SESI PERSISTEN (P1.2)
@@ -436,69 +438,13 @@ export async function requireBuatKegiatan(): Promise<SessionUser> {
  * P3.1 — Hak akses per kegiatan (dipakai api/kegiatan, api/kegiatan/[id])
  * ====================================================================== */
 
-export interface HakKegiatan {
-  bisaLihat: boolean;
-  /** Ubah data kegiatan: Admin, pembuat, Ketua Tim, Operator (tidak bila ARSIP). */
-  bisaUbah: boolean;
-  /** Ubah Ketua Tim / Operator / status: Admin, pembuat, Ketua Tim (tidak bila ARSIP). */
-  bisaKelolaTim: boolean;
-  /** Arsipkan: sama dengan bisaKelolaTim. */
-  bisaArsip: boolean;
-  /** Hapus permanen: hanya ADMIN. */
-  bisaHapus: boolean;
-  /** Label peran pengguna di kegiatan ini: Admin, Ketua Tim, Pembuat, Operator, Pengawas, Petugas. */
-  peranSaya: string[];
-}
-
-export interface HitungHakInput {
-  isAdmin: boolean;
-  /** P5.3b: role_global = VIEWER -> lihat semua kegiatan, semua hak tulis false. */
-  isViewer?: boolean;
-  userId: string;
-  kegiatan: { created_by: string | null; ketua_tim_id: string | null; status_kegiatan: string };
-  /** Peran user di tabel kegiatan_role untuk kegiatan ini. */
-  peranRole: string[];
-  adaTugasSebagaiPetugas: boolean;
-  adaTugasSebagaiPengawas: boolean;
-}
-
-/** Murni (tanpa DB): aturan hak akses kegiatan, satu sumber kebenaran untuk daftar & detail. */
-export function hitungHakKegiatan(i: HitungHakInput): HakKegiatan {
-  const arsip = i.kegiatan.status_kegiatan === "ARSIP";
-  const ketuaLevel =
-    i.kegiatan.created_by === i.userId ||
-    i.kegiatan.ketua_tim_id === i.userId ||
-    i.peranRole.includes("KETUA_TIM");
-  const operator = i.peranRole.includes("OPERATOR");
-
-  const viewer = i.isViewer === true && !i.isAdmin;
-
-  const bisaLihat =
-    i.isAdmin || viewer || ketuaLevel || operator || i.peranRole.length > 0 || i.adaTugasSebagaiPetugas || i.adaTugasSebagaiPengawas;
-  const bisaKelolaTim = !viewer && !arsip && (i.isAdmin || ketuaLevel);
-  const bisaUbah = !viewer && !arsip && (i.isAdmin || ketuaLevel || operator);
-
-  const peranSaya: string[] = [];
-  if (i.isAdmin) peranSaya.push("Admin");
-  if (i.kegiatan.ketua_tim_id === i.userId || i.peranRole.includes("KETUA_TIM")) peranSaya.push("Ketua Tim");
-  else if (i.kegiatan.created_by === i.userId) peranSaya.push("Pembuat");
-  if (operator) peranSaya.push("Operator");
-  if (i.adaTugasSebagaiPengawas || i.peranRole.includes("PENGAWAS")) peranSaya.push("Pengawas");
-  if (i.adaTugasSebagaiPetugas || i.peranRole.includes("PETUGAS")) peranSaya.push("Petugas");
-
-  return {
-    bisaLihat,
-    bisaUbah,
-    bisaKelolaTim,
-    bisaArsip: bisaKelolaTim,
-    bisaHapus: i.isAdmin,
-    peranSaya: viewer ? ["Viewer"] : peranSaya,
-  };
-}
+export { hitungHakKegiatan };
+export type { HakKegiatan, HitungHakInput };
 
 /** Akun aktif menurut DB (bukan cookie): `{isAdmin}` atau null bila tidak ada / nonaktif. */
 export async function getAkunAktif(userId: string): Promise<{ isAdmin: boolean; isViewer: boolean } | null> {
-  const { data: user } = await bacaAkun(userId);
+  const { data: user, error } = await bacaAkun(userId);
+  if (error) throw new Error("Gagal memeriksa hak akses.");
   if (!user || !user.is_aktif) return null;
   return { isAdmin: user.role_global === "ADMIN", isViewer: user.role_global === "VIEWER" };
 }
@@ -537,15 +483,18 @@ export async function getKegiatanHak(
   /** A2: isi bila akun sudah/sedang dibaca pemanggil, agar tidak dibaca ulang per kegiatan. */
   akunDibaca: ReturnType<typeof getAkunAktif> = getAkunAktif(userId)
 ): Promise<{ kegiatan: Record<string, unknown>; hak: HakKegiatan; isAdmin: boolean; isViewer: boolean } | null> {
+  if (!RE_UUID.test(kegiatanId)) return null;
   const db = getSupabaseAdmin();
   // A2: kelima pembacaan tidak saling bergantung, jadi dijalankan bersamaan.
-  const [akun, { data: kg }, { data: roles }, { data: tugasPetugas }, { data: tugasPengawas }] = await Promise.all([
+  const [akun, ...hasil] = await Promise.all([
     akunDibaca,
     db.from("kegiatan").select("*").eq("kegiatan_id", kegiatanId).maybeSingle(),
     db.from("kegiatan_role").select("peran").eq("kegiatan_id", kegiatanId).eq("user_id", userId),
     db.from("penugasan_petugas").select("tugas_id").eq("kegiatan_id", kegiatanId).eq("user_id", userId).limit(1),
     db.from("penugasan_petugas").select("tugas_id").eq("kegiatan_id", kegiatanId).eq("pengawas_id", userId).limit(1),
   ]);
+  if (hasil.some((h) => h.error)) throw new Error("Gagal memeriksa hak akses.");
+  const [{ data: kg }, { data: roles }, { data: tugasPetugas }, { data: tugasPengawas }] = hasil;
   if (!akun || !kg) return null;
 
   const hak = susunHak(userId, akun, kg as Record<string, unknown>, (roles ?? []).map((r) => String(r.peran)),

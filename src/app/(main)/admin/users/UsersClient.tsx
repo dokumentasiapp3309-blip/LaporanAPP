@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import MitraImporPanel from "./MitraImporPanel";
 import JabatanMassal from "./JabatanMassal";
 import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
@@ -90,6 +90,10 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [aktif, setAktif] = useState("true");
+  const [role, setRole] = useState("");
+  const [belumGanti, setBelumGanti] = useState(false);
+  const [galatForm, setGalatForm] = useState("");
+  const urutanMuat = useRef(0);
 
   const setPesan = (p: { tipe: "ok" | "err"; teks: string } | null) => {
     if (p) toast(p.teks, { gagal: p.tipe === "err" });
@@ -132,21 +136,31 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
   const totalHalaman = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const muat = useCallback(async () => {
+    const urutan = ++urutanMuat.current;
     setLoading(true);
     try {
       const sp = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
       if (q) sp.set("q", q);
       if (status) sp.set("status", status);
       if (aktif) sp.set("aktif", aktif);
+      if (role) sp.set("role", role);
+      if (belumGanti) sp.set("ganti", "belum");
       const d = await callApi<{ users: UserRow[]; total: number }>(`/api/admin/users?${sp.toString()}`);
+      if (urutan !== urutanMuat.current) return; // jawaban usang
+      const halamanAkhir = Math.max(1, Math.ceil(d.total / PAGE_SIZE));
+      if (page > halamanAkhir) {
+        setPage(halamanAkhir);
+        return;
+      }
       setUsers(d.users);
       setTotal(d.total);
     } catch (e) {
+      if (urutan !== urutanMuat.current) return;
       setPesan({ tipe: "err", teks: (e as Error).message });
     } finally {
-      setLoading(false);
+      if (urutan === urutanMuat.current) setLoading(false);
     }
-  }, [page, q, status, aktif]);
+  }, [page, q, status, aktif, role, belumGanti]);
 
   useEffect(() => {
     void muat();
@@ -160,11 +174,13 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
 
   function bukaTambah() {
     setPesan(null);
+    setGalatForm("");
     setForm({ ...FORM_KOSONG });
   }
 
   function bukaEdit(u: UserRow) {
     setPesan(null);
+    setGalatForm("");
     setForm({
       user_id: u.user_id,
       id_pegawai: u.id_pegawai,
@@ -183,6 +199,7 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
     if (!form) return;
     setSaving(true);
     setPesan(null);
+    setGalatForm("");
     try {
       const { user_id, ...isi } = form;
       await callApi(`/api/admin/users`, {
@@ -197,7 +214,7 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
       setForm(null);
       await muat();
     } catch (err) {
-      setPesan({ tipe: "err", teks: (err as Error).message });
+      setGalatForm((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -224,9 +241,27 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
 
   async function ubahAktif(u: UserRow) {
     const aksi = u.is_aktif ? "menonaktifkan" : "mengaktifkan kembali";
-    if (!(await konfirmasi({ judul: u.is_aktif ? "Nonaktifkan petugas?" : "Aktifkan petugas?", pesan: `Yakin ${aksi} ${u.nama_lengkap} (${u.id_pegawai})?`, bahaya: u.is_aktif }))) return;
     setPesan(null);
     setProsesId(u.user_id);
+    let peringatanTugas = "";
+    if (u.is_aktif) {
+      try {
+        const { tugas: t } = await callApi<{ tugas: { ketuaTim: number; operator: number; petugas: number; pengawas: number; total: number } }>(`/api/admin/users?tugas=${u.user_id}`);
+        if (t.total > 0) {
+          const rincian = ([["Ketua Tim", t.ketuaTim], ["Operator", t.operator], ["Petugas", t.petugas], ["Pengawas", t.pengawas]] as const)
+            .filter(([, n]) => n > 0)
+            .map(([peran, n]) => `${peran}: ${n}`)
+            .join(", ");
+          peringatanTugas = `\n\nMasih bertugas di ${t.total} kegiatan yang belum diarsipkan (${rincian}).`;
+        }
+      } catch {
+        peringatanTugas = "\n\nTugas aktifnya tidak bisa diperiksa.";
+      }
+    }
+    if (!(await konfirmasi({ judul: u.is_aktif ? "Nonaktifkan petugas?" : "Aktifkan petugas?", pesan: `Yakin ${aksi} ${u.nama_lengkap} (${u.id_pegawai})?${peringatanTugas}`, bahaya: u.is_aktif }))) {
+      setProsesId(null);
+      return;
+    }
     try {
       await callApi(`/api/admin/users`, {
         method: "PUT",
@@ -380,6 +415,9 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
             </label>
             </div>
           </details>
+          {galatForm && (
+            <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">{galatForm}</p>
+          )}
           <div className="flex gap-2">
             <button type="submit" disabled={saving} className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
               {saving ? <Sibuk>Menyimpan...</Sibuk> : "Simpan"}
@@ -475,7 +513,7 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
           </button>
           <button type="button" aria-label="Filter" title="Filter" aria-expanded={bukaFilter} onClick={() => setBukaFilter(!bukaFilter)} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded border border-gray-300 bg-white hover:bg-gray-50 sm:min-h-9 sm:min-w-9">
             <IkonFilter />
-            {(status !== "" || aktif !== "true") && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-blue-600" />}
+            {(status !== "" || aktif !== "true" || role !== "" || belumGanti) && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-blue-600" />}
           </button>
           {bukaFilter && (
             <div className="order-last flex w-full flex-wrap gap-2">
@@ -489,6 +527,17 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
             <option value="false">Nonaktif</option>
             <option value="">Aktif &amp; nonaktif</option>
           </select>
+          <select aria-label="Role" className="min-h-11 rounded border border-gray-300 px-2 text-sm sm:min-h-9" value={role} onChange={(e) => { setPage(1); setRole(e.target.value); }}>
+            <option value="">Semua role</option>
+            <option value="USER">USER</option>
+            <option value="KETUA_TIM">Ketua Tim</option>
+            <option value="ADMIN">ADMIN</option>
+            <option value="VIEWER">Viewer</option>
+          </select>
+          <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-9">
+            <input type="checkbox" checked={belumGanti} onChange={(e) => { setPage(1); setBelumGanti(e.target.checked); }} />
+            Belum ganti password
+          </label>
             </div>
           )}
           <span className="ml-auto text-sm text-gray-600">{total} petugas</span>
@@ -533,6 +582,7 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
                     {u.must_change_password && <span className="ml-1 text-xs text-amber-600">(belum ganti password)</span>}
                   </td>
                   <td className="col-start-2 row-start-1 block text-right sm:table-cell sm:px-3 sm:py-2">
+                    {u.user_id !== currentUserId && (
                     <div className="relative inline-block cursor-auto text-left" data-menu>
                       <button
                         type="button"
@@ -557,7 +607,6 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
                           >
                             <IkonKunci /> Reset Password
                           </button>
-                          {u.user_id !== currentUserId && (
                             <button
                               type="button"
                               onClick={() => {
@@ -568,10 +617,10 @@ export default function UsersClient({ currentUserId }: { currentUserId: string }
                             >
                               <IkonDaya /> {u.is_aktif ? "Nonaktifkan" : "Aktifkan"}
                             </button>
-                          )}
                         </div>
                       )}
                     </div>
+                    )}
                   </td>
                 </tr>
               ))}

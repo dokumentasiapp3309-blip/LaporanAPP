@@ -176,6 +176,18 @@ export async function POST(req: Request) {
   const kecDipakai = new Set(barisTulis.map((r) => r.kode_kec as string));
   const desaDipakai = new Set(barisTulis.map((r) => `${r.kode_kec}.${r.kode_desa}`));
 
+  // Catatan log: dibuat juga bila gagal di tengah, berisi yang sudah tersimpan.
+  const userId = (await verifySession())?.userId;
+  const tersimpan = { kecamatanBaru: 0, desaBaru: 0, dibuat: 0, diperbarui: 0 };
+  const namaLama: [string, string, string][] = []; // [kode/ID, nama lama, nama baru]
+  const diaktifkan: string[] = [];
+  const catat = (selesai: boolean) =>
+    catatAudit(req, { userId, aksi: "SUB_SLS_IMPOR", entitas: "master_sub_sls", entitasId: null, ringkasan: `Impor Sub SLS${selesai ? "" : " (gagal sebagian)"}: ${tersimpan.dibuat} baru, ${tersimpan.diperbarui} diperbarui`, metadata: { ...tersimpan, kecamatanDiaktifkan: diaktifkan, jumlahNamaDiganti: namaLama.length, namaDiganti: namaLama.slice(0, 1000) }, maksMetadata: 100000 });
+  const gagalTulis = (pesan: string) => {
+    if (Object.values(tersimpan).some(Boolean) || namaLama.length || diaktifkan.length) catat(false);
+    return gagal(500, pesan);
+  };
+
   // 7. Tulis kecamatan.
   let kecamatanBaru = 0;
   const kecBaru = [...kecDipakai]
@@ -189,6 +201,7 @@ export async function POST(req: Request) {
       kodeKecDariId.set(k.kec_id, k.kode_kec.trim());
     }
     kecamatanBaru = kecBaru.length;
+    tersimpan.kecamatanBaru = kecBaru.length;
   }
   const kecUbah = [...kecDipakai]
     .map((k) => kecDb.get(k) as KecDb)
@@ -202,7 +215,12 @@ export async function POST(req: Request) {
     }));
   if (kecUbah.length > 0) {
     const { error } = await db.from("master_kecamatan").upsert(kecUbah);
-    if (error) return gagal(500, "Gagal memperbarui kecamatan. Unggah ulang file yang sama.");
+    if (error) return gagalTulis("Gagal memperbarui kecamatan. Unggah ulang file yang sama.");
+    for (const u of kecUbah) {
+      const lama = kecDb.get(u.kode_kec.trim()) as KecDb;
+      if (!lama.is_aktif) diaktifkan.push(u.nama_kec);
+      if (lama.nama_kec.trim() !== u.nama_kec.trim()) namaLama.push([u.kode_kec.trim(), lama.nama_kec, u.nama_kec]);
+    }
   }
 
   // 8. Tulis desa.
@@ -219,9 +237,10 @@ export async function POST(req: Request) {
     });
   for (const bagian of potong(desaInsert, CHUNK)) {
     const { data, error } = await db.from("master_desa").insert(bagian).select("desa_id, kec_id, kode_desa, nama_desa");
-    if (error) return gagal(500, "Gagal menyimpan desa baru. Unggah ulang file yang sama untuk melanjutkan.");
+    if (error) return gagalTulis("Gagal menyimpan desa baru. Unggah ulang file yang sama untuk melanjutkan.");
     for (const d of data as DesaDb[]) desaDb.set(`${kodeKecDariId.get(d.kec_id)}.${d.kode_desa.trim()}`, d);
     desaBaru += bagian.length;
+    tersimpan.desaBaru = desaBaru;
   }
   if (perbarui) {
     const desaUbah = [...desaDipakai]
@@ -230,7 +249,11 @@ export async function POST(req: Request) {
       .map((x) => ({ desa_id: x.ada.desa_id, kec_id: x.ada.kec_id, kode_desa: x.ada.kode_desa, nama_desa: x.nama }));
     for (const bagian of potong(desaUbah, CHUNK)) {
       const { error } = await db.from("master_desa").upsert(bagian);
-      if (error) return gagal(500, "Gagal memperbarui desa. Unggah ulang file yang sama.");
+      if (error) return gagalTulis("Gagal memperbarui desa. Unggah ulang file yang sama.");
+      for (const u of bagian) {
+        const k = `${kodeKecDariId.get(u.kec_id)}.${u.kode_desa.trim()}`;
+        namaLama.push([k, desaDb.get(k)?.nama_desa ?? "", u.nama_desa]);
+      }
     }
   }
 
@@ -258,19 +281,25 @@ export async function POST(req: Request) {
   const tulisUbah = barisTulis.filter((r) => slsDb.has(r.id_sub_sls as string)).map(buatBaris);
 
   if ([...tulisBaru, ...tulisUbah].some((b) => !b.desa_id)) {
-    return gagal(500, "Desa tidak ditemukan setelah disimpan. Unggah ulang file yang sama.");
+    return gagalTulis("Desa tidak ditemukan setelah disimpan. Unggah ulang file yang sama.");
   }
 
   for (const bagian of potong(tulisBaru, CHUNK)) {
     const { error } = await db.from("master_sub_sls").insert(bagian);
-    if (error) return gagal(500, "Gagal menyimpan Sub SLS. Unggah ulang file yang sama: baris yang sudah masuk akan dilewati.");
+    if (error) return gagalTulis("Gagal menyimpan Sub SLS. Unggah ulang file yang sama: baris yang sudah masuk akan dilewati.");
+    tersimpan.dibuat += bagian.length;
   }
   for (const bagian of potong(tulisUbah, CHUNK)) {
     const { error } = await db.from("master_sub_sls").upsert(bagian);
-    if (error) return gagal(500, "Gagal memperbarui Sub SLS. Unggah ulang file yang sama.");
+    if (error) return gagalTulis("Gagal memperbarui Sub SLS. Unggah ulang file yang sama.");
+    tersimpan.diperbarui += bagian.length;
+    for (const b of bagian) {
+      const lama = slsDb.get(b.id_sub_sls)?.nama_sls ?? "";
+      if (lama !== (b.nama_sls ?? "")) namaLama.push([b.id_sub_sls, lama, b.nama_sls ?? ""]);
+    }
   }
 
-  catatAudit(req, { userId: (await verifySession())?.userId, aksi: "SUB_SLS_IMPOR", entitas: "master_sub_sls", entitasId: null, ringkasan: `Impor Sub SLS: ${tulisBaru.length} baru, ${tulisUbah.length} diperbarui`, metadata: { dibuat: tulisBaru.length, diperbarui: tulisUbah.length } });
+  catat(true);
   return NextResponse.json({
     ok: true,
     totalBaris: parsed.totalBaris,
@@ -279,5 +308,6 @@ export async function POST(req: Request) {
     subSlsBaru: tulisBaru.length,
     diperbarui: tulisUbah.length,
     dilewati,
+    kecamatanDiaktifkan: diaktifkan,
   });
 }

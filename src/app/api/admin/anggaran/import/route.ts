@@ -3,17 +3,22 @@ import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { EXCEL_MAX_FILE_BYTES, parseExcelFile } from "@/lib/excel";
 import { catatAudit } from "@/lib/audit";
+import { potong } from "@/lib/supabase-util";
 
 /**
  * P2.4 — Import Excel master_anggaran (khusus ADMIN).
  * multipart: file (.xlsx), perbarui=true|false
- * -> { ok, totalBaris, dibuat, diperbarui, dilewati } / 422 { ok:false, error, jumlahError, errors[] }
+ * -> { ok, totalBaris, dibuat, diperbarui, dilewati, nonaktif } / 422 { ok:false, error, jumlahError, errors[] }
  * Validasi file all-or-nothing (satu error = tidak ada yang disimpan).
  * Kombinasi (program, kegiatan_anggaran, output, komponen, akun) yang sudah ada:
- * dilewati, atau (perbarui=true) label_ringkas diperbarui & diaktifkan kembali.
+ * dilewati, atau (perbarui=true) label_ringkas diperbarui. Status aktif tidak diubah.
+ * Label yang sama persis dihitung dilewati.
  */
 
+export const maxDuration = 60;
+
 const BATCH = 500;
+const PARALEL = 20;
 const MAX_ERR = 200;
 
 function kunci(r: Record<string, unknown>): string {
@@ -67,8 +72,9 @@ export async function POST(req: Request) {
     }
 
     const baru: Record<string, unknown>[] = [];
-    const ubah: { id: string; label: string }[] = [];
+    const ubah: { id: string; lama: string; baru: string }[] = [];
     let dilewati = 0;
+    let nonaktif = 0;
     for (const row of hasil.rows) {
       const lama = ada.get(kunci(row));
       if (!lama) {
@@ -82,44 +88,57 @@ export async function POST(req: Request) {
           created_by: admin.userId,
           is_aktif: true,
         });
-      } else if (perbarui) {
-        ubah.push({ id: lama.anggaran_id, label: String(row.label_ringkas) });
       } else {
-        dilewati++;
+        if (!lama.is_aktif) nonaktif++;
+        if (perbarui && lama.label_ringkas !== String(row.label_ringkas)) {
+          ubah.push({ id: lama.anggaran_id, lama: lama.label_ringkas, baru: String(row.label_ringkas) });
+        } else {
+          dilewati++;
+        }
       }
     }
 
-    for (let i = 0; i < baru.length; i += BATCH) {
-      const { error } = await db.from("master_anggaran").insert(baru.slice(i, i + BATCH));
+    // Dicatat juga bila gagal di tengah, dengan baris yang benar-benar sudah tersimpan.
+    let dibuat = 0;
+    const diubah: typeof ubah = [];
+    const catat = (selesai: boolean) =>
+      catatAudit(req, { userId: admin.userId, aksi: "ANGGARAN_IMPOR", entitas: "master_anggaran", entitasId: null, ringkasan: `Impor anggaran${selesai ? "" : " (gagal sebagian)"}: ${dibuat} baru, ${diubah.length} diperbarui`, metadata: { totalBaris: hasil.totalBaris, dibuat, diperbarui: diubah.length, perubahan: diubah }, maksMetadata: 100000 });
+
+    for (const kelompok of potong(baru, BATCH)) {
+      const { error } = await db.from("master_anggaran").insert(kelompok);
       if (error) {
         console.error("[anggaran import] insert", error);
+        if (dibuat) catat(false);
         return NextResponse.json(
           { ok: false, error: "Gagal menyimpan sebagian data. Unggah ulang file yang sama (baris yang sudah masuk akan dilewati)." },
           { status: 500 }
         );
       }
+      dibuat += kelompok.length;
     }
-    for (const u of ubah) {
-      const { error } = await db
-        .from("master_anggaran")
-        .update({ label_ringkas: u.label, is_aktif: true })
-        .eq("anggaran_id", u.id);
-      if (error) {
-        console.error("[anggaran import] update", error);
-        return NextResponse.json(
-          { ok: false, error: "Gagal memperbarui sebagian data. Unggah ulang file yang sama." },
-          { status: 500 }
-        );
+    for (const kelompok of potong(ubah, PARALEL)) {
+      const hasilUbah = await Promise.all(
+        kelompok.map(async (u) => {
+          const { error } = await db.from("master_anggaran").update({ label_ringkas: u.baru }).eq("anggaran_id", u.id);
+          if (error) console.error("[anggaran import] update", error);
+          else diubah.push(u);
+          return !error;
+        })
+      );
+      if (hasilUbah.includes(false)) {
+        if (dibuat || diubah.length) catat(false);
+        return NextResponse.json({ ok: false, error: "Gagal memperbarui sebagian data. Unggah ulang file yang sama." }, { status: 500 });
       }
     }
 
-    catatAudit(req, { userId: admin.userId, aksi: "ANGGARAN_IMPOR", entitas: "master_anggaran", entitasId: null, ringkasan: `Impor anggaran: ${baru.length} baru, ${ubah.length} diperbarui`, metadata: { totalBaris: hasil.totalBaris, dibuat: baru.length, diperbarui: ubah.length } });
+    catat(true);
     return NextResponse.json({
       ok: true,
       totalBaris: hasil.totalBaris,
-      dibuat: baru.length,
-      diperbarui: ubah.length,
+      dibuat,
+      diperbarui: diubah.length,
       dilewati,
+      nonaktif,
     });
   } catch (e) {
     const m = e instanceof Error ? e.message : "";

@@ -1,5 +1,6 @@
 "use client";
 
+import { hariIniWIB } from "@/lib/tanggal";
 import PilihCari from "@/components/PilihCari";
 import { labelWilayah, urutKode } from "@/lib/wilayah";
 import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
@@ -32,8 +33,13 @@ interface KecOpt {
 interface Loaded {
   instansi: Instansi | null;
   opsi: { users: UserOpt[]; kecamatan: KecOpt[] };
-  kegiatanBelumArsip: number;
+  belumArsip: Record<string, number>;
+  pejabatNonaktif: string[];
 }
+
+/** Jumlah kegiatan belum arsip dengan tahun anggaran sebelum `tahun`. */
+const jumlahSebelum = (per: Record<string, number>, tahun: number) =>
+  Object.entries(per).reduce((n, [t, x]) => (Number(t) < tahun ? n + x : n), 0);
 
 const KOSONG: Instansi = {
   nama_instansi: "",
@@ -97,6 +103,15 @@ export default function InstansiForm() {
 
   async function simpan(e: React.FormEvent) {
     e.preventDefault();
+    const lama = data?.instansi?.tahun_aktif;
+    if (lama && form.tahun_aktif !== lama) {
+      const ya = await konfirmasi({
+        judul: "Ubah Tahun Aktif?",
+        pesan: `Tahun Aktif berubah dari ${lama} ke ${form.tahun_aktif}. Kegiatan baru akan memakai tahun anggaran ${form.tahun_aktif} dan tidak bisa diubah. Kegiatan lama tidak diarsipkan lewat tombol Simpan.`,
+        bahaya: true,
+      });
+      if (!ya) return;
+    }
     setSaving(true);
     setMsg(null);
     try {
@@ -119,9 +134,25 @@ export default function InstansiForm() {
   async function arsipkan() {
     const tahunAktif = data?.instansi?.tahun_aktif;
     if (!tahunAktif) return;
+    // Hitung ulang dari server agar jumlah di konfirmasi mutakhir (isian form tidak ikut dimuat ulang).
+    let per: Record<string, number>;
+    setArchiving(true);
+    try {
+      const res = await fetch("/api/admin/instansi", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "Gagal menghitung kegiatan.");
+      per = (json as Loaded).belumArsip;
+    } catch (err) {
+      setArsipMsg({ type: "err", text: err instanceof Error ? err.message : "Gagal menghitung kegiatan." });
+      return;
+    } finally {
+      setArchiving(false);
+    }
+    const jumlah = jumlahSebelum(per, tahunBaru);
+    const berjalan = jumlah - jumlahSebelum(per, tahunAktif);
     const ok = await konfirmasi({
       judul: "Arsipkan kegiatan tahun sebelumnya?",
-      pesan: `Semua kegiatan dengan tahun anggaran sebelum ${tahunBaru} akan diarsipkan, dan Tahun Aktif menjadi ${tahunBaru}. Kegiatan tetap bisa dilihat di tab Arsip.`,
+      pesan: `${jumlah} kegiatan dengan tahun anggaran sebelum ${tahunBaru} akan diarsipkan${berjalan > 0 ? ` (${berjalan} di antaranya dari tahun ${tahunAktif} ke atas)` : ""}, dan Tahun Aktif menjadi ${tahunBaru}. Kegiatan tetap bisa dilihat di tab Arsip.`,
       bahaya: true,
     });
     if (!ok) return;
@@ -160,6 +191,12 @@ export default function InstansiForm() {
         {belumAda && (
           <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
             Pengaturan instansi belum ada. Isi dan simpan untuk membuatnya.
+          </p>
+        )}
+
+        {data.pejabatNonaktif.length > 0 && (
+          <p role="alert" className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+            Pejabat tersimpan sudah nonaktif. Pilih pengganti lalu Simpan. {data.pejabatNonaktif.join("; ")}.
           </p>
         )}
 
@@ -261,13 +298,13 @@ export default function InstansiForm() {
             Ganti Tahun &amp; Arsipkan Kegiatan Tahun Sebelumnya
           </summary>
           <p className="text-sm text-gray-700">
-            Tahun Aktif saat ini <strong>{data.instansi?.tahun_aktif}</strong>. Kegiatan tahun anggaran sebelum
-            Tahun Aktif yang belum diarsipkan: <strong>{data.kegiatanBelumArsip}</strong>.
+            Tahun Aktif saat ini <strong>{data.instansi?.tahun_aktif}</strong>. Kegiatan belum diarsipkan sebelum tahun{" "}
+            {tahunBaru} (akan diarsipkan): <strong>{jumlahSebelum(data.belumArsip, tahunBaru)}</strong>.
           </p>
           <div className="flex flex-wrap items-end gap-3">
             <div>
               <label className={label} htmlFor="tahun_baru">Tahun Aktif baru</label>
-              <input id="tahun_baru" type="number" min={data.instansi?.tahun_aktif ?? 2000} max={2100}
+              <input id="tahun_baru" type="number" min={data.instansi?.tahun_aktif ?? 2000} max={Number(hariIniWIB().slice(0, 4)) + 1}
                 className={`${input} w-32`} value={tahunBaru}
                 onChange={(e) => setTahunBaru(Number(e.target.value))} />
             </div>

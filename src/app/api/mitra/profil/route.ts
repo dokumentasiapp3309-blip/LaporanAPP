@@ -27,7 +27,7 @@ export async function PUT(req: Request) {
   try {
     const v = validasiProfil(await req.json().catch(() => null));
     if (!v.ok) return galat(400, v.errors.join(" "));
-    const salah = await simpanProfil(akun.userId, v.data, true);
+    const salah = await simpanProfil(akun.userId, v.data);
     if (salah) return galat(400, salah);
     return NextResponse.json({ ok: true });
   } catch (e) {

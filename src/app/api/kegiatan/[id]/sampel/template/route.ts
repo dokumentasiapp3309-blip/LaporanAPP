@@ -3,10 +3,10 @@ import { getKegiatanHak, requireSession } from "@/lib/auth";
 import { EXCEL_MIME_TYPE, exportTemplateExcel, getExcelTemplateFileName } from "@/lib/excel";
 import { idPengguna } from "@/lib/supabase-util";
 import { RE_UUID } from "@/lib/validators";
+import { galat } from "@/lib/galat";
 
 /** P4.4 — GET template Excel sampel lapangan (khusus pengelola kegiatan LAPANGAN). */
 
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;

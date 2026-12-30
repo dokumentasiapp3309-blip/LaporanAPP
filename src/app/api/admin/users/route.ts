@@ -4,6 +4,7 @@ import { requireAdmin, DEFAULT_PASSWORD } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { validateUserInput, cleanSearchTerm, RE_UUID } from "@/lib/validators";
 import { catatAudit } from "@/lib/audit";
+import { tugasAktif } from "@/lib/tugas-aktif";
 
 const USER_COLUMNS =
   "user_id, id_pegawai, nik, nama_lengkap, status_pegawai, pangkat, golongan, jabatan, role_global, is_aktif, must_change_password, created_at";
@@ -17,11 +18,17 @@ function errorResponse(e: unknown): NextResponse {
   return NextResponse.json({ error: "Terjadi kesalahan server." }, { status: 500 });
 }
 
-/** GET ?q=&status=ASN|MITRA&aktif=true|false&role=ADMIN|KETUA_TIM|USER|VIEWER&page=1&pageSize=25 */
+/** GET ?q=&status=ASN|MITRA&aktif=true|false&role=ADMIN|KETUA_TIM|USER|VIEWER&ganti=belum&page=1&pageSize=25
+ *  atau ?tugas=<user_id>: tugas aktif satu orang (untuk konfirmasi Nonaktifkan). */
 export async function GET(req: Request) {
   try {
     await requireAdmin();
     const sp = new URL(req.url).searchParams;
+    const tugas = sp.get("tugas");
+    if (tugas !== null) {
+      if (!RE_UUID.test(tugas)) return NextResponse.json({ error: "user_id tidak valid." }, { status: 400 });
+      return NextResponse.json({ tugas: await tugasAktif(tugas) });
+    }
     const page = Math.max(1, parseInt(sp.get("page") ?? "1", 10) || 1);
     const pageSize = Math.min(100, Math.max(1, parseInt(sp.get("pageSize") ?? "25", 10) || 25));
     const from = (page - 1) * pageSize;
@@ -42,6 +49,8 @@ export async function GET(req: Request) {
     const aktif = sp.get("aktif");
     if (aktif === "true") query = query.eq("is_aktif", true);
     if (aktif === "false") query = query.eq("is_aktif", false);
+
+    if (sp.get("ganti") === "belum") query = query.eq("must_change_password", true);
 
     const { data, error, count } = await query;
     if (error) throw error;
@@ -125,6 +134,17 @@ export async function PUT(req: Request) {
       isAktif = body.is_aktif;
     }
 
+    // Hanya aktif/nonaktif: jangan memvalidasi atau menulis ulang profil.
+    if (isAktif !== undefined && Object.keys(body).every((k) => k === "user_id" || k === "is_aktif")) {
+      if (userId === admin.userId && !isAktif) {
+        return NextResponse.json({ error: "Anda tidak dapat menonaktifkan akun Anda sendiri." }, { status: 400 });
+      }
+      const { data, error } = await db.from("users").update({ is_aktif: isAktif }).eq("user_id", userId).select(USER_COLUMNS).single();
+      if (error) throw error;
+      catatAudit(req, { userId: admin.userId, aksi: "USER_UBAH", entitas: "users", entitasId: userId, ringkasan: `${isAktif ? "Aktifkan" : "Nonaktifkan"} pengguna ${data.nama_lengkap}`, metadata: { aktif: [lama.is_aktif, data.is_aktif] } });
+      return NextResponse.json({ user: data });
+    }
+
     const merged = {
       id_pegawai: lama.id_pegawai,
       nik: lama.nik,
@@ -148,17 +168,16 @@ export async function PUT(req: Request) {
       }
     }
 
-    // P5.3b: pengelola aktif (Ketua Tim non-ARSIP / Operator) tidak boleh dijadikan Viewer (hanya-lihat).
+    // Viewer hanya-lihat: tolak bila masih bertugas di kegiatan yang belum diarsipkan.
     if (v.data.role_global === "VIEWER" && lama.role_global !== "VIEWER") {
-      const [kt, op] = await Promise.all([
-        db.from("kegiatan").select("kegiatan_id").eq("ketua_tim_id", userId).neq("status_kegiatan", "ARSIP").limit(1),
-        db.from("kegiatan_role").select("id").eq("user_id", userId).in("peran", ["KETUA_TIM", "OPERATOR"]).limit(1),
-      ]);
-      if (kt.error) throw kt.error;
-      if (op.error) throw op.error;
-      if ((kt.data?.length ?? 0) > 0 || (op.data?.length ?? 0) > 0) {
+      const t = await tugasAktif(userId);
+      if (t.total > 0) {
+        const rincian = ([["Ketua Tim", t.ketuaTim], ["Operator", t.operator], ["Petugas", t.petugas], ["Pengawas", t.pengawas]] as const)
+          .filter(([, n]) => n > 0)
+          .map(([peran, n]) => `${peran} di ${n} kegiatan`)
+          .join(", ");
         return NextResponse.json(
-          { error: "Petugas ini masih menjadi Ketua Tim/Operator kegiatan. Lepaskan dulu sebelum dijadikan Viewer." },
+          { error: `Belum bisa dijadikan Viewer: masih ${rincian}. Lepaskan tugasnya dulu.` },
           { status: 409 }
         );
       }
@@ -192,7 +211,7 @@ export async function PUT(req: Request) {
       }
       throw error;
     }
-    catatAudit(req, { userId: admin.userId, aksi: "USER_UBAH", entitas: "users", entitasId: userId, ringkasan: `Ubah pengguna ${data.nama_lengkap}`, metadata: { role: [lama.role_global, data.role_global], aktif: [lama.is_aktif, data.is_aktif] } });
+    catatAudit(req, { userId: admin.userId, aksi: "USER_UBAH", entitas: "users", entitasId: userId, ringkasan: `Ubah pengguna ${data.nama_lengkap}`, metadata: { role: [lama.role_global, data.role_global], aktif: [lama.is_aktif, data.is_aktif], ...(data.id_pegawai !== lama.id_pegawai ? { loginLama: lama.id_pegawai, loginBaru: data.id_pegawai } : {}) } });
     return NextResponse.json({ user: data });
   } catch (e) {
     return errorResponse(e);

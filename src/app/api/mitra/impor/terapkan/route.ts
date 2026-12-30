@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { DEFAULT_PASSWORD, requireAdmin } from "@/lib/auth";
 import { galat } from "@/lib/mitra-data";
 import { IMPOR_MAKS_BYTES, uraiImporMitra } from "@/lib/mitra-impor";
-import { PerluKonfirmasi, terapkanImpor, type PilihanImpor } from "@/lib/mitra-impor-data";
+import { PerluKonfirmasi, PratinjauUsang, terapkanImpor, type JejakImpor, type PilihanImpor } from "@/lib/mitra-impor-data";
 import { catatAudit } from "@/lib/audit";
 
 export const maxDuration = 60;
@@ -24,13 +24,16 @@ function bacaPilihan(v: FormDataEntryValue | null | undefined): PilihanImpor | n
       ? p.gantiId.map(obj).filter((g) => typeof g.userId === "string" && typeof g.idBaru === "string") as PilihanImpor["gantiId"]
       : [],
     konfirmasiNonaktif: p.konfirmasiNonaktif === true,
+    nonaktifDilihat: Array.isArray(p.nonaktifDilihat) ? p.nonaktifDilihat.filter((s): s is string => typeof s === "string") : [],
   };
 }
 
 /** POST multipart: file (.xlsx), tahun, pilihan (JSON, opsional). Admin. */
 export async function POST(req: Request) {
+  const jejak: JejakImpor = { tahap: "", gantiId: [] };
+  let pelaku = "";
   try {
-    const admin = await requireAdmin();
+    pelaku = (await requireAdmin()).userId;
     const form = await req.formData().catch(() => null);
     const file = form?.get("file");
     const tahun = Number(form?.get("tahun"));
@@ -46,11 +49,15 @@ export async function POST(req: Request) {
     // Tanpa satu pun baris sah, impor hanya akan menonaktifkan semua mitra.
     if (!hasil.baris.length) return galat(422, "Tidak ada baris yang bisa diimpor.");
 
-    const ringkasan = await terapkanImpor(hasil, tahun, pilihan, () => bcrypt.hash(DEFAULT_PASSWORD, 10));
-    catatAudit(req, { userId: admin.userId, aksi: "MITRA_IMPOR", entitas: "users", entitasId: null, ringkasan: `Terapkan impor mitra tahun ${tahun}`, metadata: ringkasan });
+    const ringkasan = await terapkanImpor(hasil, tahun, pilihan, () => bcrypt.hash(DEFAULT_PASSWORD, 10), jejak);
+    catatAudit(req, { userId: pelaku, aksi: "MITRA_IMPOR", entitas: "users", entitasId: null, ringkasan: `Terapkan impor mitra tahun ${tahun}`, metadata: { ...ringkasan, gantiId: jejak.gantiId }, maksMetadata: 20000 });
     return NextResponse.json({ ok: true, ringkasan });
   } catch (e) {
     if (e instanceof PerluKonfirmasi) return galat(409, e.message);
+    if (e instanceof PratinjauUsang) return galat(412, e.message);
+    if (jejak.tahap) {
+      catatAudit(req, { userId: pelaku, aksi: "MITRA_IMPOR", entitas: "users", entitasId: null, ringkasan: `Impor mitra terhenti pada tahap ${jejak.tahap}`, metadata: { terhenti: jejak.tahap, gantiId: jejak.gantiId }, maksMetadata: 20000 });
+    }
     const p = e instanceof Error ? e.message : "";
     if (p === "UNAUTHORIZED") return galat(401, "Silakan login kembali.");
     if (p === "FORBIDDEN" || p === "MUST_CHANGE_PASSWORD") return galat(403, "Akses ditolak.");

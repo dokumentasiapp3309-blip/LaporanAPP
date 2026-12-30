@@ -111,7 +111,7 @@ export async function POST(req: Request) {
       .select(KOLOM)
       .single();
     if (error) throw error;
-    catatAudit(req, { userId: admin.userId, aksi: "INDIKATOR_TAMBAH", entitas: "master_indikator_nilai", entitasId: null, ringkasan: "Tambah indikator", metadata: data });
+    catatAudit(req, { userId: admin.userId, aksi: "INDIKATOR_TAMBAH", entitas: "master_indikator_nilai", entitasId: data.indikator_id, ringkasan: "Tambah indikator", metadata: data });
     return NextResponse.json({ item: data }, { status: 201 });
   } catch (e) {
     return galat(e);
@@ -138,6 +138,14 @@ export async function PUT(req: Request) {
 
     const { indikator_id: _i, ...perubahan } = body;
     void _i;
+
+    // Menonaktifkan saja: tanpa validasi isi dan cek kembar.
+    if (Object.keys(perubahan).join() === "is_aktif" && perubahan.is_aktif === false) {
+      const { data, error } = await db.from("master_indikator_nilai").update({ is_aktif: false }).eq("indikator_id", id).select(KOLOM).single();
+      if (error) throw error;
+      catatAudit(req, { userId: admin.userId, aksi: "INDIKATOR_UBAH", entitas: "master_indikator_nilai", entitasId: id, ringkasan: "Nonaktifkan indikator", metadata: { lama, baru: data } });
+      return NextResponse.json({ item: data });
+    }
     const v = validateIndikatorInput({ ...(lama as Record<string, unknown>), ...perubahan });
     if (!v.ok) return NextResponse.json({ error: v.errors.join(" "), errors: v.errors }, { status: 400 });
     const d = v.data;
@@ -177,7 +185,7 @@ export async function PUT(req: Request) {
       .select(KOLOM)
       .single();
     if (error) throw error;
-    catatAudit(req, { userId: admin.userId, aksi: "INDIKATOR_UBAH", entitas: "master_indikator_nilai", entitasId: null, ringkasan: "Ubah indikator", metadata: data });
+    catatAudit(req, { userId: admin.userId, aksi: "INDIKATOR_UBAH", entitas: "master_indikator_nilai", entitasId: id, ringkasan: "Ubah indikator", metadata: { lama, baru: data } });
     return NextResponse.json({ item: data });
   } catch (e) {
     return galat(e);

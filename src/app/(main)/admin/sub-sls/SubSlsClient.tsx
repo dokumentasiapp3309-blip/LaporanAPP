@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import MenuAksi from "@/components/MenuAksi";
 import { konfirmasi, Sibuk, Skeleton, toast } from "@/components/umpan-balik";
 import { IkonBerkas, IkonCari, IkonFilter } from "@/components/ikon";
@@ -35,6 +35,7 @@ interface ImportResult {
   subSlsBaru?: number;
   diperbarui?: number;
   dilewati?: number;
+  kecamatanDiaktifkan?: string[];
   jumlahError?: number;
   errors?: ImportError[];
 }
@@ -83,7 +84,9 @@ export default function SubSlsClient() {
 
   const totalHalaman = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
+  const urutan = useRef(0); // hanya jawaban permintaan terakhir yang dipakai
   const muat = useCallback(async () => {
+    const ke = ++urutan.current;
     setLoading(true);
     try {
       const sp = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
@@ -91,13 +94,14 @@ export default function SubSlsClient() {
       if (kecId) sp.set("kec_id", kecId);
       if (aktif) sp.set("aktif", aktif);
       const d = await callApi<{ items: SlsRow[]; total: number; kecamatan: KecOpsi[] }>(`/api/admin/sub-sls?${sp.toString()}`);
+      if (ke !== urutan.current) return;
       setItems(d.items);
       setTotal(d.total);
       setKecOpsi(d.kecamatan);
     } catch (e) {
-      setPesan({ tipe: "err", teks: (e as Error).message });
+      if (ke === urutan.current) setPesan({ tipe: "err", teks: (e as Error).message });
     } finally {
-      setLoading(false);
+      if (ke === urutan.current) setLoading(false);
     }
   }, [page, q, kecId, aktif]);
 
@@ -153,8 +157,8 @@ export default function SubSlsClient() {
       if (data.ok) {
         setFile(null);
         setFileKey((k) => k + 1);
-        setPage(1);
-        await muat();
+        if (page === 1) await muat();
+        else setPage(1); // efek memuat halaman 1
       }
     } catch (err) {
       setImportHasil({ ok: false, error: (err as Error).message });
@@ -201,6 +205,7 @@ export default function SubSlsClient() {
           <div className="rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800">
             Import selesai dari {importHasil.totalBaris} baris: {importHasil.subSlsBaru} Sub SLS baru, {importHasil.diperbarui} diperbarui,{" "}
             {importHasil.dilewati} dilewati (sudah ada); {importHasil.kecamatanBaru} kecamatan baru, {importHasil.desaBaru} desa baru.
+            {importHasil.kecamatanDiaktifkan?.length ? ` Kecamatan yang diaktifkan kembali: ${importHasil.kecamatanDiaktifkan.join(", ")}.` : ""}
           </div>
         )}
         {importHasil && !importHasil.ok && (
@@ -230,7 +235,7 @@ export default function SubSlsClient() {
         <form onSubmit={cari} className="flex flex-wrap items-center gap-2">
           <input
             className="min-h-11 min-w-0 flex-1 rounded border border-gray-300 px-3 text-sm sm:min-h-9 sm:max-w-xs"
-            placeholder="Cari 16 digit ID atau nama SLS..."
+            placeholder="Cari ID, nama SLS, atau desa..."
             value={qInput}
             onChange={(e) => setQInput(e.target.value)}
           />

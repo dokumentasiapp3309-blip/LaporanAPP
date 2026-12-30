@@ -2,6 +2,7 @@ import "server-only";
 import { createHmac } from "node:crypto";
 import { after } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { RETENSI_HARI } from "@/lib/audit-aksi";
 
 /** C2 (18.1): catatan aktivitas. Best-effort: tidak pernah menggagalkan atau menunda aksi utama. */
 export interface Audit {
@@ -19,7 +20,6 @@ export interface Audit {
 }
 
 const MAKS_METADATA = 2000;
-const RETENSI_HARI = 180;
 const RAHASIA = /password|hash|token|cookie|secret|nik|id_pegawai/i;
 
 /** IP diisi Vercel; bukan nilai kiriman browser. */

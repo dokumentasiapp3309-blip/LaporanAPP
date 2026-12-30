@@ -10,6 +10,7 @@ import {
 
 export const IMPOR_MAKS_BYTES = 4 * 1024 * 1024;
 const MAKS_BARIS = 20000;
+const BARIS_TEMPLATE = 5000; // baris berformat Teks; lebih banyak membuat file terlalu berat
 
 /** null = sel kosong / kolom tidak ada (tidak boleh menimpa data lama). */
 export type BarisMitra = ProfilMitra & { baris: number; id_pegawai: string; nama_lengkap: string };
@@ -58,8 +59,8 @@ export function templateMitra(): Buffer {
   const kolom = Object.values(KOLOM).filter((k) => k[0]);
   const data = XLSX.utils.aoa_to_sheet([kolom.map((k) => k[0])]);
   // Format Teks agar SOBAT ID, tanggal, dan no. telp tidak diubah Excel.
-  for (let r = 1; r <= 1000; r++) kolom.forEach((_, c) => (data[XLSX.utils.encode_cell({ r, c })] = { t: "s", v: "", z: "@" }));
-  data["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: 1000, c: kolom.length - 1 } });
+  for (let r = 1; r <= BARIS_TEMPLATE; r++) kolom.forEach((_, c) => (data[XLSX.utils.encode_cell({ r, c })] = { t: "s", v: "", z: "@" }));
+  data["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: BARIS_TEMPLATE, c: kolom.length - 1 } });
   data["!cols"] = kolom.map((k) => ({ wch: Math.max(16, k[0].length + 2) }));
   const petunjuk = XLSX.utils.aoa_to_sheet([
     ['Isi sheet "Data" mulai baris 2. Jangan ubah judul kolom. SOBAT ID harus 12 digit (format Teks).'],

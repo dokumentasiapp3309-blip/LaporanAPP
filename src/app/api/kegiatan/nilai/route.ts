@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { ambilTahunAktif } from "@/lib/kegiatan-baru";
 import { susunRekapNilai, type HeaderNilai } from "@/lib/rekap-nilai";
+import { galatStatus as galat } from "@/lib/galat";
 
 /**
  * P7.2 — GET ?tab=aktif|arsip[&tahun=] : rekap nilai kegiatan LAPANGAN.
@@ -20,9 +21,6 @@ interface Keg {
   ketua_tim_id: string | null;
 }
 
-function galat(status: number, error: string) {
-  return NextResponse.json({ ok: false, error }, { status });
-}
 
 export async function GET(req: NextRequest) {
   let uid: string | null;

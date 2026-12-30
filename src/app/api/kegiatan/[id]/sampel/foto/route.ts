@@ -15,6 +15,7 @@ import {
 } from "@/lib/sampel-foto";
 import { bolehUbahSampel } from "@/lib/sampel-status";
 import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID, bersihkanNamaFile, ekstensiFile, mimeDariEkstensi } from "@/lib/validators";
+import { galat } from "@/lib/galat";
 
 /**
  * P5.2 — Foto sampel (tabel sampel_foto). File di Google Drive pada sub-folder "3 - Lapangan" kegiatan
@@ -33,7 +34,6 @@ import { isiBerkasCocok, PESAN_ISI_TIDAK_COCOK, RE_UUID, bersihkanNamaFile, ekst
 
 type Ctx = { params: Promise<{ id: string }> };
 const PERAN_PENGELOLA = ["Admin", "Ketua Tim", "Pembuat", "Operator"];
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 interface BarisSampel {
   sampel_id: string;

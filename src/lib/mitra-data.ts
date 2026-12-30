@@ -6,6 +6,7 @@ import {
   KAB_DALAM, KOLOM_PROFIL, NAMA_KAB_DALAM, NAMA_PROV_DALAM, PROV_DALAM,
   type IsianProfil, type ProfilMitra,
 } from "@/lib/mitra";
+import { galatStatus as galat } from "@/lib/galat";
 
 export interface Akun {
   userId: string;
@@ -13,9 +14,7 @@ export interface Akun {
   status_pegawai: string;
 }
 
-export function galat(status: number, error: string) {
-  return NextResponse.json({ ok: false, error }, { status });
-}
+export { galat };
 
 /** Sesi + akun aktif menurut DB. Mengembalikan NextResponse bila ditolak. */
 export async function akunMitraApi(): Promise<Akun | NextResponse> {
@@ -60,10 +59,11 @@ export async function ambilProfil(userId: string): Promise<ProfilMitra | null> {
 }
 
 /**
- * Simpan isian profil. `olehMitra` menandai diubah_mitra_at (dipakai perbandingan impor tahunan).
+ * Simpan isian profil (oleh mitra sendiri atau Admin). diubah_mitra_at menandai isian manual,
+ * agar impor tahunan secara bawaan mempertahankannya.
  * Mengembalikan pesan galat bila kecamatan/desa tidak ada di master.
  */
-export async function simpanProfil(userId: string, isian: IsianProfil, olehMitra: boolean): Promise<string | null> {
+export async function simpanProfil(userId: string, isian: IsianProfil): Promise<string | null> {
   const db = getSupabaseAdmin();
   const { wilayah: w, tempat_lahir, ...sisa } = isian;
   let lokasi: Partial<ProfilMitra>;
@@ -108,7 +108,7 @@ export async function simpanProfil(userId: string, isian: IsianProfil, olehMitra
       ...sisa,
       ...lokasi,
       ...(tempat_lahir === undefined ? {} : { tempat_lahir }),
-      ...(olehMitra ? { diubah_mitra_at: kini } : {}),
+      diubah_mitra_at: kini,
       updated_at: kini,
     },
     { onConflict: "user_id" },

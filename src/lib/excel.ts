@@ -1,5 +1,6 @@
 import "server-only";
 import * as XLSX from "xlsx";
+import { MAKS_PANJANG_ANGGARAN } from "@/lib/validators";
 
 /**
  * excel.ts — Template & import massal Excel (.xlsx) + export Rekap Translok.
@@ -105,6 +106,8 @@ export interface RekapTranslokExcelInput {
 interface ColumnSpec {
   key: string;
   wajib: boolean;
+  /** Panjang teks maksimum. */
+  maks?: number;
   keterangan: string;
   contoh: string;
   lebar: number;
@@ -289,18 +292,18 @@ const SPECS: Record<ExcelTemplateType, TemplateSpec> = {
     judul: "Template Import Master Anggaran",
     kunciUnik: ["program", "kegiatan_anggaran", "output", "komponen", "akun"],
     columns: [
-      { key: "program", wajib: true, keterangan: "Program.", contoh: "Program Penyediaan dan Pelayanan Informasi Statistik", lebar: 40 },
-      { key: "kegiatan_anggaran", wajib: true, keterangan: "Kegiatan (anggaran).", contoh: "Penyelenggaraan Survei", lebar: 36 },
-      { key: "output", wajib: true, keterangan: "Output.", contoh: "Publikasi/Laporan Statistik", lebar: 32 },
-      { key: "komponen", wajib: true, keterangan: "Komponen.", contoh: "Pengumpulan Data Lapangan", lebar: 32 },
+      { key: "program", maks: MAKS_PANJANG_ANGGARAN.program, wajib: true, keterangan: "Program.", contoh: "Program Penyediaan dan Pelayanan Informasi Statistik", lebar: 40 },
+      { key: "kegiatan_anggaran", maks: MAKS_PANJANG_ANGGARAN.kegiatan_anggaran, wajib: true, keterangan: "Kegiatan (anggaran).", contoh: "Penyelenggaraan Survei", lebar: 36 },
+      { key: "output", maks: MAKS_PANJANG_ANGGARAN.output, wajib: true, keterangan: "Output.", contoh: "Publikasi/Laporan Statistik", lebar: 32 },
+      { key: "komponen", maks: MAKS_PANJANG_ANGGARAN.komponen, wajib: true, keterangan: "Komponen.", contoh: "Pengumpulan Data Lapangan", lebar: 32 },
       {
-        key: "akun",
+        key: "akun", maks: MAKS_PANJANG_ANGGARAN.akun,
         wajib: true,
         keterangan: "Akun / mata anggaran. 3 karakter pertama dipakai sebagai {{kode_anggaran}}. Format sel Teks.",
         contoh: "524111",
         lebar: 16,
       },
-      { key: "label_ringkas", wajib: true, keterangan: "Label ringkas untuk dropdown pilihan di aplikasi.", contoh: "Survei Ekonomi - Lapangan", lebar: 32 },
+      { key: "label_ringkas", maks: MAKS_PANJANG_ANGGARAN.label_ringkas, wajib: true, keterangan: "Label ringkas untuk dropdown pilihan di aplikasi.", contoh: "Survei Ekonomi - Lapangan", lebar: 32 },
     ],
   },
 
@@ -604,6 +607,9 @@ export function parseExcelFile(
           kolom: col.key,
           pesan: col.patternMsg ?? `${col.key} tidak sesuai format.`,
         });
+      }
+      if (col.maks && teks.length > col.maks) {
+        errorBaris.push({ baris: nomorBaris, kolom: col.key, pesan: `${col.key} maksimal ${col.maks} karakter.` });
       }
       row[col.key] = teks;
     }

@@ -5,6 +5,7 @@ import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { analisisSampel } from "@/lib/progres";
 import { antreanPengalihan, type SampelAlih } from "@/lib/sampel-alih";
 import { persenDitangani } from "@/lib/sampel-mobile";
+import { galat } from "@/lib/galat";
 
 /**
  * P5.3c — Daftar kegiatan Lapangan (bukan ARSIP) tempat pengguna login menjadi Pengawas (penugasan.pengawas_id = saya)
@@ -14,7 +15,6 @@ import { persenDitangani } from "@/lib/sampel-mobile";
  * Cakupan progres: Supervisi = seluruh sampel kegiatan; Pengawas saja = sampel binaan (+ pengganti utama binaan, selaras `ambilSampelLingkup`).
  * Detail & aturan hak tetap dinilai `GET .../sampel?lihat=monitoring` (cookie/tampilan BUKAN kontrol akses).
  */
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 interface BarisKegiatan {
   ada_translok?: boolean;

@@ -5,6 +5,7 @@ import { ambilSemua, idPengguna, potong } from "@/lib/supabase-util";
 import { analisisSampel } from "@/lib/progres";
 import { persenDitangani } from "@/lib/sampel-mobile";
 import { MODE_GLOBAL_KAB } from "@/lib/sampel-alih";
+import { galat } from "@/lib/galat";
 
 /**
  * P5.1b — Daftar kegiatan Lapangan (bukan ARSIP) tempat pengguna login bertugas sebagai petugas
@@ -13,7 +14,6 @@ import { MODE_GLOBAL_KAB } from "@/lib/sampel-alih";
  *                   progres{ ditangani, utama, persen } }] }   (urut tgl_mulai terbaru)
  * Progres PRIBADI: hanya sampel ber-`tugas_id` milik pengguna; ditangani/utama dari `analisisSampel` (aturan sama dengan progres kegiatan).
  */
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 interface BarisKegiatan {
   ada_translok?: boolean;

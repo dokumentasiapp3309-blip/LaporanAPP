@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { konfirmasi, Skeleton, toast } from "@/components/umpan-balik";
-import { DAFTAR_AKSI, MIN_HARI_PANGKAS } from "@/lib/audit-aksi";
+import { DAFTAR_AKSI, MIN_HARI_PANGKAS, RETENSI_HARI } from "@/lib/audit-aksi";
 import { hariIniWIB } from "@/lib/tanggal";
 
 type Item = {
@@ -167,6 +167,7 @@ export default function AuditClient() {
           <input type="number" min={MIN_HARI_PANGKAS} className={inp} value={hari} onChange={(e) => setHari(Number(e.target.value))} />
         </label>
         <button className={`${tbl} text-red-700`} disabled={sibuk} onClick={pangkas}>Pangkas log</button>
+        <p className="w-full text-xs text-gray-500">Log yang lebih tua dari {RETENSI_HARI} hari dihapus otomatis. Unduh lebih dulu bila perlu disimpan.</p>
       </section>
     </main>
   );

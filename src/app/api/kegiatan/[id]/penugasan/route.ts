@@ -12,6 +12,7 @@ import {
   validatePenugasanInput,
 } from "@/lib/validators";
 import { catatAudit, ipDari } from "@/lib/audit";
+import { galat } from "@/lib/galat";
 
 /**
  * P4.1 — Penugasan petugas (tabel penugasan_petugas), hanya kegiatan LAPANGAN.
@@ -49,7 +50,6 @@ interface UserRow {
   status_pegawai: string;
 }
 
-const galat = (error: string, status: number) => NextResponse.json({ ok: false, error }, { status });
 
 async function sesiAtauGalat(): Promise<{ userId: string } | NextResponse> {
   try {
