@@ -163,6 +163,7 @@ export default function MobileShell({
   const tabBiasa = "text-slate-500 hover:text-slate-700 lg:hover:bg-slate-100";
   const pillAktif = "flex items-center justify-center rounded-full bg-blue-100 px-3 py-1 transition-colors sm:px-4 lg:bg-transparent lg:px-1.5";
   const pillBiasa = "flex items-center justify-center rounded-full px-3 py-1 transition-colors group-hover:bg-slate-100 sm:px-4 lg:group-hover:bg-transparent lg:px-1.5";
+  const badgeSamping = "ml-auto hidden rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white lg:inline";
   const badgeNav = "absolute -top-1 right-0 min-w-[1.25rem] rounded-full bg-red-600 px-1 text-center text-xs font-bold leading-4 text-white";
 
   return (
@@ -193,23 +194,26 @@ export default function MobileShell({
                 <Link href="/pengawas" aria-current={aktifMonitoring ? "page" : undefined} className={`${tab} ${aktifMonitoring ? tabAktif : tabBiasa}`}>
                   <span className={`relative ${aktifMonitoring ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.chart} className="h-5 w-5" />
-                    {perluAlih > 0 && <span className={badgeNav}>{perluAlih}</span>}
+                    {perluAlih > 0 && <span className={`${badgeNav} lg:hidden`}>{perluAlih}</span>}
                   </span>
                   <span className="truncate">Monitoring{perluAlih > 0 && <span className="sr-only">, {perluAlih} sampel perlu dialihkan</span>}</span>
+                {perluAlih > 0 && <span aria-hidden="true" className={badgeSamping}>{perluAlih}</span>}
                 </Link>
                 <Link href="/pengawas/laporan" aria-current={aktifVerifikasi ? "page" : undefined} className={`${tab} ${aktifVerifikasi ? tabAktif : tabBiasa}`}>
                   <span className={`relative ${aktifVerifikasi ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.file} className="h-5 w-5" />
-                    {perluRevisi > 0 && <span className={badgeNav}>{perluRevisi}</span>}
+                    {perluRevisi > 0 && <span className={`${badgeNav} lg:hidden`}>{perluRevisi}</span>}
                   </span>
                   <span className="truncate">Laporan{perluRevisi > 0 && <span className="sr-only">, {perluRevisi} perlu direvisi</span>}</span>
+                {perluRevisi > 0 && <span aria-hidden="true" className={badgeSamping}>{perluRevisi}</span>}
                 </Link>
                 <Link href="/pengawas/penilaian" aria-current={aktifPenilaian ? "page" : undefined} className={`${tab} ${aktifPenilaian ? tabAktif : tabBiasa}`}>
                   <span className={`relative ${aktifPenilaian ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.star} className="h-5 w-5" />
-                    {perluNilai > 0 && <span className={badgeNav}>{perluNilai}</span>}
+                    {perluNilai > 0 && <span className={`${badgeNav} lg:hidden`}>{perluNilai}</span>}
                   </span>
                   <span className="truncate">Penilaian{perluNilai > 0 && <span className="sr-only">, {perluNilai} belum dinilai</span>}</span>
+                {perluNilai > 0 && <span aria-hidden="true" className={badgeSamping}>{perluNilai}</span>}
                 </Link>
               </>
             ) : (
@@ -223,9 +227,10 @@ export default function MobileShell({
                 <Link href="/petugas/laporan" aria-current={aktifLaporan ? "page" : undefined} className={`${tab} ${aktifLaporan ? tabAktif : tabBiasa}`}>
                   <span className={`relative ${aktifLaporan ? pillAktif : pillBiasa}`}>
                     <Icon d={ICON.file} className="h-5 w-5" />
-                    {revisiSaya > 0 && <span className={badgeNav}>{revisiSaya}</span>}
+                    {revisiSaya > 0 && <span className={`${badgeNav} lg:hidden`}>{revisiSaya}</span>}
                   </span>
                   <span className="truncate">Laporan{revisiSaya > 0 && <span className="sr-only">, {revisiSaya} perlu direvisi</span>}</span>
+                {revisiSaya > 0 && <span aria-hidden="true" className={badgeSamping}>{revisiSaya}</span>}
                 </Link>
               </>
             )}
@@ -236,7 +241,7 @@ export default function MobileShell({
                   {pulsa.perlu > 0 && <span className={`${badgeNav} lg:hidden`}>{pulsa.perlu}</span>}
                 </span>
                 <span className="truncate">Pulsa</span>
-                {pulsa.perlu > 0 && <span className="ml-auto hidden rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white lg:inline">{pulsa.perlu}</span>}
+                {pulsa.perlu > 0 && <span className={badgeSamping}>{pulsa.perlu}</span>}
               </Link>
             )}
             <button type="button" onClick={() => setAkun(true)} className={`${tab} ${akun ? tabAktif : tabBiasa}`}>
