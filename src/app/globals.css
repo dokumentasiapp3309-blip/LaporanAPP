@@ -209,3 +209,73 @@
   .ui-dialog[open]::backdrop { animation: ui-pudar 0.24s ease-out; }
   .ui-lipat[open] > :not(summary) { animation: ui-lipat-masuk 0.22s ease-out; }
 }
+
+/* Tema modul Persediaan: semua biru (tombol, tab, segmen, tautan, fokus) menjadi teal, hanya di dalam .tema-teal.
+   600 memakai teal gelap agar teks putih di tombol tetap terbaca. */
+.tema-teal {
+  --color-blue-50: #f0fdfa;
+  --color-blue-100: #ccfbf1;
+  --color-blue-200: #99f6e4;
+  --color-blue-300: #5eead4;
+  --color-blue-400: #2dd4bf;
+  --color-blue-500: #0d9488;
+  --color-blue-600: #0f766e;
+  --color-blue-700: #115e59;
+  --color-blue-800: #134e4a;
+  --color-blue-900: #042f2e;
+  --color-blue-950: #042f2e;
+  /* Ditetapkan di :root, jadi tidak ikut berubah bila tidak ditimpa di sini. */
+  --focus-ring: var(--color-blue-600);
+}
+
+/* Persediaan: kotak barang menumpuk saat memuat. Tanpa gerak bila pengguna memintanya: kotak diam. */
+@keyframes ui-tumpuk {
+  0% { opacity: 0; transform: translateY(-8px); }
+  18%, 75% { opacity: 1; transform: translateY(0); }
+  92%, 100% { opacity: 0; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ui-tumpuk { animation: ui-tumpuk 1.6s ease-out infinite both; }
+  .ui-tumpuk:nth-of-type(2) { animation-delay: 0.18s; }
+  .ui-tumpuk:nth-of-type(3) { animation-delay: 0.36s; }
+}
+
+/* Muat panel/halaman besar: cincin yang menjadi centang logo. Baru tampak setelah 0,3 dtk.
+   Bentuk diam (reduce motion) = centang. */
+.ui-muat { animation: ui-muat-tampil 0s 0.3s both; }
+@keyframes ui-muat-tampil { from { opacity: 0; } to { opacity: 1; } }
+.ui-cincin { stroke-dasharray: 41.6 2000; stroke-dashoffset: -15.6; animation: ui-cincin 2.4s -0.3s linear infinite; }
+@keyframes ui-cincin {
+  0% { stroke-dasharray: 41.6 2000; stroke-dashoffset: -15.6; }
+  25.0% { stroke-dasharray: 41.6 2000; stroke-dashoffset: -15.6; }
+  27.5% { stroke-dasharray: 42.2 2000; stroke-dashoffset: -15.6; }
+  30.0% { stroke-dasharray: 44.0 2000; stroke-dashoffset: -15.9; }
+  32.5% { stroke-dasharray: 46.8 2000; stroke-dashoffset: -16.7; }
+  35.0% { stroke-dasharray: 50.7 2000; stroke-dashoffset: -18.3; }
+  37.5% { stroke-dasharray: 55.3 2000; stroke-dashoffset: -21.0; }
+  40.0% { stroke-dasharray: 60.6 2000; stroke-dashoffset: -24.9; }
+  42.5% { stroke-dasharray: 66.2 2000; stroke-dashoffset: -30.3; }
+  45.0% { stroke-dasharray: 72.0 2000; stroke-dashoffset: -37.6; }
+  47.5% { stroke-dasharray: 77.6 2000; stroke-dashoffset: -46.9; }
+  50.0% { stroke-dasharray: 82.8 2000; stroke-dashoffset: -58.6; }
+  52.5% { stroke-dasharray: 87.5 2000; stroke-dashoffset: -72.9; }
+  55.0% { stroke-dasharray: 91.3 2000; stroke-dashoffset: -89.9; }
+  57.5% { stroke-dasharray: 94.2 2000; stroke-dashoffset: -110.1; }
+  60.0% { stroke-dasharray: 96.0 2000; stroke-dashoffset: -133.7; }
+  62.5% { stroke-dasharray: 96.6 2000; stroke-dashoffset: -160.8; }
+  65.0% { stroke-dasharray: 96.0 2000; stroke-dashoffset: -188.0; }
+  67.5% { stroke-dasharray: 94.2 2000; stroke-dashoffset: -211.5; }
+  70.0% { stroke-dasharray: 91.3 2000; stroke-dashoffset: -231.7; }
+  72.5% { stroke-dasharray: 87.5 2000; stroke-dashoffset: -248.8; }
+  75.0% { stroke-dasharray: 82.8 2000; stroke-dashoffset: -263.0; }
+  77.5% { stroke-dasharray: 77.6 2000; stroke-dashoffset: -274.7; }
+  80.0% { stroke-dasharray: 72.0 2000; stroke-dashoffset: -284.0; }
+  82.5% { stroke-dasharray: 66.2 2000; stroke-dashoffset: -291.3; }
+  85.0% { stroke-dasharray: 60.6 2000; stroke-dashoffset: -296.7; }
+  87.5% { stroke-dasharray: 55.3 2000; stroke-dashoffset: -300.7; }
+  90.0% { stroke-dasharray: 50.7 2000; stroke-dashoffset: -303.3; }
+  92.5% { stroke-dasharray: 46.8 2000; stroke-dashoffset: -304.9; }
+  95.0% { stroke-dasharray: 44.0 2000; stroke-dashoffset: -305.7; }
+  97.5% { stroke-dasharray: 42.2 2000; stroke-dashoffset: -306.0; }
+  100.0% { stroke-dasharray: 41.6 2000; stroke-dashoffset: -306.0; }
+}

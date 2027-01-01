@@ -3,7 +3,7 @@
 // Dialog, toast, dan indikator proses bersama. Pasang <UmpanBalikHost /> satu kali di shell.
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
-type Dialog = { judul: string; pesan?: string; labelYa?: string; labelBatal?: string; bahaya?: boolean; info?: boolean; selesai: (ok: boolean) => void };
+type Dialog = { judul: string; pesan?: string; labelYa?: string; labelBatal?: string; bahaya?: boolean; info?: boolean; isian?: { label: string; wajib?: boolean; maks?: number }; selesai: (ok: boolean, teks?: string) => void };
 type Toast = { id: number; teks: string; gagal?: boolean; cobaLagi?: () => void; daftar?: string[]; keluar?: boolean };
 const TAMPIL = 5;
 
@@ -14,9 +14,17 @@ const pendengar = new Set<() => void>();
 const kabari = () => pendengar.forEach((f) => f());
 
 /** const ya = await konfirmasi({ judul: "Hapus data?", bahaya: true }); if (!ya) return; */
-export function konfirmasi(o: Omit<Dialog, "selesai" | "info">): Promise<boolean> {
+export function konfirmasi(o: Omit<Dialog, "selesai" | "info" | "isian">): Promise<boolean> {
   return new Promise((selesai) => {
     antre = [...antre, { ...o, selesai }];
+    kabari();
+  });
+}
+
+/** Konfirmasi dengan isian teks. Hasil: teks yang diketik (boleh "" bila tidak wajib), atau null bila batal. */
+export function tanyaAlasan(o: Omit<Dialog, "selesai" | "info" | "isian"> & { isian: NonNullable<Dialog["isian"]> }): Promise<string | null> {
+  return new Promise((selesai) => {
+    antre = [...antre, { ...o, selesai: (ok, teks) => selesai(ok ? (teks ?? "").trim() : null) }];
     kabari();
   });
 }
@@ -52,6 +60,7 @@ export function UmpanBalikHost() {
   const [, setVersi] = useState(0);
   const ref = useRef<HTMLDialogElement>(null);
   const d = antre[0];
+  const [teks, setTeks] = useState("");
 
   useEffect(() => {
     const f = () => setVersi((v) => v + 1);
@@ -77,7 +86,8 @@ export function UmpanBalikHost() {
   function tutup(ok: boolean) {
     ref.current?.close();
     antre = antre.slice(1);
-    d?.selesai(ok);
+    d?.selesai(ok, teks);
+    setTeks("");
     kabari();
   }
 
@@ -95,13 +105,18 @@ export function UmpanBalikHost() {
         >
           <h2 id="ub-judul" className="text-base font-semibold">{d.judul}</h2>
           {d.pesan && <p className="mt-2 whitespace-pre-line text-sm text-slate-600">{d.pesan}</p>}
+          {d.isian && (
+            <label className="mt-3 block text-sm text-slate-700">{d.isian.label}
+              <textarea rows={3} required={d.isian.wajib} maxLength={d.isian.maks} value={teks} onChange={(e) => setTeks(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base focus-visible:ring-2 focus-visible:ring-blue-600 sm:text-sm" />
+            </label>
+          )}
           <div className="mt-5 flex justify-end gap-2">
             {!d.info && (
-              <button type="button" autoFocus onClick={() => tutup(false)} className="ui-btn ui-btn-sekunder">
+              <button type="button" autoFocus={!d.isian} onClick={() => tutup(false)} className="ui-btn ui-btn-sekunder">
                 {d.labelBatal ?? "Batal"}
               </button>
             )}
-            <button type="button" autoFocus={d.info} onClick={() => tutup(true)} className={`ui-btn ${d.bahaya ? "ui-btn-bahaya" : "ui-btn-utama"}`}>
+            <button type="button" autoFocus={d.info} disabled={d.isian?.wajib && !teks.trim()} onClick={() => tutup(true)} className={`ui-btn ${d.bahaya ? "ui-btn-bahaya" : "ui-btn-utama"}`}>
               {d.info ? "Mengerti" : (d.labelYa ?? "Ya, lanjutkan")}
             </button>
           </div>
@@ -152,8 +167,22 @@ export function Sibuk({ children }: { children: ReactNode }) {
   return <span className="inline-flex items-center justify-center gap-2"><Spinner /> {children}</span>;
 }
 
-/** Isi panel yang dibuka lewat klik: teks, spinner, dan skeleton selebar panel. */
+/** Animasi muat untuk panel besar: lingkaran yang mengalir menjadi centang logo. */
+function MuatBesar({ teks }: { teks: string }) {
+  return (
+    <div role="status" className="ui-muat flex w-full flex-col items-center justify-center gap-3 py-8 text-sm text-slate-700">
+      <svg viewBox="0 0 64 64" fill="none" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-16 w-16">
+        <circle cx="32" cy="32" r="26" stroke="#3b82f6" strokeOpacity=".18" />
+        <path className="ui-cincin" stroke="#2563eb" pathLength={580.9} d="M6 32C6 40 12 25 17.6 30.8L28.4 41.6L46.4 22.4C53.9 14.4 46 6 32 6A26 26 0 0 0 6 32A26 26 0 0 0 58 32A26 26 0 0 0 6 32C6 40 12 25 17.6 30.8L28.4 41.6L46.4 22.4C53.9 14.4 46 6 32 6A26 26 0 0 0 6 32A26 26 0 0 0 58 32A26 26 0 0 0 6 32" />
+      </svg>
+      <p>{teks}</p>
+    </div>
+  );
+}
+
+/** Isi panel yang dibuka lewat klik. Panel besar: animasi; panel kecil (baris < 3): spinner dan skeleton. */
 export function MemuatPanel({ nama, baris = 3 }: { nama: string; baris?: number }) {
+  if (baris >= 3) return <MuatBesar teks={`Memuat ${nama}…`} />;
   return (
     <div className="w-full">
       <p role="status" className="flex items-center gap-2 px-4 pt-2 text-sm text-slate-700">
@@ -165,6 +194,7 @@ export function MemuatPanel({ nama, baris = 3 }: { nama: string; baris?: number 
 }
 
 export function Skeleton({ baris = 3 }: { baris?: number }) {
+  if (baris >= 3) return <MuatBesar teks="Memuat…" />;
   return (
     <div role="status" aria-label="Memuat" className="w-full animate-pulse space-y-2 p-4">
       {Array.from({ length: baris }, (_, i) => <div key={i} className="h-8 rounded-lg bg-slate-200" />)}

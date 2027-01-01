@@ -13,6 +13,13 @@ const TAMPILAN_COOKIE = "app_tampilan";
 const PUBLIC_API = ["/api/auth/login", "/api/auth/logout", "/api/auth/sesi-habis"];
 /** P5.3b: satu-satunya API tulis yang boleh dipakai Viewer (ganti password sendiri). */
 const API_TULIS_VIEWER = ["/api/auth/change-password"];
+/** Persediaan P2: Viewer boleh mengajukan. Route-nya wajib aksesPersediaan() dan menyaring pemilik data. */
+const API_PERMINTAAN = "/api/persediaan/permintaan";
+/** Persediaan P3: pengelola boleh berperan Viewer. Route-nya wajib wajibPengelola(). */
+const API_SERAH = "/api/persediaan/serah";
+const API_STOK = "/api/persediaan/stok";
+const API_OPNAME = "/api/persediaan/opname";
+const API_HAPUS = "/api/persediaan/hapus-rusak";
 const METODE_AMAN = ["GET", "HEAD", "OPTIONS"];
 
 async function readSession(token: string | undefined) {
@@ -66,7 +73,12 @@ export async function proxy(req: NextRequest) {
 
   // P5.3b: Viewer hanya-lihat (Aturan 18) -> API tulis ditolak di sini (cepat); penjaga akurat per-DB ada di requireSession.
   const viewer = session.role === "VIEWER";
-  const tulis = isApi && !METODE_AMAN.includes(req.method) && !API_TULIS_VIEWER.includes(pathname);
+  const permintaan = pathname === API_PERMINTAAN || pathname.startsWith(API_PERMINTAAN + "/");
+  const serah = pathname === API_SERAH || pathname.startsWith(API_SERAH + "/");
+  const stok = pathname === API_STOK || pathname.startsWith(API_STOK + "/");
+  const opname = pathname === API_OPNAME || pathname.startsWith(API_OPNAME + "/");
+  const hapus = pathname === API_HAPUS;
+  const tulis = isApi && !METODE_AMAN.includes(req.method) && !API_TULIS_VIEWER.includes(pathname) && !permintaan && !serah && !stok && !opname && !hapus;
   if (viewer && tulis) {
     return NextResponse.json({ error: "Akses ditolak. Viewer hanya dapat melihat." }, { status: 403 });
   }
@@ -78,7 +90,8 @@ export async function proxy(req: NextRequest) {
   const rumahMobile = viewer ? null : cTampilan === "petugas" ? "/petugas" : cTampilan === "pengawas" ? "/pengawas" : null;
   if (isLogin || isGanti || pathname === "/" || (rumahMobile && pathname === "/dashboard")) {
     const url = req.nextUrl.clone();
-    url.pathname = rumahMobile ?? "/dashboard";
+    // /login, /ganti-password, "/": /awal memilih halaman awal (perlu database).
+    url.pathname = pathname === "/dashboard" && rumahMobile ? rumahMobile : "/awal";
     url.search = "";
     return NextResponse.redirect(url);
   }

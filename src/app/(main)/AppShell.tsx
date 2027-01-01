@@ -1,5 +1,6 @@
 "use client";
 
+import { useTautan } from "@/components/useTautan";
 import Logo, { NAMA_APLIKASI } from "@/components/Logo";
 import Link from "next/link";
 import { hapusSemuaDraf } from "@/lib/draf";
@@ -14,6 +15,7 @@ interface NavItem {
   icon: string; // path SVG 24x24 (stroke)
   cariMitra?: boolean; // hanya Admin, Viewer, Ketua Tim
   rekap?: boolean; // hanya Admin, Viewer
+  asn?: boolean; // hanya ASN (bukan Mitra)
 }
 
 interface NavGroup {
@@ -52,6 +54,7 @@ const JUDUL_HALAMAN: { prefix: string; title: string }[] = [
   { prefix: "/admin/template", title: "Template" },
   { prefix: "/admin/indikator", title: "Indikator" },
   { prefix: "/admin/jenis-pertemuan", title: "Jenis Pertemuan" },
+  { prefix: "/admin/tautan", title: "Tautan Aplikasi" },
   { prefix: "/admin/audit", title: "Log Aktivitas" },
   { prefix: "/admin/keamanan", title: "Keamanan Akun" },
 ];
@@ -84,6 +87,7 @@ const NAV: NavGroup[] = [
       { label: "Indikator", href: "/admin/indikator", icon: ICON.star },
       { label: "Jenis Pertemuan", href: "/admin/jenis-pertemuan", icon: ICON.calendar },
       { label: "Keamanan Akun", href: "/admin/keamanan", icon: ICON.users },
+      { label: "Tautan Aplikasi", href: "/admin/tautan", icon: ICON.file },
       { label: "Log Aktivitas", href: "/admin/audit", icon: ICON.file },
     ],
   },
@@ -106,14 +110,15 @@ function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
   );
 }
 
-function Menu({ isAdmin, cariMitra, rekap, pathname }: { isAdmin: boolean; cariMitra: boolean; rekap: boolean; pathname: string }) {
+function Menu({ isAdmin, cariMitra, rekap, asn, pathname }: { asn: boolean; isAdmin: boolean; cariMitra: boolean; rekap: boolean; pathname: string }) {
+  const tautan = useTautan(asn);
   return (
     <nav aria-label="Navigasi utama" className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
       {NAV.filter((g) => !g.adminOnly || isAdmin).map((g) => (
         <div key={g.title}>
           <p className="px-3 pb-2 text-xs font-semibold text-slate-500">{g.title}</p>
           <ul className="space-y-0.5">
-            {g.items.filter((it) => (!it.cariMitra || cariMitra) && (!it.rekap || rekap)).map((it) => {
+            {g.items.filter((it) => (!it.cariMitra || cariMitra) && (!it.rekap || rekap) && (!it.asn || asn)).map((it) => {
               const aktif = pathname === it.href || pathname.startsWith(it.href + "/");
               const base = "flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm lg:min-h-9";
               return (
@@ -133,6 +138,27 @@ function Menu({ isAdmin, cariMitra, rekap, pathname }: { isAdmin: boolean; cariM
           </ul>
         </div>
       ))}
+      {asn && (
+        <div>
+          <p className="px-3 pb-2 text-xs font-semibold text-slate-500">Aplikasi lain</p>
+          <ul className="space-y-0.5">
+            <li>
+              <Link href="/persediaan" className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100 lg:min-h-9">
+                <Icon d={ICON.file} />
+                <span className="min-w-0 truncate">Persediaan</span>
+              </Link>
+            </li>
+            {tautan.map((t) => (
+              <li key={t.tautan_id}>
+                <a href={t.url} target="_blank" rel="noopener noreferrer" title={t.keterangan ?? undefined} className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100 lg:min-h-9">
+                  <Icon d="M14 5h5v5M19 5l-8 8M19 14v5H5V5h5" />
+                  <span className="min-w-0 truncate">{t.nama}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </nav>
   );
 }
@@ -184,6 +210,7 @@ export default function AppShell({
   pilihan,
   cariMitra = false,
   rekap = false,
+  asn = false,
   children,
 }: {
   nama: string;
@@ -191,6 +218,7 @@ export default function AppShell({
   isAdmin: boolean;
   cariMitra?: boolean;
   rekap?: boolean;
+  asn?: boolean;
   /** P5.3c: pilihan tampilan dari server (layout); menentukan tombol pindah tampilan. */
   pilihan: string[];
   children: React.ReactNode;
@@ -292,7 +320,7 @@ export default function AppShell({
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white lg:flex">
         {brand}
         {ganti}
-        <Menu isAdmin={isAdmin} cariMitra={cariMitra} rekap={rekap} pathname={pathname} />
+        <Menu isAdmin={isAdmin} cariMitra={cariMitra} rekap={rekap} asn={asn} pathname={pathname} />
         {profil}
       </aside>
 
@@ -328,7 +356,7 @@ export default function AppShell({
               </button>
             </div>
             {ganti}
-            <Menu isAdmin={isAdmin} cariMitra={cariMitra} rekap={rekap} pathname={pathname} />
+            <Menu isAdmin={isAdmin} cariMitra={cariMitra} rekap={rekap} asn={asn} pathname={pathname} />
             {profil}
           </aside>
         </div>

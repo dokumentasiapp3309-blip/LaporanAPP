@@ -26,6 +26,14 @@ export default function LoginPage() {
         setError(data.error ?? "Login gagal.");
         return;
       }
+      // Persediaan P2: ASN tanpa penugasan aktif langsung ke tujuannya, tanpa pemilih tampilan.
+      if (!data.mustChange) {
+        const awal = await fetch("/awal?json=1", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+        if (awal?.langsung) {
+          window.location.replace(awal.tujuan);
+          return;
+        }
+      }
       // P5.1b/P5.3c: pasang cookie tampilan awal; bila pengguna punya >1 pilihan (Aturan 19c) arahkan ke pemilih /tampilan.
       let keTampilan = false;
       try {

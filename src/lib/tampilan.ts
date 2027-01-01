@@ -1,5 +1,6 @@
 import "server-only";
 import { bolehDesktop, getAkunAktif } from "@/lib/auth";
+import { adalahMitra } from "@/lib/mitra-data";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID } from "@/lib/validators";
 
@@ -83,4 +84,49 @@ export async function ambilPeranTampilan(userId: string): Promise<PeranTampilan 
     akun.isAdmin ? true : bolehDesktop(userId),
   ]);
   return { pengelola, petugas, pengawas };
+}
+
+/** Persediaan P2: ada penugasan (sebagai petugas atau pengawas) pada kegiatan berstatus AKTIF. */
+export async function punyaPenugasanAktif(userId: string): Promise<boolean> {
+  if (!RE_UUID.test(userId)) return false;
+  const { data, error } = await getSupabaseAdmin()
+    .from("penugasan_petugas")
+    .select("tugas_id, kegiatan!inner(status_kegiatan)")
+    .eq("kegiatan.status_kegiatan", "AKTIF")
+    .or(`user_id.eq.${userId},pengawas_id.eq.${userId}`)
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return (data?.length ?? 0) > 0;
+}
+
+async function pengelolaDitunjuk(userId: string): Promise<boolean> {
+  const { data, error } = await getSupabaseAdmin().from("pengelola_persediaan").select("user_id").eq("user_id", userId).maybeSingle();
+  if (error) throw new Error(error.message);
+  return !!data;
+}
+
+export interface TujuanAwal {
+  tujuan: string;
+  /** true = langsung ke tujuan, tanpa pemilih /tampilan. */
+  langsung: boolean;
+  /** true = cookie tampilan harus diset "lengkap" agar proxy tidak membelokkan /dashboard. */
+  lengkap?: boolean;
+}
+
+/**
+ * Halaman awal saat login dan buka "/". Bukan hak akses.
+ * `pandu` = tombol "Ke PANDU": tidak pernah kembali ke /persediaan.
+ */
+export async function tujuanAwal(userId: string, cookie: Tampilan | null, pandu = false): Promise<TujuanAwal> {
+  const akun = await getAkunAktif(userId);
+  const lama = akun?.isViewer ? "/dashboard" : cookie === "petugas" ? "/petugas" : cookie === "pengawas" ? "/pengawas" : "/dashboard";
+  if (!akun || (await adalahMitra(userId))) return { tujuan: lama, langsung: false };
+  // Pengelola persediaan yang ditunjuk selalu ke Antrean persediaan, kecuali lewat "Ke PANDU".
+  if (!pandu && (await pengelolaDitunjuk(userId))) return { tujuan: "/persediaan/antrean", langsung: true };
+  if (await punyaPenugasanAktif(userId)) return { tujuan: lama, langsung: false };
+  if (akun.isViewer) return { tujuan: "/dashboard", langsung: true };
+  if (akun.isAdmin || (await bolehDesktop(userId))) return { tujuan: "/dashboard", langsung: true, lengkap: true };
+  if (!pandu) return { tujuan: "/persediaan", langsung: true };
+  const [petugas, pengawas] = await Promise.all([punyaTugasPetugas(userId), punyaTugasPengawas(userId)]);
+  return { tujuan: pengawas && (cookie === "pengawas" || !petugas) ? "/pengawas" : "/petugas", langsung: true };
 }

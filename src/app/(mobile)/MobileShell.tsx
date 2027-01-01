@@ -10,6 +10,7 @@ import { useRevisiSaya } from "./useRevisiSaya";
 import { bersihkanRingkasan, useRingkasanPengawas } from "./usePerluAlih";
 import { toast, UmpanBalikHost } from "@/components/umpan-balik";
 import { useKunciFokus } from "@/components/kunciFokus";
+import { useTautan } from "@/components/useTautan";
 
 /**
  * P5.1b/P5.3c — Kerangka tampilan mobile.
@@ -21,6 +22,8 @@ import { useKunciFokus } from "@/components/kunciFokus";
 export type TampilanMobile = "petugas" | "pengawas" | "lengkap";
 
 const ICON = {
+  grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  luar: "M14 5h5v5M19 5l-8 8M19 14v5H5V5h5",
   list: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
   file: "M7 3h7l5 5v12a1 1 0 01-1 1H7a1 1 0 01-1-1V4a1 1 0 011-1zM14 3v5h5M9 13h6M9 17h6",
   user: "M20 21v-1a5 5 0 00-5-5H9a5 5 0 00-5 5v1M12 11a4 4 0 100-8 4 4 0 000 8z",
@@ -53,6 +56,41 @@ function Icon({ d, className = "h-5 w-5" }: { d: string; className?: string }) {
   );
 }
 
+/** Tombol "Aplikasi" di header, hanya untuk halaman pemilih tampilan (tanpa menu bawah). */
+function MenuAplikasi() {
+  const [buka, setBuka] = useState(false);
+  const tautan = useTautan(true);
+  const baris = "flex min-h-11 flex-col justify-center rounded-lg px-3 py-2 text-sm font-medium text-slate-800 active:bg-slate-100";
+  useEffect(() => {
+    if (!buka) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setBuka(false);
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [buka]);
+
+  return (
+    <div className="relative">
+      <button type="button" aria-expanded={buka} onClick={() => setBuka(!buka)} className="-my-2 inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-medium text-slate-800 active:bg-slate-100">
+        Aplikasi
+      </button>
+      {buka && (
+        <>
+          <div aria-hidden="true" className="fixed inset-0 z-30" onClick={() => setBuka(false)} />
+          <div className="absolute right-0 top-full z-40 mt-3 max-h-[70vh] w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+            <Link href="/persediaan" onClick={() => setBuka(false)} className={baris}>Persediaan</Link>
+            {tautan.map((t) => (
+              <a key={t.tautan_id} href={t.url} target="_blank" rel="noopener noreferrer" onClick={() => setBuka(false)} className={baris}>
+                <span>{t.nama} ↗</span>
+                {t.keterangan && <span className="text-xs font-normal text-slate-500">{t.keterangan}</span>}
+              </a>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Spinner({ className = "h-4 w-4" }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" className={`animate-spin ${className}`} aria-hidden="true">
@@ -77,6 +115,10 @@ export default function MobileShell({
 }) {
   const pathname = usePathname();
   const [akun, setAkun] = useState(false);
+  const [aplikasi, setAplikasi] = useState(false);
+  const lembarAplikasi = useKunciFokus(aplikasi);
+  const tautan = useTautan(!mitra);
+  const daftarAplikasi = [{ tautan_id: "persediaan", nama: "Persediaan", url: "/persediaan", keterangan: null }, ...tautan];
   const lembar = useKunciFokus(akun);
   const pulsa = usePulsa();
   const adaPulsa = pulsa.items.length > 0;
@@ -113,6 +155,7 @@ export default function MobileShell({
   useEffect(() => {
     const reset = () => {
       setAkun(false);
+      setAplikasi(false);
       setProses(null);
     };
     window.addEventListener("pageshow", reset);
@@ -130,6 +173,13 @@ export default function MobileShell({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [akun, proses]);
+
+  useEffect(() => {
+    if (!aplikasi) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setAplikasi(false);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [aplikasi]);
 
   async function logout() {
     setProses("keluar");
@@ -176,6 +226,7 @@ export default function MobileShell({
           </span>
         </span>
         <div className="flex shrink-0 items-center gap-2">
+          {!mitra && modePemilih && <MenuAplikasi />}
           <span className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
             {inisial}
           </span>
@@ -187,7 +238,7 @@ export default function MobileShell({
       </div>
 
       {!modePemilih && (
-        <nav className="fixed inset-x-0 bottom-0 z-30 overflow-x-hidden border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:right-auto lg:top-[49px] lg:w-56 lg:border-r lg:border-t-0" aria-label="Menu utama">
+        <nav className="fixed inset-x-0 bottom-0 z-30 overflow-x-hidden border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:right-auto lg:top-[49px] lg:w-56 lg:overflow-y-auto lg:border-r lg:border-t-0" aria-label="Menu utama">
           <div className="mx-auto flex max-w-xl lg:flex-col lg:gap-1 lg:p-3">
             {modePengawas ? (
               <>
@@ -244,6 +295,14 @@ export default function MobileShell({
                 {pulsa.perlu > 0 && <span className={badgeSamping}>{pulsa.perlu}</span>}
               </Link>
             )}
+            {!mitra && (
+              <button type="button" aria-expanded={aplikasi} onClick={() => setAplikasi(true)} className={`${tab} ${aplikasi ? tabAktif : tabBiasa} lg:hidden`}>
+                <span className={aplikasi ? pillAktif : pillBiasa}>
+                  <Icon d={ICON.grid} />
+                </span>
+                <span className="truncate">Aplikasi</span>
+              </button>
+            )}
             <button type="button" onClick={() => setAkun(true)} className={`${tab} ${akun ? tabAktif : tabBiasa}`}>
               <span className={akun ? pillAktif : pillBiasa}>
                 <Icon d={ICON.user} className="h-5 w-5" />
@@ -251,7 +310,46 @@ export default function MobileShell({
               <span className="truncate">Akun</span>
             </button>
           </div>
+          {!mitra && (
+            <div className="hidden border-t border-slate-200 p-3 lg:block">
+              <p className="px-2 pb-2 text-xs font-semibold text-slate-500">Aplikasi lain</p>
+              {daftarAplikasi.map((a) => {
+                const luar = a.url.startsWith("https://");
+                return (
+                  <a key={a.tautan_id} href={a.url} title={a.keterangan ?? undefined} {...(luar && { target: "_blank", rel: "noopener noreferrer" })} className="flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-medium text-slate-600 hover:bg-slate-100">
+                    <Icon d={luar ? ICON.luar : ICON.grid} />
+                    <span className="truncate">{a.nama}</span>
+                  </a>
+                );
+              })}
+            </div>
+          )}
         </nav>
+      )}
+
+      {aplikasi && (
+        <div ref={lembarAplikasi} className="fixed inset-0 z-40 lg:hidden">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setAplikasi(false)} aria-hidden="true" />
+          <div role="dialog" aria-modal="true" aria-label="Aplikasi lain" className="absolute inset-x-0 bottom-0 mx-auto max-h-[75vh] max-w-xl overflow-y-auto rounded-t-2xl bg-white px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-xl">
+            <div className="flex items-center justify-between pb-2">
+              <p className="text-sm font-semibold text-slate-900">Aplikasi lain</p>
+              <button type="button" onClick={() => setAplikasi(false)} aria-label="Tutup" className="flex h-11 w-11 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100">
+                <Icon d={ICON.close} className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {daftarAplikasi.map((a) => {
+                const luar = a.url.startsWith("https://");
+                return (
+                  <a key={a.tautan_id} href={a.url} onClick={() => setAplikasi(false)} {...(luar && { target: "_blank", rel: "noopener noreferrer" })} className="flex min-w-0 flex-col items-center gap-1.5 rounded-xl p-2 text-center text-xs font-medium text-slate-800 active:bg-slate-100">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-100 text-lg font-semibold text-blue-800" aria-hidden="true">{a.nama.charAt(0).toUpperCase()}</span>
+                    <span className="line-clamp-2 break-words">{a.nama}</span>
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       )}
 
       {akun && (
