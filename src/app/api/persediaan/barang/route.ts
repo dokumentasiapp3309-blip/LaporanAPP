@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { aksesPersediaan } from "@/lib/persediaan/akses";
 import { jumlahDiajukan } from "@/lib/persediaan/serah";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -6,6 +6,7 @@ import { ambilSemua } from "@/lib/supabase-util";
 
 /** GET ?ubah= -> daftar barang aktif + stok + jumlah sedang diajukan. Harga/lapisan tidak dikirim. */
 export async function GET(req: Request) {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   let akses;
   try {
     akses = await aksesPersediaan();

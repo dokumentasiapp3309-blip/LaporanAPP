@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { excelTim, jawabExcel, type PakaiTim } from "@/lib/persediaan/excel-laporan";
 import { galat } from "@/lib/persediaan/permintaan";
 import { tanggalSah, wajibPengelola } from "@/lib/persediaan/serah";
@@ -18,6 +18,7 @@ const urut = (a: string, b: string) => a.localeCompare(b, "id");
 
 /** GET ?dari=&sampai= -> {tim, ttd}: jumlah diserahkan per tim per barang. Dengan &xlsx=1: berkas Excel. */
 export async function GET(req: Request) {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   const akses = await wajibPengelola();
   if (akses instanceof NextResponse) return akses;
   const q = new URL(req.url).searchParams;

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { excelKartu, jawabExcel } from "@/lib/persediaan/excel-laporan";
 import { galat } from "@/lib/persediaan/permintaan";
 import { wajibPengelola } from "@/lib/persediaan/serah";
@@ -20,6 +20,7 @@ const tanggalSah = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN
 
 /** GET ?barang_id=&dari=&sampai= -> {saldo_awal, baris, ttd}. Saldo = siap pakai + rusak + usang. Dengan &xlsx=1: berkas Excel. */
 export async function GET(req: Request) {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   const akses = await wajibPengelola();
   if (akses instanceof NextResponse) return akses;
   const q = new URL(req.url).searchParams;

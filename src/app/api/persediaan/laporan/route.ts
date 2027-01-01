@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { excelBulanan, jawabExcel, type Rekap } from "@/lib/persediaan/excel-laporan";
 import { galat } from "@/lib/persediaan/permintaan";
 import { wajibPengelola } from "@/lib/persediaan/serah";
@@ -8,6 +8,7 @@ import { ambilSemua } from "@/lib/supabase-util";
 
 /** GET ?bulan=YYYY-MM -> {items, ttd}: rekap per barang per harga. Dengan &xlsx=1: berkas Excel. */
 export async function GET(req: Request) {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   const akses = await wajibPengelola();
   if (akses instanceof NextResponse) return akses;
   const q = new URL(req.url).searchParams;

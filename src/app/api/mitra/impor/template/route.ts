@@ -1,10 +1,11 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { EXCEL_MIME_TYPE } from "@/lib/excel";
 import { templateMitra } from "@/lib/mitra-impor";
 
 /** GET: unduh template Excel import mitra (.xlsx), Admin. */
 export async function GET() {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   try {
     await requireAdmin();
     const buf = templateMitra();

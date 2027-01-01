@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -53,6 +53,7 @@ async function namaKegiatan(): Promise<{ kegiatan_id: string; nama_kegiatan: str
 const aman = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
 
 export async function GET(req: Request) {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   try {
     const admin = await requireAdmin();
     const sp = new URL(req.url).searchParams;

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { bolehBuatKegiatan, filterCakupanDesktop, getAkunAktif, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { ambilTahunAktif } from "@/lib/kegiatan-baru";
@@ -9,6 +9,7 @@ import { ambilTahunAktif } from "@/lib/kegiatan-baru";
  * Sengaja TIDAK mengirim id_pegawai (itu ID login): hanya nama & jabatan.
  */
 export async function GET() {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   try {
     const s = await requireSession();
     const akun = await getAkunAktif(s.userId);

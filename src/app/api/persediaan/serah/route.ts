@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { galat } from "@/lib/persediaan/permintaan";
 import { stokDanMenunggu, wajibPengelola } from "@/lib/persediaan/serah";
 import { getSupabaseAdmin } from "@/lib/supabase";
@@ -15,6 +15,7 @@ const PER_GILIRAN = 20;
  * Bulan: DISERAHKAN menurut tanggal serah, BATAL menurut tanggal dibatalkan (WIB); tidak dipakai untuk DIAJUKAN.
  */
 export async function GET(req: Request) {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   const akses = await wajibPengelola();
   if (akses instanceof NextResponse) return akses;
   const param = new URL(req.url).searchParams;

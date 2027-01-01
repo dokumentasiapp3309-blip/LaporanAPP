@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connection, NextRequest, NextResponse } from "next/server";
 import { filterCakupanDesktop, getAkunAktif, requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { RE_UUID, cleanSearchTerm } from "@/lib/validators";
@@ -39,6 +39,7 @@ type Baris = Record<string, unknown>;
 type SampelBaris = SampelMon & { kegiatan_id: string };
 
 export async function GET(req: NextRequest) {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   try {
     const s = await requireSession();
     const userId = idPengguna(s);

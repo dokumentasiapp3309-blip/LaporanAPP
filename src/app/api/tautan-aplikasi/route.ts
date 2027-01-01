@@ -1,10 +1,11 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { adalahMitra } from "@/lib/mitra-data";
 
 /** Tautan aktif untuk menu "Aplikasi lain". Hanya ASN; mitra mendapat daftar kosong. */
 export async function GET() {
+  await connection(); // di luar try: penghentian prerender saat build tidak ikut dicatat sebagai galat
   try {
     const s = await requireSession();
     if (await adalahMitra(s.userId)) return NextResponse.json({ items: [] });
